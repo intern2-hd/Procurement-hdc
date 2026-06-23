@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
@@ -94,6 +94,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getDaysInMonth, getDate } from "date-fns";
+import { useVirtualizer } from "@tanstack/react-virtual";
 
 // Rolling window: 4 months back + current month + 4 months ahead = 9 months total.
 // Dynamically computed at render time so it always reflects the real current month.
@@ -108,6 +109,7 @@ function generateMonthOptions(): { label: string; value: string }[] {
 
 const MONTH_OPTIONS = generateMonthOptions();
 const CURRENT_MONTH = format(startOfMonth(new Date()), "yyyy-MM");
+const SAVE_DEBOUNCE_MS = 2000;
 
 // ── Sub-component: SKU image hover ─────────────────────────────────────────
 
@@ -115,16 +117,21 @@ const SkuCell = ({
   sku,
   name,
   imageUrl,
+  priority,
 }: {
   sku: string;
   name: string;
   imageUrl?: string | null;
+  priority?: string;
 }) => (
   <HoverCard openDelay={200} closeDelay={100}>
     <HoverCardTrigger asChild>
-      <span className="cursor-help">
-        <span className="font-mono text-xs font-semibold text-primary underline decoration-dotted underline-offset-2">
-          {sku}
+      <span className="cursor-help flex flex-col items-start justify-center">
+        <span className="flex items-center gap-1">
+          <span className="font-mono text-xs font-semibold text-primary underline decoration-dotted underline-offset-2">
+            {sku}
+          </span>
+          {priority && <PriorityIcon priority={priority} />}
         </span>
         <span className="block text-[10px] text-muted-foreground truncate max-w-[120px]">
           {name}
@@ -336,6 +343,8 @@ const ConcentricProgressCircles = React.memo(
     salesTarget,
     allocActual,
     allocTarget,
+    salesRevenue,
+    salesSubtext,
     allocLogs,
     selectedMonth,
     progressDate,
@@ -345,6 +354,8 @@ const ConcentricProgressCircles = React.memo(
     salesTarget: number;
     allocActual: number;
     allocTarget: number;
+    salesRevenue?: number;
+    salesSubtext?: React.ReactNode;
     allocLogs?: { qty: number; timestamp: string | null }[];
     selectedMonth: string;
     progressDate?: string;
@@ -363,7 +374,16 @@ const ConcentricProgressCircles = React.memo(
 
     // ── OUTER: Sales vs Sales Target (pure time-paced) ──
     const salesMetrics = useMemo(() => {
-      if (!salesTarget || salesTarget <= 0) return null;
+      if (!salesTarget || salesTarget <= 0) {
+        if (salesActual > 0) {
+          return {
+            percentage: 100,
+            colorClass: "text-emerald-500",
+            idealPace: 0,
+          };
+        }
+        return null;
+      }
       const { totalDays, progressDay } = dateInfo;
       const idealPace = (salesTarget / totalDays) * progressDay;
       const percentage = idealPace > 0 ? (salesActual / idealPace) * 100 : 0;
@@ -377,7 +397,20 @@ const ConcentricProgressCircles = React.memo(
 
     // ── INNER: Time-Weighted Allocation Score ──
     const allocMetrics = useMemo(() => {
-      if (!allocTarget || allocTarget <= 0) return null;
+      if (!allocTarget || allocTarget <= 0) {
+        const hasActualAlloc =
+          allocActual > 0 ||
+          (allocLogs && allocLogs.some((log) => (Number(log.qty) || 0) > 0));
+        if (hasActualAlloc) {
+          return {
+            percentage: 100,
+            colorClass: "text-emerald-600",
+            weightedSum: 0,
+            idealSum: 0,
+          };
+        }
+        return null;
+      }
       const { mo, y, progressDay } = dateInfo;
 
       // idealSum = if all inventory was allocated on Day 1
@@ -416,6 +449,20 @@ const ConcentricProgressCircles = React.memo(
       return { percentage, colorClass, weightedSum, idealSum };
     }, [allocActual, allocTarget, allocLogs, dateInfo]);
 
+    // Handle what to display next to the percentage:
+    // If salesSubtext is passed, use it.
+    // If salesTarget <= 0 but salesActual > 0, show salesActual.
+    // Otherwise, show salesRevenue if > 0.
+    const displaySubtext = useMemo(() => {
+      if (salesSubtext !== undefined) return salesSubtext;
+      if ((!salesTarget || salesTarget <= 0) && salesActual > 0) {
+        return salesActual.toLocaleString("en-IN");
+      }
+      return salesRevenue !== undefined && salesRevenue > 0
+        ? formatCurrency(salesRevenue)
+        : undefined;
+    }, [salesSubtext, salesTarget, salesActual, salesRevenue]);
+
     if (!salesMetrics && !allocMetrics) {
       return (
         <div className="flex flex-col items-center justify-center text-center">
@@ -444,14 +491,18 @@ const ConcentricProgressCircles = React.memo(
 
     const tooltipText = [
       salesMetrics
-        ? `Sales: ${salesActual} / ${salesTarget} (pace: ${salesMetrics.idealPace.toFixed(
-            0,
-          )}) → ${salesMetrics.percentage.toFixed(0)}%`
+        ? salesTarget && salesTarget > 0
+          ? `Sales: ${salesActual} / ${salesTarget} (pace: ${salesMetrics.idealPace.toFixed(
+              0,
+            )}) → ${salesMetrics.percentage.toFixed(0)}%`
+          : `Sales: ${salesActual} (No Target) → 100%`
         : null,
       allocMetrics
-        ? `Alloc: ${allocActual} / ${allocTarget} (time-weighted: ${allocMetrics.percentage.toFixed(
-            0,
-          )}%)`
+        ? allocTarget && allocTarget > 0
+          ? `Alloc: ${allocActual} / ${allocTarget} (time-weighted: ${allocMetrics.percentage.toFixed(
+              0,
+            )}%)`
+          : `Alloc: ${allocActual} (No Target) → 100%`
         : null,
     ]
       .filter(Boolean)
@@ -527,18 +578,7 @@ const ConcentricProgressCircles = React.memo(
             )}
           </svg>
         </div>
-        <div className="flex gap-1.5">
-          {salesMetrics && (
-            <span
-              className={cn(
-                "font-black tracking-tighter leading-none",
-                salesMetrics.colorClass,
-                isSmall ? "text-[9px]" : "text-xs",
-              )}
-            >
-              {salesMetrics.percentage.toFixed(0)}%
-            </span>
-          )}
+        <div className="flex gap-1.5 items-baseline">
           {allocMetrics && (
             <span
               className={cn(
@@ -549,6 +589,30 @@ const ConcentricProgressCircles = React.memo(
             >
               {allocMetrics.percentage.toFixed(0)}%
             </span>
+          )}
+          {salesMetrics && (
+            <div className="flex items-baseline gap-0.5">
+              <span
+                className={cn(
+                  "font-black tracking-tighter leading-none",
+                  salesMetrics.colorClass,
+                  isSmall ? "text-[9px]" : "text-xs",
+                )}
+              >
+                {salesMetrics.percentage.toFixed(0)}%
+              </span>
+              {displaySubtext !== undefined && (
+                <span
+                  className={cn(
+                    "font-bold opacity-80 leading-none",
+                    salesMetrics.colorClass,
+                    isSmall ? "text-[7px]" : "text-[9px]",
+                  )}
+                >
+                  ({displaySubtext})
+                </span>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -589,10 +653,487 @@ const PriorityIcon = ({ priority }: { priority?: string }) => {
 
 // ── Main Page ───────────────────────────────────────────────────────────────
 
+// ── Memoized Row Sub-component ──────────────────────────────────────────────
+
+interface MemoizedRowProps {
+  index: number;
+  measureRef: (node: Element | null) => void;
+  row: HeroSkuData;
+  edits: any;
+  allocations: any;
+  bundleDetails: Record<string, any>;
+  expandedRows: Set<string>;
+  toggleRow: (sku: string) => void;
+  isLockedView: boolean;
+  selectedMonth: string;
+  progressDate: string | null;
+  sortConfig: { key: string | null; direction: "asc" | "desc" };
+  setActiveLogs: (val: any) => void;
+  setLogsModalOpen: (val: boolean) => void;
+  handleEditPriority: (sku: string, ch: string, val: string) => void;
+  handleEditInventory: (sku: string, ch: string, val: string) => void;
+  handleEditSales: (sku: string, ch: string, val: string) => void;
+  handleBlur: (sku: string, ch: string) => void;
+  handleDeleteRow: (sku: string) => void;
+}
+
+const MemoizedRow = React.memo(
+  ({
+    index,
+    measureRef,
+    row,
+    edits,
+    allocations,
+    bundleDetails,
+    expandedRows,
+    toggleRow,
+    isLockedView,
+    selectedMonth,
+    progressDate,
+    sortConfig,
+    setActiveLogs,
+    setLogsModalOpen,
+    handleEditPriority,
+    handleEditInventory,
+    handleEditSales,
+    handleBlur,
+    handleDeleteRow,
+  }: MemoizedRowProps) => {
+    const rowInvQty = HERO_CHANNELS.reduce((acc, ch) => {
+      return acc + Number(edits[row.sku]?.[ch]?.inventory || 0);
+    }, 0);
+    const rowSalesQty = HERO_CHANNELS.reduce((acc, ch) => {
+      return acc + Number(edits[row.sku]?.[ch]?.sales || 0);
+    }, 0);
+    const rowMtdQty = HERO_CHANNELS.reduce((acc, ch) => {
+      return acc + (row.channels[ch]?.mtd_qty || 0);
+    }, 0);
+    const rowAllocQty = HERO_CHANNELS.reduce((acc, ch) => {
+      return acc + (allocations[row.sku]?.[ch]?.total_allocated || 0);
+    }, 0);
+    const rowRevenue = rowSalesQty * (row.asp || 0);
+
+    const bundle = bundleDetails[row.sku];
+    const hasComponents =
+      bundle?.is_bundle &&
+      bundle.bom_components &&
+      bundle.bom_components.length > 0;
+    const isExpanded = expandedRows.has(row.sku);
+
+    let overallPriority = "NORMAL";
+    let hasDiamond = false;
+    let hasHero = false;
+    HERO_CHANNELS.forEach((ch) => {
+      const p = isLockedView
+        ? row.channels[ch]?.priority
+        : edits[row.sku]?.[ch]?.priority;
+      if (p === "DIAMOND") hasDiamond = true;
+      if (p === "HERO") hasHero = true;
+    });
+    if (hasDiamond) overallPriority = "DIAMOND";
+    else if (hasHero) overallPriority = "HERO";
+
+    return (
+      <tbody
+        ref={measureRef}
+        data-index={index}
+        className="[&_tr:last-child]:border-0"
+      >
+        <TableRow className="hover:bg-muted/30 transition-colors">
+          {/* SKU sticky column */}
+          <TableCell
+            className={cn(
+              "sticky left-0 z-10 bg-background border-r py-2 px-3",
+              sortConfig.key === "sku" && "bg-primary/5",
+            )}
+          >
+            <div className="flex items-center gap-1.5">
+              {hasComponents ? (
+                <button
+                  onClick={() => toggleRow(row.sku)}
+                  className="p-0.5 hover:bg-muted rounded text-muted-foreground flex-shrink-0"
+                >
+                  {isExpanded ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                </button>
+              ) : (
+                <div className="w-[20px]" />
+              )}
+              <SkuCell
+                sku={row.sku}
+                name={row.name}
+                imageUrl={row.image_url}
+                priority={overallPriority}
+              />
+            </div>
+          </TableCell>
+
+          {/* ASP */}
+          <TableCell
+            className={cn(
+              "text-right border-r py-2 text-sm text-muted-foreground",
+              sortConfig.key === "asp" && "bg-primary/5 text-primary font-medium",
+            )}
+          >
+            {row.asp > 0
+              ? row.asp.toLocaleString("en-IN", {
+                  maximumFractionDigits: 0,
+                })
+              : "—"}
+          </TableCell>
+
+          {/* Avail. Stock */}
+          <TableCell
+            className={cn(
+              "text-right border-r py-2 text-sm text-muted-foreground font-medium",
+              sortConfig.key === "stock" && "bg-primary/5 text-primary",
+            )}
+          >
+            {bundleDetails[row.sku]?.available_qty ?? "—"}
+          </TableCell>
+
+          {/* Row totals */}
+          <TableCell
+            className={cn(
+              "text-center border-r py-1.5 px-2 relative",
+              sortConfig.key?.startsWith("total_")
+                ? "bg-primary/10"
+                : "bg-primary/5",
+            )}
+          >
+            {isLockedView ? (
+              <div
+                className="flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors"
+                onClick={() => {
+                  setActiveLogs({
+                    sku: row.sku,
+                    channel: "Total Qty",
+                    data: {
+                      total_allocated: rowAllocQty,
+                      logs: HERO_CHANNELS.flatMap(
+                        (c) => allocations[row.sku]?.[c]?.logs || [],
+                      ),
+                    },
+                    salesActual: rowMtdQty,
+                    salesTarget: rowSalesQty,
+                    allocActual: rowAllocQty,
+                    allocTarget: rowInvQty,
+                  });
+                  setLogsModalOpen(true);
+                }}
+              >
+                <ConcentricProgressCircles
+                  salesActual={rowMtdQty}
+                  salesTarget={rowSalesQty}
+                  allocActual={rowAllocQty}
+                  allocTarget={rowInvQty}
+                  salesRevenue={rowRevenue}
+                  salesSubtext={
+                    sortConfig.key === "total_sales"
+                      ? rowSalesQty.toLocaleString("en-IN")
+                      : undefined
+                  }
+                  allocLogs={HERO_CHANNELS.flatMap(
+                    (c) => allocations[row.sku]?.[c]?.logs || [],
+                  )}
+                  selectedMonth={selectedMonth}
+                  progressDate={progressDate}
+                  size="small"
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center">
+                <div className="flex w-full justify-between gap-1 text-xs">
+                  <span className="flex-1 text-center font-bold text-foreground">
+                    {rowInvQty > 0 ? rowInvQty.toLocaleString("en-IN") : "0"}
+                  </span>
+                  <span className="flex-1 text-center font-bold text-primary">
+                    {rowSalesQty > 0 ? rowSalesQty.toLocaleString("en-IN") : "0"}
+                  </span>
+                </div>
+                {rowRevenue > 0 && (
+                  <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
+                    {formatCurrency(rowRevenue)}
+                  </span>
+                )}
+              </div>
+            )}
+          </TableCell>
+
+          {HERO_CHANNELS.map((ch) => {
+            const valI = edits[row.sku]?.[ch]?.inventory ?? "";
+            const valS = edits[row.sku]?.[ch]?.sales ?? "";
+            const numI = Number(valI);
+            const numS = Number(valS);
+            const revenue =
+              valS !== "" && !isNaN(numS) && row.asp > 0 ? numS * row.asp : null;
+            const isChannelActive = sortConfig.key?.startsWith(`${ch}_`);
+            return (
+              <TableCell
+                key={ch}
+                className={cn(
+                  "text-center border-r last:border-r-0 py-1.5 px-2",
+                  isChannelActive && "bg-primary/5",
+                )}
+              >
+                <div className="flex flex-col items-center gap-0.5">
+                  {isLockedView ? (
+                    (() => {
+                      const alloc =
+                        allocations[row.sku]?.[ch]?.total_allocated || 0;
+                      const mtdQty = row.channels[ch]?.mtd_qty || 0;
+                      return (
+                        <div
+                          className="relative flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors group"
+                          onClick={() => {
+                            setActiveLogs({
+                              sku: row.sku,
+                              channel: ch,
+                              data: allocations[row.sku]?.[ch] || {
+                                total_allocated: 0,
+                                logs: [],
+                              },
+                            });
+                            setLogsModalOpen(true);
+                          }}
+                        >
+                          <ConcentricProgressCircles
+                            salesActual={mtdQty}
+                            salesTarget={numS}
+                            allocActual={alloc}
+                            allocTarget={numI}
+                            salesRevenue={revenue || undefined}
+                            salesSubtext={
+                              sortConfig.key === `${ch}_sales_target`
+                                ? numS.toLocaleString("en-IN")
+                                : undefined
+                            }
+                            allocLogs={allocations[row.sku]?.[ch]?.logs || []}
+                            selectedMonth={selectedMonth}
+                            progressDate={progressDate}
+                            size="small"
+                          />
+                          <div className="absolute top-0 right-0 p-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
+                            <PriorityIcon priority={row.channels[ch]?.priority} />
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="flex flex-col items-center gap-1 w-full">
+                      <Select
+                        value={edits[row.sku]?.[ch]?.priority || "NORMAL"}
+                        onValueChange={(val) => {
+                          handleEditPriority(row.sku, ch, val);
+                          handleBlur(row.sku, ch);
+                        }}
+                      >
+                        <SelectTrigger className="h-6 text-[10px] px-1 w-full border-none shadow-none bg-muted/10 relative">
+                          <div className="flex items-center gap-1 w-full">
+                            <PriorityIcon
+                              priority={edits[row.sku]?.[ch]?.priority}
+                            />
+                            <SelectValue placeholder="Priority" />
+                          </div>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="DIAMOND">Diamond</SelectItem>
+                          <SelectItem value="HERO">Hero</SelectItem>
+                          <SelectItem value="NORMAL">Normal</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <div className="flex items-center gap-1 w-full">
+                        <Input
+                          type="number"
+                          min={0}
+                          value={valI}
+                          onChange={(e) =>
+                            handleEditInventory(row.sku, ch, e.target.value)
+                          }
+                          onBlur={() => handleBlur(row.sku, ch)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          placeholder="0"
+                          title="Inventory Target"
+                          className={cn(
+                            "h-7 flex-1 min-w-[36px] text-center text-xs px-1 bg-muted/10",
+                            numI > 0 &&
+                              "border-primary/40 bg-primary/5 font-semibold",
+                          )}
+                        />
+                        <Input
+                          type="number"
+                          min={0}
+                          value={valS}
+                          onChange={(e) =>
+                            handleEditSales(row.sku, ch, e.target.value)
+                          }
+                          onBlur={() => handleBlur(row.sku, ch)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          placeholder="0"
+                          title="Sales Target"
+                          className={cn(
+                            "h-7 flex-1 min-w-[36px] text-center text-xs px-1",
+                            numS > 0 &&
+                              "border-primary/40 bg-primary/5 font-semibold",
+                          )}
+                        />
+                      </div>
+                      {revenue !== null && revenue > 0 && (
+                        <span className="text-[9px] text-muted-foreground">
+                          {formatCurrency(revenue)}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </TableCell>
+            );
+          })}
+
+          {/* Delete — hidden for locked months */}
+          <TableCell className="py-2 px-2">
+            {!isLockedView && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-destructive/50 hover:text-destructive hover:bg-destructive/10"
+                onClick={() => handleDeleteRow(row.sku)}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </TableCell>
+        </TableRow>
+        {isExpanded && hasComponents && (
+          <TableRow className="bg-muted/20 border-b">
+            <TableCell colSpan={5 + HERO_CHANNELS.length} className="p-4">
+              <div className="pl-6 border-l-2 border-primary/20 ml-3">
+                <p className="text-[10px] font-bold mb-3 text-muted-foreground uppercase tracking-wider">
+                  Bundle Components
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                  {bundle.bom_components.map((comp: any) => (
+                    <div
+                      key={comp.component_sku}
+                      className="flex items-center gap-3 p-2.5 border border-muted-foreground/20 rounded-md bg-background shadow-sm hover:border-primary/30 transition-colors"
+                    >
+                      <HoverCard openDelay={200} closeDelay={100}>
+                        <HoverCardTrigger asChild>
+                          <div className="cursor-help relative flex-shrink-0">
+                            {comp.image_url ? (
+                              <img
+                                src={comp.image_url}
+                                alt={comp.component_sku}
+                                className="w-10 h-10 object-contain rounded border"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 bg-muted rounded border flex items-center justify-center text-[8px] text-muted-foreground text-center">
+                                No Img
+                              </div>
+                            )}
+                          </div>
+                        </HoverCardTrigger>
+                        <HoverCardContent className="w-56 p-0 overflow-hidden border shadow-xl z-[100]">
+                          <div className="relative aspect-square bg-muted flex items-center justify-center">
+                            <img
+                              src={
+                                comp.image_url ||
+                                "https://placehold.co/300x300?text=No+Image"
+                              }
+                              alt={comp.component_sku}
+                              className="w-full h-full object-contain p-2"
+                              onError={(e) => {
+                                (e.target as any).src =
+                                  "https://placehold.co/300x300?text=No+Image";
+                              }}
+                            />
+                          </div>
+                          <div className="p-2 bg-muted/30 border-t">
+                            <p className="text-[10px] font-bold text-primary tracking-tight">
+                              {comp.component_sku}
+                            </p>
+                            <p className="text-[10px] text-muted-foreground truncate">
+                              {comp.component_name}
+                            </p>
+                          </div>
+                        </HoverCardContent>
+                      </HoverCard>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[11px] font-bold text-primary truncate">
+                          {comp.component_sku}
+                        </p>
+                        <p className="text-[9px] text-muted-foreground truncate">
+                          {comp.component_name}
+                        </p>
+                      </div>
+                      <div className="text-right flex-shrink-0 pl-3 border-l pr-3 border-r">
+                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
+                          Live Stock
+                        </p>
+                        <p
+                          className={cn(
+                            "text-xs font-semibold",
+                            comp.available_qty < comp.required_qty
+                              ? "text-destructive"
+                              : "text-primary",
+                          )}
+                        >
+                          {comp.available_qty}
+                        </p>
+                      </div>
+                      <div className="text-right flex-shrink-0 pl-3">
+                        <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
+                          Qty/Unit
+                        </p>
+                        <p className="text-sm font-black">{comp.required_qty}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </TableCell>
+          </TableRow>
+        )}
+      </tbody>
+    );
+  },
+  (prev, next) => {
+    // Custom comparison for MemoizedRow
+    if (prev.row.sku !== next.row.sku) return false;
+    if (prev.isLockedView !== next.isLockedView) return false;
+    if (prev.selectedMonth !== next.selectedMonth) return false;
+    if (prev.progressDate !== next.progressDate) return false;
+    if (prev.expandedRows.has(prev.row.sku) !== next.expandedRows.has(next.row.sku))
+      return false;
+    if (prev.sortConfig !== next.sortConfig) return false;
+    if (prev.edits[prev.row.sku] !== next.edits[next.row.sku]) return false;
+    if (prev.allocations[prev.row.sku] !== next.allocations[next.row.sku])
+      return false;
+    if (prev.bundleDetails[prev.row.sku] !== next.bundleDetails[next.row.sku])
+      return false;
+    return true;
+  },
+);
+MemoizedRow.displayName = "MemoizedRow";
+
 export default function HeroTargetsTab() {
   const router = useRouter();
   const validationToken = useStore((s) => s.validationToken);
   const searchTerm = useSearchStore((state) => state.searchTerm);
+  const [priorityFilter, setPriorityFilter] = useState<"ALL" | "DIAMOND" | "HERO">(
+    "ALL",
+  );
 
   // ── State ──
   const [selectedMonth, setSelectedMonth] = useState(CURRENT_MONTH);
@@ -630,7 +1171,77 @@ export default function HeroTargetsTab() {
     sku: string;
     channel: string;
     data: HeroAllocationData;
+    salesActual?: number;
+    salesTarget?: number;
+    allocActual?: number;
+    allocTarget?: number;
   } | null>(null);
+
+  // ── Debounced auto-save infrastructure ──
+  const dirtyRef = useRef<Set<string>>(new Set());
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const editsRef = useRef(edits);
+  useEffect(() => {
+    editsRef.current = edits;
+  }, [edits]);
+
+  const flushSave = useCallback(async () => {
+    const dirty = dirtyRef.current;
+    if (dirty.size === 0) return;
+    const currentEdits = editsRef.current;
+    const targets: Array<{
+      sku: string;
+      channel: string;
+      sales_qty: number;
+      inventory_qty: number;
+      priority: string;
+    }> = [];
+    dirty.forEach((key) => {
+      const [sku, channel] = key.split("|");
+      const raw = currentEdits[sku]?.[channel];
+      if (!raw) return;
+      const sqty =
+        raw.sales === "" || raw.sales === undefined ? 0 : Number(raw.sales);
+      const iqty =
+        raw.inventory === "" || raw.inventory === undefined
+          ? 0
+          : Number(raw.inventory);
+      targets.push({
+        sku,
+        channel,
+        sales_qty: sqty,
+        inventory_qty: iqty,
+        priority: (raw as any).priority || "NORMAL",
+      });
+    });
+    dirtyRef.current = new Set();
+    if (targets.length > 0) {
+      try {
+        await HeroPlannerService.saveTargets(selectedMonth, targets);
+      } catch {
+        toast.error("Failed to auto-save changes");
+      }
+    }
+  }, [selectedMonth]);
+
+  const scheduleSave = useCallback(
+    (sku: string, channel: string) => {
+      dirtyRef.current.add(`${sku}|${channel}`);
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => flushSave(), SAVE_DEBOUNCE_MS);
+    },
+    [flushSave],
+  );
+
+  // Cleanup: flush pending saves on unmount or month change
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      flushSave();
+    };
+  }, [flushSave]);
 
   // ── Auth check ──
   useEffect(() => {
@@ -760,73 +1371,76 @@ export default function HeroTargetsTab() {
     setSkuSearch("");
   };
 
-  const handleEditSales = (sku: string, channel: string, val: string) => {
-    if (val !== "" && isNaN(Number(val))) return;
-    setEdits((prev) => ({
-      ...prev,
-      [sku]: {
-        ...(prev[sku] || {}),
-        [channel]: {
-          ...(prev[sku]?.[channel] || {
-            sales: "",
-            inventory: "",
-            priority: "NORMAL",
-          }),
-          sales: val,
+  const handleEditSales = useCallback(
+    (sku: string, channel: string, val: string) => {
+      if (val !== "" && isNaN(Number(val))) return;
+      setEdits((prev) => ({
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            sales: val,
+          },
         },
-      },
-    }));
-  };
+      }));
+      scheduleSave(sku, channel);
+    },
+    [scheduleSave],
+  );
 
-  const handleEditInventory = (sku: string, channel: string, val: string) => {
-    if (val !== "" && isNaN(Number(val))) return;
-    setEdits((prev) => ({
-      ...prev,
-      [sku]: {
-        ...(prev[sku] || {}),
-        [channel]: {
-          ...(prev[sku]?.[channel] || {
-            sales: "",
-            inventory: "",
-            priority: "NORMAL",
-          }),
-          inventory: val,
+  const handleEditInventory = useCallback(
+    (sku: string, channel: string, val: string) => {
+      if (val !== "" && isNaN(Number(val))) return;
+      setEdits((prev) => ({
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            inventory: val,
+          },
         },
-      },
-    }));
-  };
+      }));
+      scheduleSave(sku, channel);
+    },
+    [scheduleSave],
+  );
 
-  const handleEditPriority = (sku: string, channel: string, val: string) => {
-    setEdits((prev) => ({
-      ...prev,
-      [sku]: {
-        ...(prev[sku] || {}),
-        [channel]: {
-          ...(prev[sku]?.[channel] || {
-            sales: "",
-            inventory: "",
-            priority: "NORMAL",
-          }),
-          priority: val,
+  const handleEditPriority = useCallback(
+    (sku: string, channel: string, val: string) => {
+      setEdits((prev) => ({
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            priority: val,
+          },
         },
-      },
-    }));
-  };
+      }));
+      scheduleSave(sku, channel);
+    },
+    [scheduleSave],
+  );
 
-  const handleBlur = async (sku: string, channel: string) => {
-    const s = edits[sku]?.[channel]?.sales;
-    const i = edits[sku]?.[channel]?.inventory;
-    const p = edits[sku]?.[channel]?.priority || "NORMAL";
-    const sqty = s === "" || s === undefined ? 0 : Number(s);
-    const iqty = i === "" || i === undefined ? 0 : Number(i);
-    try {
-      await HeroPlannerService.saveTargets(selectedMonth, [
-        { sku, channel, sales_qty: sqty, inventory_qty: iqty, priority: p },
-      ]);
-    } catch {
-      toast.error(`Failed to auto-save ${sku} for ${channel}`);
-    }
-  };
+  // handleBlur is now a no-op — saves are debounced via scheduleSave in edit handlers
+  const handleBlur = useCallback((_sku: string, _channel: string) => {
+    // Intentionally empty: auto-save is handled by the 2-second debounced
+    // scheduleSave() called from each edit handler above.
+  }, []);
 
   const handleToggleLock = async () => {
     if (isLocking) return;
@@ -842,7 +1456,9 @@ export default function HeroTargetsTab() {
         setAllocations({});
       }
     } catch (err: any) {
-      toast.error(err?.body?.error || "Failed to toggle lock");
+      toast.error(
+        err?.body?.data?.error || err?.body?.error || "Failed to toggle lock",
+      );
     } finally {
       setIsLocking(false);
     }
@@ -872,6 +1488,12 @@ export default function HeroTargetsTab() {
 
   const handleSave = async () => {
     if (isSaving) return;
+    // Flush any pending debounced saves before full save
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    dirtyRef.current = new Set();
     setIsSaving(true);
     try {
       const targets: HeroTargetPayloadItem[] = [];
@@ -918,7 +1540,9 @@ export default function HeroTargetsTab() {
       toast.success(msg, { duration: 5000 });
       await loadTargets(selectedMonth);
     } catch (err: any) {
-      toast.error(err?.body?.error || "Bulk upload failed");
+      toast.error(
+        err?.body?.data?.error || err?.body?.error || "Bulk upload failed",
+      );
     }
   };
 
@@ -952,7 +1576,8 @@ export default function HeroTargetsTab() {
   const isPastMonth = selectedMonth < CURRENT_MONTH;
   const isLockedView = isPastMonth || isMonthLocked;
 
-  const filteredRows = useMemo(() => {
+  // 1. Base filter: search term and priority
+  const { searchedRows, diamondCount, heroCount } = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
     let result = rows;
     if (q) {
@@ -962,6 +1587,45 @@ export default function HeroTargetsTab() {
           (r.name || "").toLowerCase().includes(q),
       );
     }
+
+    let d = 0;
+    let h = 0;
+    result.forEach((r) => {
+      let hasDiamond = false;
+      let hasHero = false;
+      HERO_CHANNELS.forEach((ch) => {
+        const p = isLockedView
+          ? r.channels[ch]?.priority
+          : edits[r.sku]?.[ch]?.priority;
+        if (p === "DIAMOND") hasDiamond = true;
+        if (p === "HERO") hasHero = true;
+      });
+      if (hasDiamond) d++;
+      else if (hasHero) h++;
+    });
+    return { searchedRows: result, diamondCount: d, heroCount: h };
+  }, [rows, searchTerm, edits, isLockedView]);
+
+  const baseFilteredRows = useMemo(() => {
+    if (priorityFilter === "ALL") return searchedRows;
+    return searchedRows.filter((r) => {
+      let hasDiamond = false;
+      let hasHero = false;
+      HERO_CHANNELS.forEach((ch) => {
+        const p = isLockedView
+          ? r.channels[ch]?.priority
+          : edits[r.sku]?.[ch]?.priority;
+        if (p === "DIAMOND") hasDiamond = true;
+        if (p === "HERO") hasHero = true;
+      });
+      const overall = hasDiamond ? "DIAMOND" : hasHero ? "HERO" : "NORMAL";
+      return overall === priorityFilter;
+    });
+  }, [searchedRows, priorityFilter, edits, isLockedView]);
+
+  // 2. Sort base rows (deferred sorting)
+  const sortedFilteredRows = useMemo(() => {
+    let result = baseFilteredRows;
     // Apply sorting
     if (sortConfig.key) {
       const getPriorityScore = (p?: string) => {
@@ -1104,109 +1768,191 @@ export default function HeroTargetsTab() {
           aVal = getPriorityScore(edits[a.sku]?.[ch]?.priority);
           bVal = getPriorityScore(edits[b.sku]?.[ch]?.priority);
         }
+        let aTarget = 0,
+          bTarget = 0;
+        let hasTargetConcept = false;
+
+        if (
+          key.includes("_sales") ||
+          key.includes("_mtd") ||
+          key === "total_sales" ||
+          key === "total_mtd"
+        ) {
+          hasTargetConcept = true;
+          if (key.startsWith("total_")) {
+            aTarget = HERO_CHANNELS.reduce(
+              (s, ch) => s + Number(edits[a.sku]?.[ch]?.sales || 0),
+              0,
+            );
+            bTarget = HERO_CHANNELS.reduce(
+              (s, ch) => s + Number(edits[b.sku]?.[ch]?.sales || 0),
+              0,
+            );
+          } else {
+            const ch = key
+              .replace("_sales_target", "")
+              .replace("_sales_perc", "")
+              .replace("_mtd", "");
+            aTarget = Number(edits[a.sku]?.[ch]?.sales || 0);
+            bTarget = Number(edits[b.sku]?.[ch]?.sales || 0);
+          }
+        } else if (key.includes("_inv") || key === "total_inv") {
+          hasTargetConcept = true;
+          if (key.startsWith("total_")) {
+            aTarget = HERO_CHANNELS.reduce(
+              (s, ch) => s + Number(edits[a.sku]?.[ch]?.inventory || 0),
+              0,
+            );
+            bTarget = HERO_CHANNELS.reduce(
+              (s, ch) => s + Number(edits[b.sku]?.[ch]?.inventory || 0),
+              0,
+            );
+          } else {
+            const ch = key
+              .replace("_inv_alloc", "")
+              .replace("_inv_perc", "")
+              .replace("_inv", "");
+            aTarget = Number(edits[a.sku]?.[ch]?.inventory || 0);
+            bTarget = Number(edits[b.sku]?.[ch]?.inventory || 0);
+          }
+        }
+
+        if (hasTargetConcept && sortConfig.direction === "asc") {
+          const aHasTarget = aTarget > 0;
+          const bHasTarget = bTarget > 0;
+          if (aHasTarget && !bHasTarget) return -1;
+          if (!aHasTarget && bHasTarget) return 1;
+        }
+
         return sortConfig.direction === "asc" ? aVal - bVal : bVal - aVal;
       });
     }
     return result;
-  }, [rows, searchTerm, sortConfig, edits, allocations, bundleDetails]);
+  }, [baseFilteredRows, sortConfig, edits, allocations, bundleDetails]);
 
-  // ── Computed totals ──
-  const totals = useMemo(() => {
+  // Make filteredRows point to the sorted output for backward compatibility in the component
+  const filteredRows = sortedFilteredRows;
+
+  // ── Computed totals (Consolidated single pass) ──
+  const computedTotals = useMemo(() => {
     const invTotals: Record<string, number> = {};
     const salesTotals: Record<string, number> = {};
+    const revTotals: Record<string, number> = {};
+    const mtdT: Record<string, number> = {};
+    const allocT: Record<string, number> = {};
+    const allocLogsByCh: Record<
+      string,
+      { qty: number; timestamp: string | null }[]
+    > = {};
+    const allLogs: { qty: number; timestamp: string | null }[] = [];
+
+    let grandInvTotal = 0;
+    let grandSalesTotal = 0;
+    let grandRevenue = 0;
+    let grandMtdRevenue = 0;
+    let grandMtdTotal = 0;
+    let grandAllocTotal = 0;
+
+    // Initialize maps
     HERO_CHANNELS.forEach((ch) => {
-      invTotals[ch] = filteredRows.reduce((acc, row) => {
-        const val = Number(edits[row.sku]?.[ch]?.inventory || 0);
-        return acc + (isNaN(val) ? 0 : val);
-      }, 0);
-      salesTotals[ch] = filteredRows.reduce((acc, row) => {
-        const val = Number(edits[row.sku]?.[ch]?.sales || 0);
-        return acc + (isNaN(val) ? 0 : val);
-      }, 0);
+      invTotals[ch] = 0;
+      salesTotals[ch] = 0;
+      revTotals[ch] = 0;
+      mtdT[ch] = 0;
+      allocT[ch] = 0;
+      allocLogsByCh[ch] = [];
     });
-    return { inventory: invTotals, sales: salesTotals };
-  }, [filteredRows, edits]);
 
-  // Revenue totals per channel
-  const revenueTotals = useMemo(() => {
-    const rev: Record<string, number> = {};
-    HERO_CHANNELS.forEach((ch) => {
-      rev[ch] = filteredRows.reduce((acc, row) => {
-        const qty = Number(edits[row.sku]?.[ch]?.sales || 0);
-        return acc + (isNaN(qty) ? 0 : qty * (row.asp || 0));
-      }, 0);
-    });
-    return rev;
-  }, [filteredRows, edits]);
+    // Single pass over the filtered rows
+    for (const row of filteredRows) {
+      const asp = row.asp || 0;
+      const rowEdits = edits[row.sku];
+      const rowAllocs = allocations[row.sku];
 
-  const grandInvTotal = useMemo(
-    () => Object.values(totals.inventory).reduce((a, b) => a + b, 0),
-    [totals],
-  );
+      for (const ch of HERO_CHANNELS) {
+        // Inventory
+        const iVal = Number(rowEdits?.[ch]?.inventory || 0);
+        if (!isNaN(iVal)) {
+          invTotals[ch] += iVal;
+          grandInvTotal += iVal;
+        }
 
-  const grandSalesTotal = useMemo(
-    () => Object.values(totals.sales).reduce((a, b) => a + b, 0),
-    [totals],
-  );
+        // Sales
+        const sVal = Number(rowEdits?.[ch]?.sales || 0);
+        if (!isNaN(sVal)) {
+          salesTotals[ch] += sVal;
+          grandSalesTotal += sVal;
 
-  // MTD totals per channel (for locked view)
-  const mtdTotals = useMemo(() => {
-    const t: Record<string, number> = {};
-    HERO_CHANNELS.forEach((ch) => {
-      t[ch] = filteredRows.reduce(
-        (acc, row) => acc + (row.channels[ch]?.mtd_qty || 0),
-        0,
-      );
-    });
-    return t;
-  }, [filteredRows]);
+          // Revenue
+          const rVal = sVal * asp;
+          revTotals[ch] += rVal;
+          grandRevenue += rVal;
+        }
 
-  const grandMtdTotal = useMemo(
-    () => Object.values(mtdTotals).reduce((a, b) => a + b, 0),
-    [mtdTotals],
-  );
+        // MTD
+        const mVal = row.channels[ch]?.mtd_qty || 0;
+        mtdT[ch] += mVal;
+        grandMtdTotal += mVal;
+        grandMtdRevenue += mVal * asp;
 
-  // Allocation totals per channel (for locked view)
-  const allocTotals = useMemo(() => {
-    const t: Record<string, number> = {};
-    HERO_CHANNELS.forEach((ch) => {
-      t[ch] = filteredRows.reduce((acc, row) => {
-        return acc + (allocations[row.sku]?.[ch]?.total_allocated || 0);
-      }, 0);
-    });
-    return t;
-  }, [filteredRows, allocations]);
+        // Allocations
+        const aVal = rowAllocs?.[ch]?.total_allocated || 0;
+        allocT[ch] += aVal;
+        grandAllocTotal += aVal;
 
-  const grandAllocTotal = useMemo(
-    () => Object.values(allocTotals).reduce((a, b) => a + b, 0),
-    [allocTotals],
-  );
+        const logs = rowAllocs?.[ch]?.logs;
+        if (logs && logs.length > 0) {
+          allocLogsByCh[ch].push(...logs);
+          allLogs.push(...logs);
+        }
+      }
+    }
 
-  // Aggregated alloc logs per channel (for grand totals time-weighted calc)
-  const allocLogsByChannel = useMemo(() => {
-    const result: Record<string, { qty: number; timestamp: string | null }[]> = {};
-    HERO_CHANNELS.forEach((ch) => {
-      const merged: { qty: number; timestamp: string | null }[] = [];
-      filteredRows.forEach((row) => {
-        const logs = allocations[row.sku]?.[ch]?.logs;
-        if (logs) merged.push(...logs);
-      });
-      result[ch] = merged;
-    });
-    return result;
-  }, [filteredRows, allocations]);
+    return {
+      totals: { inventory: invTotals, sales: salesTotals },
+      revenueTotals: revTotals,
+      mtdTotals: mtdT,
+      allocTotals: allocT,
+      allocLogsByChannel: allocLogsByCh,
+      allAllocLogs: allLogs,
+      grandInvTotal,
+      grandSalesTotal,
+      grandRevenue,
+      grandMtdRevenue,
+      grandMtdTotal,
+      grandAllocTotal,
+    };
+  }, [filteredRows, edits, allocations]);
 
-  // All alloc logs merged (for grand total circle)
-  const allAllocLogs = useMemo(() => {
-    const merged: { qty: number; timestamp: string | null }[] = [];
-    Object.values(allocLogsByChannel).forEach((logs) => merged.push(...logs));
-    return merged;
-  }, [allocLogsByChannel]);
+  // Destructure for component use
+  const {
+    totals,
+    revenueTotals,
+    mtdTotals,
+    allocTotals,
+    allocLogsByChannel,
+    allAllocLogs,
+    grandInvTotal,
+    grandSalesTotal,
+    grandRevenue,
+    grandMtdRevenue,
+    grandMtdTotal,
+    grandAllocTotal,
+  } = computedTotals;
 
-  const grandRevenue = useMemo(
-    () => Object.values(revenueTotals).reduce((a, b) => a + b, 0),
-    [revenueTotals],
-  );
+  // ── Row Virtualizer ──
+  const parentRef = useRef<HTMLDivElement>(null);
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredRows.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: (index) => {
+      const row = filteredRows[index];
+      const isExpanded = expandedRows.has(row.sku);
+      return isExpanded ? 200 : 64; // Fallback estimates, measureElement updates this
+    },
+    overscan: 5,
+  });
 
   // ── Loading skeleton ──
   if (isLoading && rows.length === 0) {
@@ -1231,7 +1977,14 @@ export default function HeroTargetsTab() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-4 py-2 border-b">
         <div className="flex items-center gap-2">
           <div>
-            <h2 className="text-lg font-bold tracking-tight">Channel Targets</h2>
+            <h2 className="text-lg font-bold tracking-tight flex items-center gap-2 flex-wrap">
+              <span>Channel Targets</span>
+              {progressDate && (
+                <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-semibold tracking-normal">
+                  progress date: {format(new Date(progressDate), "dd MMM yyyy")}
+                </span>
+              )}
+            </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               Set channel-wise target quantities per SKU. Revenue is auto-calculated
               from ASP.
@@ -1445,11 +2198,54 @@ export default function HeroTargetsTab() {
       {/* ── Summary Cards ── */}
       {rows.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg border bg-card px-4 py-3">
-            <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
-              Hero SKUs
-            </p>
-            <p className="text-2xl font-bold">{filteredRows.length}</p>
+          <div className="rounded-lg border bg-card px-4 py-3 flex justify-between items-center relative overflow-hidden">
+            <div>
+              <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
+                Hero SKUs
+              </p>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-bold">{searchedRows.length}</span>
+                <span className="text-xs text-muted-foreground">Total</span>
+              </div>
+            </div>
+            <div className="flex gap-2">
+              <div
+                className={cn(
+                  "flex flex-col items-center justify-center p-2 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                  priorityFilter === "DIAMOND"
+                    ? "bg-primary/5 border-primary/30"
+                    : "bg-card",
+                )}
+                onClick={() =>
+                  setPriorityFilter((prev) =>
+                    prev === "DIAMOND" ? "ALL" : "DIAMOND",
+                  )
+                }
+                title="Filter by Diamond SKUs"
+              >
+                <div className="flex items-center gap-1">
+                  <Gem className="h-3.5 w-3.5 text-blue-500 fill-blue-500" />
+                  <span className="text-sm font-bold">{diamondCount}</span>
+                </div>
+              </div>
+              <div
+                className={cn(
+                  "flex flex-col items-center justify-center p-2 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                  priorityFilter === "HERO"
+                    ? "bg-primary/5 border-primary/30"
+                    : "bg-card",
+                )}
+                onClick={() =>
+                  setPriorityFilter((prev) => (prev === "HERO" ? "ALL" : "HERO"))
+                }
+                title="Filter by Hero SKUs"
+              >
+                <div className="flex items-center gap-1">
+                  <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
+                  <span className="text-sm font-bold">{heroCount}</span>
+                </div>
+              </div>
+            </div>
           </div>
           <div className="rounded-lg border bg-card px-3 py-2 flex flex-col justify-center">
             <p className="text-[11px] text-muted-foreground uppercase tracking-wide mb-1.5">
@@ -1473,18 +2269,40 @@ export default function HeroTargetsTab() {
             </div>
           </div>
           <div className="rounded-lg border bg-card px-4 py-3">
-            <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
+            <p className="text-[11px] text-muted-foreground uppercase tracking-wide mb-1">
               Target Revenue
             </p>
-            <p className="text-2xl font-bold">{formatCurrency(grandRevenue)}</p>
+            <div className="flex items-baseline gap-2">
+              <span className="text-2xl font-bold">
+                {formatCurrency(grandMtdRevenue)}
+              </span>
+              <span className="text-sm text-muted-foreground">
+                / {formatCurrency(grandRevenue)}
+              </span>
+            </div>
+            <p className="text-[9px] text-muted-foreground uppercase tracking-wide mt-1">
+              Achieved / Target
+            </p>
           </div>
-          <div className="rounded-lg border bg-card px-4 py-3">
-            <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
-              Planning Month
-            </p>
-            <p className="text-2xl font-bold">
-              {MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label}
-            </p>
+          <div className="rounded-lg border bg-card px-4 py-3 flex justify-between items-center">
+            <div>
+              <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
+                Planning Month
+              </p>
+              <p className="text-2xl font-bold">
+                {MONTH_OPTIONS.find((m) => m.value === selectedMonth)?.label}
+              </p>
+            </div>
+            {progressDate && (
+              <div className="text-right">
+                <p className="text-[9px] text-muted-foreground uppercase tracking-wide">
+                  MTD Progress Date
+                </p>
+                <p className="text-xs font-semibold text-primary mt-1">
+                  {format(new Date(progressDate), "dd MMM yyyy")}
+                </p>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1505,1004 +2323,683 @@ export default function HeroTargetsTab() {
 
       {/* ── Main Grid ── */}
       {rows.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm overflow-hidden flex flex-col">
-          <div className="overflow-auto max-h-[calc(100vh-150px)]">
-            <Table>
-              <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
-                <TableRow className="bg-muted hover:bg-muted">
-                  <TableHead
-                    className={cn(
-                      "sticky left-0 z-40 bg-muted min-w-[160px] font-semibold border-r cursor-pointer hover:bg-muted/80",
-                      sortConfig.key === "sku" && "bg-primary/10 text-primary",
-                    )}
-                    onClick={() =>
-                      setSortConfig((prev) => ({
-                        key: "sku",
-                        direction:
-                          prev.key === "sku" && prev.direction === "desc"
-                            ? "asc"
-                            : "desc",
-                      }))
-                    }
-                  >
-                    <div className="flex items-center gap-1">
-                      SKU{" "}
-                      <SortIcon
-                        active={sortConfig.key === "sku"}
-                        direction={sortConfig.direction}
-                      />
-                    </div>
-                  </TableHead>
-                  <TableHead
-                    className={cn(
-                      "text-right border-r min-w-[70px] font-semibold cursor-pointer hover:bg-muted/80",
-                      sortConfig.key === "asp" && "bg-primary/10 text-primary",
-                    )}
-                    onClick={() =>
-                      setSortConfig((prev) => ({
-                        key: "asp",
-                        direction:
-                          prev.key === "asp" && prev.direction === "desc"
-                            ? "asc"
-                            : "desc",
-                      }))
-                    }
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      ASP (₹){" "}
-                      <SortIcon
-                        active={sortConfig.key === "asp"}
-                        direction={sortConfig.direction}
-                      />
-                    </div>
-                  </TableHead>
-                  <TableHead
-                    className={cn(
-                      "text-right border-r min-w-[80px] font-semibold cursor-pointer hover:bg-muted/80",
-                      sortConfig.key === "stock" && "bg-primary/10 text-primary",
-                    )}
-                    onClick={() =>
-                      setSortConfig((prev) => ({
-                        key: "stock",
-                        direction:
-                          prev.key === "stock" && prev.direction === "desc"
-                            ? "asc"
-                            : "desc",
-                      }))
-                    }
-                  >
-                    <div className="flex items-center justify-end gap-1">
-                      Avail. Stock{" "}
-                      <SortIcon
-                        active={sortConfig.key === "stock"}
-                        direction={sortConfig.direction}
-                      />
-                    </div>
-                  </TableHead>
-                  <TableHead
-                    className={cn(
-                      "text-center min-w-[140px] font-semibold border-r whitespace-nowrap px-1 pb-1 pt-2",
-                      sortConfig.key?.startsWith("total_")
-                        ? "bg-primary/10"
-                        : "bg-primary/5",
-                    )}
-                  >
-                    <div className="flex flex-col items-center gap-1">
-                      <span>Total Qty</span>
-                      <div className="flex w-full text-[10px] text-muted-foreground bg-background rounded-sm overflow-hidden divide-x border">
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <span
-                              className={cn(
-                                "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                (sortConfig.key === "total_inv" ||
-                                  sortConfig.key === "total_inv_alloc" ||
-                                  sortConfig.key === "total_inv_perc") &&
-                                  "bg-primary/10 text-primary",
-                              )}
-                              title="Sort Inventory"
-                            >
-                              Inv{" "}
-                              <SortIcon
-                                active={
-                                  sortConfig.key === "total_inv" ||
-                                  sortConfig.key === "total_inv_alloc" ||
-                                  sortConfig.key === "total_inv_perc"
-                                }
-                                direction={sortConfig.direction}
-                              />
-                            </span>
-                          </PopoverTrigger>
-                          <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
-                            <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
-                              Sort Inv By
-                            </p>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="justify-start h-7 text-xs"
-                              onClick={() =>
-                                setSortConfig({
-                                  key: "total_inv",
-                                  direction:
-                                    sortConfig.key === "total_inv" &&
-                                    sortConfig.direction === "desc"
-                                      ? "asc"
-                                      : "desc",
-                                })
-                              }
-                            >
-                              Target Qty
-                            </Button>
-                            {isLockedView && (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: "total_inv_alloc",
-                                      direction:
-                                        sortConfig.key === "total_inv_alloc" &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Allocated Qty
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: "total_inv_perc",
-                                      direction:
-                                        sortConfig.key === "total_inv_perc" &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Allocation %
-                                </Button>
-                              </>
+        <div
+          ref={parentRef}
+          className="rounded-xl border bg-card shadow-sm overflow-auto max-h-[calc(100vh-80px)] flex flex-col relative"
+        >
+          <table className="w-full caption-bottom text-sm relative">
+            <TableHeader className="sticky top-0 z-50 shadow-sm bg-muted outline outline-1 outline-border">
+              <TableRow className="bg-muted hover:bg-muted">
+                <TableHead
+                  className={cn(
+                    "sticky left-0 z-40 bg-muted min-w-[160px] font-semibold border-r cursor-pointer hover:bg-muted/80",
+                    sortConfig.key === "sku" && "bg-primary/10 text-primary",
+                  )}
+                  onClick={() =>
+                    setSortConfig((prev) => ({
+                      key: "sku",
+                      direction:
+                        prev.key === "sku" && prev.direction === "desc"
+                          ? "asc"
+                          : "desc",
+                    }))
+                  }
+                >
+                  <div className="flex items-center gap-1">
+                    SKU{" "}
+                    <SortIcon
+                      active={sortConfig.key === "sku"}
+                      direction={sortConfig.direction}
+                    />
+                  </div>
+                </TableHead>
+                <TableHead
+                  className={cn(
+                    "text-right border-r min-w-[70px] font-semibold cursor-pointer hover:bg-muted/80",
+                    sortConfig.key === "asp" && "bg-primary/10 text-primary",
+                  )}
+                  onClick={() =>
+                    setSortConfig((prev) => ({
+                      key: "asp",
+                      direction:
+                        prev.key === "asp" && prev.direction === "desc"
+                          ? "asc"
+                          : "desc",
+                    }))
+                  }
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    ASP (₹){" "}
+                    <SortIcon
+                      active={sortConfig.key === "asp"}
+                      direction={sortConfig.direction}
+                    />
+                  </div>
+                </TableHead>
+                <TableHead
+                  className={cn(
+                    "text-right border-r min-w-[80px] font-semibold cursor-pointer hover:bg-muted/80",
+                    sortConfig.key === "stock" && "bg-primary/10 text-primary",
+                  )}
+                  onClick={() =>
+                    setSortConfig((prev) => ({
+                      key: "stock",
+                      direction:
+                        prev.key === "stock" && prev.direction === "desc"
+                          ? "asc"
+                          : "desc",
+                    }))
+                  }
+                >
+                  <div className="flex items-center justify-end gap-1">
+                    Avail. Stock{" "}
+                    <SortIcon
+                      active={sortConfig.key === "stock"}
+                      direction={sortConfig.direction}
+                    />
+                  </div>
+                </TableHead>
+                <TableHead
+                  className={cn(
+                    "text-center min-w-[140px] font-semibold border-r whitespace-nowrap px-1 pb-1 pt-2",
+                    sortConfig.key?.startsWith("total_")
+                      ? "bg-primary/10"
+                      : "bg-primary/5",
+                  )}
+                >
+                  <div className="flex flex-col items-center gap-1">
+                    <span>Total Qty</span>
+                    <div className="flex w-full text-[10px] text-muted-foreground bg-background rounded-sm overflow-hidden divide-x border">
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <span
+                            className={cn(
+                              "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
+                              (sortConfig.key === "total_inv" ||
+                                sortConfig.key === "total_inv_alloc" ||
+                                sortConfig.key === "total_inv_perc") &&
+                                "bg-primary/10 text-primary",
                             )}
-                          </PopoverContent>
-                        </Popover>
-
-                        <Popover>
-                          <PopoverTrigger asChild>
-                            <span
-                              className={cn(
-                                "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                (sortConfig.key === "total_sales" ||
-                                  sortConfig.key === "total_mtd" ||
-                                  sortConfig.key === "total_sales_perc") &&
-                                  "bg-primary/10 text-primary",
-                              )}
-                              title="Sort Sales"
-                            >
-                              Sales{" "}
-                              <SortIcon
-                                active={
-                                  sortConfig.key === "total_sales" ||
-                                  sortConfig.key === "total_mtd" ||
-                                  sortConfig.key === "total_sales_perc" ||
-                                  sortConfig.key === "total_priority"
-                                }
-                                direction={sortConfig.direction}
-                              />
-                            </span>
-                          </PopoverTrigger>
-                          <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
-                            <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
-                              Sort Sales By
-                            </p>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="justify-start h-7 text-xs"
-                              onClick={() =>
-                                setSortConfig({
-                                  key: "total_sales",
-                                  direction:
-                                    sortConfig.key === "total_sales" &&
-                                    sortConfig.direction === "desc"
-                                      ? "asc"
-                                      : "desc",
-                                })
-                              }
-                            >
-                              Target Qty
-                            </Button>
-                            {isLockedView && (
-                              <>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: "total_mtd",
-                                      direction:
-                                        sortConfig.key === "total_mtd" &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  MTD Sales Qty
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: "total_sales_perc",
-                                      direction:
-                                        sortConfig.key === "total_sales_perc" &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Achievement %
-                                </Button>
-                              </>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
-                              onClick={() =>
-                                setSortConfig({
-                                  key: "total_priority",
-                                  direction:
-                                    sortConfig.key === "total_priority" &&
-                                    sortConfig.direction === "desc"
-                                      ? "asc"
-                                      : "desc",
-                                })
-                              }
-                            >
-                              Priority Points
-                            </Button>
-                          </PopoverContent>
-                        </Popover>
-                      </div>
-                    </div>
-                  </TableHead>
-                  {HERO_CHANNELS.map((ch) => {
-                    const isChannelActive = sortConfig.key?.startsWith(`${ch}_`);
-                    return (
-                      <TableHead
-                        key={ch}
-                        className={cn(
-                          "text-center min-w-[140px] font-semibold border-r last:border-r-0 whitespace-nowrap px-1 pb-1 pt-2",
-                          isChannelActive && "bg-primary/5",
-                        )}
-                      >
-                        <div className="flex flex-col items-center gap-1">
-                          <span>{ch}</span>
-                          <div className="flex w-full text-[10px] text-muted-foreground bg-background rounded-sm overflow-hidden divide-x border">
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <span
-                                  className={cn(
-                                    "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                    (sortConfig.key === `${ch}_inv` ||
-                                      sortConfig.key === `${ch}_inv_alloc` ||
-                                      sortConfig.key === `${ch}_inv_perc`) &&
-                                      "bg-primary/10 text-primary",
-                                  )}
-                                  title="Sort Inventory"
-                                >
-                                  Inv{" "}
-                                  <SortIcon
-                                    active={
-                                      sortConfig.key === `${ch}_inv` ||
-                                      sortConfig.key === `${ch}_inv_alloc` ||
-                                      sortConfig.key === `${ch}_inv_perc`
-                                    }
-                                    direction={sortConfig.direction}
-                                  />
-                                </span>
-                              </PopoverTrigger>
-                              <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
-                                <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
-                                  Sort Inv By
-                                </p>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: `${ch}_inv`,
-                                      direction:
-                                        sortConfig.key === `${ch}_inv` &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Target Qty
-                                </Button>
-                                {isLockedView && (
-                                  <>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="justify-start h-7 text-xs"
-                                      onClick={() =>
-                                        setSortConfig({
-                                          key: `${ch}_inv_alloc`,
-                                          direction:
-                                            sortConfig.key === `${ch}_inv_alloc` &&
-                                            sortConfig.direction === "desc"
-                                              ? "asc"
-                                              : "desc",
-                                        })
-                                      }
-                                    >
-                                      Allocated Qty
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="justify-start h-7 text-xs"
-                                      onClick={() =>
-                                        setSortConfig({
-                                          key: `${ch}_inv_perc`,
-                                          direction:
-                                            sortConfig.key === `${ch}_inv_perc` &&
-                                            sortConfig.direction === "desc"
-                                              ? "asc"
-                                              : "desc",
-                                        })
-                                      }
-                                    >
-                                      Allocation %
-                                    </Button>
-                                  </>
-                                )}
-                              </PopoverContent>
-                            </Popover>
-
-                            <Popover>
-                              <PopoverTrigger asChild>
-                                <span
-                                  className={cn(
-                                    "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                    (sortConfig.key === `${ch}_sales_target` ||
-                                      sortConfig.key === `${ch}_mtd` ||
-                                      sortConfig.key === `${ch}_sales_perc` ||
-                                      sortConfig.key === `${ch}_priority`) &&
-                                      "bg-primary/10 text-primary",
-                                  )}
-                                  title="Sort Sales"
-                                >
-                                  Sales{" "}
-                                  <SortIcon
-                                    active={
-                                      sortConfig.key === `${ch}_sales_target` ||
-                                      sortConfig.key === `${ch}_mtd` ||
-                                      sortConfig.key === `${ch}_sales_perc` ||
-                                      sortConfig.key === `${ch}_priority`
-                                    }
-                                    direction={sortConfig.direction}
-                                  />
-                                </span>
-                              </PopoverTrigger>
-                              <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
-                                <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
-                                  Sort Sales By
-                                </p>
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: `${ch}_sales_target`,
-                                      direction:
-                                        sortConfig.key === `${ch}_sales_target` &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Target Qty
-                                </Button>
-                                {isLockedView && (
-                                  <>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="justify-start h-7 text-xs"
-                                      onClick={() =>
-                                        setSortConfig({
-                                          key: `${ch}_mtd`,
-                                          direction:
-                                            sortConfig.key === `${ch}_mtd` &&
-                                            sortConfig.direction === "desc"
-                                              ? "asc"
-                                              : "desc",
-                                        })
-                                      }
-                                    >
-                                      MTD Sales Qty
-                                    </Button>
-                                    <Button
-                                      variant="ghost"
-                                      size="sm"
-                                      className="justify-start h-7 text-xs"
-                                      onClick={() =>
-                                        setSortConfig({
-                                          key: `${ch}_sales_perc`,
-                                          direction:
-                                            sortConfig.key === `${ch}_sales_perc` &&
-                                            sortConfig.direction === "desc"
-                                              ? "asc"
-                                              : "desc",
-                                        })
-                                      }
-                                    >
-                                      Achievement %
-                                    </Button>
-                                  </>
-                                )}
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
-                                  onClick={() =>
-                                    setSortConfig({
-                                      key: `${ch}_priority`,
-                                      direction:
-                                        sortConfig.key === `${ch}_priority` &&
-                                        sortConfig.direction === "desc"
-                                          ? "asc"
-                                          : "desc",
-                                    })
-                                  }
-                                >
-                                  Priority Level
-                                </Button>
-                              </PopoverContent>
-                            </Popover>
-                          </div>
-                        </div>
-                      </TableHead>
-                    );
-                  })}
-                  <TableHead className="w-10" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredRows.map((row) => {
-                  const rowInvQty = HERO_CHANNELS.reduce((acc, ch) => {
-                    return acc + Number(edits[row.sku]?.[ch]?.inventory || 0);
-                  }, 0);
-                  const rowSalesQty = HERO_CHANNELS.reduce((acc, ch) => {
-                    return acc + Number(edits[row.sku]?.[ch]?.sales || 0);
-                  }, 0);
-                  const rowMtdQty = HERO_CHANNELS.reduce((acc, ch) => {
-                    return acc + (row.channels[ch]?.mtd_qty || 0);
-                  }, 0);
-                  const rowAllocQty = HERO_CHANNELS.reduce((acc, ch) => {
-                    return acc + (allocations[row.sku]?.[ch]?.total_allocated || 0);
-                  }, 0);
-                  const rowRevenue = rowSalesQty * (row.asp || 0);
-
-                  const bundle = bundleDetails[row.sku];
-                  const hasComponents =
-                    bundle?.is_bundle &&
-                    bundle.bom_components &&
-                    bundle.bom_components.length > 0;
-                  const isExpanded = expandedRows.has(row.sku);
-
-                  let overallPriority = "NORMAL";
-                  let hasDiamond = false;
-                  let hasHero = false;
-                  HERO_CHANNELS.forEach((ch) => {
-                    const p = isLockedView
-                      ? row.channels[ch]?.priority
-                      : edits[row.sku]?.[ch]?.priority;
-                    if (p === "DIAMOND") hasDiamond = true;
-                    if (p === "HERO") hasHero = true;
-                  });
-                  if (hasDiamond) overallPriority = "DIAMOND";
-                  else if (hasHero) overallPriority = "HERO";
-
-                  return (
-                    <React.Fragment key={row.sku}>
-                      <TableRow className="hover:bg-muted/30 transition-colors">
-                        {/* SKU sticky column */}
-                        <TableCell
-                          className={cn(
-                            "sticky left-0 z-10 bg-background border-r py-2 px-3",
-                            sortConfig.key === "sku" && "bg-primary/5",
-                          )}
-                        >
-                          <div className="flex items-center gap-1.5">
-                            {hasComponents ? (
-                              <button
-                                onClick={() => toggleRow(row.sku)}
-                                className="p-0.5 hover:bg-muted rounded text-muted-foreground flex-shrink-0"
-                              >
-                                {isExpanded ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
-                              </button>
-                            ) : (
-                              <div className="w-[20px]" />
-                            )}
-                            <SkuCell
-                              sku={row.sku}
-                              name={row.name}
-                              imageUrl={row.image_url}
-                            />
-                          </div>
-                        </TableCell>
-
-                        {/* ASP */}
-                        <TableCell
-                          className={cn(
-                            "text-right border-r py-2 text-sm text-muted-foreground",
-                            sortConfig.key === "asp" &&
-                              "bg-primary/5 text-primary font-medium",
-                          )}
-                        >
-                          {row.asp > 0
-                            ? row.asp.toLocaleString("en-IN", {
-                                maximumFractionDigits: 0,
-                              })
-                            : "—"}
-                        </TableCell>
-
-                        {/* Avail. Stock */}
-                        <TableCell
-                          className={cn(
-                            "text-right border-r py-2 text-sm text-muted-foreground font-medium",
-                            sortConfig.key === "stock" &&
-                              "bg-primary/5 text-primary",
-                          )}
-                        >
-                          {bundleDetails[row.sku]?.available_qty ?? "—"}
-                        </TableCell>
-
-                        {/* Row totals */}
-                        <TableCell
-                          className={cn(
-                            "text-center border-r py-1.5 px-2 relative",
-                            sortConfig.key?.startsWith("total_")
-                              ? "bg-primary/10"
-                              : "bg-primary/5",
-                          )}
-                        >
-                          {overallPriority !== "NORMAL" && (
-                            <div className="absolute top-1 right-1 opacity-70">
-                              <PriorityIcon priority={overallPriority} />
-                            </div>
-                          )}
-                          {isLockedView ? (
-                            <div className="flex w-full justify-center">
-                              <ConcentricProgressCircles
-                                salesActual={rowMtdQty}
-                                salesTarget={rowSalesQty}
-                                allocActual={rowAllocQty}
-                                allocTarget={rowInvQty}
-                                allocLogs={HERO_CHANNELS.flatMap(
-                                  (c) => allocations[row.sku]?.[c]?.logs || [],
-                                )}
-                                selectedMonth={selectedMonth}
-                                progressDate={progressDate}
-                                size="small"
-                              />
-                            </div>
-                          ) : (
-                            <div className="flex flex-col items-center">
-                              <div className="flex w-full justify-between gap-1 text-xs">
-                                <span className="flex-1 text-center font-bold text-foreground">
-                                  {rowInvQty > 0
-                                    ? rowInvQty.toLocaleString("en-IN")
-                                    : "0"}
-                                </span>
-                                <span className="flex-1 text-center font-bold text-primary">
-                                  {rowSalesQty > 0
-                                    ? rowSalesQty.toLocaleString("en-IN")
-                                    : "0"}
-                                </span>
-                              </div>
-                              {rowRevenue > 0 && (
-                                <span className="text-[10px] text-muted-foreground font-medium mt-0.5">
-                                  {formatCurrency(rowRevenue)}
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </TableCell>
-
-                        {HERO_CHANNELS.map((ch) => {
-                          const valI = edits[row.sku]?.[ch]?.inventory ?? "";
-                          const valS = edits[row.sku]?.[ch]?.sales ?? "";
-                          const numI = Number(valI);
-                          const numS = Number(valS);
-                          const revenue =
-                            valS !== "" && !isNaN(numS) && row.asp > 0
-                              ? numS * row.asp
-                              : null;
-                          const isChannelActive = sortConfig.key?.startsWith(
-                            `${ch}_`,
-                          );
-                          return (
-                            <TableCell
-                              key={ch}
-                              className={cn(
-                                "text-center border-r last:border-r-0 py-1.5 px-2",
-                                isChannelActive && "bg-primary/5",
-                              )}
-                            >
-                              <div className="flex flex-col items-center gap-0.5">
-                                {isLockedView ? (
-                                  (() => {
-                                    const alloc =
-                                      allocations[row.sku]?.[ch]?.total_allocated ||
-                                      0;
-                                    const mtdQty = row.channels[ch]?.mtd_qty || 0;
-                                    return (
-                                      <div
-                                        className="relative flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors group"
-                                        onClick={() => {
-                                          setActiveLogs({
-                                            sku: row.sku,
-                                            channel: ch,
-                                            data: allocations[row.sku]?.[ch] || {
-                                              total_allocated: 0,
-                                              logs: [],
-                                            },
-                                          });
-                                          setLogsModalOpen(true);
-                                        }}
-                                      >
-                                        <ConcentricProgressCircles
-                                          salesActual={mtdQty}
-                                          salesTarget={numS}
-                                          allocActual={alloc}
-                                          allocTarget={numI}
-                                          allocLogs={
-                                            allocations[row.sku]?.[ch]?.logs || []
-                                          }
-                                          selectedMonth={selectedMonth}
-                                          progressDate={progressDate}
-                                          size="small"
-                                        />
-                                        <div className="absolute top-0 right-0 p-0.5 opacity-60 group-hover:opacity-100 transition-opacity">
-                                          <PriorityIcon
-                                            priority={row.channels[ch]?.priority}
-                                          />
-                                        </div>
-                                      </div>
-                                    );
-                                  })()
-                                ) : (
-                                  <div className="flex flex-col items-center gap-1 w-full">
-                                    <Select
-                                      value={
-                                        edits[row.sku]?.[ch]?.priority || "NORMAL"
-                                      }
-                                      onValueChange={(val) => {
-                                        handleEditPriority(row.sku, ch, val);
-                                        handleBlur(row.sku, ch);
-                                      }}
-                                    >
-                                      <SelectTrigger className="h-6 text-[10px] px-1 w-full border-none shadow-none bg-muted/10 relative">
-                                        <div className="flex items-center gap-1 w-full">
-                                          <PriorityIcon
-                                            priority={
-                                              edits[row.sku]?.[ch]?.priority
-                                            }
-                                          />
-                                          <SelectValue placeholder="Priority" />
-                                        </div>
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value="DIAMOND">
-                                          Diamond
-                                        </SelectItem>
-                                        <SelectItem value="HERO">Hero</SelectItem>
-                                        <SelectItem value="NORMAL">
-                                          Normal
-                                        </SelectItem>
-                                      </SelectContent>
-                                    </Select>
-                                    <div className="flex items-center gap-1 w-full">
-                                      <Input
-                                        type="number"
-                                        min={0}
-                                        value={valI}
-                                        onChange={(e) =>
-                                          handleEditInventory(
-                                            row.sku,
-                                            ch,
-                                            e.target.value,
-                                          )
-                                        }
-                                        onBlur={() => handleBlur(row.sku, ch)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter") {
-                                            (e.target as HTMLInputElement).blur();
-                                          }
-                                        }}
-                                        placeholder="0"
-                                        title="Inventory Target"
-                                        className={cn(
-                                          "h-7 flex-1 min-w-[36px] text-center text-xs px-1 bg-muted/10",
-                                          numI > 0 &&
-                                            "border-primary/40 bg-primary/5 font-semibold",
-                                        )}
-                                      />
-                                      <Input
-                                        type="number"
-                                        min={0}
-                                        value={valS}
-                                        onChange={(e) =>
-                                          handleEditSales(
-                                            row.sku,
-                                            ch,
-                                            e.target.value,
-                                          )
-                                        }
-                                        onBlur={() => handleBlur(row.sku, ch)}
-                                        onKeyDown={(e) => {
-                                          if (e.key === "Enter") {
-                                            (e.target as HTMLInputElement).blur();
-                                          }
-                                        }}
-                                        placeholder="0"
-                                        title="Sales Target"
-                                        className={cn(
-                                          "h-7 flex-1 min-w-[36px] text-center text-xs px-1",
-                                          numS > 0 &&
-                                            "border-primary/40 bg-primary/5 font-semibold",
-                                        )}
-                                      />
-                                    </div>
-                                    {revenue !== null && revenue > 0 && (
-                                      <span className="text-[9px] text-muted-foreground">
-                                        {formatCurrency(revenue)}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </TableCell>
-                          );
-                        })}
-
-                        {/* Delete — hidden for locked months */}
-                        <TableCell className="py-2 px-2">
-                          {!isLockedView && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-destructive/50 hover:text-destructive hover:bg-destructive/10"
-                              onClick={() => handleDeleteRow(row.sku)}
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                      {isExpanded && hasComponents && (
-                        <TableRow className="bg-muted/20 border-b">
-                          <TableCell
-                            colSpan={5 + HERO_CHANNELS.length}
-                            className="p-4"
+                            title="Sort Inventory"
                           >
-                            <div className="pl-6 border-l-2 border-primary/20 ml-3">
-                              <p className="text-[10px] font-bold mb-3 text-muted-foreground uppercase tracking-wider">
-                                Bundle Components
-                              </p>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-                                {bundle.bom_components.map((comp) => (
-                                  <div
-                                    key={comp.component_sku}
-                                    className="flex items-center gap-3 p-2.5 border border-muted-foreground/20 rounded-md bg-background shadow-sm hover:border-primary/30 transition-colors"
-                                  >
-                                    <HoverCard openDelay={200} closeDelay={100}>
-                                      <HoverCardTrigger asChild>
-                                        <div className="cursor-help relative flex-shrink-0">
-                                          {comp.image_url ? (
-                                            <img
-                                              src={comp.image_url}
-                                              alt={comp.component_sku}
-                                              className="w-10 h-10 object-contain rounded border"
-                                            />
-                                          ) : (
-                                            <div className="w-10 h-10 bg-muted rounded border flex items-center justify-center text-[8px] text-muted-foreground text-center">
-                                              No Img
-                                            </div>
-                                          )}
-                                        </div>
-                                      </HoverCardTrigger>
-                                      <HoverCardContent className="w-56 p-0 overflow-hidden border shadow-xl z-[100]">
-                                        <div className="relative aspect-square bg-muted flex items-center justify-center">
-                                          <img
-                                            src={
-                                              comp.image_url ||
-                                              "https://placehold.co/300x300?text=No+Image"
-                                            }
-                                            alt={comp.component_sku}
-                                            className="w-full h-full object-contain p-2"
-                                            onError={(e) => {
-                                              (e.target as any).src =
-                                                "https://placehold.co/300x300?text=No+Image";
-                                            }}
-                                          />
-                                        </div>
-                                        <div className="p-2 bg-muted/30 border-t">
-                                          <p className="text-[10px] font-bold text-primary tracking-tight">
-                                            {comp.component_sku}
-                                          </p>
-                                          <p className="text-[10px] text-muted-foreground truncate">
-                                            {comp.component_name}
-                                          </p>
-                                        </div>
-                                      </HoverCardContent>
-                                    </HoverCard>
-                                    <div className="flex-1 min-w-0">
-                                      <p className="text-[11px] font-bold text-primary truncate">
-                                        {comp.component_sku}
-                                      </p>
-                                      <p className="text-[9px] text-muted-foreground truncate">
-                                        {comp.component_name}
-                                      </p>
-                                    </div>
-                                    <div className="text-right flex-shrink-0 pl-3 border-l pr-3 border-r">
-                                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
-                                        Live Stock
-                                      </p>
-                                      <p
-                                        className={cn(
-                                          "text-xs font-semibold",
-                                          comp.available_qty < comp.required_qty
-                                            ? "text-destructive"
-                                            : "text-primary",
-                                        )}
-                                      >
-                                        {comp.available_qty}
-                                      </p>
-                                    </div>
-                                    <div className="text-right flex-shrink-0 pl-3">
-                                      <p className="text-[9px] text-muted-foreground uppercase tracking-wider">
-                                        Qty/Unit
-                                      </p>
-                                      <p className="text-sm font-black">
-                                        {comp.required_qty}
-                                      </p>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          </TableCell>
-                        </TableRow>
+                            Inv{" "}
+                            <SortIcon
+                              active={
+                                sortConfig.key === "total_inv" ||
+                                sortConfig.key === "total_inv_alloc" ||
+                                sortConfig.key === "total_inv_perc"
+                              }
+                              direction={sortConfig.direction}
+                            />
+                          </span>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
+                          <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
+                            Sort Inv By
+                          </p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-7 text-xs"
+                            onClick={() =>
+                              setSortConfig({
+                                key: "total_inv",
+                                direction:
+                                  sortConfig.key === "total_inv" &&
+                                  sortConfig.direction === "desc"
+                                    ? "asc"
+                                    : "desc",
+                              })
+                            }
+                          >
+                            Target Qty
+                          </Button>
+                          {isLockedView && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: "total_inv_alloc",
+                                    direction:
+                                      sortConfig.key === "total_inv_alloc" &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Allocated Qty
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: "total_inv_perc",
+                                    direction:
+                                      sortConfig.key === "total_inv_perc" &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Allocation %
+                              </Button>
+                            </>
+                          )}
+                        </PopoverContent>
+                      </Popover>
+
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <span
+                            className={cn(
+                              "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
+                              (sortConfig.key === "total_sales" ||
+                                sortConfig.key === "total_mtd" ||
+                                sortConfig.key === "total_sales_perc") &&
+                                "bg-primary/10 text-primary",
+                            )}
+                            title="Sort Sales"
+                          >
+                            Sales{" "}
+                            <SortIcon
+                              active={
+                                sortConfig.key === "total_sales" ||
+                                sortConfig.key === "total_mtd" ||
+                                sortConfig.key === "total_sales_perc" ||
+                                sortConfig.key === "total_priority"
+                              }
+                              direction={sortConfig.direction}
+                            />
+                          </span>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
+                          <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
+                            Sort Sales By
+                          </p>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-7 text-xs"
+                            onClick={() =>
+                              setSortConfig({
+                                key: "total_sales",
+                                direction:
+                                  sortConfig.key === "total_sales" &&
+                                  sortConfig.direction === "desc"
+                                    ? "asc"
+                                    : "desc",
+                              })
+                            }
+                          >
+                            Target Qty
+                          </Button>
+                          {isLockedView && (
+                            <>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: "total_mtd",
+                                    direction:
+                                      sortConfig.key === "total_mtd" &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                MTD Sales Qty
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: "total_sales_perc",
+                                    direction:
+                                      sortConfig.key === "total_sales_perc" &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Achievement %
+                              </Button>
+                            </>
+                          )}
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
+                            onClick={() =>
+                              setSortConfig({
+                                key: "total_priority",
+                                direction:
+                                  sortConfig.key === "total_priority" &&
+                                  sortConfig.direction === "desc"
+                                    ? "asc"
+                                    : "desc",
+                              })
+                            }
+                          >
+                            Priority Points
+                          </Button>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  </div>
+                </TableHead>
+                {HERO_CHANNELS.map((ch) => {
+                  const isChannelActive = sortConfig.key?.startsWith(`${ch}_`);
+                  return (
+                    <TableHead
+                      key={ch}
+                      className={cn(
+                        "text-center min-w-[140px] font-semibold border-r last:border-r-0 whitespace-nowrap px-1 pb-1 pt-2",
+                        isChannelActive && "bg-primary/5",
                       )}
-                    </React.Fragment>
+                    >
+                      <div className="flex flex-col items-center gap-1">
+                        <span>{ch}</span>
+                        <div className="flex w-full text-[10px] text-muted-foreground bg-background rounded-sm overflow-hidden divide-x border">
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <span
+                                className={cn(
+                                  "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
+                                  (sortConfig.key === `${ch}_inv` ||
+                                    sortConfig.key === `${ch}_inv_alloc` ||
+                                    sortConfig.key === `${ch}_inv_perc`) &&
+                                    "bg-primary/10 text-primary",
+                                )}
+                                title="Sort Inventory"
+                              >
+                                Inv{" "}
+                                <SortIcon
+                                  active={
+                                    sortConfig.key === `${ch}_inv` ||
+                                    sortConfig.key === `${ch}_inv_alloc` ||
+                                    sortConfig.key === `${ch}_inv_perc`
+                                  }
+                                  direction={sortConfig.direction}
+                                />
+                              </span>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
+                              <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
+                                Sort Inv By
+                              </p>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: `${ch}_inv`,
+                                    direction:
+                                      sortConfig.key === `${ch}_inv` &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Target Qty
+                              </Button>
+                              {isLockedView && (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start h-7 text-xs"
+                                    onClick={() =>
+                                      setSortConfig({
+                                        key: `${ch}_inv_alloc`,
+                                        direction:
+                                          sortConfig.key === `${ch}_inv_alloc` &&
+                                          sortConfig.direction === "desc"
+                                            ? "asc"
+                                            : "desc",
+                                      })
+                                    }
+                                  >
+                                    Allocated Qty
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start h-7 text-xs"
+                                    onClick={() =>
+                                      setSortConfig({
+                                        key: `${ch}_inv_perc`,
+                                        direction:
+                                          sortConfig.key === `${ch}_inv_perc` &&
+                                          sortConfig.direction === "desc"
+                                            ? "asc"
+                                            : "desc",
+                                      })
+                                    }
+                                  >
+                                    Allocation %
+                                  </Button>
+                                </>
+                              )}
+                            </PopoverContent>
+                          </Popover>
+
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <span
+                                className={cn(
+                                  "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
+                                  (sortConfig.key === `${ch}_sales_target` ||
+                                    sortConfig.key === `${ch}_mtd` ||
+                                    sortConfig.key === `${ch}_sales_perc` ||
+                                    sortConfig.key === `${ch}_priority`) &&
+                                    "bg-primary/10 text-primary",
+                                )}
+                                title="Sort Sales"
+                              >
+                                Sales{" "}
+                                <SortIcon
+                                  active={
+                                    sortConfig.key === `${ch}_sales_target` ||
+                                    sortConfig.key === `${ch}_mtd` ||
+                                    sortConfig.key === `${ch}_sales_perc` ||
+                                    sortConfig.key === `${ch}_priority`
+                                  }
+                                  direction={sortConfig.direction}
+                                />
+                              </span>
+                            </PopoverTrigger>
+                            <PopoverContent className="w-36 p-1 flex flex-col gap-1 shadow-xl">
+                              <p className="text-[9px] uppercase font-bold text-muted-foreground px-2 py-1">
+                                Sort Sales By
+                              </p>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: `${ch}_sales_target`,
+                                    direction:
+                                      sortConfig.key === `${ch}_sales_target` &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Target Qty
+                              </Button>
+                              {isLockedView && (
+                                <>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start h-7 text-xs"
+                                    onClick={() =>
+                                      setSortConfig({
+                                        key: `${ch}_mtd`,
+                                        direction:
+                                          sortConfig.key === `${ch}_mtd` &&
+                                          sortConfig.direction === "desc"
+                                            ? "asc"
+                                            : "desc",
+                                      })
+                                    }
+                                  >
+                                    MTD Sales Qty
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="justify-start h-7 text-xs"
+                                    onClick={() =>
+                                      setSortConfig({
+                                        key: `${ch}_sales_perc`,
+                                        direction:
+                                          sortConfig.key === `${ch}_sales_perc` &&
+                                          sortConfig.direction === "desc"
+                                            ? "asc"
+                                            : "desc",
+                                      })
+                                    }
+                                  >
+                                    Achievement %
+                                  </Button>
+                                </>
+                              )}
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
+                                onClick={() =>
+                                  setSortConfig({
+                                    key: `${ch}_priority`,
+                                    direction:
+                                      sortConfig.key === `${ch}_priority` &&
+                                      sortConfig.direction === "desc"
+                                        ? "asc"
+                                        : "desc",
+                                  })
+                                }
+                              >
+                                Priority Level
+                              </Button>
+                            </PopoverContent>
+                          </Popover>
+                        </div>
+                      </div>
+                    </TableHead>
                   );
                 })}
-
-                {/* Combined totals row */}
-                <TableRow className="sticky bottom-0 z-20 bg-muted/90 backdrop-blur-sm border-t-2 font-bold shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] hover:bg-muted/90">
-                  <TableCell className="sticky left-0 z-40 bg-muted border-r py-3 px-3 text-sm font-bold text-primary">
-                    GRAND TOTALS
-                  </TableCell>
-                  <TableCell className="border-r bg-muted/50" />
-                  <TableCell className="border-r bg-muted/50" />
-                  <TableCell className="text-center border-r bg-primary/10 py-2 px-1">
+                <TableHead className="w-10" />
+              </TableRow>
+              {/* Combined totals row */}
+              <TableRow className="bg-muted/90 backdrop-blur-sm border-b-2 font-bold shadow-sm hover:bg-muted/90">
+                <TableCell className="sticky left-0 z-50 bg-muted border-r py-1.5 px-3 text-sm font-bold text-primary">
+                  GRAND TOTALS
+                </TableCell>
+                <TableCell className="border-r bg-muted/50 py-1" />
+                <TableCell className="border-r bg-muted/50 py-1" />
+                <TableCell className="text-center border-r bg-primary/10 py-1 px-1">
+                  {isLockedView ? (
+                    <div
+                      className="flex w-full justify-center py-1 cursor-pointer hover:bg-muted/50 rounded transition-colors"
+                      onClick={() => {
+                        setActiveLogs({
+                          sku: "GRAND TOTALS",
+                          channel: "Total Qty",
+                          data: {
+                            total_allocated: grandAllocTotal,
+                            logs: allAllocLogs,
+                          },
+                          salesActual: grandMtdTotal,
+                          salesTarget: grandSalesTotal,
+                          allocActual: grandAllocTotal,
+                          allocTarget: grandInvTotal,
+                        });
+                        setLogsModalOpen(true);
+                      }}
+                    >
+                      <ConcentricProgressCircles
+                        salesActual={grandMtdTotal}
+                        salesTarget={grandSalesTotal}
+                        allocActual={grandAllocTotal}
+                        allocTarget={grandInvTotal}
+                        salesRevenue={grandRevenue}
+                        allocLogs={allAllocLogs}
+                        selectedMonth={selectedMonth}
+                        progressDate={progressDate}
+                        size="large"
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center">
+                      <div className="flex w-full justify-between gap-1 text-sm font-bold">
+                        <span className="flex-1 text-center text-foreground">
+                          {grandInvTotal.toLocaleString("en-IN")}
+                        </span>
+                        <span className="flex-1 text-center text-primary">
+                          {grandSalesTotal.toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground mt-0.5">
+                        {formatCurrency(grandRevenue)}
+                      </span>
+                    </div>
+                  )}
+                </TableCell>
+                {HERO_CHANNELS.map((ch) => (
+                  <TableCell
+                    key={ch}
+                    className="text-center border-r last:border-r-0 py-1 px-1"
+                  >
                     {isLockedView ? (
-                      <div className="flex w-full justify-center py-2">
+                      <div
+                        className="flex w-full justify-center py-1 cursor-pointer hover:bg-muted/50 rounded transition-colors"
+                        onClick={() => {
+                          setActiveLogs({
+                            sku: "GRAND TOTALS",
+                            channel: ch,
+                            data: {
+                              total_allocated: allocTotals[ch] || 0,
+                              logs: allocLogsByChannel[ch] || [],
+                            },
+                            salesActual: mtdTotals[ch] || 0,
+                            salesTarget: totals.sales[ch] || 0,
+                            allocActual: allocTotals[ch] || 0,
+                            allocTarget: totals.inventory[ch] || 0,
+                          });
+                          setLogsModalOpen(true);
+                        }}
+                      >
                         <ConcentricProgressCircles
-                          salesActual={grandMtdTotal}
-                          salesTarget={grandSalesTotal}
-                          allocActual={grandAllocTotal}
-                          allocTarget={grandInvTotal}
-                          allocLogs={allAllocLogs}
+                          salesActual={mtdTotals[ch] || 0}
+                          salesTarget={totals.sales[ch] || 0}
+                          allocActual={allocTotals[ch] || 0}
+                          allocTarget={totals.inventory[ch] || 0}
+                          salesRevenue={revenueTotals[ch]}
+                          allocLogs={allocLogsByChannel[ch] || []}
                           selectedMonth={selectedMonth}
                           progressDate={progressDate}
-                          size="large"
+                          size="small"
                         />
                       </div>
                     ) : (
                       <div className="flex flex-col items-center">
-                        <div className="flex w-full justify-between gap-1 text-sm font-bold">
-                          <span className="flex-1 text-center text-foreground">
-                            {grandInvTotal.toLocaleString("en-IN")}
+                        <div className="flex w-full justify-between gap-1 text-xs">
+                          <span
+                            className={cn(
+                              "flex-1 text-center bg-muted/30 rounded",
+                              totals.inventory[ch] > 0
+                                ? "font-bold text-foreground"
+                                : "text-muted-foreground/40",
+                            )}
+                          >
+                            {totals.inventory[ch] > 0
+                              ? totals.inventory[ch].toLocaleString("en-IN")
+                              : "0"}
                           </span>
-                          <span className="flex-1 text-center text-primary">
-                            {grandSalesTotal.toLocaleString("en-IN")}
+                          <span
+                            className={cn(
+                              "flex-1 text-center bg-muted/30 rounded",
+                              totals.sales[ch] > 0
+                                ? "font-bold text-primary"
+                                : "text-muted-foreground/40",
+                            )}
+                          >
+                            {totals.sales[ch] > 0
+                              ? totals.sales[ch].toLocaleString("en-IN")
+                              : "0"}
                           </span>
                         </div>
-                        <span className="text-[10px] text-muted-foreground mt-0.5">
-                          {formatCurrency(grandRevenue)}
-                        </span>
+                        {revenueTotals[ch] > 0 && (
+                          <span className="text-[10px] font-semibold text-primary/70 mt-0.5">
+                            {formatCurrency(revenueTotals[ch])}
+                          </span>
+                        )}
                       </div>
                     )}
                   </TableCell>
-                  {HERO_CHANNELS.map((ch) => (
-                    <TableCell
-                      key={ch}
-                      className="text-center border-r last:border-r-0 py-2 px-1"
-                    >
-                      {isLockedView ? (
-                        <div className="flex w-full justify-center">
-                          <ConcentricProgressCircles
-                            salesActual={mtdTotals[ch] || 0}
-                            salesTarget={totals.sales[ch] || 0}
-                            allocActual={allocTotals[ch] || 0}
-                            allocTarget={totals.inventory[ch] || 0}
-                            allocLogs={allocLogsByChannel[ch] || []}
-                            selectedMonth={selectedMonth}
-                            progressDate={progressDate}
-                            size="small"
-                          />
-                        </div>
-                      ) : (
-                        <div className="flex flex-col items-center">
-                          <div className="flex w-full justify-between gap-1 text-xs">
-                            <span
-                              className={cn(
-                                "flex-1 text-center bg-muted/30 rounded",
-                                totals.inventory[ch] > 0
-                                  ? "font-bold text-foreground"
-                                  : "text-muted-foreground/40",
-                              )}
-                            >
-                              {totals.inventory[ch] > 0
-                                ? totals.inventory[ch].toLocaleString("en-IN")
-                                : "0"}
-                            </span>
-                            <span
-                              className={cn(
-                                "flex-1 text-center bg-muted/30 rounded",
-                                totals.sales[ch] > 0
-                                  ? "font-bold text-primary"
-                                  : "text-muted-foreground/40",
-                              )}
-                            >
-                              {totals.sales[ch] > 0
-                                ? totals.sales[ch].toLocaleString("en-IN")
-                                : "0"}
-                            </span>
-                          </div>
-                          {revenueTotals[ch] > 0 && (
-                            <span className="text-[10px] font-semibold text-primary/70 mt-0.5">
-                              {formatCurrency(revenueTotals[ch])}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </TableCell>
-                  ))}
-                  <TableCell className="bg-muted/50" />
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
+                ))}
+                <TableCell className="bg-muted/50 py-1" />
+              </TableRow>
+            </TableHeader>
+
+            {rowVirtualizer.getVirtualItems().length > 0 &&
+              rowVirtualizer.getVirtualItems()[0].start > 0 && (
+                <tbody>
+                  <tr>
+                    <td
+                      style={{
+                        height: `${rowVirtualizer.getVirtualItems()[0].start}px`,
+                      }}
+                      colSpan={99}
+                    />
+                  </tr>
+                </tbody>
+              )}
+
+            {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+              const row = filteredRows[virtualRow.index];
+              return (
+                <MemoizedRow
+                  key={virtualRow.key}
+                  index={virtualRow.index}
+                  measureRef={rowVirtualizer.measureElement}
+                  row={row}
+                  edits={edits}
+                  allocations={allocations}
+                  bundleDetails={bundleDetails}
+                  expandedRows={expandedRows}
+                  toggleRow={toggleRow}
+                  isLockedView={isLockedView}
+                  selectedMonth={selectedMonth}
+                  progressDate={progressDate}
+                  sortConfig={sortConfig}
+                  setActiveLogs={setActiveLogs}
+                  setLogsModalOpen={setLogsModalOpen}
+                  handleEditPriority={handleEditPriority}
+                  handleEditInventory={handleEditInventory}
+                  handleEditSales={handleEditSales}
+                  handleBlur={handleBlur}
+                  handleDeleteRow={handleDeleteRow}
+                />
+              );
+            })}
+
+            {rowVirtualizer.getVirtualItems().length > 0 && (
+              <tbody>
+                <tr>
+                  <td
+                    style={{
+                      height: `${
+                        rowVirtualizer.getTotalSize() -
+                        rowVirtualizer.getVirtualItems()[
+                          rowVirtualizer.getVirtualItems().length - 1
+                        ].end
+                      }px`,
+                    }}
+                    colSpan={99}
+                  />
+                </tr>
+              </tbody>
+            )}
+          </table>
         </div>
       )}
 
@@ -2547,12 +3044,17 @@ export default function HeroTargetsTab() {
             {activeLogs &&
               (() => {
                 const row = filteredRows.find((r) => r.sku === activeLogs.sku);
-                if (!row) return null;
                 const ch = activeLogs.channel;
-                const numI = Number(edits[row.sku]?.[ch]?.inventory || 0);
-                const numS = Number(edits[row.sku]?.[ch]?.sales || 0);
-                const alloc = activeLogs.data.total_allocated || 0;
-                const mtdQty = row.channels[ch]?.mtd_qty || 0;
+                const numI =
+                  activeLogs.allocTarget ??
+                  Number(edits[row?.sku || ""]?.[ch]?.inventory || 0);
+                const numS =
+                  activeLogs.salesTarget ??
+                  Number(edits[row?.sku || ""]?.[ch]?.sales || 0);
+                const alloc =
+                  activeLogs.allocActual ?? (activeLogs.data.total_allocated || 0);
+                const mtdQty =
+                  activeLogs.salesActual ?? (row?.channels[ch]?.mtd_qty || 0);
                 return (
                   <div className="flex flex-col w-full gap-4 items-center bg-muted/20 p-4 rounded-lg border">
                     <div className="w-full flex justify-center">
@@ -2567,46 +3069,39 @@ export default function HeroTargetsTab() {
                         size="large"
                       />
                     </div>
-                    <div className="flex w-full gap-4 text-xs">
-                      <div className="flex-1 bg-background p-2 rounded border">
-                        <p className="font-semibold text-emerald-600 mb-1 border-b pb-1">
+                    <div className="flex w-full gap-4 text-sm mt-2">
+                      <div className="flex-1 bg-background p-3 rounded-lg border text-center shadow-sm">
+                        <p className="font-semibold text-emerald-600 mb-2 border-b pb-2 uppercase text-[10px] tracking-wider">
                           Allocation (Inner)
                         </p>
-                        <p className="text-muted-foreground leading-tight">
-                          Time-weighted score. Penalizes inventory that arrived late
-                          in the month.
+                        <p className="text-lg font-bold text-foreground">
+                          {alloc.toLocaleString("en-IN")}{" "}
+                          <span className="text-muted-foreground text-xs font-normal">
+                            / {numI.toLocaleString("en-IN")}
+                          </span>
+                        </p>
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          (allocated / requested)
                         </p>
                       </div>
-                      <div className="flex-1 bg-background p-2 rounded border">
-                        <p className="font-semibold text-rose-500 mb-1 border-b pb-1">
+                      <div className="flex-1 bg-background p-3 rounded-lg border text-center shadow-sm">
+                        <p className="font-semibold text-rose-500 mb-2 border-b pb-2 uppercase text-[10px] tracking-wider">
                           Sales (Outer)
                         </p>
-                        <p className="text-muted-foreground leading-tight">
-                          Pure time-paced sales performance against the requested
-                          target.
+                        <p className="text-lg font-bold text-foreground">
+                          {mtdQty.toLocaleString("en-IN")}{" "}
+                          <span className="text-muted-foreground text-xs font-normal">
+                            / {numS.toLocaleString("en-IN")}
+                          </span>
+                        </p>
+                        <p className="text-[10px] text-muted-foreground mt-1">
+                          (actual / target)
                         </p>
                       </div>
                     </div>
                   </div>
                 );
               })()}
-            <div className="flex items-center justify-between text-sm border-b pb-2">
-              <span className="text-muted-foreground">Total Target Requested:</span>
-              <span className="font-semibold">
-                {Number(
-                  edits[activeLogs?.sku || ""]?.[activeLogs?.channel || ""]
-                    ?.sales || 0,
-                ).toLocaleString("en-IN")}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-sm border-b pb-2">
-              <span className="text-muted-foreground">Total Allocated:</span>
-              <span className="font-semibold text-emerald-600">
-                {Number(activeLogs?.data.total_allocated || 0).toLocaleString(
-                  "en-IN",
-                )}
-              </span>
-            </div>
             <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
               <h4 className="text-xs font-semibold uppercase text-muted-foreground mt-2">
                 Logs

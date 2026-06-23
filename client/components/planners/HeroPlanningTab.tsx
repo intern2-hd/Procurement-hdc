@@ -27,6 +27,7 @@ import {
   ClipboardList,
   CheckCheck,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   Image as ImageIcon,
   ChevronDown,
@@ -202,22 +203,38 @@ export default function HeroPlanningTab() {
 
   const filteredProcuredItems = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
-    if (!q) return procuredItems;
-    return procuredItems.filter(
-      (item) =>
-        item.sku.toLowerCase().includes(q) ||
-        (item.name || "").toLowerCase().includes(q),
-    );
+    const list = q
+      ? procuredItems.filter(
+          (item) =>
+            item.sku.toLowerCase().includes(q) ||
+            (item.name || "").toLowerCase().includes(q),
+        )
+      : [...procuredItems];
+
+    return list.sort((a, b) => {
+      const orderA = a.priority === "DIAMOND" ? 1 : a.priority === "HERO" ? 2 : 3;
+      const orderB = b.priority === "DIAMOND" ? 1 : b.priority === "HERO" ? 2 : 3;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.sku.localeCompare(b.sku);
+    });
   }, [procuredItems, searchTerm]);
 
   const filteredInhouseItems = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
-    if (!q) return inhouseItems;
-    return inhouseItems.filter(
-      (item) =>
-        item.sku.toLowerCase().includes(q) ||
-        (item.name || "").toLowerCase().includes(q),
-    );
+    const list = q
+      ? inhouseItems.filter(
+          (item) =>
+            item.sku.toLowerCase().includes(q) ||
+            (item.name || "").toLowerCase().includes(q),
+        )
+      : [...inhouseItems];
+
+    return list.sort((a, b) => {
+      const orderA = a.priority === "DIAMOND" ? 1 : a.priority === "HERO" ? 2 : 3;
+      const orderB = b.priority === "DIAMOND" ? 1 : b.priority === "HERO" ? 2 : 3;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.sku.localeCompare(b.sku);
+    });
   }, [inhouseItems, searchTerm]);
 
   // Editable quantities (default = net_required)
