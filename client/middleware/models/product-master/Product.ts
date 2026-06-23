@@ -77,6 +77,7 @@ export type Product = {
   calculated_mrp?: number;
   fnsku?: string;
   myntra_style_id?: string;
+  myntra_sjit_style_id?: string;
   asin?: string;
   blinkit_item_code: string;
   nykaa_style_id?: string;

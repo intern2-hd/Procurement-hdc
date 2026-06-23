@@ -850,7 +850,7 @@ def _prepare_product_data(
                 )
                 continue
 
-        elif field in {"barcode", "myntra_style_id"}:
+        elif field in {"barcode", "myntra_style_id", "myntra_sjit_style_id"}:
             d[field] = clean_barcode(val)
         elif field in _FK_FIELDS:
             if _is_empty(val):

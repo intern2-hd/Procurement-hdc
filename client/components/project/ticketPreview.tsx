@@ -1525,7 +1525,7 @@ const handleSkuSync = async () => {
                         ))}
 
                         {/* 👁 View more SKUs */}
-                        {ticket.skus.length > 1 && (
+                        {ticket.skus.length > 0 && (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -1537,7 +1537,9 @@ const handleSkuSync = async () => {
                               setSkuViewDialogOpen(true);
                             }}
                           >
-                            +{ticket.skus.length - 1} more
+                            {ticket.skus.length > 1
+                              ? `+${ticket.skus.length - 1} more`
+                              : "View SKU"}
                           </Button>
                         )}
 
@@ -1596,11 +1598,16 @@ const handleSkuSync = async () => {
                               setCompletionViewDialogOpen(true);
                             }}
                           >
-                            +
                             {ticket.skus.filter(
                               (s) => s.completion_qty && s.completion_qty > 0,
-                            ).length - 1}{" "}
-                            more
+                            ).length > 1
+                              ? `+${
+                                  ticket.skus.filter(
+                                    (s) =>
+                                      s.completion_qty && s.completion_qty > 0,
+                                  ).length - 1
+                                } more`
+                              : "View SKU"}
                           </Button>
                         )}
 

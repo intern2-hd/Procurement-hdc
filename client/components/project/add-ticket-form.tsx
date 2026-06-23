@@ -53,6 +53,7 @@ const channelTypes = [
   { label: "Blinkit", value: "Blinkit" },
   {label: "Swiggy", value: "Swiggy"},
   { label: "Amazon-Fba", value: "Amazon-Fba" },
+  { label: "Myntra-Sjit", value: "Myntra-Sjit" },
   { label: "Retails-Stores", value: "Retails-Stores" },
   { label: "Hamleys-Stores", value: "Hamleys-Stores" },
   { label: "Export-orders", value: "Export-orders" },
@@ -857,7 +858,7 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                       )}
 
                     {/* State Dropdown (ONLY when Bulk) */}
-                    {["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy"].includes(
+                    {["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy", "Myntra-Sjit"].includes(
                       currentChannelType,
                     ) && (
                         <>
@@ -896,7 +897,7 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                         </>
                       )}
 
-                    {["Amazon-Fba", "Hamleys-Stores"].includes(currentChannelType) && (
+                    {["Amazon-Fba", "Hamleys-Stores", "Myntra-Sjit"].includes(currentChannelType) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
                           Shipped To City *
