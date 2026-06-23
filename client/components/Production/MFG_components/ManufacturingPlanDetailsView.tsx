@@ -197,7 +197,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
       <Tabs defaultValue="production" className="w-full">
         <TabsList className="bg-slate-100/50 border rounded-xl p-1 gap-1">
           <TabsTrigger value="production" className="flex gap-2 rounded-lg font-bold data-[state=active]:bg-white data-[state=active]:shadow-sm">
-            <Factory className="h-4 w-4" /> Monthly Plan
+            <Factory className="h-4 w-4" /> MFG Plan
           </TabsTrigger>
           <TabsTrigger value="mra" className="flex gap-2 rounded-lg font-bold data-[state=active]:bg-white data-[state=active]:shadow-sm">
             <ListChecks className="h-4 w-4" /> Raw Material Reqs
@@ -265,6 +265,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                   </TableHead>
                   <TableHead className="w-[80px] text-xs font-black uppercase text-slate-400">SKU Image</TableHead>
                   <TableHead className="text-xs font-black uppercase text-slate-400">SKU Identification</TableHead>
+                  <TableHead className="text-center text-xs font-black uppercase text-slate-400">Available Stock</TableHead>
                   <TableHead className="text-center text-xs font-black uppercase text-slate-400">Monthly Target</TableHead>
                   <TableHead className="text-center text-xs font-black uppercase text-slate-400">Production Progress</TableHead>
                   {/* 🚀 CUSTOM BATCH ASSIGNMENT COLUMN */}
@@ -323,6 +324,9 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                           </div>
                           <span className="text-sm font-black text-slate-700 line-clamp-1 uppercase tracking-tight">{item.product_name}</span>
                         </div>
+                      </TableCell>
+                      <TableCell className="text-center font-mono text-sm font-bold text-slate-500">
+                        {item.available_stock !== undefined ? item.available_stock.toLocaleString() : "0"}
                       </TableCell>
                       <TableCell className="text-center font-bold text-slate-600 text-lg">
                         {isEditing ? (

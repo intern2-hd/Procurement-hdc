@@ -212,8 +212,8 @@ def get_pending_stage_info(product):
         if not has_vendors:
             bhavin_pending.append("Preferred Vendor Details")
         if bhavin_pending:
-            stage2_pending["bhavin.solanki@resolutecorp.in"] = (
-                stage2_pending.get("bhavin.solanki@resolutecorp.in", [])
+            stage2_pending["bhavin.solanki@hairdramacompany.com"] = (
+                stage2_pending.get("bhavin.solanki@hairdramacompany.com", [])
                 + bhavin_pending
             )
 

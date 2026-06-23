@@ -245,6 +245,8 @@ class Product(db.Model):
 
     swiggy_item_code = db.Column(db.String(100), nullable=True, unique=True, index=True)
 
+    myntra_sjit_style_id = db.Column(db.String(100), nullable=True, unique=True, index=True)
+
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_fashion_style_id = db.Column(db.String(50), unique=True, nullable=True)
@@ -433,6 +435,7 @@ class Product(db.Model):
             cls.value,
             cls.utilization,
             cls.blinkit_item_code,
+            cls.myntra_sjit_style_id,
             cls.category,
             cls.barcode,
             cls.name,
@@ -460,6 +463,7 @@ class Product(db.Model):
                 "value_tag": r.value,
                 "utilization_tag": r.utilization,
                 "blinkit_item_code": r.blinkit_item_code,
+                "myntra_sjit_style_id": r.myntra_sjit_style_id,
                 "category": r.category,
                 "barcode": r.barcode,  # Fixed: changed comma to colon
                 "bin": r.bin,

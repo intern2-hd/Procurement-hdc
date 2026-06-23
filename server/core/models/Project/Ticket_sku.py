@@ -21,6 +21,10 @@ class TicketSku(db.Model):
 
     completion_qty_added_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
+    sent_history = db.Column(db.JSON, nullable=True)
+
+    completion_history = db.Column(db.JSON, nullable=True)
+
 
     ticket = db.relationship("Ticket", backref="skus")
     sku = db.relationship("Product")

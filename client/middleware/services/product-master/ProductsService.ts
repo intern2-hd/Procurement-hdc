@@ -108,6 +108,7 @@ export class ProductsService {
     barcode?: string;
     asin?: string;
     myntra_style_id?: string;
+    myntra_sjit_style_id?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;
     blinkit_item_code?: string;
@@ -239,6 +240,7 @@ export class ProductsService {
      */
     barcode?: string;
     myntra_style_id?: string;
+    myntra_sjit_style_id?: string;
     asin?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;
