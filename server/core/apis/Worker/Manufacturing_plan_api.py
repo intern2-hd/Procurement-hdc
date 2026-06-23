@@ -115,7 +115,7 @@ def create_mfg_plan(user_id, user_role):
                     plan_id=new_plan.id,
                     ticket_id=ticket_id,
                     sku_id=sku_id,
-                    
+                    qty=None,
                     Adjusted_batch_qty=adjusted_qty
                 )
                 db.session.add(new_link)
@@ -322,6 +322,9 @@ def get_plan_details(user_id, user_role):
 
                 "already_batched":
                     already_batched,
+
+                "available_stock":
+                    item.product.available_stock or 0,
 
                 "remaining_qty":
                     remaining_to_batch,
@@ -652,7 +655,7 @@ def update_plan_items(user_id, user_role, plan_id):
             # 5. DASHBOARD LINK (Traceability)
             if ticket_id and sku_id:
                 link = ManufacturingTicketLink.query.filter_by(
-                    plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id
+                    plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id, daily_plan_id=None
                 ).first()
                 if link:
                     link.qty += raw_qty
@@ -660,13 +663,14 @@ def update_plan_items(user_id, user_role, plan_id):
                 else:
                     new_link = ManufacturingTicketLink(
                         plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id,
-                        qty=raw_qty, Adjusted_batch_qty=item.batch_adjusted_qty
+                        qty=raw_qty, Adjusted_batch_qty=item.batch_adjusted_qty,
+                        daily_plan_id=None
                     )
                     db.session.add(new_link)
             else:
-                # Update all existing ticket links proportionally
+                # Update all existing unassigned ticket links proportionally
                 links = ManufacturingTicketLink.query.filter_by(
-                    plan_id=plan_id, sku_id=target_sku
+                    plan_id=plan_id, sku_id=target_sku, daily_plan_id=None
                 ).all()
                 if links:
                     total_old_link_qty = sum(l.qty for l in links if l.qty)
@@ -996,42 +1000,51 @@ def create_production_dispatch(user_id, user_role):
                 if remaining_qty <= 0:
                     break
                 
-                link_target_qty = link.Adjusted_batch_qty if link.Adjusted_batch_qty is not None else (link.qty or 0.0)
-                link_qty = link.qty if link.qty is not None else 0.0
+                # Calculate what has already been assigned to daily plans for this ticket & SKU
+                already_assigned = db.session.query(
+                    db.func.coalesce(db.func.sum(ManufacturingTicketLink.qty), 0.0)
+                ).filter(
+                    ManufacturingTicketLink.plan_id == plan_id,
+                    ManufacturingTicketLink.ticket_id == link.ticket_id,
+                    ManufacturingTicketLink.sku_id == sku_id,
+                    ManufacturingTicketLink.daily_plan_id.isnot(None)
+                ).scalar()
                 
-                if remaining_qty >= link_target_qty:
-                    # Assign the entire link to this daily batch
+                link_target_qty = max(0.0, (link.Adjusted_batch_qty or 0.0) - already_assigned)
+                if link_target_qty <= 0:
+                    continue
+                
+                if remaining_qty >= (link_target_qty - 0.001):
+                    # Assign the entire remaining link quantity to this daily batch
                     link.daily_plan_id = new_dispatch.id
-                    link.Adjusted_batch_qty = link_target_qty
-                    remaining_qty -= link_target_qty
+                    link.qty = link_target_qty
+                    # Adjusted_batch_qty remains the original ticket qty (representing target ticket qty as is)
+                    remaining_qty = max(0.0, remaining_qty - link_target_qty)
                 else:
                     # Split the link!
                     # The portion assigned to the batch gets remaining_qty
-                    ratio = remaining_qty / link_target_qty if link_target_qty > 0 else 0
-                    
-                    leftover_target_qty = link_target_qty - remaining_qty
-                    leftover_qty = link_qty - (link_qty * ratio)
+                    leftover_qty = link_target_qty - remaining_qty
                     
                     # Update the existing link to be assigned to the batch
                     link.daily_plan_id = new_dispatch.id
-                    link.Adjusted_batch_qty = remaining_qty
-                    link.qty = link_qty * ratio
+                    link.qty = remaining_qty
                     
-                    # Create the new unassigned link for the leftovers
-                    leftover_link = ManufacturingTicketLink(
-                        plan_id=link.plan_id,
-                        ticket_id=link.ticket_id,
-                        sku_id=link.sku_id,
-                        qty=leftover_qty,
-                        Adjusted_batch_qty=leftover_target_qty,
-                        bom_updated_procure=link.bom_updated_procure,
-                        bom_updated_tally=link.bom_updated_tally,
-                        tally_entry_complete=link.tally_entry_complete,
-                        is_qc_complete=link.is_qc_complete,
-                        is_vinculum_updated=link.is_vinculum_updated,
-                        daily_plan_id=None
-                    )
-                    db.session.add(leftover_link)
+                    # Create the new unassigned link for the leftovers if significant
+                    if leftover_qty > 0.01:
+                        leftover_link = ManufacturingTicketLink(
+                            plan_id=link.plan_id,
+                            ticket_id=link.ticket_id,
+                            sku_id=link.sku_id,
+                            qty=None,  # Set to null for the unassigned leftover link
+                            Adjusted_batch_qty=link.Adjusted_batch_qty, # Keep original ticket qty as is
+                            bom_updated_procure=link.bom_updated_procure,
+                            bom_updated_tally=link.bom_updated_tally,
+                            tally_entry_complete=link.tally_entry_complete,
+                            is_qc_complete=link.is_qc_complete,
+                            is_vinculum_updated=link.is_vinculum_updated,
+                            daily_plan_id=None
+                        )
+                        db.session.add(leftover_link)
                     
                     remaining_qty = 0.0
 
@@ -1047,7 +1060,7 @@ def create_production_dispatch(user_id, user_role):
                         ticket_id=any_link.ticket_id,
                         sku_id=any_link.sku_id,
                         qty=remaining_qty,
-                        Adjusted_batch_qty=remaining_qty,
+                        Adjusted_batch_qty=any_link.Adjusted_batch_qty, # Keep original ticket qty as is
                         bom_updated_procure=any_link.bom_updated_procure,
                         bom_updated_tally=any_link.bom_updated_tally,
                         tally_entry_complete=any_link.tally_entry_complete,
@@ -1807,8 +1820,8 @@ def force_complete_production(user_id, user_role):
             link.is_qc_complete = True
             link.is_vinculum_updated = True
             link.is_extra_material_submitted = True
-            link.completed_qty = link.Adjusted_batch_qty or link.qty or 0.0
-            link.issued_qty = link.Adjusted_batch_qty or link.qty or 0.0
+            link.completed_qty = link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0.0)
+            link.issued_qty = link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0.0)
             
             # Find and complete all production tasks for this link
             tasks = ProductionTask.query.filter_by(mfg_link_id=link.id).all()
@@ -1856,7 +1869,7 @@ def get_bom_classification_data(user_id, user_role, link_id):
             return APIResponse.respond({"error": "Ticket link not found"}, 404)
         
         main_product = link.product
-        batch_qty = link.Adjusted_batch_qty or link.qty or 1
+        batch_qty = link.qty if link.qty is not None else (link.Adjusted_batch_qty or 1)
 
         # 🔹 1. MASTER BOM
         master_bom = BOMMaterial.query.filter_by(parent_id=link.sku_id).all()

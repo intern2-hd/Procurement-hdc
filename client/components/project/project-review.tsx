@@ -348,6 +348,7 @@ export default function ProjectReview({
   const channelTypes = [
     { label: "Blinkit", value: "Blinkit" },
     { label: "Amazon-Fba", value: "Amazon-Fba" },
+    { label: "Myntra-Sjit", value: "Myntra-Sjit" },
     { label: "Retails-Stores", value: "Retails-Stores" },
     { label: "Hamleys-Stores", value: "Hamleys-Stores" },
     { label: "Other", value: "Other" },
@@ -357,6 +358,7 @@ export default function ProjectReview({
     "All",
     "Blinkit",
     "Amazon-Fba",
+    "Myntra-Sjit",
     "Retails-Stores",
     "Hamleys-Stores",
     "Other",

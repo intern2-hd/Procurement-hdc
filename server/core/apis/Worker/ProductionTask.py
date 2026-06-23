@@ -503,7 +503,7 @@ def update_task_status(user_id, user_role, task_id):
 
 
                         # Auto-check the "Production Complete" checkbox
-                        if link.completed_qty >= (link.Adjusted_batch_qty or 0):
+                        if link.completed_qty >= (link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)):
                            link.is_production_complete = True  
                 
                 if task.work_type == "qc_rework":
@@ -1273,7 +1273,7 @@ def admin_manage_task(user_id, user_role, task_id):
                                    link.completed_qty = (link.completed_qty or 0) + task.completed_qty
 
                                 # Auto-check the "Production Complete" checkbox
-                                if link.completed_qty >= (link.Adjusted_batch_qty or 0):
+                                if link.completed_qty >= (link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)):
                                    link.is_production_complete = True  
                         
                         if task.work_type == "qc_rework":

@@ -582,11 +582,11 @@ export default function MfgWorkflowTable({
                 </TableHead>
 
                 <TableHead className="text-white text-center font-black uppercase text-[10px] tracking-widest">
-                  Qty
+                 Batch Qty
                 </TableHead>
 
                 <TableHead className="text-white text-center font-black uppercase text-[10px] tracking-widest">
-                  Adjusted Qty
+                  Ticket Qty
                 </TableHead>
 
                 {[

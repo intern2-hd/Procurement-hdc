@@ -137,7 +137,7 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 
 
 def validate_product_requirements(
-    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False, is_swiggy=False
+    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False, is_swiggy=False, is_myntra_sjit=False
 ):
     missing = []
 
@@ -164,6 +164,12 @@ def validate_product_requirements(
             if value is None or str(value).strip() == "":
                 missing.append(field)
 
+    if is_myntra_sjit:
+        MYNTRA_SJIT_REQUIRED_FIELDS = ["barcode", "myntra_sjit_style_id", "category"]
+        for field in MYNTRA_SJIT_REQUIRED_FIELDS:
+            value = getattr(product, field, None)
+            if value is None or str(value).strip() == "":
+                missing.append(field)
 
     return missing
 
@@ -596,6 +602,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         is_amazon_fba = ticket.channel == "Amazon-Fba"
         is_pmn = ticket.ticket_type == "PMN"
         is_swiggy = ticket.channel == "Swiggy"
+        is_myntra_sjit = ticket.channel == "Myntra-Sjit"
         is_production = (
             ticket.ticket_type
             in [
@@ -616,7 +623,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             and ticket.assigned_department == "Production"
         )
 
-        if is_blinkit or is_production or is_amazon_fba or is_pmn or is_swiggy:
+        if is_blinkit or is_production or is_amazon_fba or is_pmn or is_swiggy or is_myntra_sjit:
             invalid_skus = []
 
             for s in skus_data:
@@ -633,13 +640,14 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                 sku_label = product.sku or product.name or f"SKU {sku_id}"
                 errors = []
 
-                # Check Blinkit Requirements
+                # Check Requirements
                 missing_fields = validate_product_requirements(
                     product,
                     is_blinkit=is_blinkit,
                     is_amazon_fba=is_amazon_fba,
                     is_pmn=is_pmn,
-                    is_swiggy=is_swiggy
+                    is_swiggy=is_swiggy,
+                    is_myntra_sjit=is_myntra_sjit
                 )
 
                 if missing_fields:
@@ -899,7 +907,7 @@ def create_pendency_ticket_batch(user_id, user_role):
                         plan_id=target_plan.id,
                         ticket_id=new_ticket_id,
                         sku_id=sku_id,
-                        qty=qty,
+                        qty=None,
                         Adjusted_batch_qty=adjusted_qty
                     )
                     db.session.add(mfg_link)
@@ -997,6 +1005,8 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
                 "uom": ts.uom,
                 "completion_qty": ts.completion_qty or 0,
                 "sent_qty": ts.sent_qty or 0,
+                "sent_history": ts.sent_history,
+                "completion_history": ts.completion_history,
                 "bin": ts.sku.bin if ts.sku else None,
             }
             skus_list.append(sku_data)
@@ -1869,6 +1879,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 "NPD-Customer-Query",
             ]
         )
+        updater_email = get_user_email_by_id(user_id)
+
         # 2. Iterate through input data and update records
         for item in completion_data:
             sku_id = item.get("sku_id")
@@ -1883,7 +1895,27 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
             # ---- Update completion qty ----
             if new_completion_qty is not None:
-                ticket_sku_item.completion_qty = int(new_completion_qty)
+                old_qty = ticket_sku_item.completion_qty or 0
+                new_qty = int(new_completion_qty)
+                if old_qty != new_qty:
+                    ticket_sku_item.completion_qty = new_qty
+                    ticket_sku_item.completion_qty_added_at = helpers.get_ist_now()
+
+                    history = ticket_sku_item.completion_history or []
+                    if not isinstance(history, list):
+                        history = []
+
+                    history.append(
+                        {
+                            "qty": new_qty,
+                            "delta": new_qty - old_qty,
+                            "updated_at": helpers.get_ist_now(),
+                            "updated_by_email": updater_email,
+                        }
+                    )
+                    # Force SQLALchemy to detect the change on mutable types (JSON)
+                    ticket_sku_item.completion_history = list(history)
+
                 db.session.add(ticket_sku_item)
                 updated_count += 1
 
@@ -1978,8 +2010,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             main_admin_email = "bhaskar@hairdramacompany.com"
             # main_admin_email = "shiva@hairdramacompany.com"
 
-            # 2. Build CC list (Owner and Updater)
-            cc_list = []
+            # 2. Build CC list (Owner, Updater, and Utsav)
+            cc_list = ["utsav@hairdramacompany.com"]
             updater = db.session.get(User, user_id)
             owner = db.session.get(User, ticket.owner_id)
 
@@ -2005,9 +2037,9 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
         if is_packaging_ticket and stock_journal_skus:
             try:
-                main_recipients = ["bhaskar@hairdramacompany.com"]
+                main_recipients = ["bhaskar@hairdramacompany.com", "utsav@hairdramacompany.com"]
                 # main_recipients = ["shiva@hairdramacompany.com"]
-                cc_recipients = ["tulsiram.prajapat@hairdramacompany.com"]
+                cc_recipients = ["tulsiram.prajapat@hairdramacompany.com", "utsav@hairdramacompany.com"]
 
                 updater = db.session.get(User, user_id)
                 owner = db.session.get(User, ticket.owner_id)
@@ -2079,6 +2111,7 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
 
         sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
+        updater_email = get_user_email_by_id(user_id)
 
         for item in sent_skus:
             sku_id = item.get("sku_id")
@@ -2093,7 +2126,29 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
                 continue
 
             sku_row = sku_map[sku_id]
-            sku_row.sent_qty = int(qty)
+            
+            # --- Update sent qty and history ---
+            old_qty = sku_row.sent_qty or 0
+            new_qty = int(qty)
+            if old_qty != new_qty:
+                sku_row.sent_qty = new_qty
+                sku_row.sent_qty_added_at = helpers.get_ist_now()
+
+                history = sku_row.sent_history or []
+                if not isinstance(history, list):
+                    history = []
+
+                history.append(
+                    {
+                        "qty": new_qty,
+                        "delta": new_qty - old_qty,
+                        "updated_at": helpers.get_ist_now(),
+                        "updated_by_email": updater_email,
+                    }
+                )
+                # Force SQLAlchemy to detect changes on mutable types (JSON)
+                sku_row.sent_history = list(history)
+
             db.session.add(sku_row)
             updated_count += 1
 
@@ -2102,7 +2157,6 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         ticket.updated_by = user_id
 
         # Activity Log
-        updater_email = get_user_email_by_id(user_id)
         log_msg = f"Sent quantities updated — {updated_count} SKU(s)"
         if is_final:
             log_msg += " (marked as final)"
@@ -2129,10 +2183,10 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         placeholder_mails = [
             "nagji@hairdramacompany.com",
             "sabina.shaikh@hairdramacompany.com",
+            "utsav@hairdramacompany.com",
         ]
 
-        cc_list = ["bhaskar@hairdramacompany.com"]
-        # cc_list=["shiva@hairdramacompany.com"]
+        cc_list = ["bhaskar@hairdramacompany.com", "utsav@hairdramacompany.com"]
 
         owner = db.session.get(User, ticket.owner_id)
         updater = db.session.get(User, user_id)
@@ -2143,6 +2197,7 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
                 cc_list.append(u.email)
 
         cc_list = list(set(cc_list))
+
         if email_sku_list:
             send_sent_sku_info_email(
                 main_recipients=placeholder_mails,

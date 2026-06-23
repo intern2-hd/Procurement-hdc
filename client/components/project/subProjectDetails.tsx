@@ -102,6 +102,14 @@ const SwiggyPOSection = dynamic(
   },
 );
 
+const MyntraSjitPOSection = dynamic(
+  () => import("@/components/project/MyntraSjitPOSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Myntra-Sjit PO section...</p>,
+    ssr: false,
+  },
+);
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -514,6 +522,11 @@ export default function SubProjectDetails({
   const hasSwiggy = 
   mainTicket.channel?.toLowerCase() === "swiggy" || // Changed to lowercase 'e'
   children.some((t) => t.channel?.toLowerCase() === "swiggy");
+
+  // Myntra-Sjit
+  const hasMyntraSjit =
+    mainTicket.channel?.toLowerCase() === "myntra-sjit" ||
+    children.some((t) => t.channel?.toLowerCase() === "myntra-sjit");
 
 
   // helper method to give data
@@ -1354,6 +1367,12 @@ export default function SubProjectDetails({
     />
   </div>
 )}
+
+      {hasMyntraSjit && (
+        <div className="mt-10">
+          <MyntraSjitPOSection ticketId={mainTicket.project_id} />
+        </div>
+      )}
 
 
       {hasExportsOrder && (
