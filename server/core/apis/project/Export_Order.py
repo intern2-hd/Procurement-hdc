@@ -1452,11 +1452,19 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         total_igst_amount = 0.0
 
         for item in items:
+            product = Product.query.get(item.sku_id) if item.sku_id else None
+            hsn_obj = None
+            if item.hsn_code:
+                hsn_obj = hsnCode.query.filter_by(code=item.hsn_code.strip()).first()
+            if not hsn_obj and product and product.hsn:
+                hsn_obj = hsnCode.get_by_id(product.hsn)
+            
+            igst_rate = hsn_obj.tax if hsn_obj else 5.0
+
             rate = item.rate or 0.0
             qty = item.qty or 0
             total_val = rate * qty
             total_val_inr = total_val * exchange_rate
-            igst_rate = 5.0
             igst_amount = round(total_val_inr * (igst_rate / 100.0))
             
             grand_total_usd += total_val
@@ -1630,8 +1638,6 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             qty = item.qty or 0
             total_val = rate * qty
             total_val_inr = total_val * exchange_rate
-            igst_rate = 5.0
-            igst_amount = round(total_val_inr * (igst_rate / 100.0))
             
             hsn_obj = None
             if item.hsn_code:
@@ -1640,6 +1646,9 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 prod_hsn = hsnCode.get_by_id(product.hsn)
                 if prod_hsn:
                     hsn_obj = prod_hsn
+
+            igst_rate = hsn_obj.tax if hsn_obj else 5.0
+            igst_amount = round(total_val_inr * (igst_rate / 100.0))
 
             hsn_display_code = item.hsn_code or (hsn_obj.code if hsn_obj else "96159000")
             hsn_usa_code = hsn_obj.us_code if (hsn_obj and hsn_obj.us_code) else format_hs_usa_code(hsn_display_code)

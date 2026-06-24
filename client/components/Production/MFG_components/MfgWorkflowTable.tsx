@@ -589,6 +589,10 @@ export default function MfgWorkflowTable({
                   Ticket Qty
                 </TableHead>
 
+                <TableHead className="text-white text-center font-black uppercase text-[10px] tracking-widest">
+                  Sent Qty
+                </TableHead>
+
                 {[
                   "Material Issued",
                   "Production Com",
@@ -622,7 +626,7 @@ export default function MfgWorkflowTable({
                 <TableRow>
 
                   <TableCell
-                    colSpan={activeTab === "completed" ? 14 : 15}
+                    colSpan={activeTab === "completed" ? 15 : 16}
                     className="h-52 text-center"
                   >
 
@@ -816,6 +820,22 @@ export default function MfgWorkflowTable({
 
                     <TableCell className="text-center font-black text-indigo-600 text-lg">
                       {row.adjusted_batch_qty ?? "NA"}
+                    </TableCell>
+
+                    <TableCell className="text-center font-bold text-slate-700 dark:text-slate-300">
+                      {row.sent_qty !== undefined ? (
+                        <>
+                          <span className="text-base font-black text-indigo-600">{row.sent_qty}/{row.ticket_qty || 0}</span>
+                          {row.sent_qty > 0 && row.sent_qty < (row.ticket_qty || 0) && (
+                            <span className="text-[10px] text-amber-500 font-extrabold block uppercase tracking-wider">Partial</span>
+                          )}
+                          {row.sent_qty >= (row.ticket_qty || 0) && (row.ticket_qty || 0) > 0 && (
+                            <span className="text-[10px] text-emerald-500 font-extrabold block uppercase tracking-wider">Completed</span>
+                          )}
+                        </>
+                      ) : (
+                        "NA"
+                      )}
                     </TableCell>
 
                     {/* ================================================= */}
