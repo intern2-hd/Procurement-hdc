@@ -1979,11 +1979,11 @@ export default function HeroTargetsTab() {
           <div>
             <h2 className="text-lg font-bold tracking-tight flex items-center gap-2 flex-wrap">
               <span>Channel Targets</span>
-              {progressDate && (
+              {/* {progressDate && (
                 <span className="text-[10px] bg-primary/10 text-primary px-2 py-0.5 rounded-full font-semibold tracking-normal">
                   progress date: {format(new Date(progressDate), "dd MMM yyyy")}
                 </span>
-              )}
+              )} */}
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               Set channel-wise target quantities per SKU. Revenue is auto-calculated

@@ -71,6 +71,7 @@ export interface HeroPlanningItem {
   pr_pending_qty: number;
   prior_target_deduction: number;
   net_required: number;
+  current_net_required?: number;
   procurement_types: string[];
   is_inhouse: boolean;
   has_bom?: boolean;
@@ -226,7 +227,10 @@ export class HeroPlannerService {
     });
   }
 
-  public static getPlanningData(months: string): CancelablePromise<{
+  public static getPlanningData(
+    months: string,
+    skus?: string,
+  ): CancelablePromise<{
     procured: HeroPlanningItem[];
     inhouse: HeroPlanningItem[];
     raw_materials_catalog?: Record<string, any>;
@@ -235,7 +239,7 @@ export class HeroPlannerService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/hero/planning",
-      query: { months },
+      query: { months, skus },
     });
   }
 
@@ -260,6 +264,17 @@ export class HeroPlannerService {
     });
   }
 
+  public static updateProcurementType(
+    sku: string,
+    procurementType: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/hero/planning/sku/${sku}/procurement-type`,
+      body: { procurement_type: procurementType },
+    });
+  }
+
   public static getPlanningBomTree(
     sku: string,
     net_required: number,
@@ -274,12 +289,14 @@ export class HeroPlannerService {
   public static lockPlanning(
     months: string[],
     plans: any[],
+    status: string,
+    plan_id?: number,
     plan_name?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/planning/lock",
-      body: { months, plans, plan_name },
+      body: { months, plans, status, plan_id, plan_name },
     });
   }
 

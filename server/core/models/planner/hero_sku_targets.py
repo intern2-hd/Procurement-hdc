@@ -168,6 +168,15 @@ class HeroSKUPlanItem(db.Model):
     net_required_qty = db.Column(db.Float, nullable=False, default=0.0)
     planned_qty = db.Column(db.Float, nullable=False, default=0.0)
 
+    # Snapshot fields captured at the time of plan draft/lock
+    snapshot_available_stock = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_open_po_qty = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_pr_pending_qty = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_prior_target_deduction = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_ticket_requested_qty = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_ticket_completion_qty = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_total_target = db.Column(db.Float, nullable=False, default=0.0)
+
     status = db.Column(
         db.Enum(HeroSKUPlanItemStatusEnum),
         nullable=False,
