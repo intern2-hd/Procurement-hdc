@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -56,6 +56,16 @@ export default function EntryForm() {
       bill_no: "",
     },
   });
+
+  // Default to stored location from localStorage
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const storedLoc = localStorage.getItem("procurement_process_location");
+      if (storedLoc) {
+        form.setValue("location", storedLoc);
+      }
+    }
+  }, [form]);
 
   const handleSubmit = async (data: GateEntryFormType) => {
     setLoading(true);

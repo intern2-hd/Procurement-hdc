@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback, Suspense, useRef } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 
@@ -21,6 +21,7 @@ type TabType =
 // 1. Move the logic into a separate internal component 🚀
 function GateEntryProcessContent() {
   const searchParams = useSearchParams();
+  const router = useRouter();
 
   const [entries, setEntries] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -57,6 +58,26 @@ function GateEntryProcessContent() {
     isInitializedRef.current = true;
   }, [searchParams]);
 
+  const [location, setLocation] = useState<string>("Ahmedabad");
+  const [isLocationLoaded, setIsLocationLoaded] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const storedLoc = localStorage.getItem("procurement_process_location");
+      if (storedLoc) {
+        setLocation(storedLoc);
+      }
+      setIsLocationLoaded(true);
+    }
+  }, []);
+
+  const handleLocationChange = useCallback((loc: string) => {
+    setLocation(loc);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("procurement_process_location", loc);
+    }
+  }, []);
+
   useEffect(() => {
     if (isInitializedRef.current && typeof window !== "undefined") {
       sessionStorage.setItem("procurement_process_activeTab", activeTab);
@@ -74,6 +95,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "invoice-uploaded":
@@ -81,6 +103,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "QC Pending":
@@ -88,6 +111,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "challan-uploaded":
@@ -95,6 +119,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "grn-uploaded":
@@ -102,6 +127,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "closed":
@@ -109,6 +135,7 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            location,
           );
           break;
         case "qc-review":
@@ -116,6 +143,8 @@ function GateEntryProcessContent() {
             page,
             limit,
             search,
+            undefined,
+            location,
           );
           break;
         default:
@@ -130,12 +159,14 @@ function GateEntryProcessContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [page, activeTab, searchText]);
+  }, [page, activeTab, searchText, location]);
 
-  // Re-fetch whenever page, tab, or search changes
+  // Re-fetch whenever page, tab, search, or location changes
   useEffect(() => {
-    loadGateEntries();
-  }, [loadGateEntries]);
+    if (isLocationLoaded) {
+      loadGateEntries();
+    }
+  }, [loadGateEntries, isLocationLoaded]);
 
   // Reset to page 1, clear counts, and set loading when tab changes
   useEffect(() => {
@@ -149,11 +180,17 @@ function GateEntryProcessContent() {
     setPage(1);
   }, [searchText]);
 
+  // Reset to page 1 when location changes
+  useEffect(() => {
+    setPage(1);
+  }, [location]);
+
   const handleTabChange = useCallback((tab: TabType) => {
     setActiveTab(tab);
     setTotalCount(0);
     setIsLoading(true);
-  }, []);
+    router.replace(`/procurement/process?tab=${tab}`, { scroll: false });
+  }, [router]);
 
   return (
     <GateEntryList
@@ -168,6 +205,8 @@ function GateEntryProcessContent() {
       setActiveTab={handleTabChange}
       searchText={searchText}
       setSearchText={setSearchText}
+      location={location}
+      setLocation={handleLocationChange}
     />
   );
 }

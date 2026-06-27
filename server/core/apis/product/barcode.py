@@ -25,7 +25,8 @@ from core.libs.barcode import (
     draw_swiggy_final_label,
     mm_to_points,
     draw_blinkit_final_label,
-    draw_myntaSjit_label
+    draw_myntaSjit_label,
+    draw_ean_code_label
 )
 
 product_barcode_resources = Blueprint(
@@ -291,6 +292,27 @@ def print_barcode(user, role):
                     x_offset=margin_x,
                     y_offset=margin_y,
                     # myntra_style_id=myntra_style_id
+                )
+
+            elif btype == "ean_code_label":
+
+                draw_ean_code_label(
+                    c,
+                    width,
+                    height,
+
+                    mrp=price[i] if i < len(price) else 0,
+
+                    sku=sku[i],
+
+                    barcode_data=barcode[i],
+
+                    category=category[i] if i < len(category) else "General",
+
+                    copies=quantity[i],
+
+                    x_offset=margin_x,
+                    y_offset=margin_y,
                 )
 
             # =====================================================
