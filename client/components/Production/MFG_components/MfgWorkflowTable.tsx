@@ -38,10 +38,10 @@ interface MfgWorkflowTableProps {
   refetch?: () => void;
 }
 
-const StatusCell = ({ value }: { value: any }) => {
+const StatusCell = ({ value, isWarning }: { value: any; isWarning?: boolean }) => {
   return value ? (
     <div className="flex justify-center">
-      <div className="bg-emerald-600 rounded-md p-1 shadow-md">
+      <div className={cn(isWarning ? "bg-orange-500" : "bg-emerald-600", "rounded-md p-1 shadow-md")}>
         <CheckCircle2
           className="h-4 w-4 text-white"
           strokeWidth={3}
@@ -50,7 +50,12 @@ const StatusCell = ({ value }: { value: any }) => {
     </div>
   ) : (
     <div className="flex justify-center">
-      <div className="h-6 w-6 rounded-md border-2 border-slate-300 dark:border-slate-700" />
+      <div className={cn(
+        "h-6 w-6 rounded-md border-2",
+        isWarning
+          ? "border-orange-500 bg-orange-50/50 dark:bg-orange-950/20"
+          : "border-slate-300 dark:border-slate-700"
+      )} />
     </div>
   );
 };
@@ -590,7 +595,7 @@ export default function MfgWorkflowTable({
                 </TableHead>
 
                 <TableHead className="text-white text-center font-black uppercase text-[10px] tracking-widest">
-                  Sent Qty
+                  Completion Qty
                 </TableHead>
 
                 {[
@@ -823,13 +828,13 @@ export default function MfgWorkflowTable({
                     </TableCell>
 
                     <TableCell className="text-center font-bold text-slate-700 dark:text-slate-300">
-                      {row.sent_qty !== undefined ? (
+                      {row.completion_qty !== undefined && row.completion_qty !== null ? (
                         <>
-                          <span className="text-base font-black text-indigo-600">{row.sent_qty}/{row.ticket_qty || 0}</span>
-                          {row.sent_qty > 0 && row.sent_qty < (row.ticket_qty || 0) && (
+                          <span className="text-base font-black text-indigo-600">{row.completion_qty}/{row.ticket_qty || 0}</span>
+                          {row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0) && (
                             <span className="text-[10px] text-amber-500 font-extrabold block uppercase tracking-wider">Partial</span>
                           )}
-                          {row.sent_qty >= (row.ticket_qty || 0) && (row.ticket_qty || 0) > 0 && (
+                          {row.completion_qty >= (row.ticket_qty || 0) && (row.ticket_qty || 0) > 0 && (
                             <span className="text-[10px] text-emerald-500 font-extrabold block uppercase tracking-wider">Completed</span>
                           )}
                         </>
@@ -914,13 +919,19 @@ export default function MfgWorkflowTable({
                     {/* QC */}
 
                     <TableCell>
-                      <StatusCell value={row.is_qc_complete} />
+                      <StatusCell
+                        value={row.is_qc_complete}
+                        isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
+                      />
                     </TableCell>
 
                     {/* VINCULUM */}
 
                     <TableCell>
-                      <StatusCell value={row.is_vinculum_updated} />
+                      <StatusCell
+                        value={row.is_vinculum_updated}
+                        isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
+                      />
                     </TableCell>
 
                   </TableRow>

@@ -1609,6 +1609,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
             ts = ticket_sku_map.get((link.ticket_id, link.sku_id))
             ts_qty = ts.qty if ts else 0
             ts_sent = ts.sent_qty if ts else 0
+            ts_completed = ts.completion_qty if (ts and ts.completion_qty is not None) else 0
 
             result.append({
                 "id": link.id,
@@ -1625,6 +1626,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "adjusted_batch_qty": link.Adjusted_batch_qty,
                 "ticket_qty": ts_qty,
                 "sent_qty": ts_sent,
+                "completion_qty": ts_completed,
                 "overall_status": overall_status, # Use this for a badge in UI
                 "is_material_issued": link.is_material_issued,
                 "is_production_complete": link.is_production_complete,
@@ -1721,6 +1723,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             ts = ticket_sku_map.get((link.ticket_id, link.sku_id))
             ts_qty = ts.qty if ts else 0
             ts_sent = ts.sent_qty if ts else 0
+            ts_completed = ts.completion_qty if (ts and ts.completion_qty is not None) else 0
 
             result.append({
                 "id": link.id,
@@ -1737,6 +1740,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 "adjusted_batch_qty": link.Adjusted_batch_qty,
                 "ticket_qty": ts_qty,
                 "sent_qty": ts_sent,
+                "completion_qty": ts_completed,
                 "overall_status": overall_status, # Use this for a badge in UI
                 "is_material_issued": link.is_material_issued,
                 "is_production_complete": link.is_production_complete,
