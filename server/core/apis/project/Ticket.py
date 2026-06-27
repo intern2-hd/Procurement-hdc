@@ -1920,7 +1920,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                 updated_count += 1
 
                 # If completed quantity matches or exceeds assigned quantity in the ticket, mark QC and Vinculum complete
-                if ticket_sku_item.completion_qty >= ticket_sku_item.qty:
+                if (ticket_sku_item.completion_qty or 0) >= (ticket_sku_item.qty or 0):
                     mfg_links = db.session.query(ManufacturingTicketLink).filter(
                         ManufacturingTicketLink.ticket_id == ticket_id,
                         ManufacturingTicketLink.sku_id == sku_id
@@ -2112,6 +2112,56 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
         sku_map = {ts.sku_id: ts for ts in ticket_skus}
         updated_count = 0
         updater_email = get_user_email_by_id(user_id)
+
+        # 🔒 Validation: Check manufacturing workflow checkmarks for planned SKUs if sending full qty
+        from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
+
+        for item in sent_skus:
+            sku_id = item.get("sku_id")
+            qty = item.get("sent_qty")
+
+            if sku_id not in sku_map or qty is None:
+                continue
+
+            new_qty = int(qty)
+            if new_qty < 0:
+                continue
+
+            sku_row = sku_map[sku_id]
+            
+            # Check if this SKU is in any manufacturing plan links for this ticket
+            links = db.session.query(ManufacturingTicketLink).filter(
+                ManufacturingTicketLink.ticket_id == ticket_id,
+                ManufacturingTicketLink.sku_id == sku_id
+            ).all()
+
+            if links:
+                # If trying to send the full quantity (or more)
+                if new_qty >= sku_row.qty:
+                    # All checkmarks till tally_entry_complete must be True
+                    for link in links:
+                        incomplete = []
+                        completed = []
+                        if not link.is_material_issued:
+                            incomplete.append("Material Issued")
+                        else:
+                            completed.append("Material Issued")
+                        if not link.is_production_complete:
+                            incomplete.append("Production Complete")
+                        else:
+                            completed.append("Production Complete")
+                        if not link.tally_entry_complete:
+                            incomplete.append("Tally Entry")
+                        else:
+                            completed.append("Tally Entry")
+                        
+                        if incomplete:
+                            product = db.session.get(Product, sku_id)
+                            sku_code = product.sku if product else f"SKU#{sku_id}"
+                            pending_str = ", ".join(incomplete)
+                            completed_str = ", ".join(completed) if completed else "None"
+                            msg = f"Cannot send full quantity ({new_qty}/{sku_row.qty}) for {sku_code}. The following manufacturing workflow checkmarks are pending: {pending_str}. (Completed: {completed_str})"
+                            return APIResponse.respond({"message": msg}, 400)
 
         for item in sent_skus:
             sku_id = item.get("sku_id")

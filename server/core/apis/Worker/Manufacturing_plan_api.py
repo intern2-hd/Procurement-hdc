@@ -1573,6 +1573,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
 
         link_ids = [link.id for link, _, _, _, _ in ledgers]
         links_with_tasks = set()
+        ticket_sku_map = {}
         if link_ids:
             task_links = (
                 db.session.query(ProductionTask.mfg_link_id)
@@ -1581,6 +1582,15 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 .all()
             )
             links_with_tasks = {r[0] for r in task_links if r[0] is not None}
+
+            from core.models.Project.Ticket_sku import TicketSku
+            ticket_ids = [link.ticket_id for link, _, _, _, _ in ledgers]
+            sku_ids = [link.sku_id for link, _, _, _, _ in ledgers]
+            ticket_skus = db.session.query(TicketSku).filter(
+                TicketSku.ticket_id.in_(ticket_ids),
+                TicketSku.sku_id.in_(sku_ids)
+            ).all()
+            ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
         for link, plan, product, dispatch, manifest in ledgers:
@@ -1596,6 +1606,11 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 elif manifest.status == 'Issued_Started':
                     overall_status = "Issue in Progress"
 
+            ts = ticket_sku_map.get((link.ticket_id, link.sku_id))
+            ts_qty = ts.qty if ts else 0
+            ts_sent = ts.sent_qty if ts else 0
+            ts_completed = ts.completion_qty if (ts and ts.completion_qty is not None) else 0
+
             result.append({
                 "id": link.id,
                 "ticket_id": link.ticket_id,
@@ -1609,6 +1624,9 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "product_image": img,
                 "qty": link.qty,
                 "adjusted_batch_qty": link.Adjusted_batch_qty,
+                "ticket_qty": ts_qty,
+                "sent_qty": ts_sent,
+                "completion_qty": ts_completed,
                 "overall_status": overall_status, # Use this for a badge in UI
                 "is_material_issued": link.is_material_issued,
                 "is_production_complete": link.is_production_complete,
@@ -1669,6 +1687,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
 
         link_ids = [link.id for link, _, _, _, _ in ledgers]
         links_with_tasks = set()
+        ticket_sku_map = {}
         if link_ids:
             task_links = (
                 db.session.query(ProductionTask.mfg_link_id)
@@ -1677,6 +1696,15 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 .all()
             )
             links_with_tasks = {r[0] for r in task_links if r[0] is not None}
+
+            from core.models.Project.Ticket_sku import TicketSku
+            ticket_ids = [link.ticket_id for link, _, _, _, _ in ledgers]
+            sku_ids = [link.sku_id for link, _, _, _, _ in ledgers]
+            ticket_skus = db.session.query(TicketSku).filter(
+                TicketSku.ticket_id.in_(ticket_ids),
+                TicketSku.sku_id.in_(sku_ids)
+            ).all()
+            ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
         for link, plan, product, dispatch, manifest in ledgers:
@@ -1692,6 +1720,11 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 elif manifest.status == 'Issued_Started':
                     overall_status = "Issue in Progress"
 
+            ts = ticket_sku_map.get((link.ticket_id, link.sku_id))
+            ts_qty = ts.qty if ts else 0
+            ts_sent = ts.sent_qty if ts else 0
+            ts_completed = ts.completion_qty if (ts and ts.completion_qty is not None) else 0
+
             result.append({
                 "id": link.id,
                 "ticket_id": link.ticket_id,
@@ -1705,6 +1738,9 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 "product_image": img,
                 "qty": link.qty,
                 "adjusted_batch_qty": link.Adjusted_batch_qty,
+                "ticket_qty": ts_qty,
+                "sent_qty": ts_sent,
+                "completion_qty": ts_completed,
                 "overall_status": overall_status, # Use this for a badge in UI
                 "is_material_issued": link.is_material_issued,
                 "is_production_complete": link.is_production_complete,

@@ -13,7 +13,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 def mm_to_points(mm_value):
     return mm_value * mm
 
-# this demo label processing work Rs added ........... 
+# this demo label processing work Rs added ........... (apporved from 15-06-2026)
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
     General label drawing with proper left/right margins.
@@ -1336,59 +1336,59 @@ def draw_blinkit_final_label(
 
 # Tulsi Bhai Nordstrom labels ...///
 
-# def draw_general_label(
-#     c,
-#     width,
-#     height,
-#     mrp,
-#     sku,
-#     barcode_data,
-#     category,
-#     copies=1,
-#     x_offset=4,
-#     y_offset=4
-# ):
-#     """
-#     Barcode Label Layout
+def draw_ean_code_label(
+    c,
+    width,
+    height,
+    mrp,
+    sku,
+    barcode_data,
+    category,
+    copies=1,
+    x_offset=4,
+    y_offset=4
+):
+    """
+    Barcode Label Layout
 
-#     [BARCODE]
+    [BARCODE]
 
-#     8904409520225
+    8904409520225
 
-#     BNS-0596
-#     """
+    BNS-0596
+    """
 
-#     for _ in range(int(copies)):
+    for _ in range(int(copies)):
 
-#         # Create barcode
-#         barcode = code128.Code128(
-#             str(barcode_data),
-#             barHeight=35,      # Barcode height
-#             barWidth=1.2       # Barcode width
-#         )
+        # Create barcode
+        barcode = code128.Code128(
+            str(barcode_data),
+            barHeight=35,      # Barcode height
+            barWidth=1.2       # Barcode width
+        )
 
-#         # Center barcode horizontally
-#         bc_x = (width - barcode.width) / 2
+        # Center barcode horizontally
+        bc_x = (width - barcode.width) / 2
 
-#         # Position barcode near top
-#         bc_y = height - barcode.height - 15
+        # Position barcode near top
+        bc_y = height - barcode.height - 15
 
-#         barcode.drawOn(c, bc_x, bc_y)
+        barcode.drawOn(c, bc_x, bc_y)
 
-#         # Barcode Number
-#         c.setFont("Helvetica-Bold", 11)
-#         c.drawCentredString(
-#             width / 2,
-#             bc_y - 14,
-#             str(barcode_data)
-#         )
+        # Barcode Number
+        c.setFont("Helvetica-Bold", 11)
+        c.drawCentredString(
+            width / 2,
+            bc_y - 14,
+            str(barcode_data)
+        )
 
-#         # SKU
-#         c.setFont("Helvetica-Bold", 10)
-#         c.drawCentredString(
-#             width / 2,
-#             bc_y - 28,
-#             str(sku)
-#         )
+        # SKU
+        c.setFont("Helvetica-Bold", 10)
+        c.drawCentredString(
+            width / 2,
+            bc_y - 28,
+            str(sku)
+        )
 
-#         c.showPage()
+        c.showPage()

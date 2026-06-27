@@ -1077,6 +1077,68 @@ const handleSkuSync = async () => {
     window.open(url, "_blank");
   };
 
+  const handlePrintEanLabels = async () => {
+    if (!printTicket) return;
+    const itemsToPrint = viewSkus.filter((item) =>
+      selectedSkuIds.includes(item.sku_id),
+    );
+
+    if (itemsToPrint.length === 0) {
+      toast.error("Please select at least one SKU to print.");
+      return;
+    }
+
+    toast.info("Generating EAN labels...");
+
+    try {
+      const payload = {
+        sku: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          return product ? product.sku : `SKU-${item.sku_id}`;
+        }),
+
+        price: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          if (!product) {
+            throw new Error(`Product not found for SKU ID ${item.sku_id}`);
+          }
+          return product.mrp !== undefined && product.mrp !== null ? Number(product.mrp) : 0;
+        }),
+
+        productName: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          let name = product?.name || product?.sku || "N/A";
+          if (
+            !name.toLowerCase().includes("hdc") &&
+            !name.toLowerCase().includes("hair drama")
+          ) {
+            name = "Hair Drama Co. " + name;
+          }
+          return name;
+        }),
+
+        barcode: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          return product?.barcode || (product ? product.sku : `SKU-${item.sku_id}`);
+        }),
+
+        category: itemsToPrint.map((item) => {
+          const product = allSkus.find((p) => p.id === item.sku_id);
+          const cat = allCategories?.find((c) => c.id === product?.category);
+          return cat?.code || "General";
+        }),
+
+        barcodetype: itemsToPrint.map(() => "ean_code_label"),
+        quantity: itemsToPrint.map((item) => item.qty || 1),
+      };
+
+      const response = await PrintLabelService.generateLabel(payload);
+      PrintLabelService.openPdf(response);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to generate labels.");
+    }
+  };
+
   const canPrint = Boolean(
     printTicket &&
       printableTypes.includes(printTicket.ticket_type) &&
@@ -1982,17 +2044,26 @@ const handleSkuSync = async () => {
     <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
 
       {canPrintSkus && (
-        <Button
-          onClick={handlePrintSkus}
-          disabled={!canPrint}
-          className={`flex-1 ${
-            canPrint
-              ? "bg-blue-600 hover:bg-blue-700 text-white"
-              : "bg-gray-300 text-gray-600 cursor-not-allowed"
-          }`}
-        >
-          Print
-        </Button>
+        <>
+          <Button
+            onClick={handlePrintSkus}
+            disabled={!canPrint}
+            className={`flex-1 ${
+              canPrint
+                ? "bg-blue-600 hover:bg-blue-700 text-white"
+                : "bg-gray-300 text-gray-600 cursor-not-allowed"
+            }`}
+          >
+            Print Sheet
+          </Button>
+          <Button
+            onClick={handlePrintEanLabels}
+            disabled={selectedSkuIds.length === 0}
+            className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
+          >
+            Print EAN Labels
+          </Button>
+        </>
       )}
 
       <Button

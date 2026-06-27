@@ -417,8 +417,10 @@ export default function SKUCompletionQtyEditor({
 
       // ✅ CLOSE dialog on success
       onClose();
-    } catch (e) {
-      toast.error("Failed to save sent quantities");
+    } catch (e: any) {
+      const errorMsg = e?.body?.data?.message || e?.body?.message || e?.message || "Failed to save sent quantities";
+      setError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setIsSavingSent(false);
     }

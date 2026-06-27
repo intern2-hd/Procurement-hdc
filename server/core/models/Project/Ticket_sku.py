@@ -74,3 +74,5 @@ class TicketSkuPackaging(db.Model):
 
     def __repr__(self):
         return f"<TicketSkuPackaging {self.id} | TicketSku: {self.ticket_sku_id} | SKU: {self.packaging_sku_id}>"
+
+

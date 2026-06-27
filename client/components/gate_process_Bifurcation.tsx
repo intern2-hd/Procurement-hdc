@@ -1293,6 +1293,9 @@ export default function GateEntryBifurcation({ entry }) {
             <strong>Gate-Entry No:</strong> {entry?.gate_entry_no}
           </p>
           <p>
+            <strong>Location:</strong> <span className={`font-semibold ${entry?.location === "Delhi" ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>{entry?.location || "Ahmedabad"}</span>
+          </p>
+          <p>
             <strong>Name on parcel:</strong> {entry?.parcel_name}
           </p>
           <p>

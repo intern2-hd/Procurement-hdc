@@ -196,7 +196,7 @@ const ticketFormSchema = z.object({
         bill_phone: z.string().optional(),
       })
       .superRefine((data, ctx) => {
-        if (["Export-orders", "Exports-Exclusive"].includes(data.channel || "")) {
+        if (data.channel === "Export-orders") {
           if (!data.customer_pincode || data.customer_pincode.trim().length === 0) {
             ctx.addIssue({
               code: z.ZodIssueCode.custom,
