@@ -26,7 +26,8 @@ from core.libs.barcode import (
     mm_to_points,
     draw_blinkit_final_label,
     draw_myntaSjit_label,
-    draw_ean_code_label
+    draw_ean_code_label,
+    draw_simple_label,
 )
 
 product_barcode_resources = Blueprint(
@@ -507,6 +508,29 @@ def print_barcode(user, role):
                     height,
 
                     product_name=productName[i],
+
+                    sku=sku[i],
+
+                    barcode_data=barcode[i],
+
+                    copies=quantity[i],
+
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+
+            # =====================================================
+            # SIMPLE BARCODE
+            # =====================================================
+
+            elif btype == "simple":
+
+                draw_simple_label(
+                    c,
+                    width,
+                    height,
+
+                    mrp=price[i],
 
                     sku=sku[i],
 
