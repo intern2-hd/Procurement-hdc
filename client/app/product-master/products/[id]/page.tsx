@@ -1196,7 +1196,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
     const stage2Missing: string[] = [];
     if (!formState.name || !formState.description) stage2Missing.push("Name/Desc");
-    if (!formState.mrp || !formState.asp) stage2Missing.push("Pricing");
+    if (!formState.mrp || !formState.asp || !formState.cop || !formState.cogs)
+      stage2Missing.push("Pricing");
     if (formState.requires_dimensions !== false) {
       if (
         !formState.weight ||
@@ -1288,6 +1289,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   }, [product]);
 
   const handleSave = async (forceApprove = false) => {
+    if (bomLoading) {
+      toast.error("Please wait for BOM data to finish loading.");
+      return;
+    }
     try {
       // If product is already approved, prevent saving if required fields are removed
       if (product.is_product_approved) {
@@ -1455,6 +1460,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             : formState.rm_shape,
         mrp: formState.mrp ?? 0,
         cop: formState.cop ?? 0,
+        cogs: formState.cogs ?? 0,
         asp: formState.asp ?? 0,
         tagIds: selectedTags,
         owner: selectedOwner,
@@ -1496,14 +1502,36 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         bombing: bombingFormState.bombingData,
       };
 
-      // 1. Always save BOM first
-      await ProductBomingService.patchBomingEdit({
-        product_id: id,
-        bombing: bombingFormState.bombingData,
+      // 1. Only save BOM if it was actually modified
+      const isBomModified =
+        JSON.stringify(bombingFormState.bombingData) !==
+        JSON.stringify(productBombingData);
+      if (isBomModified) {
+        await ProductBomingService.patchBomingEdit({
+          product_id: id,
+          bombing: bombingFormState.bombingData,
+        });
+      }
+
+      // Calculate differential payload to prevent stale state overwrites
+      const finalPayload: any = { id: Number(id) };
+      Object.keys(adjustedForm).forEach((key) => {
+        if (key === "id") return;
+        const originalVal = (product as any)?.[key];
+        const newVal = (adjustedForm as any)[key];
+
+        if (JSON.stringify(originalVal) !== JSON.stringify(newVal)) {
+          finalPayload[key] = newVal;
+        }
       });
 
+      // Always include approval flag if explicitly approving
+      if (forceApprove) {
+        finalPayload.is_product_approved = true;
+      }
+
       // 2. Then save the product
-      const updateRes = await ProductsService.patchProductEdit(adjustedForm as any);
+      const updateRes = await ProductsService.patchProductEdit(finalPayload);
 
       const reloadedProduct = await ProductsService.getProductGet(id);
       await loadProductTags(id);
@@ -1609,7 +1637,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
             <>
               <Button
                 onClick={() => handleSave(false)}
-                disabled={editSaving || approvalSaving}
+                disabled={editSaving || approvalSaving || bomLoading}
               >
                 {editSaving ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1842,7 +1870,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                             Number(formState.competitor_price) || 0;
 
                           const meetsPricingCondition =
-                            asp > cop * 4 && asp < comp_price;
+                            asp >= cop * 4 && asp <= comp_price;
 
                           const disableApproval =
                             !meetsPricingCondition && role !== 7;
@@ -1857,6 +1885,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                                       disabled={
                                         editSaving ||
                                         approvalSaving ||
+                                        bomLoading ||
                                         disableApproval
                                       }
                                       className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-6 py-2 rounded-lg flex items-center gap-2 transition-all duration-200 transform hover:scale-[1.02]"
@@ -1875,7 +1904,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                                       Pricing Conditions Not Met
                                     </p>
                                     <p>
-                                      ASP must be &gt; COP*4 and &lt; Competitor
+                                      ASP must be &gt;= COP*4 and &lt;= Competitor
                                       Price.
                                     </p>
                                     <p>Get management approval.</p>

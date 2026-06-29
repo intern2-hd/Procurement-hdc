@@ -27,6 +27,25 @@ export class ProductsService {
       },
     });
   }
+
+  /**
+   * Get dynamic pending actions list.
+   * <br/>
+   * @returns any The list of active pending actions.
+   * @throws ApiError
+   */
+  public static getProductPendingActionSummary(): CancelablePromise<{
+    active_actions: string[];
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/product/pending-action-summary",
+      errors: {
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   /**
    * List all products.
    * <br/>
@@ -43,6 +62,9 @@ export class ProductsService {
     rmCategoryIds?: number[],
     isApproved?: boolean | null,
     approvalStage?: string | null,
+    year?: number | null,
+    month?: number | null,
+    pendingAction?: string | null,
   ): CancelablePromise<{
     products?: Array<Product>;
     pagination?: {
@@ -74,9 +96,12 @@ export class ProductsService {
           ? { rm_category_ids: rmCategoryIds.join(",") }
           : {}),
         ...(isApproved !== undefined && isApproved !== null
-          ? { is_approved: String(isApproved) }
+          ? { is_approved: isApproved.toString() }
           : {}),
         ...(approvalStage ? { approval_stage: approvalStage } : {}),
+        ...(year ? { year } : {}),
+        ...(month ? { month } : {}),
+        ...(pendingAction ? { pending_action: pendingAction } : {}),
       },
       errors: {
         500: `Internal server error.`,
@@ -108,6 +133,7 @@ export class ProductsService {
     barcode?: string;
     asin?: string;
     myntra_style_id?: string;
+    myntra_sjit_style_id?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;
     blinkit_item_code?: string;
@@ -239,6 +265,7 @@ export class ProductsService {
      */
     barcode?: string;
     myntra_style_id?: string;
+    myntra_sjit_style_id?: string;
     asin?: string;
     nykaa_style_id?: string;
     nykaa_fashion_style_id?: string;

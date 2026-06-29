@@ -1452,11 +1452,19 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         total_igst_amount = 0.0
 
         for item in items:
+            product = Product.query.get(item.sku_id) if item.sku_id else None
+            hsn_obj = None
+            if item.hsn_code:
+                hsn_obj = hsnCode.query.filter_by(code=item.hsn_code.strip()).first()
+            if not hsn_obj and product and product.hsn:
+                hsn_obj = hsnCode.get_by_id(product.hsn)
+            
+            igst_rate = hsn_obj.tax if hsn_obj else 5.0
+
             rate = item.rate or 0.0
             qty = item.qty or 0
             total_val = rate * qty
             total_val_inr = total_val * exchange_rate
-            igst_rate = 5.0
             igst_amount = round(total_val_inr * (igst_rate / 100.0))
             
             grand_total_usd += total_val
@@ -1536,10 +1544,12 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph("SHIPPER'S TAX NUMBER: GST24AAGCH4798B1ZK", normal),
         ]
 
-        recipient_name = (file_record.ship_name or file_record.buyer_name or "")
+        recipient_name = "Carolyn Butler"
+        recipient_namee = "The Many Company"
         recipient_content = [
             Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
             Paragraph(f"<b>{recipient_name}</b>", bold),
+            Paragraph(f"<b>{recipient_namee}</b>", bold),
             Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
             Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
             Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
@@ -1562,7 +1572,8 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         # SECTION 2: Importer vs Exporter Mandatory Details
         importer_content = [
             Paragraph("<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label),
-            Paragraph(f"<b>{file_record.buyer_name or ''}</b>", bold),
+            Paragraph("<b>PRIYANKA SANGHI</b>", bold),
+            Paragraph("<b>HAIR DRAMA FASHION FZCO</b>", bold),
             Paragraph(file_record.bill_address or "", normal),
             Paragraph(f"{file_record.bill_city or ''} {file_record.bill_state or ''} {file_record.bill_pincode or ''} {file_record.bill_country or ''}", normal),
             Paragraph(f"Email: {file_record.bill_email or ''}", normal),
@@ -1614,7 +1625,6 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph("<b>UOM</b>", centered_bold),
             Paragraph(f"<b>UNIT VALUE ({currency_sym})</b>", centered_bold),
             Paragraph(f"<b>TOTAL VALUE ({currency_sym})</b>", centered_bold),
-            Paragraph("<b>TOTAL VALUE (INR)</b>", centered_bold),
             Paragraph("<b>IGST%</b>", centered_bold),
             Paragraph("<b>IGST AMOUNT (INR)</b>", centered_bold),
         ]
@@ -1630,8 +1640,6 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             qty = item.qty or 0
             total_val = rate * qty
             total_val_inr = total_val * exchange_rate
-            igst_rate = 5.0
-            igst_amount = round(total_val_inr * (igst_rate / 100.0))
             
             hsn_obj = None
             if item.hsn_code:
@@ -1640,6 +1648,9 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 prod_hsn = hsnCode.get_by_id(product.hsn)
                 if prod_hsn:
                     hsn_obj = prod_hsn
+
+            igst_rate = hsn_obj.tax if hsn_obj else 5.0
+            igst_amount = round(total_val_inr * (igst_rate / 100.0))
 
             hsn_display_code = item.hsn_code or (hsn_obj.code if hsn_obj else "96159000")
             hsn_usa_code = hsn_obj.us_code if (hsn_obj and hsn_obj.us_code) else format_hs_usa_code(hsn_display_code)
@@ -1656,14 +1667,13 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 Paragraph("PCS", centered),
                 Paragraph(f"{rate:.2f}", centered),
                 Paragraph(f"{total_val:.2f}", centered),
-                Paragraph(f"{total_val_inr:.0f}", centered),
                 Paragraph(f"{igst_rate:.0f}", centered),
                 Paragraph(f"{igst_amount:.0f}", centered),
             ])
 
         item_table = Table(
             item_rows,
-            colWidths=[8 * mm, 75 * mm, 18 * mm, 20 * mm, 18 * mm, 22 * mm, 12 * mm, 8 * mm, 10 * mm, 18 * mm, 20 * mm, 22 * mm, 11 * mm, 20 * mm],
+            colWidths=[8 * mm, 75 * mm, 18 * mm, 20 * mm, 18 * mm, 22 * mm, 12 * mm, 8 * mm, 10 * mm, 18 * mm, 20 * mm, 11 * mm, 20 * mm],
             repeatRows=1,
         )
         item_table.setStyle(TableStyle([
@@ -1684,13 +1694,13 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         invoice_grand_total_inr = grand_total_inr + courier_charges_inr
 
         right_summary_data = [
-            [Paragraph("<b>TOTAL:</b>", small), Paragraph(f"<b>{grand_total_usd:.2f}</b>", right_bold), Paragraph(f"<b>{grand_total_inr:.0f}</b>", right_bold)],
-            [Paragraph("TOTAL FREIGHT CHARGES:", small), Paragraph(f"{courier_charges_usd:.2f}", centered), Paragraph(f"{courier_charges_inr:.0f}", centered)],
-            [Paragraph("TOTAL INSURANCE CHARGES:", small), Paragraph("0.0", centered), Paragraph("0.0", centered)],
-            [Paragraph("TAXES:", small), Paragraph("0.0", centered), Paragraph("0.0", centered)],
-            [Paragraph("<b>TOTAL INVOICE AMOUNT</b>", small), Paragraph(f"<b>{invoice_grand_total_usd:.2f}</b>", right_bold), Paragraph(f"<b>{invoice_grand_total_inr:.0f}</b>", right_bold)]
+            [Paragraph("<b>TOTAL:</b>", small), Paragraph(f"<b>{grand_total_usd:.2f}</b>", right_bold)],
+            [Paragraph("TOTAL FREIGHT CHARGES:", small), Paragraph(f"{courier_charges_usd:.2f}", centered)],
+            [Paragraph("TOTAL INSURANCE CHARGES:", small), Paragraph("0.0", centered)],
+            [Paragraph("TAXES:", small), Paragraph("0.0", centered)],
+            [Paragraph("<b>TOTAL INVOICE AMOUNT</b>", small), Paragraph(f"<b>{invoice_grand_total_usd:.2f}</b>", right_bold)]
         ]
-        right_summary_table = Table(right_summary_data, colWidths=[42 * mm, 20 * mm, 20 * mm])
+        right_summary_table = Table(right_summary_data, colWidths=[62 * mm, 20 * mm])
         right_summary_table.setStyle(TableStyle([
             ("BOX", (0, 0), (-1, -1), 0.5, colors.black),
             ("INNERGRID", (0, 0), (-1, -1), 0.3, colors.grey),

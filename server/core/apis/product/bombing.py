@@ -29,9 +29,6 @@ def create(user_id, user_role):
     try:
 
         payload = request.get_json()
-        
-
-
 
         product_id = payload.get("product_id")
         sku = payload.get("sku")
@@ -57,14 +54,13 @@ def create(user_id, user_role):
                 404,
             )
 
-
         try:
             quantity = float(quantity)
         except (TypeError, ValueError):
             return APIResponse.respond(
                 {"message": "Quantity must be a number"},
                 400,
-            )    
+            )
 
         # =========================================
         # COMPONENT PRODUCT
@@ -94,8 +90,7 @@ def create(user_id, user_role):
                 return APIResponse.respond(
                     {
                         "message": (
-                            f"Bundle component '{sku}' "
-                            f"must be FG or Packaging"
+                            f"Bundle component '{sku}' " f"must be FG or Packaging"
                         )
                     },
                     400,
@@ -178,7 +173,6 @@ def get_by_product(user_id, user_role, product_id):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @product_bombing_resource.route(
     "/get-Modified-Bom-Data/<int:product_id>",
     methods=["GET"],
@@ -187,7 +181,6 @@ def get_by_product(user_id, user_role, product_id):
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def get_NewBomingByProductId(user_id, user_role, product_id):
-
     """
     Get BOM for a product.
 
@@ -219,8 +212,7 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
         if product.is_bom_approved:
 
             records = (
-                BOMMaterial.query
-                .filter_by(parent_id=product_id)
+                BOMMaterial.query.filter_by(parent_id=product_id)
                 .order_by(BOMMaterial.level.asc())
                 .all()
             )
@@ -230,44 +222,32 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                 component = row.component
 
                 has_child_bom = (
-                    BOMMaterial.query
-                    .filter_by(parent_id=component.id)
-                    .first()
+                    BOMMaterial.query.filter_by(parent_id=component.id).first()
                     is not None
                 )
 
-                response.append({
-                    "id": row.id,
-
-                    # product relation
-                    "product_id": row.parent_id,
-                    "component_id": row.component_id,
-
-                    # product info
-                    "sku": component.sku,
-                    "name": component.name,
-                    "image_url": component.image_url,
-                    "type": (
-                        component.type.value
-                        if component.type
-                        else None
-                    ),
-
-                    # bom info
-                    "quantity": row.qty_per_unit,
-                    "unit_of_measure": (
-                        row.uom
-                        or component.unit_of_measure
-                    ),
-                    "level": row.level,
-
-                    # hierarchy
-                    "has_child_bom": has_child_bom,
-
-                    # state
-                    "source": "bom_material",
-                    "is_bom_approved": True,
-                })
+                response.append(
+                    {
+                        "id": row.id,
+                        # product relation
+                        "product_id": row.parent_id,
+                        "component_id": row.component_id,
+                        # product info
+                        "sku": component.sku,
+                        "name": component.name,
+                        "image_url": component.image_url,
+                        "type": (component.type.value if component.type else None),
+                        # bom info
+                        "quantity": row.qty_per_unit,
+                        "unit_of_measure": (row.uom or component.unit_of_measure),
+                        "level": row.level,
+                        # hierarchy
+                        "has_child_bom": has_child_bom,
+                        # state
+                        "source": "bom_material",
+                        "is_bom_approved": True,
+                    }
+                )
 
         # =========================================
         # DRAFT / LEGACY BOM
@@ -286,66 +266,47 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                 if component:
 
                     has_child_bom = (
-                        BOMMaterial.query
-                        .filter_by(parent_id=component.id)
-                        .first()
+                        BOMMaterial.query.filter_by(parent_id=component.id).first()
                         is not None
                     )
 
-                response.append({
-                    "id": row.id,
-
-                    # product relation
-                    "product_id": row.product_id,
-                    "component_id": (
-                        component.id
-                        if component
-                        else None
-                    ),
-
-                    # product info
-                    "sku": row.sku,
-                    "name": (
-                        component.name
-                        if component
-                        else None
-                    ),
-
-                    # IMPORTANT
-                    # fetch image from products table
-                    "image_url": (
-                        component.image_url
-                        if component
-                        else row.image_url
-                    ),
-
-                    "type": (
-                        component.type.value
-                        if component and component.type
-                        else None
-                    ),
-
-                    # bom info
-                    "quantity": row.quantity,
-
-                    # IMPORTANT
-                    # fetch UOM from products
-                    "unit_of_measure": (
-                        component.unit_of_measure
-                        if component
-                        else row.unit_of_measure
-                    ),
-
-                    # legacy rows default level
-                    "level": 1,
-
-                    # hierarchy
-                    "has_child_bom": has_child_bom,
-
-                    # state
-                    "source": "product_bombing",
-                    "is_bom_approved": False,
-                })
+                response.append(
+                    {
+                        "id": row.id,
+                        # product relation
+                        "product_id": row.product_id,
+                        "component_id": (component.id if component else None),
+                        # product info
+                        "sku": row.sku,
+                        "name": (component.name if component else None),
+                        # IMPORTANT
+                        # fetch image from products table
+                        "image_url": (
+                            component.image_url if component else row.image_url
+                        ),
+                        "type": (
+                            component.type.value
+                            if component and component.type
+                            else None
+                        ),
+                        # bom info
+                        "quantity": row.quantity,
+                        # IMPORTANT
+                        # fetch UOM from products
+                        "unit_of_measure": (
+                            component.unit_of_measure
+                            if component
+                            else row.unit_of_measure
+                        ),
+                        # legacy rows default level
+                        "level": 1,
+                        # hierarchy
+                        "has_child_bom": has_child_bom,
+                        # state
+                        "source": "product_bombing",
+                        "is_bom_approved": False,
+                    }
+                )
 
         return APIResponse.respond(
             response,
@@ -357,8 +318,6 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
             rollback_db=True,
             error=e,
         )
-
-
 
 
 @product_bombing_resource.route("/get_all", methods=["GET"], strict_slashes=False)
@@ -375,8 +334,6 @@ def get_all_bombing(user_id, user_role):
         HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-
 @product_bombing_resource.route(
     "/edit",
     methods=["PATCH"],
@@ -385,7 +342,6 @@ def get_all_bombing(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def edit_bombing(user_id, user_role):
-
     """
     Edit BOM
 
@@ -404,9 +360,7 @@ def edit_bombing(user_id, user_role):
 
         payload = request.get_json()
 
-        product_id = payload.get(
-            "product_id"
-        )
+        product_id = payload.get("product_id")
 
         incoming_boming_list = payload.get(
             "bombing",
@@ -420,24 +374,16 @@ def edit_bombing(user_id, user_role):
         if not product_id:
 
             return APIResponse.respond(
-                {
-                    "message":
-                        "product_id is required"
-                },
+                {"message": "product_id is required"},
                 400,
             )
 
-        parent_product = Product.get_by_id(
-            product_id
-        )
+        parent_product = Product.get_by_id(product_id)
 
         if not parent_product:
 
             return APIResponse.respond(
-                {
-                    "message":
-                        "Parent product not found"
-                },
+                {"message": "Parent product not found"},
                 404,
             )
 
@@ -448,14 +394,10 @@ def edit_bombing(user_id, user_role):
         if parent_product.is_bundle:
 
             incoming_skus = {
-                item.get("sku")
-                for item in incoming_boming_list
-                if item.get("sku")
+                item.get("sku") for item in incoming_boming_list if item.get("sku")
             }
 
-            sku_types = Product.get_type_by_skus(
-                list(incoming_skus)
-            )
+            sku_types = Product.get_type_by_skus(list(incoming_skus))
 
             allowed_types = [
                 TypeEnum.finished_goods.value,
@@ -464,34 +406,25 @@ def edit_bombing(user_id, user_role):
 
             for sku in incoming_skus:
 
-                component_type = sku_types.get(
-                    sku
-                )
+                component_type = sku_types.get(sku)
 
                 if not component_type:
 
                     return APIResponse.respond(
-                        {
-                            "message":
-                                f"SKU '{sku}' not found"
-                        },
+                        {"message": f"SKU '{sku}' not found"},
                         400,
                     )
 
-                if (
-                    component_type.value
-                    not in allowed_types
-                ):
+                if component_type.value not in allowed_types:
 
                     return APIResponse.respond(
                         {
-                            "message":
-                                (
-                                    f"Bundle component "
-                                    f"'{sku}' must be "
-                                    f"Finished Goods "
-                                    f"or Packaging"
-                                )
+                            "message": (
+                                f"Bundle component "
+                                f"'{sku}' must be "
+                                f"Finished Goods "
+                                f"or Packaging"
+                            )
                         },
                         400,
                     )
@@ -500,40 +433,27 @@ def edit_bombing(user_id, user_role):
         # EXISTING BOM ROWS
         # =========================================
 
-        existing_rows = (
-            BOMMaterial.query
-            .filter_by(parent_id=product_id)
-            .all()
-        )
+        existing_rows = BOMMaterial.query.filter_by(parent_id=product_id).all()
 
-        existing_map = {
-            row.id: row
-            for row in existing_rows
-        }
+        existing_map = {row.id: row for row in existing_rows}
 
         # =========================================
         # INCOMING IDS
         # =========================================
 
         incoming_ids = {
-            item.get("id")
-            for item in incoming_boming_list
-            if item.get("id")
+            item.get("id") for item in incoming_boming_list if item.get("id")
         }
 
         # =========================================
         # DELETE REMOVED ROWS
         # =========================================
 
-        for existing_id, existing_row in (
-            existing_map.items()
-        ):
+        for existing_id, existing_row in existing_map.items():
 
             if existing_id not in incoming_ids:
 
-                db.session.delete(
-                    existing_row
-                )
+                db.session.delete(existing_row)
 
         # =========================================
         # UPDATE + CREATE
@@ -548,9 +468,7 @@ def edit_bombing(user_id, user_role):
             if not sku:
                 continue
 
-            component_product = (
-                Product.get_by_sku(sku)
-            )
+            component_product = Product.get_by_sku(sku)
 
             if not component_product:
                 continue
@@ -573,28 +491,16 @@ def edit_bombing(user_id, user_role):
             # UPDATE EXISTING
             # =====================================
 
-            if (
-                bom_id
-                and bom_id in existing_map
-            ):
+            if bom_id and bom_id in existing_map:
 
-                record = existing_map[
-                    bom_id
-                ]
+                record = existing_map[bom_id]
 
-                record.component_id = (
-                    component_product.id
-                )
+                record.component_id = component_product.id
 
-                record.qty_per_unit = (
-                    quantity
-                )
+                record.qty_per_unit = quantity
 
                 record.uom = (
-                    item.get(
-                        "unit_of_measure"
-                    )
-                    or component_product.unit_of_measure
+                    item.get("unit_of_measure") or component_product.unit_of_measure
                 )
 
                 record.level = item.get(
@@ -602,13 +508,9 @@ def edit_bombing(user_id, user_role):
                     record.level,
                 )
 
-                record.updated_by = (
-                    user_id
-                )
+                record.updated_by = user_id
 
-                record.updated_at = (
-                    get_ist_now()
-                )
+                record.updated_at = get_ist_now()
 
             # =====================================
             # CREATE NEW
@@ -617,36 +519,22 @@ def edit_bombing(user_id, user_role):
             else:
 
                 new_row = BOMMaterial(
-
                     # parent
                     parent_id=product_id,
-
                     # component
-                    component_id=(
-                        component_product.id
-                    ),
-
+                    component_id=(component_product.id),
                     # qty
                     qty_per_unit=quantity,
-
                     # metadata
                     uom=(
-                        item.get(
-                            "unit_of_measure"
-                        )
-                        or component_product.unit_of_measure
+                        item.get("unit_of_measure") or component_product.unit_of_measure
                     ),
-
                     level=item.get(
                         "level",
                         1,
                     ),
-
                     created_by=user_id,
-
-                    created_at=(
-                        get_ist_now()
-                    ),
+                    created_at=(get_ist_now()),
                 )
 
                 db.session.add(new_row)
@@ -657,15 +545,10 @@ def edit_bombing(user_id, user_role):
 
         parent_product.has_bom = True
 
-        parent_product.is_bom_approved = True
-
-        parent_product.bom_approved_by = (
-            user_id
-        )
-
-        parent_product.bom_approved_at = (
-            get_ist_now()
-        )
+        if not parent_product.is_bom_approved:
+            parent_product.is_bom_approved = True
+            parent_product.bom_approved_by = user_id
+            parent_product.bom_approved_at = get_ist_now()
 
         # =========================================
         # COMMIT
@@ -674,10 +557,7 @@ def edit_bombing(user_id, user_role):
         db.session.commit()
 
         return APIResponse.respond(
-            {
-                "message":
-                    "BOM updated successfully"
-            },
+            {"message": "BOM updated successfully"},
             200,
         )
 
@@ -689,7 +569,6 @@ def edit_bombing(user_id, user_role):
         )
 
 
-
 @product_bombing_resource.route(
     "/approve/<int:product_id>",
     methods=["PATCH"],
@@ -698,7 +577,6 @@ def edit_bombing(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
 def approve_bom(user_id, user_role, product_id):
-
     """
     Approve BOM.
 
@@ -731,11 +609,7 @@ def approve_bom(user_id, user_role, product_id):
         # CHECK BOMMaterial EXISTS
         # =========================================
 
-        existing_bom = (
-            BOMMaterial.query
-            .filter_by(parent_id=product_id)
-            .first()
-        )
+        existing_bom = BOMMaterial.query.filter_by(parent_id=product_id).first()
 
         # =====================================================
         # CASE 1
@@ -745,28 +619,18 @@ def approve_bom(user_id, user_role, product_id):
 
         if not existing_bom:
 
-            old_bom_rows = (
-                ProductBombing.query
-                .filter_by(product_id=product_id)
-                .all()
-            )
+            old_bom_rows = ProductBombing.query.filter_by(product_id=product_id).all()
 
             if not old_bom_rows:
 
                 return APIResponse.respond(
-                    {
-                        "message": (
-                            "No BOM found to approve"
-                        )
-                    },
+                    {"message": ("No BOM found to approve")},
                     400,
                 )
 
             for row in old_bom_rows:
 
-                component_product = Product.get_by_sku(
-                    row.sku
-                )
+                component_product = Product.get_by_sku(row.sku)
 
                 if not component_product:
                     continue
@@ -774,16 +638,9 @@ def approve_bom(user_id, user_role, product_id):
                 new_bom = BOMMaterial(
                     parent_id=product_id,
                     component_id=component_product.id,
-
                     qty_per_unit=row.quantity,
-
-                    uom=(
-                        component_product.unit_of_measure
-                        or row.unit_of_measure
-                    ),
-
+                    uom=(component_product.unit_of_measure or row.unit_of_measure),
                     level=1,
-
                     created_by=user_id,
                     created_at=get_ist_now(),
                 )
@@ -803,11 +660,7 @@ def approve_bom(user_id, user_role, product_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {
-                "message": (
-                    "BOM approved successfully"
-                )
-            },
+            {"message": ("BOM approved successfully")},
             200,
         )
 

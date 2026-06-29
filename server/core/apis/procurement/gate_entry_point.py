@@ -385,11 +385,13 @@ def list_po_pending_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # NEW LOGIC: Must have no PO AND NOT be a Document or Free Sample
         # list_po_pending_entries
         # Fixed base_filter for list_po_pending_entries
         base_filter = and_(
+            GateEntry.location == location,
             # 1. Exclude auto-closed types
             or_(
                 GateEntry.process_type == None,
@@ -475,6 +477,7 @@ def list_po_uploaded_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # 1️⃣ Get all IDs that are Challans to EXCLUDE them
         # 1. Identify Challans to handle routing
@@ -488,6 +491,7 @@ def list_po_uploaded_entries(user_id, user_role):
         # HYBRID FILTER: GRN Pending Tab (Quadrants 1 & 2)
         # ---------------------------------------------------------
         base_filter = and_(
+            GateEntry.location == location,
             # Basic Requirements: Must have a PO and not be auto-closed types
             GateEntry.po_number.isnot(None),
             GateEntry.po_number != "",
@@ -569,11 +573,13 @@ def list_qc_pending_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # ---------------------------------------------------------
         # HYBRID FILTER: QC Pending Tab
         # ---------------------------------------------------------
         qc_filter = and_(
+            GateEntry.location == location,
             # 1. Must have a GRN number already assigned
             GateEntry.grn_number.isnot(None),
             GateEntry.grn_number != "",
@@ -666,6 +672,7 @@ def list_challan_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # --- Subqueries remain the same ---
         challan_ids_subquery = (
@@ -685,6 +692,7 @@ def list_challan_entries(user_id, user_role):
         # 🔹 MAIN FILTER LOGIC (Updated for QC)
         # --------------------------------------
         base_filter = and_(
+            GateEntry.location == location,
             GateEntry.id.in_(challan_ids_subquery),
             or_(
                 GateEntry.purchase_booking_number.is_(None),
@@ -800,6 +808,7 @@ def list_pb_uploaded_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # 🔹 Subquery: Gate entries having invoice
         invoice_exists_subquery = (
@@ -876,7 +885,9 @@ def list_pb_uploaded_entries(user_id, user_role):
         # ---------------------------
         # Combine Filters
         # ---------------------------
-        base_filter = or_(standard_pb, skipped_grn_pb, status_pb)
+        base_filter = and_(
+            GateEntry.location == location, or_(standard_pb, skipped_grn_pb, status_pb)
+        )
 
         # 🔍 Global search filter
         if search:
@@ -936,6 +947,7 @@ def list_process_closed_entries(user_id, user_role):
         limit = int(request.args.get("limit", 20))
         offset = (page - 1) * limit
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
         # NEW LOGIC:
         # Standard workflow is finished (PO+GRN+PB)
@@ -953,7 +965,10 @@ def list_process_closed_entries(user_id, user_role):
         # Special workflow is finished (Document or Free Sample)
         auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
-        base_filter = or_(standard_closed, auto_closed, staus_closed)
+        base_filter = and_(
+            GateEntry.location == location,
+            or_(standard_closed, auto_closed, staus_closed),
+        )
 
         # 🔍 Global search filter
         if search:
@@ -3170,15 +3185,19 @@ def get_qc_reviews(user_id, user_role):
         offset = (page - 1) * limit
         status = request.args.get("status")
         search = request.args.get("search", "").strip()
+        location = request.args.get("location", "Ahmedabad").strip()
 
-        query = QCReview.query
+        query = QCReview.query.join(GateEntry)
+
+        if location:
+            query = query.filter(GateEntry.location == location)
 
         if status:
-            query = query.filter_by(status=status)
+            query = query.filter(QCReview.status == status)
 
         if search:
             like_pattern = f"%{search}%"
-            query = query.join(GateEntry).filter(
+            query = query.filter(
                 or_(
                     GateEntry.gate_entry_no.ilike(like_pattern),
                     GateEntry.vendor_name.ilike(like_pattern),

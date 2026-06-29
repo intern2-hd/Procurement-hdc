@@ -5,6 +5,13 @@ import { useState, useMemo } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 import {
   Table,
@@ -74,6 +81,8 @@ export default function GateEntryList({
   reload = () => {},
   searchText = "",
   setSearchText = () => {},
+  location = "Ahmedabad",
+  setLocation = () => {},
 }: {
   entries?: GateEntry[];
   isLoading?: boolean;
@@ -102,6 +111,8 @@ export default function GateEntryList({
   reload?: () => void;
   searchText?: string;
   setSearchText?: (v: string) => void;
+  location?: string;
+  setLocation?: (v: string) => void;
 }) {
   const router = useRouter();
 
@@ -342,6 +353,16 @@ export default function GateEntryList({
         />
 
         <div className="flex gap-2 w-full sm:w-auto">
+          <Select value={location} onValueChange={setLocation}>
+            <SelectTrigger className="w-full sm:w-40 bg-white dark:bg-slate-950 border-slate-300">
+              <SelectValue placeholder="Select Location" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
+              <SelectItem value="Delhi">Delhi</SelectItem>
+            </SelectContent>
+          </Select>
+
           <Button
             variant="outline"
             className="w-full sm:w-40"

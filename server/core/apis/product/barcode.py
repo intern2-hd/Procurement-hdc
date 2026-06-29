@@ -24,7 +24,9 @@ from core.libs.barcode import (
     draw_FBA_UAE_label,
     draw_swiggy_final_label,
     mm_to_points,
-    draw_blinkit_final_label
+    draw_blinkit_final_label,
+    draw_myntaSjit_label,
+    draw_ean_code_label
 )
 
 product_barcode_resources = Blueprint(
@@ -125,8 +127,15 @@ def print_barcode(user, role):
             "rm_bins",
             []
         )
-        
-        myntra_style_id = "36918279"
+        myntra_style_ids = data.get(
+            "myntra_style_ids",
+            data.get("myntra_style_id", [])
+        )
+
+        sizes = data.get(
+            "sizes",
+            data.get("size", [])
+        )
         # =========================================================
         # CREATE PDF
         # =========================================================
@@ -285,6 +294,27 @@ def print_barcode(user, role):
                     # myntra_style_id=myntra_style_id
                 )
 
+            elif btype == "ean_code_label":
+
+                draw_ean_code_label(
+                    c,
+                    width,
+                    height,
+
+                    mrp=price[i] if i < len(price) else 0,
+
+                    sku=sku[i],
+
+                    barcode_data=barcode[i],
+
+                    category=category[i] if i < len(category) else "General",
+
+                    copies=quantity[i],
+
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+
             # =====================================================
             # DEMO
             # =====================================================
@@ -436,9 +466,38 @@ def print_barcode(user, role):
                 )
                   
 
-            # =====================================================
-            # FBA UAE
-            # =====================================================
+            elif btype in ["myntra-sjit-label", "myntra_sjit_label"]:
+
+                draw_myntaSjit_label(
+                    c,
+                    width,
+                    height,
+
+                    mrp=price[i],
+
+                    sku=sku[i],
+
+                    barcode_data=barcode[i],
+
+                    category=category[i],
+
+                    myntra_style_id=(
+                        myntra_style_ids[i]
+                        if i < len(myntra_style_ids)
+                        else ""
+                    ),
+
+                    size=(
+                        sizes[i]
+                        if i < len(sizes)
+                        else ""
+                    ),
+
+                    copies=quantity[i],
+
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
 
             elif btype == "fba_uae":
 

@@ -21,6 +21,7 @@ export class GateEntryPointService {
     page: number,
     limit: number,
     search?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -29,6 +30,7 @@ export class GateEntryPointService {
         page,
         limit,
         ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -36,10 +38,21 @@ export class GateEntryPointService {
     });
   }
 
-  public static getGateEntryByQCPending(): CancelablePromise<any> {
+  public static getGateEntryByQCPending(
+    page: number,
+    limit: number,
+    search?: string,
+    location?: string,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/gate-entry/list/qc-pending",
+      query: {
+        page,
+        limit,
+        ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
+      },
       errors: {
         500: "Internal Server Error",
       },
@@ -52,6 +65,7 @@ export class GateEntryPointService {
     page: number,
     limit: number,
     search?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -60,6 +74,7 @@ export class GateEntryPointService {
         page,
         limit,
         ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -72,6 +87,7 @@ export class GateEntryPointService {
     page: number,
     limit: number,
     search?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -80,6 +96,7 @@ export class GateEntryPointService {
         page,
         limit,
         ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -91,6 +108,7 @@ export class GateEntryPointService {
     page: number,
     limit: number,
     search?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -99,6 +117,7 @@ export class GateEntryPointService {
         page,
         limit,
         ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -110,6 +129,7 @@ export class GateEntryPointService {
     page: number,
     limit: number,
     search?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -118,6 +138,7 @@ export class GateEntryPointService {
         page,
         limit,
         ...(search ? { search } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -354,6 +375,7 @@ public static getDashboardOverview(
     limit: number,
     search?: string,
     status?: string,
+    location?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -363,6 +385,7 @@ public static getDashboardOverview(
         limit,
         ...(search ? { search } : {}),
         ...(status ? { status } : {}),
+        ...(location ? { location } : {}),
       },
       errors: {
         500: "Internal Server Error",

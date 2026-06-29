@@ -21,6 +21,10 @@ class TicketSku(db.Model):
 
     completion_qty_added_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
+    sent_history = db.Column(db.JSON, nullable=True)
+
+    completion_history = db.Column(db.JSON, nullable=True)
+
 
     ticket = db.relationship("Ticket", backref="skus")
     sku = db.relationship("Product")
@@ -70,3 +74,5 @@ class TicketSkuPackaging(db.Model):
 
     def __repr__(self):
         return f"<TicketSkuPackaging {self.id} | TicketSku: {self.ticket_sku_id} | SKU: {self.packaging_sku_id}>"
+
+

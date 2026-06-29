@@ -3324,6 +3324,9 @@ def allocate_hero_stock(user_id, user_role):
             db.session.add(new_log)
 
         db.session.commit()
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
 
         # Return updated unallocated total so frontend can update locally
         updated_buckets = HeroAllocationBucket.query.filter_by(sku=sku).all()
@@ -4008,9 +4011,7 @@ def monthly_report_cron():
     """
     import os
     import datetime
-    import pandas as pd
     import openpyxl
-    from openpyxl.utils.dataframe import dataframe_to_rows
     from openpyxl.styles import Font, Alignment, PatternFill
     from dateutil.relativedelta import relativedelta
     from io import BytesIO
@@ -4032,6 +4033,9 @@ def monthly_report_cron():
     from core.models.procurement.mr import MR
     from core.models.procurement.pr import PR
     from core.models.Project.pendency import OrderSku
+    from core.models.product.product import ProductProcurementType, ProcurementType
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.product.bombing import ProductBOM, ProductBombing
     from core.libs import helpers
     from sqlalchemy import func
     import calendar
@@ -4159,6 +4163,69 @@ def monthly_report_cron():
         )
         product_map = {p.sku: p for p in products}
 
+        product_id_to_sku = {p.id: p.sku for p in products}
+        product_ids = list(product_id_to_sku.keys())
+
+        proc_types = (
+            db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+            .join(
+                ProcurementType,
+                ProductProcurementType.procurement_type_id == ProcurementType.id,
+            )
+            .filter(ProductProcurementType.product_id.in_(product_ids))
+            .all()
+        )
+        sku_proc_types = {}
+        for pt in proc_types:
+            sku_ = product_id_to_sku[pt.product_id]
+            if sku_ not in sku_proc_types:
+                sku_proc_types[sku_] = []
+            sku_proc_types[sku_].append(pt.name)
+
+        inhouse_product_ids = []
+        for p_id, sku_ in product_id_to_sku.items():
+            p_types = sku_proc_types.get(sku_, [])
+            if any(t.lower() == "in-house" for t in p_types):
+                inhouse_product_ids.append(p_id)
+
+        # Check BOMs
+        bom_exists_map = {}
+        if inhouse_product_ids:
+            bom_mat_query = (
+                db.session.query(BOMMaterial.parent_id)
+                .filter(BOMMaterial.parent_id.in_(inhouse_product_ids))
+                .distinct()
+                .all()
+            )
+            for r in bom_mat_query:
+                bom_exists_map[r[0]] = True
+
+            remaining_ids = [
+                pid for pid in inhouse_product_ids if pid not in bom_exists_map
+            ]
+            if remaining_ids:
+                prod_bom_query = (
+                    db.session.query(ProductBOM.parent_id)
+                    .filter(ProductBOM.parent_id.in_(remaining_ids))
+                    .distinct()
+                    .all()
+                )
+                for r in prod_bom_query:
+                    bom_exists_map[r[0]] = True
+
+            remaining_ids = [
+                pid for pid in inhouse_product_ids if pid not in bom_exists_map
+            ]
+            if remaining_ids:
+                prod_bombing_query = (
+                    db.session.query(ProductBombing.product_id)
+                    .filter(ProductBombing.product_id.in_(remaining_ids))
+                    .distinct()
+                    .all()
+                )
+                for r in prod_bombing_query:
+                    bom_exists_map[r[0]] = True
+
         # Prepare lookup maps
         # 1. Target Month Targets
         tm_map = {}  # sku -> channel -> data
@@ -4186,9 +4253,21 @@ def monthly_report_cron():
                 mtd_map[m.sku] = {}
             mtd_map[m.sku][m.channel_name] = m.qty_mtd or 0
 
+        def format_month(yyyy_mm):
+            try:
+                import datetime
+
+                y, m = yyyy_mm.split("-")
+                return datetime.date(int(y), int(m), 1).strftime("%b %Y").upper()
+            except:
+                return yyyy_mm
+
         # 3. Allocations for Target Month
+        from core.models.user.user import User
+
         allocs = (
-            db.session.query(HeroSKUAllocationLog)
+            db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+            .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
             .filter(
                 HeroSKUAllocationLog.month == target_month_str,
                 HeroSKUAllocationLog.sku.in_(target_skus_list),
@@ -4201,7 +4280,7 @@ def monthly_report_cron():
         y, mo = [int(x) for x in target_month_str.split("-")]
         _, total_days = calendar.monthrange(y, mo)
 
-        for a in allocs:
+        for a, user_name in allocs:
             if a.sku not in alloc_map:
                 alloc_map[a.sku] = {}
             if a.channel_name not in alloc_map[a.sku]:
@@ -4209,14 +4288,6 @@ def monthly_report_cron():
             alloc_map[a.sku][a.channel_name].append(a)
 
             # Save for logs sheet
-            user_name = "System"
-            if a.allocated_by:
-                from core.models.user.user import User
-
-                u = db.session.get(User, a.allocated_by)
-                if u:
-                    user_name = u.name
-
             alloc_logs_data.append(
                 {
                     "SKU": a.sku,
@@ -4228,7 +4299,7 @@ def monthly_report_cron():
                         if a.allocated_at
                         else ""
                     ),
-                    "Allocated By": user_name,
+                    "Allocated By": user_name or "System",
                 }
             )
 
@@ -4256,15 +4327,18 @@ def monthly_report_cron():
                 planned_months.add(m)
 
         # 5. Future targets
-        fm_map = {}  # sku -> month -> {inv, sales}
+        fm_map = {}  # sku -> month -> channel -> {inv, sales}
         future_months_set = set()
         for t in fm_targets:
             if t.sku not in fm_map:
                 fm_map[t.sku] = {}
             if t.month not in fm_map[t.sku]:
-                fm_map[t.sku][t.month] = {"inv": 0, "sales": 0}
-            fm_map[t.sku][t.month]["inv"] += t.inventory_qty
-            fm_map[t.sku][t.month]["sales"] += t.sales_qty
+                fm_map[t.sku][t.month] = {}
+            if t.channel_name not in fm_map[t.sku][t.month]:
+                fm_map[t.sku][t.month][t.channel_name] = {"inv": 0, "sales": 0}
+
+            fm_map[t.sku][t.month][t.channel_name]["inv"] += t.inventory_qty
+            fm_map[t.sku][t.month][t.channel_name]["sales"] += t.sales_qty
             future_months_set.add(t.month)
 
         future_months_list = sorted(list(future_months_set))
@@ -4313,38 +4387,51 @@ def monthly_report_cron():
 
             tickets_query = (
                 db.session.query(
-                    TicketSku.sku,
+                    TicketSku.sku_id,
                     func.sum(
                         TicketSku.qty - func.coalesce(TicketSku.completion_qty, 0)
                     ).label("ticket_pending_qty"),
                 )
                 .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
-                .filter(TicketSku.sku.in_(target_skus_list))
-                .filter(~Ticket.app_status.in_(["Completed", "Cancelled", "Rejected"]))
-                .group_by(TicketSku.sku)
+                .filter(Ticket.ticket_type == "Inventory")
+                .filter(Ticket.assigned_department == "Production")
+                .filter(Ticket.status != "Completed")
+                .filter(Ticket.status != "Cancelled")
+                .filter(TicketSku.sku_id.in_(product_ids))
+                .group_by(TicketSku.sku_id)
                 .all()
             )
 
             ticket_map = {
-                r.sku: float(r.ticket_pending_qty or 0) for r in tickets_query
+                product_id_to_sku.get(r.sku_id): max(
+                    0, float(r.ticket_pending_qty or 0)
+                )
+                for r in tickets_query
+                if product_id_to_sku.get(r.sku_id)
             }
         except Exception as e:
             print("Failed to fetch tickets pipeline for report:", e)
             ticket_map = {}
 
-        # 7. Planned Qty
+        # 7. Planned Qty (Not Raised)
+        from core.models.planner.hero_sku_targets import HeroSKUPlanDocument
+
         planned_qty_query = (
             db.session.query(
                 HeroSKUPlanItem.sku,
                 func.sum(HeroSKUPlanItem.planned_qty).label("total_planned"),
             )
             .join(HeroSKUPlan, HeroSKUPlanItem.plan_id == HeroSKUPlan.id)
+            .outerjoin(
+                HeroSKUPlanDocument, HeroSKUPlan.id == HeroSKUPlanDocument.plan_id
+            )
             .filter(HeroSKUPlanItem.sku.in_(target_skus_list))
             .filter(
                 HeroSKUPlan.status.in_(
                     [HeroSKUPlanStatusEnum.CONFIRMED, HeroSKUPlanStatusEnum.DRAFT]
                 )
             )
+            .filter(HeroSKUPlanDocument.id == None)
             .group_by(HeroSKUPlanItem.sku)
             .all()
         )
@@ -4380,6 +4467,7 @@ def monthly_report_cron():
                 else:
                     active_days = total_days
                 weighted_sum += qty * active_days
+
             return min(100, (weighted_sum / ideal_sum) * 100) if ideal_sum > 0 else 0
 
         individual_rows = []
@@ -4391,134 +4479,192 @@ def monthly_report_cron():
                 continue
 
             row = {}
-            row["SKU Info"] = {"SKU": sku, "Product Name": prod.name}
+
+            p_types = sku_proc_types.get(sku, [])
+            proc_type_str = ", ".join(p_types) if p_types else "Procured"
+            is_inhouse = any(t.lower() == "in-house" for t in p_types)
+            bom_str = ""
+            if is_inhouse:
+                bom_str = "Yes" if bom_exists_map.get(prod.id) else "No"
+
+            sku_info = {
+                "SKU": sku,
+                "Product Name": prod.name,
+                "Procurement Type": proc_type_str,
+            }
+            if is_inhouse:
+                sku_info["Is BOM exists?"] = bom_str
+
+            row["DETAILS"] = {"SKU Info": sku_info}
 
             tm_sku_data = tm_map.get(sku, {})
             total_inv = 0
             total_sales_target = 0
             total_sales_done = 0
+            total_alloc_pct_sum = 0
+            total_inv_for_alloc = 0
+
+            current_month_key = f"CURRENT: {format_month(target_month_str)}"
+            row[current_month_key] = {}
 
             for ch in HERO_CHANNELS:
                 ch_data = tm_sku_data.get(ch, {})
                 inv = ch_data.get("inventory_qty", 0)
                 st = ch_data.get("sales_target", 0)
                 sd = mtd_map.get(sku, {}).get(ch, 0)
+
                 alloc_pct = _get_alloc_pct(sku, ch, inv)
 
                 total_inv += inv
                 total_sales_target += st
                 total_sales_done += sd
 
-                row[ch] = {
+                if inv > 0:
+                    total_alloc_pct_sum += alloc_pct * inv
+                    total_inv_for_alloc += inv
+
+                row[current_month_key][ch] = {
                     "Priority": ch_data.get("priority", "NORMAL"),
-                    "Inventory Qty": inv,
+                    "Inventory Req. Qty": inv,
                     "Allocation %": round(alloc_pct, 1),
                     "Sales Target": st,
-                    "Sales Done": sd,
+                    "Monthly Sales": sd,
                 }
 
-            if total_inv > 0:
-                total_ideal = total_inv * total_days
-                total_weighted = 0
-                for ch in HERO_CHANNELS:
-                    logs = alloc_map.get(sku, {}).get(ch, [])
-                    for log in logs:
-                        qty = log.allocated_qty
-                        if qty <= 0:
-                            continue
-                        if log.allocated_at:
-                            if log.allocated_at.tzinfo is None:
-                                log_date = pytz.utc.localize(
-                                    log.allocated_at
-                                ).astimezone(pytz.timezone("Asia/Kolkata"))
-                            else:
-                                log_date = log.allocated_at.astimezone(
-                                    pytz.timezone("Asia/Kolkata")
-                                )
-                            log_y, log_mo = log_date.year, log_date.month
-                            if log_y < y or (log_y == y and log_mo < mo):
-                                active_days = total_days
-                            elif log_y == y and log_mo == mo:
-                                active_days = max(0, total_days - log_date.day + 1)
-                            else:
-                                active_days = 0
-                        else:
-                            active_days = total_days
-                        total_weighted += qty * active_days
-                total_alloc_pct = min(100, (total_weighted / total_ideal) * 100)
-            else:
-                total_alloc_pct = 0
-
-            row["Totals"] = {
-                "Total Inventory": total_inv,
+            total_alloc_pct = (
+                (total_alloc_pct_sum / total_inv_for_alloc)
+                if total_inv_for_alloc > 0
+                else 0
+            )
+            row[current_month_key]["Totals"] = {
+                "Total Inventory Req. Qty": total_inv,
                 "Total Allocation %": round(total_alloc_pct, 1),
                 "Total Sales Target": total_sales_target,
-                "Total Sales Done": total_sales_done,
+                "Total Monthly Sales": total_sales_done,
             }
 
-            fm_statuses = []
-            for m in future_months_list:
-                if m in locked_months:
-                    fm_statuses.append(f"{m}: Locked")
-                elif m in planned_months:
-                    fm_statuses.append(f"{m}: Planned")
-            row["Status"] = {"Future Month Status": ", ".join(fm_statuses)}
-
-            row["Pipeline"] = {
-                "Current Live Stock": prod.available_stock or 0,
-                "PR Raised Qty": pr_map.get(sku, 0),
-                "Open PO Qty": po_map.get(sku, 0),
-                "Ticket Pending Qty": ticket_map.get(sku, 0),
+            row["STOCK & PIPELINE"] = {
+                "Status": {"Future Month Status": "Not Targeted"}
             }
-
-            def format_month(yyyy_mm):
-                try:
-                    import datetime
-
-                    y, m = yyyy_mm.split("-")
-                    return datetime.date(int(y), int(m), 1).strftime("%b %Y").upper()
-                except:
-                    return yyyy_mm
-
             total_fm_inv = 0
             total_fm_sales = 0
-            fm_sku_data = fm_map.get(sku, {})
+
+            if sku in fm_map:
+                fm_sku_data = fm_map[sku]
+                row["STOCK & PIPELINE"]["Status"][
+                    "Future Month Status"
+                ] = f"Planned (Qty: {planned_map.get(sku, 0)})"
+            else:
+                fm_sku_data = {}
+
             for m in future_months_list:
-                inv = fm_sku_data.get(m, {}).get("inv", 0)
-                sales = fm_sku_data.get(m, {}).get("sales", 0)
-                total_fm_inv += inv
-                total_fm_sales += sales
-                row[f"Future: {format_month(m)}"] = {
-                    "Inventory Qty": inv,
-                    "Sales Qty": sales,
+                m_data = fm_sku_data.get(m, {})
+                m_inv_total = 0
+                m_sales_total = 0
+
+                future_key = f"FUTURE: {format_month(m)}"
+                row[future_key] = {}
+
+                for ch in HERO_CHANNELS:
+                    ch_inv = m_data.get(ch, {}).get("inv", 0)
+                    ch_sales = m_data.get(ch, {}).get("sales", 0)
+                    m_inv_total += ch_inv
+                    m_sales_total += ch_sales
+
+                    row[future_key][ch] = {
+                        "Inv Req Qty": ch_inv,
+                        "Sales Tgt": ch_sales,
+                    }
+
+                row[future_key]["Totals"] = {
+                    "Total Inv Req Qty": m_inv_total,
+                    "Total Sales Tgt": m_sales_total,
                 }
 
-            row["Future Totals"] = {
-                "Total Future Inventory": total_fm_inv,
-                "Total Future Sales": total_fm_sales,
+                total_fm_inv += m_inv_total
+                total_fm_sales += m_sales_total
+
+            row["FUTURE TOTALS"] = {
+                "Aggregate": {
+                    "Final Total Future Inventory Req": total_fm_inv,
+                    "Final Total Future Sales Tgt": total_fm_sales,
+                }
             }
 
-            row["Planned"] = {"Planned Qty": planned_map.get(sku, 0)}
+            live_stock = prod.available_stock or 0
+            if is_inhouse:
+                pr_val = 0
+                po_val = 0
+                ticket_val = ticket_map.get(sku, 0)
+                pr_display = "-"
+                po_display = "-"
+                ticket_display = ticket_val
+            else:
+                pr_val = pr_map.get(sku, 0)
+                po_val = po_map.get(sku, 0)
+                ticket_val = 0
+                pr_display = pr_val
+                po_display = po_val
+                ticket_display = "-"
+
+            total_stock_on_hand = live_stock + pr_val + po_val + ticket_val
+
+            row["STOCK & PIPELINE"]["Stock Data"] = {
+                "Current Live Stock": live_stock,
+                "PR Raised Qty": pr_display,
+                "Open PO Qty": po_display,
+                "Ticket Pending Qty": ticket_display,
+                "Total Stock On Hand": total_stock_on_hand,
+            }
+
+            net_req = max(0, total_fm_inv - total_stock_on_hand)
 
             tags = []
             was_targeted_tm = sku in tm_map
             was_targeted_fm = sku in fm_map
-            if (
-                was_targeted_tm
-                and not was_targeted_fm
-                and (prod.available_stock or 0) > 0
-            ):
-                tags.append("Overstocked")
-            if was_targeted_tm and not was_targeted_fm:
-                tags.append("Dropped")
+
+            abs_sales_pct = (
+                (total_sales_done / total_sales_target * 100)
+                if total_sales_target > 0
+                else 0
+            )
+
+            eff_denom = total_inv * (total_alloc_pct / 100.0)
+            eff_sales_pct = (total_sales_done / eff_denom * 100) if eff_denom > 0 else 0
+
             if not was_targeted_tm and was_targeted_fm:
-                tags.append("New SKU")
-            if was_targeted_tm and total_sales_target > 0:
-                if total_sales_done < 0.5 * total_sales_target:
-                    tags.append("Underperforming")
-                elif total_sales_done >= 0.85 * total_sales_target:
-                    tags.append("On Track")
-            row["Analysis"] = {"Smart Analysis": ", ".join(tags)}
+                tags.append(f"New SKU (Starting Stock: {live_stock})")
+
+            elif was_targeted_tm and not was_targeted_fm:
+                if live_stock <= 0:
+                    tags.append("Dropped")
+                else:
+                    if abs_sales_pct >= 100:
+                        tags.append("Overstocked & Dropped (Over-Procured)")
+                    elif total_alloc_pct >= 85:
+                        tags.append(
+                            f"Overstocked & Dropped (Market Failure: Sales at {round(abs_sales_pct)}%)"
+                        )
+                    else:
+                        tags.append(
+                            f"Overstocked & Dropped (Poor Allocation: {round(total_alloc_pct)}%)"
+                        )
+
+            elif was_targeted_tm and was_targeted_fm:
+                if total_sales_target > 0:
+                    if abs_sales_pct < 100:
+                        msg = f"Underperforming (Absolute: {round(abs_sales_pct)}%, Effective: {round(eff_sales_pct)}%)"
+                        if total_alloc_pct < 85:
+                            msg += f" [Warning: Low Allocation at {round(total_alloc_pct)}%]"
+                        tags.append(msg)
+                    else:
+                        tags.append(f"On Track ({round(abs_sales_pct)}%)")
+
+            row["PLANNING & ANALYSIS"] = {
+                "Net Required": {"Net Required Qty": net_req},
+                "Planned": {"Planned (Not Raised)": planned_map.get(sku, 0)},
+                "Analysis": {"Smart Analysis": " | ".join(tags) if tags else "N/A"},
+            }
 
             if prod.is_bundle:
                 bundle_rows.append(row)
@@ -4546,78 +4692,159 @@ def monthly_report_cron():
             if not data_rows:
                 return
 
-            top_headers = []
-            sub_headers = []
+            current_month_key = f"CURRENT: {format_month(target_month_str)}"
 
-            def format_month(yyyy_mm):
-                try:
-                    import datetime
-
-                    y, m = yyyy_mm.split("-")
-                    return datetime.date(int(y), int(m), 1).strftime("%b %Y").upper()
-                except:
-                    return yyyy_mm
-
-            group_keys = [
-                "SKU Info",
-                *HERO_CHANNELS,
-                "Totals",
-                "Status",
-                "Pipeline",
-                *[f"Future: {format_month(m)}" for m in future_months_list],
-                "Future Totals",
-                "Planned",
-                "Analysis",
+            top_level_keys = [
+                "DETAILS",
+                current_month_key,
+                "STOCK & PIPELINE",
             ]
+            for m in future_months_list:
+                top_level_keys.append(f"FUTURE: {format_month(m)}")
+            top_level_keys.append("FUTURE TOTALS")
+            top_level_keys.append("PLANNING & ANALYSIS")
 
             col_idx = 1
-            for g in group_keys:
-                if g not in data_rows[0]:
-                    continue
-                sub_keys = list(data_rows[0][g].keys())
-                span = len(sub_keys)
+            headers = []  # list of tuples (top, group, sub)
 
-                if span > 1:
+            first_row = data_rows[0]
+
+            for top_key in top_level_keys:
+                if top_key not in first_row:
+                    continue
+
+                group_dict = first_row[top_key]
+                if top_key == current_month_key or top_key.startswith("FUTURE:"):
+                    group_keys = HERO_CHANNELS + ["Totals"]
+                else:
+                    group_keys = list(group_dict.keys())
+
+                top_start_col = col_idx
+
+                for group_key in group_keys:
+                    if group_key not in group_dict:
+                        continue
+                    sub_dict = group_dict[group_key]
+                    sub_keys = list(sub_dict.keys())
+
+                    group_start_col = col_idx
+
+                    for sub_key in sub_keys:
+                        headers.append((top_key, group_key, sub_key))
+
+                        c = ws.cell(row=3, column=col_idx, value=sub_key)
+                        c.fill = sub_header_fill
+                        c.font = sub_header_font
+                        c.alignment = center_align
+
+                        col_idx += 1
+
+                    span = len(sub_keys)
+                    if span > 1:
+                        ws.merge_cells(
+                            start_row=2,
+                            start_column=group_start_col,
+                            end_row=2,
+                            end_column=group_start_col + span - 1,
+                        )
+                    c = ws.cell(row=2, column=group_start_col, value=group_key)
+                    c.fill = header_fill
+                    c.font = header_font
+                    c.alignment = center_align
+
+                top_span = col_idx - top_start_col
+                if top_span > 1:
                     ws.merge_cells(
                         start_row=1,
-                        start_column=col_idx,
+                        start_column=top_start_col,
                         end_row=1,
-                        end_column=col_idx + span - 1,
+                        end_column=top_start_col + top_span - 1,
                     )
-                cell = ws.cell(row=1, column=col_idx, value=g)
-                cell.fill = header_fill
-                cell.font = header_font
-                cell.alignment = center_align
+                c = ws.cell(row=1, column=top_start_col, value=top_key)
+                top_fill = PatternFill(
+                    start_color="312E81", end_color="312E81", fill_type="solid"
+                )
+                c.fill = top_fill
+                c.font = header_font
+                c.alignment = center_align
 
-                for idx, sk in enumerate(sub_keys):
-                    c = ws.cell(row=2, column=col_idx + idx, value=sk)
-                    c.fill = sub_header_fill
-                    c.font = sub_header_font
-                    c.alignment = center_align
-                    sub_headers.append((g, sk))
-
-                col_idx += span
-
-            for r_idx, row_data in enumerate(data_rows, start=3):
-                c_idx = 1
-                for g, sk in sub_headers:
-                    val = row_data.get(g, {}).get(sk, "")
+            for r_idx, row_data in enumerate(data_rows, start=4):
+                for c_idx, (top_key, group_key, sub_key) in enumerate(headers, start=1):
+                    val = row_data.get(top_key, {}).get(group_key, {}).get(sub_key, "")
                     ws.cell(row=r_idx, column=c_idx, value=val)
-                    c_idx += 1
 
         write_sheet(ws_ind, individual_rows)
         write_sheet(ws_bun, bundle_rows)
 
         if alloc_logs_data:
-            df_logs = pd.DataFrame(alloc_logs_data)
-            for r in dataframe_to_rows(df_logs, index=False, header=True):
-                ws_logs.append(r)
+            # Avoid pandas memory overhead by using openpyxl directly
+            headers_logs = list(alloc_logs_data[0].keys())
+            ws_logs.append(headers_logs)
             for cell in ws_logs[1]:
                 cell.fill = header_fill
                 cell.font = header_font
                 cell.alignment = center_align
+
+            for log in alloc_logs_data:
+                ws_logs.append([log.get(h, "") for h in headers_logs])
         else:
             ws_logs.append(["No allocation logs for this month"])
+
+        ws_logic = wb.create_sheet("Calculations & Logic")
+        ws_logic.append(["Metric", "Calculation / Formula", "Explanation"])
+        logic_rows = [
+            [
+                "Absolute Sales %",
+                "(Total Monthly Sales / Total Sales Target) * 100",
+                "A straightforward percentage of how much was sold vs the target for the month.",
+            ],
+            [
+                "Allocation % (Channel)",
+                "Time-Weighted calculation",
+                "If allocated early in the month, counts as 100% of that allocation. If allocated on day 15 of a 30-day month, counts as 50%. Ideal sum is Target * Total Days.",
+            ],
+            [
+                "Allocation % (Total)",
+                "Weighted Average across all channels",
+                "Takes each channel's Allocation % multiplied by its Inventory Req Qty, summed up, and divided by Total Inventory Req Qty.",
+            ],
+            [
+                "Effective Sales %",
+                "(Total Monthly Sales / (Total Inventory * (Allocation % / 100))) * 100",
+                "Measures sales performance against the actual 'effective' stock available based on the time-weighted allocation. Shows true performance despite late stock.",
+            ],
+            [
+                "Smart Analysis: Overstocked & Dropped",
+                "Targeted in current month but NOT in future month",
+                "Sub-tags indicate if it was due to over-procurement (>100% sales), market failure (good allocation but low sales), or poor allocation (stock arrived too late).",
+            ],
+            [
+                "Smart Analysis: Underperforming",
+                "Sales < 100% target and targeted in future months",
+                "Also flags if low allocation was the primary driver (<85%).",
+            ],
+            [
+                "Smart Analysis: On Track",
+                "Sales >= 100% target",
+                "SKU met or exceeded expectations.",
+            ],
+            [
+                "Smart Analysis: New SKU",
+                "Not targeted in current month but targeted in future",
+                "Lists the starting stock level for the new product.",
+            ],
+        ]
+        for r in logic_rows:
+            ws_logic.append(r)
+
+        for cell in ws_logic[1]:
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = center_align
+
+        ws_logic.column_dimensions["A"].width = 35
+        ws_logic.column_dimensions["B"].width = 80
+        ws_logic.column_dimensions["C"].width = 100
 
         out = BytesIO()
         wb.save(out)

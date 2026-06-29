@@ -533,6 +533,96 @@ def list_all_products(user_id, user_role):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+from core.libs.product_email import get_pending_stage_info
+
+
+@product_resources.route(
+    "/pending-action-summary", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_pending_action_summary(user_id, user_role):
+    """
+    Returns a unique list of pending action keys (e.g. 'name_desc', 'pricing', etc.)
+    that currently exist across all unapproved Finished Goods.
+    """
+    try:
+        # Get all unapproved finished goods
+        unapproved_fgs = Product.query.filter(
+            Product.is_product_approved == False,
+            db.cast(Product.type, db.String).ilike("%Finished%Goods%"),
+        ).all()
+
+        active_pending_keys = set()
+
+        for p in unapproved_fgs:
+            is_procured = (
+                any(pt.procurement_type_id == 2 for pt in p.procurement_type_links)
+                if p.procurement_type_links
+                else False
+            )
+            is_in_house = (
+                any(pt.procurement_type_id in [1, 3] for pt in p.procurement_type_links)
+                if p.procurement_type_links
+                else False
+            )
+
+            # Stage 2 checks
+            if not p.procurement_type_links:
+                active_pending_keys.add("procurement_type")
+            if not p.name or not p.description:
+                active_pending_keys.add("name_desc")
+            if not p.mrp or not p.asp:
+                active_pending_keys.add("pricing")
+            if p.cogs is None or p.cogs <= 0:
+                active_pending_keys.add(
+                    "pricing"
+                )  # Maps to Pricing (MRP/ASP/COP/COGS) in UI
+            if p.requires_dimensions is not False:
+                if (
+                    not p.weight
+                    or not p.height_dimension
+                    or not p.length_dimension
+                    or not p.width_dimension
+                ):
+                    active_pending_keys.add("dimensions")
+            if is_procured and (
+                not p.vendor_lead_time or not p.moq or not p.preferred_vendor_links
+            ):
+                active_pending_keys.add("vendor")
+            if is_in_house and not p.min_batch_qty:
+                active_pending_keys.add("min_batch")
+            if is_in_house and not p.has_bom:
+                active_pending_keys.add("bom")
+            if not p.hsn:
+                active_pending_keys.add("hsn")
+
+            # Parallel checks
+            if p.competitor_price is None:
+                active_pending_keys.add("competitor_price")
+            if p.min_launch_qty is None:
+                active_pending_keys.add("min_launch_qty")
+
+            # Barcode check
+            if p.requires_barcode_sku is not False and not p.barcode:
+                active_pending_keys.add("barcode")
+
+            # Stage 4 checks
+            if not p.created_in_vinculum:
+                active_pending_keys.add("vinculum")
+            if not p.created_in_tally:
+                active_pending_keys.add("tally")
+
+        return APIResponse.respond({"active_actions": list(active_pending_keys)}, 200)
+
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return APIResponse.respond(
+            {"message": "Internal Server Error", "error": str(e)}, 500
+        )
+
+
 @product_resources.route("/", methods=["GET"], strict_slashes=False)
 @check_jwt
 @cache.cached(timeout=900, key_prefix="products", query_string=True)
@@ -548,6 +638,9 @@ def list_products(user_id, user_role):
         rm_category_ids = request.args.get("rm_category_ids", "", type=str)
         is_approved = request.args.get("is_approved", None, type=str)
         approval_stage = request.args.get("approval_stage", None, type=str)
+        year = request.args.get("year", None, type=int)
+        month = request.args.get("month", None, type=int)
+        pending_action = request.args.get("pending_action", None, type=str)
 
         # Validation for page and per_page
         if page < 1:
@@ -567,11 +660,11 @@ def list_products(user_id, user_role):
         if is_unapproved:
             products_query = Product.query.options(
                 joinedload(Product.main_product_type)
-            ).order_by(db.asc(Product.created_at))
+            ).order_by(db.desc(Product.created_at))
         else:
             products_query = Product.query.options(
                 joinedload(Product.main_product_type)
-            ).order_by(db.asc(Product.sku))
+            ).order_by(db.desc(Product.created_at))
 
         if main_type_id is not None:
             if main_type_id == -1:
@@ -587,7 +680,12 @@ def list_products(user_id, user_role):
             if product_type.lower() == "none":
                 products_query = products_query.filter(Product.type == None)
             else:
-                products_query = products_query.filter(Product.type == product_type)
+                try:
+                    # Convert string like "Finished Goods" to the TypeEnum member
+                    enum_val = TypeEnum(product_type)
+                    products_query = products_query.filter(Product.type == enum_val)
+                except ValueError:
+                    pass
 
         if is_approved is not None:
             if is_approved.lower() == "true":
@@ -597,6 +695,133 @@ def list_products(user_id, user_role):
             elif is_approved.lower() == "false":
                 products_query = products_query.filter(
                     Product.is_product_approved == False
+                )
+
+        if year:
+            products_query = products_query.filter(
+                db.extract("year", Product.created_at) == year
+            )
+        if month:
+            products_query = products_query.filter(
+                db.extract("month", Product.created_at) == month
+            )
+
+        if pending_action:
+            # Optimize: Pending actions only apply to unapproved finished goods
+            products_query = products_query.filter(
+                Product.is_product_approved == False,
+                Product.type == TypeEnum.finished_goods,
+            )
+
+            if pending_action == "name_desc":
+                products_query = products_query.filter(
+                    db.or_(
+                        Product.name == None,
+                        Product.name == "",
+                        Product.description == None,
+                        Product.description == "",
+                    )
+                )
+            elif pending_action == "pricing":
+                products_query = products_query.filter(
+                    db.or_(
+                        Product.mrp == None,
+                        Product.mrp <= 0,
+                        Product.asp == None,
+                        Product.asp <= 0,
+                        Product.cogs == None,
+                        Product.cogs <= 0,
+                        Product.cop == None,
+                        Product.cop <= 0,
+                    )
+                )
+            elif pending_action == "tags":
+                products_query = products_query.filter(db.not_(Product.tag_links.any()))
+            elif pending_action == "dimensions":
+                products_query = products_query.filter(
+                    db.and_(
+                        Product.requires_dimensions != False,
+                        db.or_(
+                            Product.weight == None,
+                            Product.weight <= 0,
+                            Product.height_dimension == None,
+                            Product.height_dimension <= 0,
+                            Product.width_dimension == None,
+                            Product.width_dimension <= 0,
+                            Product.length_dimension == None,
+                            Product.length_dimension <= 0,
+                        ),
+                    )
+                )
+            elif pending_action == "procurement_type":
+                products_query = products_query.filter(
+                    db.not_(Product.procurement_type_links.any())
+                )
+            elif pending_action == "vendor":
+                products_query = products_query.filter(
+                    db.and_(
+                        Product.procurement_type_links.any(
+                            ProductProcurementType.procurement_type_id == 2
+                        ),
+                        db.or_(
+                            Product.vendor_lead_time == None,
+                            Product.vendor_lead_time <= 0,
+                            Product.moq == None,
+                            Product.moq <= 0,
+                            db.not_(Product.preferred_vendor_links.any()),
+                        ),
+                    )
+                )
+            elif pending_action == "bom":
+                products_query = products_query.filter(
+                    db.and_(
+                        Product.procurement_type_links.any(
+                            ProductProcurementType.procurement_type_id.in_([1, 3])
+                        ),
+                        db.not_(
+                            db.session.query(BOMMaterial.id)
+                            .filter(BOMMaterial.parent_id == Product.id)
+                            .exists()
+                        ),
+                    )
+                )
+            elif pending_action == "min_batch":
+                products_query = products_query.filter(
+                    db.and_(
+                        Product.procurement_type_links.any(
+                            ProductProcurementType.procurement_type_id == 1
+                        ),
+                        db.or_(
+                            Product.min_batch_qty == None, Product.min_batch_qty <= 0
+                        ),
+                    )
+                )
+            elif pending_action == "hsn":
+                products_query = products_query.filter(Product.hsn == None)
+            elif pending_action == "barcode":
+                products_query = products_query.filter(
+                    db.and_(
+                        Product.main_product_type.has(requires_barcode=True),
+                        db.or_(Product.barcode == None, Product.barcode == ""),
+                    )
+                )
+            elif pending_action == "competitor_price":
+                products_query = products_query.filter(Product.competitor_price == None)
+            elif pending_action == "min_launch_qty":
+                products_query = products_query.filter(Product.min_launch_qty == None)
+            elif pending_action == "vinculum":
+                products_query = products_query.filter(
+                    db.or_(
+                        Product.created_in_vinculum == False,
+                        Product.created_in_vinculum == None,
+                    )
+                )
+            elif pending_action == "tally":
+                products_query = products_query.filter(
+                    db.or_(
+                        Product.created_in_tally == False,
+                        Product.created_in_tally == None,
+                    )
                 )
 
         if approval_stage:
@@ -653,6 +878,8 @@ def list_products(user_id, user_role):
                 Product.asp > 0,
                 Product.cogs != None,
                 Product.cogs > 0,
+                Product.cop != None,
+                Product.cop > 0,
                 Product.weight != None,
                 Product.weight > 0,
                 Product.height_dimension != None,

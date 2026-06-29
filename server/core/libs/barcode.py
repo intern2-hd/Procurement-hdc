@@ -13,7 +13,7 @@ from reportlab.pdfbase.pdfmetrics import stringWidth
 def mm_to_points(mm_value):
     return mm_value * mm
 
-# this demo label processing work Rs added ........... 
+# this demo label processing work Rs added ........... (apporved from 15-06-2026)
 def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
     """
     General label drawing with proper left/right margins.
@@ -406,137 +406,141 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
 # here myntra manali ma'am clp-0356  label
 
+def draw_myntaSjit_label(
+        c,
+        width,
+        height,
+        mrp,
+        sku,
+        barcode_data,
+        category,
+        myntra_style_id="",
+        size="",
+        copies=1,
+        x_offset=6,
+        y_offset=4
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
 
+    now = datetime.now()
+    month = now.strftime("%b").upper()
+    year = now.year
 
-# def draw_general_label(
-#         c,
-#         width,
-#         height,
-#         mrp,
-#         sku,
-#         barcode_data,
-#         category,
-#         myntra_style_id="",
-#         copies=1,
-#         x_offset=6,
-#         y_offset=4
-# ):
-#     from datetime import datetime
-#     from reportlab.graphics.barcode import code128
+    for _ in range(int(copies)):
 
-#     now = datetime.now()
-#     month = now.strftime("%b").upper()
-#     year = now.year
+        # =====================================================
+        # PADDING / MARGINS
+        # =====================================================
+        content_x = x_offset + 4         # Left text alignment
+        right_x = width - x_offset - 4   # Right text alignment
 
-#     for _ in range(copies):
+        # =====================================================
+        # BARCODE
+        # =====================================================
+        barcode = code128.Code128(
+            barcode_data,
+            barHeight=height * 0.45,  # Reduced slightly to ensure bottom clearance
+            barWidth=1.2
+        )
 
-#         # =====================================================
-#         # PADDING / MARGINS
-#         # =====================================================
-#         content_x = x_offset + 4         # Left text alignment
-#         right_x = width - x_offset - 4   # Right text alignment
+        available_width = width - (x_offset * 2)
 
-#         # =====================================================
-#         # BARCODE
-#         # =====================================================
-#         barcode = code128.Code128(
-#             barcode_data,
-#             barHeight=height * 0.45,  # Reduced slightly to ensure bottom clearance
-#             barWidth=1.2
-#         )
+        if barcode.width > available_width:
+            scale_factor = available_width / barcode.width
+        else:
+            scale_factor = 1
 
-#         available_width = width - (x_offset * 2)
+        barcode_width_scaled = barcode.width * scale_factor
+        bc_x = (width - barcode_width_scaled) / 2
 
-#         if barcode.width > available_width:
-#             scale_factor = available_width / barcode.width
-#         else:
-#             scale_factor = 1
+        # Barcode top position
+        bc_y = height - y_offset - 12
 
-#         barcode_width_scaled = barcode.width * scale_factor
-#         bc_x = (width - barcode_width_scaled) / 2
+        c.saveState()
+        c.translate(bc_x, bc_y)
+        c.scale(scale_factor, 1)
+        barcode.drawOn(c, 0, 0)
+        c.restoreState()
 
-#         # Barcode top position
-#         bc_y = height - y_offset - 12
+        # =====================================================
+        # BARCODE NUMBER
+        # =====================================================
+        c.setFont("Helvetica-Bold", 8.5)
+        bc_text_y = bc_y - 7
+        c.drawCentredString(width / 2, bc_text_y, barcode_data)
 
-#         c.saveState()
-#         c.translate(bc_x, bc_y)
-#         c.scale(scale_factor, 1)
-#         barcode.drawOn(c, 0, 0)
-#         c.restoreState()
+        # =====================================================
+        # MRP + TAX + SKU
+        # =====================================================
+        info_y = bc_text_y - 11
 
-#         # =====================================================
-#         # BARCODE NUMBER
-#         # =====================================================
-#         c.setFont("Helvetica-Bold", 8.5)
-#         bc_text_y = bc_y - 7
-#         c.drawCentredString(width / 2, bc_text_y, barcode_data)
+        # MRP (Left)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(content_x, info_y, f"MRP: Rs. {mrp}/-")
 
-#         # =====================================================
-#         # MRP + TAX + SKU
-#         # =====================================================
-#         info_y = bc_text_y - 11
+        # TAX TEXT (Center)
+        c.setFont("Helvetica", 6.5) # Made standard for cleaner look
+        c.drawCentredString(width / 2, info_y, "(Incl. of all taxes)")
 
-#         # MRP (Left)
-#         c.setFont("Helvetica-Bold", 9.5)
-#         c.drawString(content_x, info_y, f"MRP: Rs. {mrp}/-")
+        # SKU (Right)
+        c.setFont("Helvetica-Bold", 8)
+        c.drawRightString(right_x, info_y, f"{sku}")
 
-#         # TAX TEXT (Center)
-#         c.setFont("Helvetica", 6.5) # Made standard for cleaner look
-#         c.drawCentredString(width / 2, info_y, "(Incl. of all taxes)")
+        # =====================================================
+        # MANUFACTURER & ADDRESS
+        # =====================================================
+        y_line = info_y - 11
 
-#         # SKU (Right)
-#         c.setFont("Helvetica-Bold", 8)
-#         c.drawRightString(right_x, info_y, f"{sku}")
+        # Manufacturer (Bold)
+        c.setFont("Helvetica-Bold", 7.5)
+        c.drawString(content_x, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
 
-#         # =====================================================
-#         # MANUFACTURER & ADDRESS
-#         # =====================================================
-#         y_line = info_y - 11
+        # Address (Normal text - prevents ink bleed on small prints)
+        y_line -= 7.5
+        c.setFont("Helvetica-Bold", 7.5)
+        c.drawString(content_x, y_line, "10th Floor, Kataria Arcade, Ahmedabad, GJ 380051")
 
-#         # Manufacturer (Bold)
-#         c.setFont("Helvetica-Bold", 7.5)
-#         c.drawString(content_x, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
+        # Phone (Normal text)
+        y_line -= 7.5  
+        c.drawString(content_x, y_line, "Ph: +91 7228956411")
 
-#         # Address (Normal text - prevents ink bleed on small prints)
-#         y_line -= 7.5
-#         c.setFont("Helvetica-Bold", 7.5)
-#         c.drawString(content_x, y_line, "10th Floor, Kataria Arcade, Ahmedabad, GJ 380051")
+        # =====================================================
+        # CATEGORY & SIZE/QTY
+        # =====================================================
+        y_line -= 9
 
-#         # Phone (Normal text)
-#         y_line -= 7.5  
-#         c.drawString(content_x, y_line, "Ph: +91 7228956411")
+        # Category (Left)
+        c.setFont("Helvetica-Bold", 7)
+        c.drawString(content_x, y_line, f"Category: {category}")
 
-#         # =====================================================
-#         # CATEGORY & SIZE/QTY
-#         # =====================================================
-#         y_line -= 9
+        # Size/Qty (Right)
+        c.setFont("Helvetica-Bold", 7)
+        size_clean = str(size).strip().lower()
+        if size_clean == "pack":
+            size_qty_text = "Size-PACK Qty-1 SET"
+        else:
+            size_qty_text = "Size-ONESIZE Qty-1 PC"
+        c.drawRightString(right_x, y_line, size_qty_text)
 
-#         # Category (Left)
-#         c.setFont("Helvetica-Bold", 7)
-#         c.drawString(content_x, y_line, f"Category: {category}")
+        # =====================================================
+        # FOOTER: STYLE ID & PMY / ORIGIN
+        # =====================================================
+        # Placed on the same line to save space and create a balanced footer
+        y_line -= 10.5 
 
-#         # Size/Qty (Right)
-#         c.setFont("Helvetica-Bold", 7)
-#         c.drawRightString(right_x, y_line, "Size-PACK Qty-1 SET")
+        # STYLE ID (Left)
+        c.setFont("Helvetica-Bold", 9.5)
+        c.drawString(content_x, y_line, f"STYLE ID: {myntra_style_id}")
 
-#         # =====================================================
-#         # FOOTER: STYLE ID & PMY / ORIGIN
-#         # =====================================================
-#         # Placed on the same line to save space and create a balanced footer
-#         y_line -= 10.5 
+        # PMY / ORIGIN (Right - Normal text)
+        c.setFont("Helvetica-Bold", 6)
+        c.drawRightString(right_x, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
 
-#         # STYLE ID (Left)
-#         c.setFont("Helvetica-Bold", 9.5)
-#         c.drawString(content_x, y_line, f"STYLE ID: {myntra_style_id}")
-
-#         # PMY / ORIGIN (Right - Normal text)
-#         c.setFont("Helvetica-Bold", 6)
-#         c.drawRightString(right_x, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
-
-#         # =====================================================
-#         # PAGE END
-#         # =====================================================
-#         c.showPage()
+        # =====================================================
+        # PAGE END
+        # =====================================================
+        c.showPage()
 
 
 # Only Barcode Label - Myntra
@@ -1332,59 +1336,59 @@ def draw_blinkit_final_label(
 
 # Tulsi Bhai Nordstrom labels ...///
 
-# def draw_general_label(
-#     c,
-#     width,
-#     height,
-#     mrp,
-#     sku,
-#     barcode_data,
-#     category,
-#     copies=1,
-#     x_offset=4,
-#     y_offset=4
-# ):
-#     """
-#     Barcode Label Layout
+def draw_ean_code_label(
+    c,
+    width,
+    height,
+    mrp,
+    sku,
+    barcode_data,
+    category,
+    copies=1,
+    x_offset=4,
+    y_offset=4
+):
+    """
+    Barcode Label Layout
 
-#     [BARCODE]
+    [BARCODE]
 
-#     8904409520225
+    8904409520225
 
-#     BNS-0596
-#     """
+    BNS-0596
+    """
 
-#     for _ in range(int(copies)):
+    for _ in range(int(copies)):
 
-#         # Create barcode
-#         barcode = code128.Code128(
-#             str(barcode_data),
-#             barHeight=35,      # Barcode height
-#             barWidth=1.2       # Barcode width
-#         )
+        # Create barcode
+        barcode = code128.Code128(
+            str(barcode_data),
+            barHeight=35,      # Barcode height
+            barWidth=1.2       # Barcode width
+        )
 
-#         # Center barcode horizontally
-#         bc_x = (width - barcode.width) / 2
+        # Center barcode horizontally
+        bc_x = (width - barcode.width) / 2
 
-#         # Position barcode near top
-#         bc_y = height - barcode.height - 15
+        # Position barcode near top
+        bc_y = height - barcode.height - 15
 
-#         barcode.drawOn(c, bc_x, bc_y)
+        barcode.drawOn(c, bc_x, bc_y)
 
-#         # Barcode Number
-#         c.setFont("Helvetica-Bold", 11)
-#         c.drawCentredString(
-#             width / 2,
-#             bc_y - 14,
-#             str(barcode_data)
-#         )
+        # Barcode Number
+        c.setFont("Helvetica-Bold", 11)
+        c.drawCentredString(
+            width / 2,
+            bc_y - 14,
+            str(barcode_data)
+        )
 
-#         # SKU
-#         c.setFont("Helvetica-Bold", 10)
-#         c.drawCentredString(
-#             width / 2,
-#             bc_y - 28,
-#             str(sku)
-#         )
+        # SKU
+        c.setFont("Helvetica-Bold", 10)
+        c.drawCentredString(
+            width / 2,
+            bc_y - 28,
+            str(sku)
+        )
 
-#         c.showPage()
+        c.showPage()
