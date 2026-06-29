@@ -43,6 +43,7 @@ const [manualSkuSearch, setManualSkuSearch] = useState("");
 const [manualSkuResults, setManualSkuResults] = useState<any[]>([]);
 const [manualQty, setManualQty] = useState<Record<number, number>>({});
 const [isManualSearching, setIsManualSearching] = useState(false);
+const [splitQty, setSplitQty] = useState<Record<string, number>>({});
 
   // --- 2. INITIALIZATION & RECONCILIATION ---
   useEffect(() => {
@@ -62,27 +63,34 @@ const [isManualSearching, setIsManualSearching] = useState(false);
       .map(wip => {
 
         // map children from scanned pool
-        const children = scannedPool
+        const scannedChildren = scannedPool
           .filter(s => s.parent_id === wip.component_id)
           .map(scan => {
-
             const templateChild =
               wip.children?.find(
                 (c: any) => c.component_id === scan.component_id
               );
-
             return {
               ...scan,
-
-              // 🔥 IMPORTANT
-              qty_per_piece:
-                templateChild?.qty_per_piece || 0
+              qty_per_piece: templateChild?.qty_per_piece || 0
             };
           });
 
+        // CRITICAL FIX: Preserve existing BOM template children that were NOT scanned
+        const existingChildren = (wip.children || [])
+          .filter((tc: any) => !scannedPool.some((s: any) => s.component_id === tc.component_id && s.parent_id === wip.component_id))
+          .map((tc: any) => ({
+            ...tc,
+            line_id: `template_${wip.component_id}_${tc.component_id}`,
+            qty_per_piece: tc.qty_per_piece,
+            actual_consumption: tc.qty_per_piece,
+            per_piece_consumption: tc.qty_per_piece,
+            is_template_only: true
+          }));
+
         return {
           ...wip,
-          children
+          children: [...scannedChildren, ...existingChildren]
         };
       });
 
@@ -281,10 +289,38 @@ const handleManualSkuAdd = (product: any) => {
 
   // --- 4. BIFURCATION ACTIONS ---
   const handleAllocate = (item: any, targetId: number) => {
-    const baseQty = item.per_piece_consumption || item.scanned_qty || 0;
-    const allocatedItem = { ...item, actual_consumption: baseQty };
+    const defaultQty = item.per_piece_consumption || item.scanned_qty || 0;
+    const qtyToAllocate = splitQty[item.line_id] !== undefined ? splitQty[item.line_id] : defaultQty;
+    
+    if (qtyToAllocate <= 0) {
+      toast.error("Quantity must be greater than 0");
+      return;
+    }
+    if (qtyToAllocate > defaultQty) {
+      toast.error(`Cannot allocate more than available (${defaultQty})`);
+      return;
+    }
 
-    setUnallocated(prev => prev.filter(i => i.line_id !== item.line_id));
+    const isFullAllocation = qtyToAllocate >= defaultQty;
+    const allocatedItem = { 
+      ...item, 
+      line_id: isFullAllocation ? item.line_id : `${item.line_id}_${Date.now()}`,
+      actual_consumption: qtyToAllocate,
+      per_piece_consumption: qtyToAllocate
+    };
+
+    if (isFullAllocation) {
+      setUnallocated(prev => prev.filter(i => i.line_id !== item.line_id));
+    } else {
+      setUnallocated(prev => prev.map(i => {
+        if (i.line_id === item.line_id) {
+           const remain = defaultQty - qtyToAllocate;
+           return { ...i, per_piece_consumption: remain, scanned_qty: remain, actual_consumption: remain };
+        }
+        return i;
+      }));
+    }
+
     if (targetId === mainSku.id) {
       setDirectMaterials(prev => [...prev, allocatedItem]);
     } else {
@@ -295,6 +331,12 @@ const handleManualSkuAdd = (product: any) => {
         return node;
       }));
     }
+
+    setSplitQty(prev => {
+      const next = { ...prev };
+      delete next[item.line_id];
+      return next;
+    });
   };
 
   const handleDeallocate = (item: any, isDirect: boolean, parentId?: number) => {
@@ -406,14 +448,16 @@ child.per_piece_consumption ??
             </p>
           </div>
         </div>
-        <Button 
-          disabled={isSubmitting}
-          onClick={handleApproveBom}
-          className="bg-emerald-600 hover:bg-emerald-700 h-14 px-10 rounded-2xl font-black uppercase tracking-widest shadow-lg shadow-emerald-100 flex gap-2"
-        >
-          {isSubmitting ? <Loader2 className="animate-spin" /> : <Save size={20} />}
-          {isSubmitting ? "Processing..." : mainSku.is_approved ? "Update Bifurcation" : "Approve & Lock BOM"}
-        </Button>
+        {!mainSku.is_approved && (
+          <Button 
+            disabled={isSubmitting}
+            onClick={handleApproveBom}
+            className="bg-emerald-600 hover:bg-emerald-700 h-14 px-10 rounded-2xl font-black uppercase tracking-widest shadow-lg shadow-emerald-100 flex gap-2"
+          >
+            {isSubmitting ? <Loader2 className="animate-spin" /> : <Save size={20} />}
+            {isSubmitting ? "Processing..." : "Approve & Lock BOM"}
+          </Button>
+        )}
 
         {mainSku.is_approved && (
           <Button 
@@ -422,7 +466,7 @@ child.per_piece_consumption ??
                     className="bg-indigo-600 hover:bg-indigo-700 h-14 px-8 rounded-2xl font-black uppercase tracking-widest shadow-lg shadow-indigo-100 transition-all active:scale-95 flex gap-2"
                 >
                     {isTallySubmitting ? <Loader2 className="animate-spin" /> : <Save size={18} />}
-                    {isTallySubmitting ? "Updating...": mainSku.is_apporved ? "Tally Bom Done": "Mark Tally Done"}
+                    {isTallySubmitting ? "Updating...": "Mark Tally Done"}
           </Button>
         )}
       </header>
@@ -576,20 +620,38 @@ child.per_piece_consumption ??
 </div>
           
           <div className="flex-1 overflow-y-auto space-y-4 pr-2 custom-scrollbar">
-            {unallocated.map((item) => (
+            {unallocated.map((item) => {
+              const availableQty = item.per_piece_consumption || item.scanned_qty || 0;
+              const currentSplit = splitQty[item.line_id] !== undefined ? splitQty[item.line_id] : availableQty;
+              return (
               <div key={item.line_id} className="p-5 bg-slate-900 border border-slate-800 rounded-3xl flex flex-col gap-4 group">
                 <div className="flex gap-4">
                   <div className="h-14 w-14 rounded-2xl bg-black border border-slate-800 overflow-hidden flex-shrink-0">
                     <img src={item.image_url || undefined} alt="" className="h-full w-full object-cover opacity-80" />
                   </div>
-                  <div>
-                    <p className="font-mono font-black text-white text-md tracking-tighter uppercase">{item.sku}</p>
-                    <p className="text-[14px] font-black text-indigo-400 mt-1">{item.per_piece_consumption} <span className="text-[10px] text-slate-500 uppercase">{item.uom}</span></p>
+                  <div className="flex-1">
+                    <div className="flex flex-col gap-1 items-start">
+                      <p className="font-mono font-black text-white text-md tracking-tighter uppercase leading-none">{item.sku}</p>
+                      {item.is_manual && <Badge className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30 text-[9px] uppercase px-1 py-0 h-4 leading-none">Manual</Badge>}
+                      {!item.is_manual && item.line_id?.toString().startsWith('prev') && <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-[9px] uppercase px-1 py-0 h-4 leading-none">Prev BOM</Badge>}
+                      {!item.is_manual && !item.line_id?.toString().startsWith('prev') && <Badge className="bg-indigo-500/20 text-indigo-400 border-indigo-500/30 text-[9px] uppercase px-1 py-0 h-4 leading-none">Scanned</Badge>}
+                    </div>
+                    <p className="text-[14px] font-black text-indigo-400 mt-2 leading-none">Available: {availableQty} <span className="text-[10px] text-slate-500 uppercase">{item.uom}</span></p>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-2 pt-2 border-t border-slate-800">
-                  <p className="text-[9px] font-black text-slate-600 uppercase tracking-widest ml-1">Assign to Target:</p>
+                <div className="grid grid-cols-1 gap-3 pt-3 border-t border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <p className="text-[9px] font-black text-slate-600 uppercase tracking-widest ml-1">Qty to Assign:</p>
+                    <input 
+                      type="number" 
+                      className="w-20 h-8 bg-slate-950 border border-slate-700 rounded-lg text-white text-xs px-2 text-center focus:border-indigo-500 outline-none"
+                      value={currentSplit === 0 && splitQty[item.line_id] === 0 ? '' : currentSplit}
+                      onChange={(e) => setSplitQty(prev => ({ ...prev, [item.line_id]: e.target.value === '' ? 0 : parseFloat(e.target.value) }))}
+                      max={availableQty}
+                      step="any"
+                    />
+                  </div>
                   <div className="flex flex-wrap gap-2">
                     <button onClick={() => handleAllocate(item, mainSku.id)} className="flex-1 bg-slate-800 hover:bg-indigo-600 text-white text-[10px] font-black py-2 rounded-xl transition-colors border border-slate-700 uppercase">Main FG</button>
                     {hierarchy.map(wip => (
@@ -598,7 +660,7 @@ child.per_piece_consumption ??
                   </div>
                 </div>
               </div>
-            ))}
+            )})}
           </div>
         </section>
 
@@ -607,26 +669,28 @@ child.per_piece_consumption ??
           <div className="flex justify-between items-center mb-8">
             <h3 className="text-[12px] font-black text-slate-400 uppercase tracking-[0.2em]">Target Structure</h3>
             
-            <div className="relative w-80">
-                <PackagePlus className="absolute left-4 top-3.5 text-slate-400" size={18} />
-                <Input className="pl-12 h-12 rounded-2xl bg-slate-50 border-slate-200" placeholder="Add Sub-Assembly..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
-                {isSearching && <Loader2 className="absolute right-4 top-3.5 animate-spin text-indigo-500" size={18} />}
-                {searchResults.length > 0 && (
-                    <div className="absolute z-50 w-full mt-3 bg-white border border-slate-100 rounded-3xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
-                        {searchResults.map(res => (
-                            <div key={res.id} className="p-4 hover:bg-indigo-50 cursor-pointer flex items-center gap-4 border-b last:border-0" onClick={() => {
-                                setHierarchy([...hierarchy, { component_id: res.id, sku: res.sku, image_url: res.image_url, qty_per_unit: 1, uom: res.unit_of_measure, level: 2, children: [] }]);
-                                setSearchQuery("");
-                                setSearchResults([]);
-                            }}>
-                                <div className="h-10 w-10 rounded-xl bg-slate-100 border"><img src={res.image_url || undefined} className="h-full w-full object-cover rounded-lg" /></div>
-                                <span className="font-black text-sm text-slate-800 uppercase">{res.sku}</span>
-                                <Plus size={16} className="ml-auto text-indigo-500" />
-                            </div>
-                        ))}
-                    </div>
-                )}
-            </div>
+            {!mainSku.is_approved && (
+              <div className="relative w-80">
+                  <PackagePlus className="absolute left-4 top-3.5 text-slate-400" size={18} />
+                  <Input className="pl-12 h-12 rounded-2xl bg-slate-50 border-slate-200" placeholder="Add Sub-Assembly..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} />
+                  {isSearching && <Loader2 className="absolute right-4 top-3.5 animate-spin text-indigo-500" size={18} />}
+                  {searchResults.length > 0 && (
+                      <div className="absolute z-50 w-full mt-3 bg-white border border-slate-100 rounded-3xl shadow-2xl overflow-hidden max-h-60 overflow-y-auto">
+                          {searchResults.map(res => (
+                              <div key={res.id} className="p-4 hover:bg-indigo-50 cursor-pointer flex items-center gap-4 border-b last:border-0" onClick={() => {
+                                  setHierarchy([...hierarchy, { component_id: res.id, sku: res.sku, image_url: res.image_url, qty_per_unit: 1, uom: res.unit_of_measure, level: 2, children: [] }]);
+                                  setSearchQuery("");
+                                  setSearchResults([]);
+                              }}>
+                                  <div className="h-10 w-10 rounded-xl bg-slate-100 border"><img src={res.image_url || undefined} className="h-full w-full object-cover rounded-lg" /></div>
+                                  <span className="font-black text-sm text-slate-800 uppercase">{res.sku}</span>
+                                  <Plus size={16} className="ml-auto text-indigo-500" />
+                              </div>
+                          ))}
+                      </div>
+                  )}
+              </div>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto pr-4 space-y-6 custom-scrollbar">
@@ -663,13 +727,18 @@ child.per_piece_consumption ??
                     <div className="flex items-center gap-4">
                         <div className="flex items-center gap-2 bg-white px-3 py-1 rounded-full border border-slate-200">
                            <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">Usage:</span>
-                           <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_unit
-} onChange={(e) => {
-                               const val = e.target.value;
-                               setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? {...h, qty_per_unit: parseFloat(val) || 0} : h));
-                           }} />
+                           {mainSku.is_approved ? (
+                             <span className="text-[12px] font-black text-emerald-600">{node.qty_per_piece ?? node.qty_per_unit ?? 0}</span>
+                           ) : (
+                             <input type="number" className="w-12 text-[12px] font-black text-emerald-600 outline-none" value={node.qty_per_piece ?? node.qty_per_unit ?? 0} onChange={(e) => {
+                                 const val = e.target.value;
+                                 setHierarchy(prev => prev.map(h => h.component_id === node.component_id ? {...h, qty_per_unit: parseFloat(val) || 0} : h));
+                             }} />
+                           )}
                         </div>
-                        <Button variant="ghost" size="icon" className="text-slate-300 hover:text-rose-500 rounded-full" onClick={() => setHierarchy(hierarchy.filter(h => h.component_id !== node.component_id))}><X size={16} /></Button>
+                        {!mainSku.is_approved && (
+                          <Button variant="ghost" size="icon" className="text-slate-300 hover:text-rose-500 rounded-full" onClick={() => setHierarchy(hierarchy.filter(h => h.component_id !== node.component_id))}><X size={16} /></Button>
+                        )}
                     </div>
                 </div>
                 <div className="p-5 grid gap-2 bg-white">
@@ -707,22 +776,22 @@ function StructureRow({ item, isLocked, onRemove, onEdit }: { item: any, isLocke
             
             <div className="flex items-center gap-4">
                 <div className="flex items-center bg-slate-50 rounded-xl px-3 py-1 border focus-within:border-indigo-400 transition-all">
-                    <Edit3 size={12} className="text-slate-300 mr-2" />
-                    <input 
-  type="number"
-  className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none"
-
-  value={
-    isLocked
-      ? (item.qty_per_piece ?? item.qty_per_unit ?? 0)
-      : (item.actual_consumption ?? item.scanned_qty ?? 0)
-  }
-
-  onChange={(e) => onEdit(e.target.value)}
-/>
+                    {!isLocked && <Edit3 size={12} className="text-slate-300 mr-2" />}
+                    {isLocked ? (
+                        <span className="w-16 bg-transparent h-8 flex items-center text-[13px] font-black text-slate-700">{item.qty_per_piece ?? item.qty_per_unit ?? 0}</span>
+                    ) : (
+                        <input 
+                          type="number"
+                          className="w-16 bg-transparent h-8 text-[13px] font-black text-slate-700 outline-none"
+                          value={item.actual_consumption ?? item.scanned_qty ?? 0}
+                          onChange={(e) => onEdit(e.target.value)}
+                        />
+                    )}
                     <span className="text-[9px] font-bold text-slate-400 uppercase ml-1">{item.uom || 'PCS'}</span>
                 </div>
-                <Button onClick={onRemove} variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></Button>
+                {!isLocked && (
+                    <Button onClick={onRemove} variant="ghost" size="icon" className="h-8 w-8 text-slate-300 hover:text-rose-500 rounded-full opacity-0 group-hover:opacity-100 transition-opacity"><X size={16} /></Button>
+                )}
             </div>
         </div>
     );

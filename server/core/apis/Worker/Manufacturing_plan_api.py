@@ -2064,16 +2064,18 @@ class BOMApprovalService:
                 )
                 db.session.add(new_wip_link)
 
-                BOMMaterial.query.filter_by(parent_id=wip['component_id']).delete()
-                for child in wip.get('children', []):
-                    child_bom = BOMMaterial(
-                        parent_id=wip['component_id'],
-                        component_id=child['component_id'],
-                        qty_per_unit=child.get('qty_per_piece', 1),
-                        level=1,
-                        created_by=user_id
-                    )
-                    db.session.add(child_bom)
+                children_payload = wip.get('children', [])
+                if children_payload:
+                    BOMMaterial.query.filter_by(parent_id=wip['component_id']).delete()
+                    for child in children_payload:
+                        child_bom = BOMMaterial(
+                            parent_id=wip['component_id'],
+                            component_id=child['component_id'],
+                            qty_per_unit=child.get('qty_per_piece', 1),
+                            level=1,
+                            created_by=user_id
+                        )
+                        db.session.add(child_bom)
                 
                 # Approve WIP Product
                 wip_product = db.session.get(Product, wip['component_id'])
