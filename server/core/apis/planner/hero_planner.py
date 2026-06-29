@@ -1417,23 +1417,29 @@ def get_hero_planning(user_id, user_role):
 
         if is_inhouse:
             item["is_inhouse"] = True
-            # To-do: check if has BOM actually
-            item["has_bom"] = True
+
+            # Check if has BOM actually by resolving its direct components (which handles the 3-table fallback)
+            has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
+            item["has_bom"] = has_bom
 
             item["ticket_requested_qty"] = ticket_data["requested_qty"]
             item["ticket_completion_qty"] = ticket_data["completion_qty"]
             item["ticket_ids"] = ticket_data["ids"]
 
-            rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
             rm_multipliers = {}
-            for rm_id, qty in rm_multipliers_by_id.items():
-                rm_prod = _get_product_by_id(rm_id)
-                if rm_prod:
-                    rm_multipliers[rm_prod.sku] = round(qty, 4)
-                    all_rm_skus.add(rm_prod.sku)
-                    rm_priorities[rm_prod.sku] = _max_priority(
-                        rm_priorities.get(rm_prod.sku, "NORMAL"), item["priority"]
-                    )
+            if has_bom:
+                rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
+                for rm_id, qty in rm_multipliers_by_id.items():
+                    rm_prod = _get_product_by_id(rm_id)
+                    if rm_prod:
+                        # Ensure we don't accidentally add the parent itself if BOM resolving loops
+                        if rm_prod.sku == sku:
+                            continue
+                        rm_multipliers[rm_prod.sku] = round(qty, 4)
+                        all_rm_skus.add(rm_prod.sku)
+                        rm_priorities[rm_prod.sku] = _max_priority(
+                            rm_priorities.get(rm_prod.sku, "NORMAL"), item["priority"]
+                        )
             item["rm_multipliers"] = rm_multipliers
 
             inhouse_list.append(item)
@@ -2087,6 +2093,33 @@ def lock_hero_planning(user_id, user_role):
         )
         db.session.add(item)
 
+    # --- Bulk Update SKUs ---
+    target_skus = [p.get("sku") for p in plans if p.get("sku")]
+    if target_skus:
+        from core.models.product.product import Product, ProductStatusEnum, TypeEnum
+
+        # 1. Update Procured and In-House SKUs (Target SKUs)
+        Product.query.filter(Product.sku.in_(target_skus)).update(
+            {
+                Product.type: TypeEnum.finished_goods,
+                Product.status: ProductStatusEnum.active,
+            },
+            synchronize_session=False,
+        )
+
+        # 2. Identify Raw Materials for these SKUs
+        rm_reqs = _resolve_raw_materials_optimized({sku: 1.0 for sku in target_skus})
+        rm_ids = list(rm_reqs.keys())
+
+        # We need to exclude the target_skus themselves in case they have no BOM
+        # and got returned as leaf nodes.
+        if rm_ids:
+            Product.query.filter(
+                Product.id.in_(rm_ids), Product.sku.not_in(target_skus)
+            ).update(
+                {Product.status: ProductStatusEnum.active}, synchronize_session=False
+            )
+
     db.session.commit()
     return APIResponse.respond(
         {
@@ -2441,7 +2474,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
 
         p_types = sku_proc_types.get(sku, [])
         is_inhouse = any(t.lower() == "in-house" for t in p_types)
-        has_bom = True
+        has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
 
         po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
         pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
@@ -2515,12 +2548,15 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         }
 
         if is_inhouse:
-            rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
             rm_multipliers = {}
-            for rm_id, qty in rm_multipliers_by_id.items():
-                rm_prod = _get_product_by_id(rm_id)
-                if rm_prod:
-                    rm_multipliers[rm_prod.sku] = round(qty, 4)
+            if has_bom:
+                rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
+                for rm_id, qty in rm_multipliers_by_id.items():
+                    rm_prod = _get_product_by_id(rm_id)
+                    if rm_prod:
+                        if rm_prod.sku == sku:
+                            continue
+                        rm_multipliers[rm_prod.sku] = round(qty, 4)
             item_data["rm_multipliers"] = rm_multipliers
             inhouse_list.append(item_data)
         else:
@@ -2535,13 +2571,16 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         if p:
             p_types = sku_proc_types.get(sku, [])
             is_inhouse = any(t.lower() == "in-house" for t in p_types)
-            if is_inhouse and planned_qty > 0:
+            has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
+            if is_inhouse and planned_qty > 0 and has_bom:
                 inhouse_planned[sku] = planned_qty
                 parent_priority = resolved_priorities.get(sku, "NORMAL")
                 rm_multipliers = _resolve_raw_materials_optimized({sku: 1.0})
                 for rm_id in rm_multipliers.keys():
                     rm_prod = _get_product_by_id(rm_id)
                     if rm_prod:
+                        if rm_prod.sku == sku:
+                            continue
                         rm_priorities[rm_prod.sku] = _max_priority(
                             rm_priorities.get(rm_prod.sku, "NORMAL"), parent_priority
                         )
@@ -2713,69 +2752,350 @@ def link_hero_plan_document(user_id, user_role):
 
 @hero_planner_bp.route("/planning/unallocated", methods=["GET"])
 @check_jwt
-@role_required(ALLOWED_ROLES)
+@role_required(ALLOWED_ROLES)  # Strict access as requested
 def get_hero_unallocated(user_id, user_role):
     """
-    Returns documents raised for Hero Plans and their unallocated balance.
+    Returns SKUs and their total unallocated quantity from the HeroAllocationBucket.
+    Optimized: uses batch queries instead of N+1 loops.
+    Logs are NOT included — fetch them on-demand via /planning/unallocated-logs/<sku>.
     """
     from core.models.planner.hero_sku_targets import (
-        HeroSKUPlanDocument,
+        HeroAllocationBucket,
+        HeroSKUTarget,
         HeroSKUAllocationLog,
-        HeroDocumentTypeEnum,
-        HeroSKUPlan,
     )
-    from core.models.procurement.pr import PR
+    from core.models.Project.pendency import OrderSku
+    from core.models.product.product import Product
+    from core.models.product.bombing import ProductBOM
+    import datetime
 
-    # from core.models.ticket.ticket import Ticket # Assuming tickets exist
+    # 1. Fetch all buckets with product uom
+    buckets = (
+        db.session.query(HeroAllocationBucket, Product.unit_of_measure)
+        .outerjoin(Product, Product.sku == HeroAllocationBucket.sku)
+        .filter(HeroAllocationBucket.unallocated_qty > 0)
+        .all()
+    )
 
-    docs = HeroSKUPlanDocument.query.order_by(
-        HeroSKUPlanDocument.created_at.desc()
-    ).all()
-    results = []
+    if not buckets:
+        return APIResponse.respond([], 200)
 
-    for doc in docs:
-        plan = HeroSKUPlan.query.get(doc.plan_id)
-        if not plan:
-            continue
+    # Pre-fetch all direct SKUs to identify Bundle Components
+    all_direct_skus = set(
+        r[0] for r in db.session.query(HeroSKUTarget.sku).distinct().all()
+    )
 
-        allocated_logs = HeroSKUAllocationLog.query.filter_by(
-            plan_id=doc.plan_id,
-            document_type=doc.document_type,
-            document_id=doc.document_id,
-        ).all()
+    # Pre-fetch current/future targets to calculate unfulfilled qty and priority
+    now_str = datetime.datetime.now().strftime("%Y-%m")
+    direct_targets = HeroSKUTarget.query.filter(HeroSKUTarget.month >= now_str).all()
 
-        allocated_by_sku = {}
-        for log in allocated_logs:
-            allocated_by_sku[log.sku] = (
-                allocated_by_sku.get(log.sku, 0) + log.allocated_qty
+    # --- BATCH 1: Allocation sums in a single query (replaces N+1) ---
+    alloc_sums = (
+        db.session.query(
+            HeroSKUAllocationLog.sku,
+            HeroSKUAllocationLog.channel_name,
+            HeroSKUAllocationLog.month,
+            db.func.sum(HeroSKUAllocationLog.allocated_qty),
+        )
+        .filter(HeroSKUAllocationLog.month >= now_str)
+        .group_by(
+            HeroSKUAllocationLog.sku,
+            HeroSKUAllocationLog.channel_name,
+            HeroSKUAllocationLog.month,
+        )
+        .all()
+    )
+    alloc_sum_map = {}
+    for a_sku, a_channel, a_month, a_sum in alloc_sums:
+        alloc_sum_map[(a_sku, a_channel, a_month)] = a_sum or 0
+
+    # --- BATCH 2: All products for target SKUs (replaces N+1 Product.query per target) ---
+    target_skus = list(set(t.sku for t in direct_targets))
+    target_products = (
+        Product.query.filter(Product.sku.in_(target_skus)).all() if target_skus else []
+    )
+    product_map = {p.sku: p for p in target_products}
+
+    # --- BATCH 3: All BOM components for bundle products (replaces N+1 per bundle) ---
+    bundle_products = [p for p in target_products if p.is_bundle]
+    bundle_ids = [p.id for p in bundle_products]
+    all_bom_entries = (
+        ProductBOM.query.filter(ProductBOM.parent_id.in_(bundle_ids)).all()
+        if bundle_ids
+        else []
+    )
+    bom_by_parent = {}
+    for bom in all_bom_entries:
+        bom_by_parent.setdefault(bom.parent_id, []).append(bom)
+
+    # --- BATCH 4: All component products (replaces N+1 Product.query.get per component) ---
+    comp_ids = list(set(bom.component_id for bom in all_bom_entries))
+    comp_products = (
+        Product.query.filter(Product.id.in_(comp_ids)).all() if comp_ids else []
+    )
+    comp_product_map = {p.id: p for p in comp_products}
+
+    # Build target_map and priority_map using batch-fetched data
+    target_map = {}  # sku -> unfulfilled qty
+    priority_map = {}  # sku -> highest priority ("DIAMOND", "HERO", "NORMAL")
+
+    def update_priority(p_sku, p_enum):
+        if p_enum:
+            val = (
+                p_enum.value.upper()
+                if hasattr(p_enum, "value")
+                else str(p_enum).upper()
             )
+            if p_sku not in priority_map:
+                priority_map[p_sku] = val
+            else:
+                curr = priority_map[p_sku]
+                if curr != "DIAMOND":
+                    if val == "DIAMOND":
+                        priority_map[p_sku] = "DIAMOND"
+                    elif curr != "HERO" and val == "HERO":
+                        priority_map[p_sku] = "HERO"
 
-        doc_details = {
-            "plan_id": plan.id,
-            "plan_name": plan.name,
-            "document_type": doc.document_type.value,
-            "document_id": doc.document_id,
-            "items": [],
-        }
+    for t in direct_targets:
+        if t.sku not in target_map:
+            target_map[t.sku] = 0
 
-        # Simplified: We just return the planned items and their allocation status.
-        # Ideally we fetch exact Inwarded Qty from GRN/QC, but for now we'll
-        # assume Inwarded Qty is tracked or mocked here until further specific GRN integration.
-        for item in plan.items:
-            alloc_qty = allocated_by_sku.get(item.sku, 0)
-            doc_details["items"].append(
-                {
-                    "sku": item.sku,
-                    "planned_qty": item.planned_qty,
-                    "inwarded_qty": item.planned_qty,  # MOCKED: Assume fully inwarded for allocation UI
-                    "allocated_qty": alloc_qty,
-                    "unallocated_qty": item.planned_qty - alloc_qty,
-                }
-            )
+        alloc_sum = alloc_sum_map.get((t.sku, t.channel_name, t.month), 0)
+        unfulfilled = max(0, t.inventory_qty - alloc_sum)
+        target_map[t.sku] += unfulfilled
 
-        results.append(doc_details)
+        # Priority mapping using batch-fetched product data
+        prod = product_map.get(t.sku)
+        if prod:
+            if prod.is_bundle:
+                comps = bom_by_parent.get(prod.id, [])
+                for c in comps:
+                    c_prod = comp_product_map.get(c.component_id)
+                    if c_prod:
+                        update_priority(c_prod.sku, t.priority)
+            else:
+                update_priority(t.sku, t.priority)
 
+    # --- BATCH 5: Pendency aggregation (replaces loading all rows) ---
+    # Use open_qty (not pending_qty which is always 0) and same date filter as allocation context
+    start_of_current_month = datetime.datetime.now().replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+    pendency_agg = (
+        db.session.query(OrderSku.sku, db.func.sum(OrderSku.open_qty))
+        .filter(
+            OrderSku.app_status == "Pending",
+            OrderSku.open_qty > 0,
+            OrderSku.order_date < start_of_current_month,
+        )
+        .group_by(OrderSku.sku)
+        .all()
+    )
+    pendency_map = {sku: float(qty) for sku, qty in pendency_agg}
+
+    # 2. Group by SKU and Classify
+    sku_data = {}
+    for b, uom in buckets:
+        sku = b.sku
+        if sku not in sku_data:
+            is_direct = sku in all_direct_skus
+            unfulfilled_targets = target_map.get(sku, 0)
+            unallocated_pendency = pendency_map.get(sku, 0)
+
+            category = "main"
+            if not is_direct and unallocated_pendency == 0:
+                category = "bundle_components"
+            elif unfulfilled_targets == 0 and unallocated_pendency == 0:
+                category = "overstock"
+
+            sku_data[sku] = {
+                "sku": sku,
+                "uom": uom or "units",
+                "category": category,
+                "priority": priority_map.get(sku, "NORMAL"),
+                "total_unallocated": 0.0,
+            }
+        sku_data[sku]["total_unallocated"] += b.unallocated_qty
+
+    results = list(sku_data.values())
     return APIResponse.respond(results, 200)
+
+
+@hero_planner_bp.route("/planning/unallocated-logs/<string:sku>", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_unallocated_logs(user_id, user_role, sku):
+    """
+    Returns inbound logs for a specific SKU on-demand.
+    Called when user clicks the 'Logs' button for a particular SKU.
+    """
+    from core.models.planner.hero_sku_targets import HeroAllocationInwardLog
+
+    page = request.args.get("page", 1, type=int)
+    limit = request.args.get("limit", 15, type=int)
+
+    pagination = (
+        HeroAllocationInwardLog.query.filter_by(sku=sku)
+        .order_by(HeroAllocationInwardLog.timestamp.desc())
+        .paginate(page=page, per_page=limit, error_out=False)
+    )
+
+    result = []
+    for log in pagination.items:
+        result.append(
+            {
+                "source_type": log.source_type,
+                "source_id": log.source_id,
+                "qty": log.qty_inwarded,
+                "timestamp": log.timestamp.isoformat() if log.timestamp else None,
+            }
+        )
+
+    return APIResponse.respond(
+        {
+            "data": result,
+            "total": pagination.total,
+            "page": pagination.page,
+            "pages": pagination.pages,
+        },
+        200,
+    )
+
+
+@hero_planner_bp.route("/planning/allocation-context/<string:sku>", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_allocation_context(user_id, user_role, sku):
+    """
+    Returns full allocation context for a SKU: Pendency, Bundle Status, and Target Matrix.
+    """
+    from core.models.Project.pendency import OrderSku
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUTarget,
+        HeroSKUAllocationLog,
+        HeroAllocationBucket,
+    )
+    from core.models.sales.sales_data import ProductMTDSales
+    from core.models.product.product import Product
+    from core.models.product.bombing import ProductBOM
+    import datetime
+
+    now = datetime.datetime.now()
+    start_of_current_month = now.replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
+
+    # 1. Pendency
+    orders = (
+        OrderSku.query.filter(
+            OrderSku.sku == sku,
+            OrderSku.app_status == "Pending",
+            OrderSku.open_qty > 0,
+            OrderSku.order_date < start_of_current_month,
+        )
+        .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
+        .all()
+    )
+
+    pendency_orders = []
+    total_pendency = 0
+    for o in orders:
+        total_pendency += o.open_qty
+        pendency_orders.append(
+            {
+                "order_no": o.extern_order_no,
+                "order_date": o.order_date.isoformat() if o.order_date else None,
+                "priority": o.priority_flag,
+                "customer_name": o.customer_name,
+                "pending_qty": o.open_qty,
+                "allocated_qty": o.allocated_qty,
+                "remarks": o.remarks,
+            }
+        )
+
+    # 2. Bundle Status and Bucket Data
+    from core.models.product.bombing import ProductBOM, ProductBombing
+    from core.models.product.BOMMaterial import BOMMaterial
+
+    prod = Product.query.filter_by(sku=sku).first()
+    is_bundle_component = False
+
+    if prod:
+        # Fallback order: BOMMaterial -> ProductBOM -> ProductBombing
+        if BOMMaterial.query.filter_by(component_id=prod.id).count() > 0:
+            is_bundle_component = True
+        elif ProductBOM.query.filter_by(component_id=prod.id).count() > 0:
+            is_bundle_component = True
+        elif ProductBombing.query.filter_by(sku=sku).count() > 0:
+            is_bundle_component = True
+
+    bucket = HeroAllocationBucket.query.filter_by(sku=sku).first()
+    unallocated_qty = bucket.unallocated_qty if bucket else 0.0
+    bundle_reserved_qty = bucket.bundle_reserved_qty if bucket else 0.0
+
+    from core.models.planner.hero_sku_targets import HeroSKUPlan
+
+    # 3. Targets Matrix
+    now_str = now.strftime("%Y-%m")
+    all_future_targets = (
+        HeroSKUTarget.query.filter(
+            HeroSKUTarget.sku == sku, HeroSKUTarget.month >= now_str
+        )
+        .order_by(HeroSKUTarget.month.asc())
+        .all()
+    )
+
+    plans = HeroSKUPlan.query.all()
+    planned_months = set()
+    for p in plans:
+        if p.months:
+            for m in p.months:
+                planned_months.add(m)
+
+    future_targets = [t for t in all_future_targets if t.month in planned_months]
+
+    months_map = {}
+    for t in future_targets:
+        if t.month not in months_map:
+            months_map[t.month] = []
+
+        alloc_sum = (
+            db.session.query(db.func.sum(HeroSKUAllocationLog.allocated_qty))
+            .filter_by(sku=sku, channel_name=t.channel_name, month=t.month)
+            .scalar()
+            or 0.0
+        )
+
+        sales = ProductMTDSales.query.filter_by(
+            sku=sku, month=t.month, channel_name=t.channel_name
+        ).first()
+        mtd_sales = sales.qty_mtd if sales else 0.0
+
+        months_map[t.month].append(
+            {
+                "channel_name": t.channel_name,
+                "target_inv": t.inventory_qty,
+                "target_sales": t.sales_qty,
+                "allocated_qty": alloc_sum,
+                "mtd_sales": mtd_sales,
+            }
+        )
+
+    sorted_months = sorted(months_map.keys())
+    targets_result = []
+    for m in sorted_months:
+        targets_result.append({"month": m, "channels": months_map[m]})
+
+    return APIResponse.respond(
+        {
+            "unallocated_qty": unallocated_qty,
+            "bundle_reserved_qty": bundle_reserved_qty,
+            "is_bundle_component": is_bundle_component,
+            "pendency": {"total_qty": total_pendency, "orders": pendency_orders},
+            "targets": targets_result,
+        },
+        200,
+    )
 
 
 @hero_planner_bp.route("/planning/allocate", methods=["POST"])
@@ -2783,40 +3103,242 @@ def get_hero_unallocated(user_id, user_role):
 @role_required(ALLOWED_ROLES)
 def allocate_hero_stock(user_id, user_role):
     """
-    Allocates inwarded stock to specific channels/months.
+    Allocates unallocated stock to Targets or Pendency.
+    Payload:
+    {
+      "sku": "SKU1",
+      "target_allocations": [
+         {"month": "2026-06", "channel_name": "Retail", "qty": 50}
+      ],
+      "pendency_qty": 20
+    }
     """
     from core.models.planner.hero_sku_targets import (
+        HeroAllocationBucket,
         HeroSKUAllocationLog,
-        HeroDocumentTypeEnum,
+        HeroMonthLock,
+        HeroSKUPlan,
+        HeroSKUTarget,
     )
+    from core.models.Project.pendency import OrderSku
+    from core.libs import helpers
+    import datetime
 
     data = request.get_json()
-    allocations = data.get("allocations", [])
+    sku = data.get("sku")
+    target_allocs = data.get("target_allocations", [])
+    pendency_qty = float(data.get("pendency_qty", 0.0))
+    bundle_reserved_qty = data.get("bundle_reserved_qty")
 
-    if not allocations:
-        return APIResponse.respond({"error": "No allocations provided"}, 400)
+    if not sku:
+        return APIResponse.respond({"error": "SKU is required"}, 400)
 
-    for alloc in allocations:
-        doc_type_raw = alloc.get("document_type")
-        try:
-            dt_enum = HeroDocumentTypeEnum(doc_type_raw)
-        except ValueError:
-            dt_enum = HeroDocumentTypeEnum[doc_type_raw]
+    # Validate Target Rules
+    for ta in target_allocs:
+        t_month = ta.get("month")
+        t_channel = ta.get("channel_name")
+        qty = float(ta.get("qty", 0))
+        if qty <= 0:
+            continue
 
-        new_log = HeroSKUAllocationLog(
-            plan_id=alloc.get("plan_id"),
-            document_type=dt_enum,
-            document_id=alloc.get("document_id"),
-            sku=alloc.get("sku"),
-            channel_name=alloc.get("channel_name"),
-            month=alloc.get("month"),
-            allocated_qty=alloc.get("allocated_qty"),
-            allocated_by=user_id,
+        now_month_str = datetime.datetime.now().strftime("%Y-%m")
+        if t_month < now_month_str:
+            return APIResponse.respond(
+                {"error": f"Cannot allocate to past month ({t_month})."}, 400
+            )
+
+        is_locked = (
+            db.session.query(HeroMonthLock.month).filter_by(month=t_month).first()
         )
-        db.session.add(new_log)
+        if not is_locked:
+            return APIResponse.respond(
+                {"error": f"Month {t_month} is not locked by admin."}, 400
+            )
 
-    db.session.commit()
-    return APIResponse.respond({"message": "Stock allocated successfully"}, 200)
+        is_planned = False
+        plans = HeroSKUPlan.query.all()
+        for p in plans:
+            if p.months and t_month in p.months:
+                is_planned = True
+                break
+        if not is_planned:
+            return APIResponse.respond(
+                {"error": f"Month {t_month} is not part of any Plan."}, 400
+            )
+
+        target = HeroSKUTarget.query.filter_by(
+            sku=sku, month=t_month, channel_name=t_channel
+        ).first()
+        if not target or target.inventory_qty <= 0:
+            return APIResponse.respond(
+                {
+                    "error": f"No valid target for {sku} in {t_channel} for {t_month} (Requires Inventory Qty > 0)."
+                },
+                400,
+            )
+
+    # Rule: Chronological Fulfillment
+    if target_allocs:
+        future_months_attempted = sorted(
+            list(set([ta.get("month") for ta in target_allocs]))
+        )
+        if future_months_attempted:
+            now_str = datetime.datetime.now().strftime("%Y-%m")
+            for m in future_months_attempted:
+                earlier_targets = HeroSKUTarget.query.filter(
+                    HeroSKUTarget.sku == sku,
+                    HeroSKUTarget.month >= now_str,
+                    HeroSKUTarget.month < m,
+                ).all()
+                for et in earlier_targets:
+                    if et.inventory_qty > 0:
+                        alloc_sum = (
+                            db.session.query(
+                                db.func.sum(HeroSKUAllocationLog.allocated_qty)
+                            )
+                            .filter_by(
+                                sku=sku, channel_name=et.channel_name, month=et.month
+                            )
+                            .scalar()
+                            or 0
+                        )
+                        current_req_qty = sum(
+                            [
+                                float(ta.get("qty", 0))
+                                for ta in target_allocs
+                                if ta.get("month") == et.month
+                                and ta.get("channel_name") == et.channel_name
+                            ]
+                        )
+                        if (alloc_sum + current_req_qty) < et.inventory_qty:
+                            return APIResponse.respond(
+                                {
+                                    "error": f"Please fulfill {et.month} {et.channel_name} target fully before allocating to {m}."
+                                },
+                                400,
+                            )
+
+    total_requested = pendency_qty + sum(
+        [float(a.get("qty", 0)) for a in target_allocs]
+    )
+
+    try:
+        # 1. Check if we have enough unallocated stock
+        all_buckets = (
+            HeroAllocationBucket.query.filter_by(sku=sku)
+            .order_by(HeroAllocationBucket.month.asc())
+            .all()
+        )
+        active_buckets = [b for b in all_buckets if b.unallocated_qty > 0]
+        total_available = sum([b.unallocated_qty for b in active_buckets])
+
+        current_bundle_reserved = sum([b.bundle_reserved_qty for b in all_buckets])
+        new_bundle_reserved = (
+            float(bundle_reserved_qty)
+            if bundle_reserved_qty is not None
+            else current_bundle_reserved
+        )
+
+        if total_requested + new_bundle_reserved > total_available:
+            return APIResponse.respond(
+                {
+                    "error": f"Insufficient unallocated stock. Total Requested/Reserved: {total_requested + new_bundle_reserved}, Absolute Available: {total_available}"
+                },
+                400,
+            )
+
+        # Overwrite bundle_reserved_qty in the first available bucket
+        if bundle_reserved_qty is not None and all_buckets:
+            all_buckets[0].bundle_reserved_qty = new_bundle_reserved
+            for b in all_buckets[1:]:
+                b.bundle_reserved_qty = 0.0
+
+        # 2. Deduct from active buckets (FIFO by month)
+        remaining_to_deduct = total_requested
+        for b in active_buckets:
+            if remaining_to_deduct <= 0:
+                break
+            if b.unallocated_qty <= remaining_to_deduct:
+                remaining_to_deduct -= b.unallocated_qty
+                b.unallocated_qty = 0.0
+            else:
+                b.unallocated_qty -= remaining_to_deduct
+                remaining_to_deduct = 0.0
+
+        # 3. Handle Pendency Allocation
+        if pendency_qty > 0:
+            from core.models.user.user import User
+
+            # Use open_qty (not pending_qty which is always 0), same date filter as allocation context
+            start_of_month = datetime.datetime.now().replace(
+                day=1, hour=0, minute=0, second=0, microsecond=0
+            )
+            orders = (
+                OrderSku.query.filter(
+                    OrderSku.sku == sku,
+                    OrderSku.app_status == "Pending",
+                    OrderSku.open_qty > 0,
+                    OrderSku.order_date < start_of_month,
+                )
+                .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
+                .all()
+            )
+
+            rem_pendency = pendency_qty
+            ist_now = helpers.get_ist_now_aware()
+            now_str = ist_now.strftime(
+                "%d %b %Y, %I:%M %p IST"
+            )  # e.g. "28 Jun 2026, 11:20 AM IST"
+            alloc_user = User.query.get(user_id)
+            alloc_by_name = alloc_user.name if alloc_user else f"User #{user_id}"
+
+            for order in orders:
+                if rem_pendency <= 0:
+                    break
+
+                can_allocate = min(order.open_qty, rem_pendency)
+                order.allocated_qty += can_allocate
+                order.open_qty -= can_allocate
+                rem_pendency -= can_allocate
+
+                msg = f"Allocated {can_allocate} by {alloc_by_name} on {now_str}."
+                if order.remarks:
+                    order.remarks += f"\n{msg}"
+                else:
+                    order.remarks = msg
+
+        # 4. Handle Target Allocations
+        for ta in target_allocs:
+            qty = float(ta.get("qty", 0))
+            if qty <= 0:
+                continue
+
+            new_log = HeroSKUAllocationLog(
+                sku=sku,
+                channel_name=ta.get("channel_name"),
+                month=ta.get("month"),
+                allocated_qty=qty,
+                allocated_by=user_id,
+                # plan_id, document_type, document_id are NULL since it comes from general bucket
+            )
+            db.session.add(new_log)
+
+        db.session.commit()
+
+        # Return updated unallocated total so frontend can update locally
+        updated_buckets = HeroAllocationBucket.query.filter_by(sku=sku).all()
+        new_total = sum(b.unallocated_qty for b in updated_buckets)
+
+        return APIResponse.respond(
+            {
+                "message": "Allocation successful",
+                "updated_sku": {"sku": sku, "total_unallocated": new_total},
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
 
 
 # ── GET /hero/planning/available-months ───────────────────────────────────────
@@ -3249,3 +3771,318 @@ def add_supplementary_hero_sku(user_id, user_role):
 
     db.session.commit()
     return APIResponse.respond({"message": "Supplementary SKU added successfully"}, 200)
+
+
+# ── ALLOCATION HELPER ─────────────────────────────────────────────────────────
+
+
+def _get_targeted_component_skus():
+    """
+    Returns a unique set of trackable component SKUs derived from all current/future targets.
+    If a target is a bundle, its components are added instead of the bundle itself.
+    """
+    import datetime
+    from core.models.planner.hero_sku_targets import HeroSKUTarget
+    from core.models.product.product import Product
+    from core.apis.planner.hero_planner import _get_direct_components_optimized
+
+    now = datetime.datetime.now()
+    current_month_str = now.strftime("%Y-%m")
+
+    targets = (
+        db.session.query(HeroSKUTarget.sku)
+        .filter(HeroSKUTarget.month >= current_month_str)
+        .distinct()
+        .all()
+    )
+
+    trackable_skus = set()
+    for t in targets:
+        sku = t[0]
+        prod = Product.query.filter_by(sku=sku).first()
+        if prod:
+            if prod.is_bundle:
+                comps = _get_direct_components_optimized(prod.id, prod.sku)
+                for c in comps:
+                    c_prod = Product.query.get(c["component_id"])
+                    if c_prod:
+                        trackable_skus.add(c_prod.sku)
+            else:
+                trackable_skus.add(sku)
+
+    return trackable_skus
+
+
+def push_to_hero_allocation_bucket(sku, qty, source_type, source_id):
+    """
+    Safely pushes inwarded quantities (from Gate Entry or Tickets) to the unallocated bucket.
+    Only pushes if the SKU is a "Targeted" SKU (or its component) in the current or future months.
+    """
+    import datetime
+    from core.models.planner.hero_sku_targets import (
+        HeroAllocationBucket,
+        HeroAllocationInwardLog,
+    )
+
+    if qty <= 0:
+        return
+
+    trackable_skus = _get_targeted_component_skus()
+    if sku not in trackable_skus:
+        return  # Not a targeted SKU, skip allocation tracking
+
+    now = datetime.datetime.now()
+    current_month_str = now.strftime("%Y-%m")
+
+    # Find or create bucket (ignoring month column conceptually, but keeping it for reference)
+    bucket = HeroAllocationBucket.query.filter_by(sku=sku).first()
+    if not bucket:
+        bucket = HeroAllocationBucket(
+            sku=sku, month=current_month_str, unallocated_qty=qty
+        )
+        db.session.add(bucket)
+    else:
+        bucket.unallocated_qty += qty
+        bucket.month = (
+            current_month_str  # Update reference to latest modification month
+        )
+
+    # Log the inward
+    log = HeroAllocationInwardLog(
+        sku=sku, source_type=source_type, source_id=source_id, qty_inwarded=qty
+    )
+    db.session.add(log)
+
+
+from core.libs.user_helper import api_key_required
+
+# ── CRON /hero/planning/cron/monthly-snapshot ─────────────────────────────────
+
+
+@hero_planner_bp.route("/planning/cron/monthly-snapshot", methods=["POST"])
+@api_key_required
+def monthly_snapshot_cron():
+    """
+    1. Authenticate using API_KEY header.
+    2. Sync live stock from Vinculum and bulk update Products table.
+    3. Capture snapshot for Current + Future targeted SKUs from Products table.
+    4. Update HeroAllocationBucket unallocated_qty to match live stock.
+    """
+    import os
+    import datetime
+    import math
+    from sqlalchemy import text
+    from psycopg2.extras import execute_values
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUTarget,
+        HeroMonthlySnapshot,
+        HeroAllocationBucket,
+    )
+    from core.models.product.product import Product, TypeEnum
+    from core.models.app_settings import AppSettings
+    from core.apis.project.pendency import get_all_vinculum_inventory
+    from core.apis.planner.hero_planner import _get_direct_components_optimized
+    from core.libs import helpers
+
+    try:
+        # 1. Fetch Vinculum Inventory
+        vinculum_inventory, error_message = get_all_vinculum_inventory()
+        if error_message:
+            return APIResponse.respond(
+                {"error": f"Vinculum API fetch failed: {error_message}"}, 500
+            )
+        if not vinculum_inventory:
+            return APIResponse.respond(
+                {"error": "No inventory data returned from Vinculum, sync aborted."},
+                500,
+            )
+
+        # 2. Process Vinculum Data
+        stock_map = {}
+        for item in vinculum_inventory:
+            try:
+                sku = str(item.get("skuCode", "")).strip().upper()
+                qty = int(float(item.get("qty", 0)))
+                if sku:
+                    stock_map[sku] = stock_map.get(sku, 0) + qty
+            except (ValueError, KeyError):
+                return APIResponse.respond(
+                    {"error": f"Data validation failed for SKU: {item.get('skuCode')}"},
+                    500,
+                )
+
+        if not stock_map:
+            return APIResponse.respond(
+                {"error": "No valid SKU data to process from Vinculum."}, 500
+            )
+
+        uploaded_skus_list = list(stock_map.keys())
+
+        # 3. Filter Existing SKUs in DB
+        existing_skus = set(
+            r[0]
+            for r in db.session.query(Product.sku)
+            .filter(
+                Product.sku.in_(uploaded_skus_list),
+                Product.type != TypeEnum.raw_material,
+                Product.type != TypeEnum.packaging,
+                Product.type != TypeEnum.semi_finished,
+            )
+            .all()
+        )
+
+        update_tuples = []
+        for sku in uploaded_skus_list:
+            if sku in existing_skus:
+                update_tuples.append((sku, stock_map[sku]))
+
+        if not update_tuples:
+            return APIResponse.respond(
+                {"error": "No matching SKUs found in products table."}, 500
+            )
+
+        # 4. Bulk DB Update
+        update_sql = """
+            UPDATE products AS p
+            SET available_stock = v.available_qty
+            FROM (VALUES %s) AS v(sku, available_qty)
+            WHERE p.sku = v.sku;
+        """
+
+        target_skus_query = (
+            db.session.query(Product.sku)
+            .filter(
+                Product.type != TypeEnum.raw_material,
+                Product.type != TypeEnum.packaging,
+                Product.type != TypeEnum.semi_finished,
+            )
+            .all()
+        )
+        all_target_skus = set(r[0] for r in target_skus_query)
+        skus_to_reset = list(all_target_skus - set(uploaded_skus_list))
+
+        with db.engine.connect() as conn:
+            with conn.begin():
+                cur = conn.connection.cursor()
+                execute_values(cur, update_sql, update_tuples, template="(%s, %s)")
+
+                if skus_to_reset:
+                    sql_reset = text(
+                        "UPDATE products SET available_stock = 0 WHERE sku = ANY(:skus)"
+                    )
+                    conn.execute(sql_reset, {"skus": skus_to_reset})
+
+                key = "last_stock_upload_time"
+                now_str = datetime.datetime.now(
+                    pytz.timezone("Asia/Kolkata")
+                ).isoformat()
+                setting = (
+                    db.session.query(AppSettings).filter_by(setting_key=key).first()
+                )
+                if setting:
+                    setting.setting_value = now_str
+                else:
+                    db.session.add(AppSettings(setting_key=key, setting_value=now_str))
+                db.session.commit()
+
+        # Invalidate Caches
+        cache.delete("last_stock_upload_time")
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+        cache.clear()
+
+        # 5. Find Targeted Component SKUs (Current + Future)
+        trackable_skus = _get_targeted_component_skus()
+
+        now = datetime.datetime.now()
+        current_month_str = now.strftime("%Y-%m")
+
+        # 5.5 Wipe out existing HeroAllocationBucket (Cron rebuilds it from scratch)
+        db.session.query(HeroAllocationBucket).delete()
+
+        from core.models.planner.hero_sku_targets import HeroSKUAllocationLog
+        from core.models.Project.pendency import OrderSku
+
+        # 6. Process Component SKUs from DB
+        for sku in trackable_skus:
+            live_qty = 0.0
+            prod = Product.query.filter_by(sku=sku).first()
+            if prod:
+                live_qty = float(prod.available_stock or 0.0)
+
+            # Upsert Snapshot
+            snap = HeroMonthlySnapshot.query.filter_by(
+                sku=sku, month=current_month_str
+            ).first()
+            if not snap:
+                snap = HeroMonthlySnapshot(
+                    sku=sku, month=current_month_str, captured_stock=live_qty
+                )
+                db.session.add(snap)
+            else:
+                snap.captured_stock = live_qty
+                snap.captured_at = helpers.get_ist_now_aware()
+
+            # Calculate Reserved Qty
+            future_allocs = HeroSKUAllocationLog.query.filter(
+                HeroSKUAllocationLog.sku == sku,
+                HeroSKUAllocationLog.month >= current_month_str,
+            ).all()
+            reserved_targets = sum([a.allocated_qty for a in future_allocs])
+
+            pendency_orders = OrderSku.query.filter(
+                OrderSku.sku == sku,
+                OrderSku.app_status == "Pending",
+                OrderSku.allocated_qty > 0,
+            ).all()
+            reserved_pendency = sum([o.allocated_qty for o in pendency_orders])
+
+            total_reserved = reserved_targets + reserved_pendency
+            deficit = total_reserved - live_qty
+
+            bucket = HeroAllocationBucket.query.filter_by(sku=sku).first()
+
+            if deficit > 0:
+                # Oversold: Deficit exists
+                if bucket:
+                    bucket.unallocated_qty = 0.0
+                    bucket.month = current_month_str
+
+                # Auto-deduct from most future month allocations
+                future_allocs_sorted = sorted(
+                    future_allocs, key=lambda x: x.month, reverse=True
+                )
+                rem_deficit = deficit
+                for fa in future_allocs_sorted:
+                    if rem_deficit <= 0:
+                        break
+                    if fa.allocated_qty <= rem_deficit:
+                        rem_deficit -= fa.allocated_qty
+                        db.session.delete(fa)
+                    else:
+                        fa.allocated_qty -= rem_deficit
+                        fa.remarks = f"{fa.remarks or ''}\nAuto-deducted {rem_deficit} due to over-selling (Snapshot)".strip()
+                        rem_deficit = 0
+            else:
+                # Normal or Undersold
+                new_unallocated = live_qty - total_reserved
+                if not bucket:
+                    bucket = HeroAllocationBucket(
+                        sku=sku,
+                        month=current_month_str,
+                        unallocated_qty=new_unallocated,
+                    )
+                    db.session.add(bucket)
+                else:
+                    bucket.unallocated_qty = new_unallocated
+                    bucket.month = current_month_str
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": "Monthly snapshot and bucket reset successful"}, 200
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)

@@ -243,15 +243,15 @@ class HeroSKUAllocationLog(db.Model):
     plan_id = db.Column(
         db.Integer,
         db.ForeignKey("hero_sku_plans.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
         index=True,
     )
     document_type = db.Column(
         db.Enum(HeroDocumentTypeEnum),
-        nullable=False,
+        nullable=True,
         index=True,
     )
-    document_id = db.Column(db.Integer, nullable=False, index=True)
+    document_id = db.Column(db.Integer, nullable=True, index=True)
 
     sku = db.Column(
         db.String(50),
@@ -269,4 +269,89 @@ class HeroSKUAllocationLog(db.Model):
     )
     allocated_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    # Added to support mapping unallocated stock directly (if needed)
+    remarks = db.Column(db.Text, nullable=True)
+
+
+class HeroAllocationBucket(db.Model):
+    """
+    Tracks the pool of unallocated physical inventory for a SKU in a specific month.
+    This bucket is filled by Gate Entries (procured) and Tickets (in-house) for targeted SKUs.
+    """
+
+    __tablename__ = "hero_allocation_buckets"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    sku = db.Column(
+        db.String(50),
+        db.ForeignKey("products.sku", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    month = db.Column(db.String(7), nullable=False, index=True)  # "YYYY-MM"
+    unallocated_qty = db.Column(db.Float, nullable=False, default=0.0)
+    bundle_reserved_qty = db.Column(db.Float, nullable=False, default=0.0)
+
+    created_at = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=helpers.get_ist_now,
+        onupdate=helpers.get_ist_now,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "sku", "month", name="unique_hero_allocation_bucket_sku_month"
+        ),
+    )
+
+
+class HeroAllocationInwardLog(db.Model):
+    """
+    Audit trail for every inward event that added to the HeroAllocationBucket.
+    """
+
+    __tablename__ = "hero_allocation_inward_logs"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    sku = db.Column(
+        db.String(50),
+        db.ForeignKey("products.sku", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    source_type = db.Column(
+        db.String(50), nullable=False
+    )  # e.g. "GATE_ENTRY", "TICKET"
+    source_id = db.Column(db.Integer, nullable=False)
+    qty_inwarded = db.Column(db.Float, nullable=False, default=0.0)
+
+    timestamp = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now_aware)
+
+
+class HeroMonthlySnapshot(db.Model):
+    """
+    Captures the live stock at the end of the month via Cron job.
+    """
+
+    __tablename__ = "hero_monthly_snapshots"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    sku = db.Column(
+        db.String(50),
+        db.ForeignKey("products.sku", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    month = db.Column(db.String(7), nullable=False, index=True)  # "YYYY-MM"
+    captured_stock = db.Column(db.Float, nullable=False, default=0.0)
+
+    captured_at = db.Column(
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint("sku", "month", name="unique_hero_snapshot_sku_month"),
     )

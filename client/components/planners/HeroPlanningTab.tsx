@@ -1777,7 +1777,37 @@ export default function HeroPlanningTab() {
               </TabsContent>
 
               {/* ── In-House Tab ── */}
-              <TabsContent value="produce">
+              <TabsContent value="produce" className="space-y-4">
+                {filteredInhouseItems.filter((i) => !i.has_bom).length > 0 && (
+                  <div className="bg-destructive/10 border border-destructive/20 text-destructive p-3 rounded-md flex gap-3 items-start text-sm">
+                    <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold mb-1">
+                        BOM Missing for In-House SKUs (
+                        {filteredInhouseItems.filter((i) => !i.has_bom).length})
+                      </p>
+                      <p className="text-muted-foreground">
+                        The following SKUs are marked as In-House but do not have a
+                        Bill of Materials configured. They will not generate raw
+                        material requirements.
+                      </p>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {filteredInhouseItems
+                          .filter((i) => !i.has_bom)
+                          .map((item) => (
+                            <Badge
+                              variant="outline"
+                              className="bg-destructive/5 text-destructive border-destructive/20 font-mono"
+                              key={item.sku}
+                            >
+                              {item.sku}
+                            </Badge>
+                          ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
                   <Table>
                     <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
@@ -1814,11 +1844,11 @@ export default function HeroPlanningTab() {
                           >
                             <TableCell>
                               <div className="flex items-center gap-2">
-                                {item.has_bom && (
+                                {item.has_bom ? (
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-6 w-6 -ml-2 text-muted-foreground hover:text-foreground"
+                                    className="h-6 w-6 -ml-2 shrink-0 text-muted-foreground hover:text-foreground"
                                     onClick={() => toggleBom(item)}
                                   >
                                     {loadingSku === item.sku ? (
@@ -1829,20 +1859,26 @@ export default function HeroPlanningTab() {
                                       <ChevronRight className="h-4 w-4" />
                                     )}
                                   </Button>
-                                )}
-                                {!item.has_bom && (
-                                  <AlertTriangle
-                                    className="h-4 w-4 text-amber-500 mr-2"
-                                    title="BOM missing!"
-                                  />
+                                ) : (
+                                  <div className="w-6 h-6 -ml-2 shrink-0" />
                                 )}
                                 <div className="flex flex-col">
-                                  <ProductImageHover
-                                    sku={item.sku}
-                                    name={item.name}
-                                    imageUrl={item.image_url}
-                                    priority={item.priority}
-                                  />
+                                  <div className="flex items-center gap-2">
+                                    <ProductImageHover
+                                      sku={item.sku}
+                                      name={item.name}
+                                      imageUrl={item.image_url}
+                                      priority={item.priority}
+                                    />
+                                    {!item.has_bom && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] text-destructive bg-destructive/10 border-destructive/20 h-5 px-1.5 py-0 whitespace-nowrap"
+                                      >
+                                        BOM Missing
+                                      </Badge>
+                                    )}
+                                  </div>
                                   {!isPlanReadOnly && !isSupplementary && (
                                     <div className="mt-1 ml-6">
                                       <Select

@@ -388,11 +388,35 @@ export class HeroPlannerService {
     });
   }
 
-  public static allocateStock(allocations: any[]): CancelablePromise<any> {
+  public static getUnallocatedLogs(
+    sku: string,
+    page: number = 1,
+    limit: number = 15,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/hero/planning/unallocated-logs/${encodeURIComponent(sku)}`,
+      query: { page, limit },
+    });
+  }
+
+  public static getAllocationContext(sku: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/hero/planning/allocation-context/${sku}`,
+    });
+  }
+
+  public static allocateStock(payload: {
+    sku: string;
+    target_allocations: any[];
+    pendency_qty: number;
+    bundle_reserved_qty?: number;
+  }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/planning/allocate",
-      body: { allocations },
+      body: payload,
     });
   }
 }
