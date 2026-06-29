@@ -1435,8 +1435,8 @@ def update_gate_entry_extra(user_id, user_role, id):
 
                     for item in items:
                         sku = item.get("sku")
-                        qty = item.get("qty", 0)
-                        if sku and qty:
+                        qty = float(item.get("received_qty") or item.get("qty") or 0)
+                        if sku and qty > 0:
                             push_to_hero_allocation_bucket(
                                 sku, float(qty), "GATE_ENTRY", entry.id
                             )
@@ -2678,14 +2678,15 @@ def save_batch_items(user_id, user_role):
                     push_to_hero_allocation_bucket,
                 )
 
-                for sku_id, existing_item in existing_item_map.items():
-                    passed = existing_item.passed_qty
-                    if passed > 0:
+                for item in items:
+                    sku_id = int(item.get("sku_id") or 0)
+                    vin_qty = float(item.get("vinculum_qty") or 0)
+                    if vin_qty > 0 and sku_id:
                         prod = db.session.get(Product, sku_id)
                         if prod:
                             push_to_hero_allocation_bucket(
                                 prod.sku,
-                                float(passed),
+                                vin_qty,
                                 "GATE_ENTRY",
                                 batch.gate_entry_id,
                             )

@@ -446,9 +446,24 @@ export default function HeroPlanningTab() {
       const next = prev.includes(value)
         ? prev.filter((x) => x !== value)
         : [...prev, value];
-      if (!checkConsecutiveMonths(next)) {
-        toast.warning("Selected months must be consecutive without gaps.");
-        return prev;
+
+      if (next.length > 0) {
+        if (!checkConsecutiveMonths(next)) {
+          toast.warning("Selected months must be consecutive without gaps.");
+          return prev;
+        }
+
+        const firstAvailableMonth = monthOptions.find(
+          (m) => m.status === "available",
+        )?.value;
+        if (firstAvailableMonth && !next.includes(firstAvailableMonth)) {
+          toast.warning(
+            `You must start planning from the first available month (${formatMonthLabel(
+              firstAvailableMonth,
+            )}).`,
+          );
+          return prev;
+        }
       }
       return next;
     });

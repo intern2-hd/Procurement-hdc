@@ -1915,7 +1915,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
             new_bin = item.get("bin")
-            received_qty = item.get("received_qty", 0)
+            received_qty = float(item.get("received_qty") or 0)
 
             if not sku_id or sku_id not in existing_sku_map:
                 continue
@@ -1944,7 +1944,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                         db.session.add(mfg_link)
 
                 # Collect for email only if qty > 0
-                if int(received_qty) > 0:
+                if received_qty > 0:
 
                     product = db.session.get(Product, sku_id)
 
@@ -1955,7 +1955,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                             )
 
                             push_to_hero_allocation_bucket(
-                                product.sku, int(received_qty), "TICKET", ticket_id
+                                product.sku, received_qty, "TICKET", ticket_id
                             )
                         except Exception as e:
                             print(
