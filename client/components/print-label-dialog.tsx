@@ -221,6 +221,7 @@ export function PrintLabelDialog({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="general">General</SelectItem>
+                        <SelectItem value="simple">Simple Barcode</SelectItem>
                         <SelectItem value="amazon">Amazon</SelectItem>
                         <SelectItem value="inventory">Inventory</SelectItem>
                         <SelectItem value="FBA_UAE">FBA - UAE</SelectItem>
