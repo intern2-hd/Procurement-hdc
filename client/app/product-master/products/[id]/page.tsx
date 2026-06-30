@@ -331,6 +331,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const canEditOrDelete = role === 1 || role === 7 || role === 2;
 
   const [bomLoading, setBomLoading] = useState(false);
+  const [bomLoadFailed, setBomLoadFailed] = useState(false);
 
   const [editSaving, setEditSaving] = useState(false);
   const [approvalSaving, setApprovalSaving] = useState(false);
@@ -982,6 +983,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const loadProductBombingData = async (productId: number) => {
     try {
       setBomLoading(true);
+      setBomLoadFailed(false);
       const data = await ProductBomingService.getNewBomingByProductId(productId);
       setProductBombingData(data);
       console.log(data);
@@ -990,6 +992,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       const message = error instanceof Error ? error.message : "Unknown error";
       toast.error(`Failed to load product BOM data: ${message}`);
       setProductBombingData([]);
+      setBomLoadFailed(true);
     } finally {
       setBomLoading(false);
     }

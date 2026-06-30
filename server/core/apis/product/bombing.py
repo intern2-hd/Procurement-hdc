@@ -430,10 +430,20 @@ def edit_bombing(user_id, user_role):
                     )
 
         # =========================================
-        # EXISTING BOM ROWS
+        # GUARD: skip if incoming list is empty
+        # but existing rows exist
+        # (prevents accidental BOM wipe from
+        #  stale / empty frontend state)
         # =========================================
 
         existing_rows = BOMMaterial.query.filter_by(parent_id=product_id).all()
+
+        if not incoming_boming_list and existing_rows:
+
+            return APIResponse.respond(
+                {"message": "BOM updated successfully"},
+                200,
+            )
 
         existing_map = {row.id: row for row in existing_rows}
 
@@ -446,6 +456,14 @@ def edit_bombing(user_id, user_role):
         }
 
         # =========================================
+        # TRACK WHETHER BOM ACTUALLY CHANGED
+        # (only stamp approved_by / approved_at
+        #  when real edits happen)
+        # =========================================
+
+        bom_changed = False
+
+        # =========================================
         # DELETE REMOVED ROWS
         # =========================================
 
@@ -454,6 +472,7 @@ def edit_bombing(user_id, user_role):
             if existing_id not in incoming_ids:
 
                 db.session.delete(existing_row)
+                bom_changed = True
 
         # =========================================
         # UPDATE + CREATE
@@ -495,18 +514,35 @@ def edit_bombing(user_id, user_role):
 
                 record = existing_map[bom_id]
 
+                # detect real changes
+                old_component = record.component_id
+                old_qty = record.qty_per_unit
+                old_uom = record.uom
+                old_level = record.level
+
+                new_uom = (
+                    item.get("unit_of_measure") or component_product.unit_of_measure
+                )
+                new_level = item.get(
+                    "level",
+                    record.level,
+                )
+
+                if (
+                    old_component != component_product.id
+                    or old_qty != quantity
+                    or old_uom != new_uom
+                    or old_level != new_level
+                ):
+                    bom_changed = True
+
                 record.component_id = component_product.id
 
                 record.qty_per_unit = quantity
 
-                record.uom = (
-                    item.get("unit_of_measure") or component_product.unit_of_measure
-                )
+                record.uom = new_uom
 
-                record.level = item.get(
-                    "level",
-                    record.level,
-                )
+                record.level = new_level
 
                 record.updated_by = user_id
 
@@ -517,6 +553,8 @@ def edit_bombing(user_id, user_role):
             # =====================================
 
             else:
+
+                bom_changed = True
 
                 new_row = BOMMaterial(
                     # parent
@@ -545,9 +583,14 @@ def edit_bombing(user_id, user_role):
 
         parent_product.has_bom = True
 
-        if not parent_product.is_bom_approved:
+        # only stamp approval info when
+        # BOM was actually edited or added
+        if bom_changed:
+
             parent_product.is_bom_approved = True
+
             parent_product.bom_approved_by = user_id
+
             parent_product.bom_approved_at = get_ist_now()
 
         # =========================================

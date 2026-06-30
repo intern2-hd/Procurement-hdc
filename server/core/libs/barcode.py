@@ -87,6 +87,61 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
 
         c.showPage()
 
+
+# Simplified label: MRP, SKU, Barcode, PMY/Origin only
+def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offset=6, y_offset=4):
+    """
+    Simplified label with only:
+      - MRP + (Incl. of all taxes)
+      - SKU code
+      - Scannable barcode + UPC number
+      - PMY (month/year) + ORIGIN
+    """
+
+    now = datetime.now()
+    month = now.strftime("%b").upper()
+    year = now.year
+
+    # Ensure minimum margin so printer doesn't clip
+    if x_offset < 14:
+        x_offset = 14
+
+    for _ in range(int(copies)):
+        # 1. TOP ROW — MRP (left) + SKU (right)
+        top_y = height - y_offset - 3
+
+        mrp_text = f"MRP: Rs. {mrp}/-"
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(x_offset, top_y, mrp_text)
+
+        # "(Incl. of all taxes)" placed right after MRP text
+        mrp_width = stringWidth(mrp_text, "Helvetica-Bold", 10)
+        c.setFont("Helvetica", 6.5)
+        c.drawString(x_offset + mrp_width + 5, top_y, "(Incl. of all taxes)")
+
+        # SKU on the right
+        c.setFont("Helvetica-Bold", 9)
+        c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+        # 2. BARCODE — centered, tall for easy scanning
+        barcode = code128.Code128(barcode_data, barHeight=height * 0.35, barWidth=width * 0.006)
+        bc_x = (width - barcode.width) / 2
+        bc_y = top_y - 14 - (height * 0.35)
+        barcode.drawOn(c, bc_x, bc_y)
+
+        # UPC number below barcode
+        c.setFont("Helvetica-Bold", 7)
+        bc_text_y = bc_y - 8
+        c.drawCentredString(width / 2, bc_text_y, barcode_data)
+
+        # 3. FOOTER — PMY + ORIGIN (right below barcode number)
+        y_line = bc_text_y - 9
+        c.setFont("Helvetica-Bold", 6)
+        c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
+
+        c.showPage()
+
+
 #  current demo lebel and all ... in live 
 
 # def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):

@@ -317,6 +317,7 @@ def edit(user_id, user_role):
     column_data.pop("is_bom_approved", None)
     column_data.pop("bom_approved_by", None)
     column_data.pop("bom_approved_at", None)
+    column_data.pop("has_bom", None)
 
     # --- Step 1.5: Convert "null"/"" to None for DB compatibility ---
     for key in column_data:
