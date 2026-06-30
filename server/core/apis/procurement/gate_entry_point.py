@@ -886,8 +886,7 @@ def list_pb_uploaded_entries(user_id, user_role):
         # Combine Filters
         # ---------------------------
         base_filter = and_(
-            GateEntry.location == location,
-            or_(standard_pb, skipped_grn_pb, status_pb)
+            GateEntry.location == location, or_(standard_pb, skipped_grn_pb, status_pb)
         )
 
         # 🔍 Global search filter
@@ -968,7 +967,7 @@ def list_process_closed_entries(user_id, user_role):
 
         base_filter = and_(
             GateEntry.location == location,
-            or_(standard_closed, auto_closed, staus_closed)
+            or_(standard_closed, auto_closed, staus_closed),
         )
 
         # 🔍 Global search filter
@@ -1428,6 +1427,36 @@ def update_gate_entry_extra(user_id, user_role, id):
                 calculate_and_update_vendor_lead_time(entry)
             except Exception as ex:
                 print("Error calculating vendor lead time on GRN complete:", ex)
+
+            # 🆕 PUSH TO HERO ALLOCATION BUCKET (NO QC)
+            try:
+                if entry.process_type in [
+                    "purchase_goods",
+                    "cash_purchased",
+                    "cash_purchase_unregistered",
+                ]:
+                    from core.apis.planner.hero_planner import (
+                        push_to_hero_allocation_bucket,
+                    )
+
+                    items = entry.identified_items or []
+                    if isinstance(items, str):
+                        import json
+
+                        try:
+                            items = json.loads(items)
+                        except:
+                            items = []
+
+                    for item in items:
+                        sku = item.get("sku")
+                        qty = float(item.get("received_qty") or item.get("qty") or 0)
+                        if sku and qty > 0:
+                            push_to_hero_allocation_bucket(
+                                sku, float(qty), "GATE_ENTRY", entry.id
+                            )
+            except Exception as e:
+                print(f"Failed to push gate entry to hero bucket: {e}")
 
         # 3. Handle Purchase Booking
         if purchase_booking_number is not None:
@@ -2657,6 +2686,28 @@ def save_batch_items(user_id, user_role):
         if finalize_batch:
             batch.status = "completed"
 
+            # 🆕 PUSH TO HERO ALLOCATION BUCKET
+            try:
+                from core.models.product import Product
+                from core.apis.planner.hero_planner import (
+                    push_to_hero_allocation_bucket,
+                )
+
+                for item in items:
+                    sku_id = int(item.get("sku_id") or 0)
+                    vin_qty = float(item.get("vinculum_qty") or 0)
+                    if vin_qty > 0 and sku_id:
+                        prod = db.session.get(Product, sku_id)
+                        if prod:
+                            push_to_hero_allocation_bucket(
+                                prod.sku,
+                                vin_qty,
+                                "GATE_ENTRY",
+                                batch.gate_entry_id,
+                            )
+            except Exception as e:
+                print(f"Failed to push QC batch to hero bucket: {e}")
+
             # Get current time as datetime object
             now_val = helpers.get_ist_now()
             if isinstance(now_val, str):
@@ -2919,12 +2970,23 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
 
             # Email notifications
             It_Email = os.getenv("IT_EMAIL", "utsav@hairdramacompany.com")
-            qc_manager_email = os.getenv("QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com")
-            procurement_head_email = os.getenv("PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com")
-            factory_manager_email = os.getenv("FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com")
-            
-            recipients = [It_Email, qc_manager_email, procurement_head_email, factory_manager_email]
-            
+            qc_manager_email = os.getenv(
+                "QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com"
+            )
+            procurement_head_email = os.getenv(
+                "PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com"
+            )
+            factory_manager_email = os.getenv(
+                "FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com"
+            )
+
+            recipients = [
+                It_Email,
+                qc_manager_email,
+                procurement_head_email,
+                factory_manager_email,
+            ]
+
             img_html = ""
             for img in images:
                 img_name = img.split("/")[-1]
@@ -2934,7 +2996,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                     <a href="{img}" target="_blank" style="display: block; margin-top: 6px; font-size: 11px; color: #3b82f6; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;">{img_name}</a>
                 </div>
                 """
-                
+
             html_content = f"""
             <!DOCTYPE html>
             <html>
@@ -2951,7 +3013,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                   <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; color: #991b1b; padding: 12px 16px; border-radius: 4px; margin-bottom: 20px; font-size: 14px; line-height: 1.5;">
                     <strong>Attention:</strong> A Gate Entry has failed the Quality Control check and exceeded the maximum allowable failure rate threshold.
                   </div>
-                  
+
                   <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px;">
                     <tr>
                       <th style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #64748b; font-weight: 600; width: 35%; background-color: #f8fafc;">Gate Entry No</th>
@@ -2990,12 +3052,12 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                       <td style="padding: 12px 16px; text-align: left; border-bottom: 1px solid #f1f5f9; font-size: 14px; color: #0f172a; font-weight: 500;">{remarks or "N/A"}</td>
                     </tr>
                   </table>
-                  
+
                   {"<h3 style='font-size: 16px; font-weight: 600; margin: 0 0 16px 0; color: #1e293b; border-bottom: 2px solid #f1f5f9; padding-bottom: 8px;'>QC Inspection Images</h3>" if images else ""}
                   <div style="margin-top: 10px; margin-bottom: 10px;">
                     {img_html}
                   </div>
-                  
+
                   <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-top: 24px; margin-bottom: 0;">
                     This entry is now held in the <strong>QC Review Queue</strong> pending reviewer approval.
                   </p>
