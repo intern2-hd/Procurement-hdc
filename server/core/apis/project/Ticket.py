@@ -4,7 +4,8 @@ from core.apis.project.schema import ticket_schema
 
 from core.models.Project.Ticket import Ticket, TicketAttachment
 from flask import Response
-import math #
+import math  #
+
 # from core.__init__ import socketio
 import logging
 
@@ -54,7 +55,10 @@ from core.libs.one_drive import (
     ensure_multi_folder,
 )
 
-from core.models.Worker.ManufacturingPlan import ManufacturingPlan, ManufacturingPlanItem
+from core.models.Worker.ManufacturingPlan import (
+    ManufacturingPlan,
+    ManufacturingPlanItem,
+)
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 
 ticket_resources = Blueprint("ticket_resources", __name__)
@@ -137,7 +141,12 @@ def get_available_sku_qty(parent_ticket_id, sku_id):
 
 
 def validate_product_requirements(
-    product: Product, is_amazon_fba=False, is_blinkit=False, is_pmn=False, is_swiggy=False, is_myntra_sjit=False
+    product: Product,
+    is_amazon_fba=False,
+    is_blinkit=False,
+    is_pmn=False,
+    is_swiggy=False,
+    is_myntra_sjit=False,
 ):
     missing = []
 
@@ -221,7 +230,7 @@ def upload_ticket_attachment_to_onedrive(
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def ticket_creation(user_id, user_role):
     tickets_json = request.form.get("tickets_data")
-    print("Received ticket creation request with data:", tickets_json)  # Debug log 
+    print("Received ticket creation request with data:", tickets_json)  # Debug log
     if not tickets_json:
         return APIResponse.respond({"message": "No ticket data provided"}, 400)
 
@@ -251,7 +260,18 @@ def ticket_creation(user_id, user_role):
                 else None
             )
 
-            currency = data.get("currency") if channel in ["Export-orders", "Amazon-exports", "Amazon-Exports", "Export-Exclusive", "Exports-Exclusive"] else None
+            currency = (
+                data.get("currency")
+                if channel
+                in [
+                    "Export-orders",
+                    "Amazon-exports",
+                    "Amazon-Exports",
+                    "Export-Exclusive",
+                    "Exports-Exclusive",
+                ]
+                else None
+            )
 
             # Shared logic for Bulk/PMN/Customization
             is_state_required = ticket_type in [
@@ -260,7 +280,7 @@ def ticket_creation(user_id, user_role):
                 "PMN-Customer-Query",
                 "Customization",
                 "Customization-Customer-Query",
-            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores","Swiggy"]
+            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy"]
 
             shipped_to_state_id = (
                 clean_val("shipped_to_state_id") if is_state_required else None
@@ -294,7 +314,7 @@ def ticket_creation(user_id, user_role):
                 )
 
             # Create the Ticket Object
-            # Note: Removed unmigrated fields (currency, shipped_to_country, shipped_to_state_name) 
+            # Note: Removed unmigrated fields (currency, shipped_to_country, shipped_to_state_name)
             # to prevent UndefinedColumn errors, as they are now securely stored in ExportOrderFile instead.
             ticket = Ticket(
                 requester_id=user_id,
@@ -322,16 +342,26 @@ def ticket_creation(user_id, user_role):
             db.session.flush()  # 🔥 Flush here to get ticket.project_id
 
             # --- AUTO-CREATE EXPORT ORDER FILE IF EXPORT CHANNEL ---
-            if channel in ["Export-orders", "Amazon-exports", "Amazon-Exports", "Export-Exclusive", "Exports-Exclusive"]:
-                from core.models.Project.Export_Order import ExportOrderFile, ExportOrderFileItem
+            if channel in [
+                "Export-orders",
+                "Amazon-exports",
+                "Amazon-Exports",
+                "Export-Exclusive",
+                "Exports-Exclusive",
+            ]:
+                from core.models.Project.Export_Order import (
+                    ExportOrderFile,
+                    ExportOrderFileItem,
+                )
+
                 ext_order_num = ExportOrderFile.generate_Export_ext_no()
-                
+
                 courier_charges = data.get("courier_charges")
                 courier_charges = float(courier_charges) if courier_charges else None
 
                 export_file = ExportOrderFile(
                     ticket_id=ticket.project_id,
-                    file_path_url="", # Bypass NOT NULL constraint if DB migration isn't run
+                    file_path_url="",  # Bypass NOT NULL constraint if DB migration isn't run
                     external_order_number=ext_order_num,
                     currency=currency or "USD",
                     courier_charges=courier_charges,
@@ -340,13 +370,22 @@ def ticket_creation(user_id, user_role):
                     bill_phone=data.get("bill_phone") or customer_phone,
                     bill_address=data.get("bill_address") or customer_address,
                     bill_city=data.get("bill_city") or shipped_to_city,
-                    bill_state=data.get("bill_state_name") or data.get("bill_state_id") or shipped_to_state_name or shipped_to_state_id,
+                    bill_state=data.get("bill_state_name")
+                    or data.get("bill_state_id")
+                    or shipped_to_state_name
+                    or shipped_to_state_id,
                     bill_pincode=data.get("bill_pincode") or customer_pincode,
                     bill_country=data.get("bill_country") or shipped_to_country,
-                    ship_name=data.get("recipient_company") or data.get("recipient_name") or company_name or customer_name,
+                    ship_name=data.get("recipient_company")
+                    or data.get("recipient_name")
+                    or company_name
+                    or customer_name,
                     ship_address=data.get("recipient_address") or customer_address,
                     ship_city=data.get("recipient_city") or shipped_to_city,
-                    ship_state=data.get("recipient_state_name") or data.get("recipient_state_id") or shipped_to_state_name or shipped_to_state_id,
+                    ship_state=data.get("recipient_state_name")
+                    or data.get("recipient_state_id")
+                    or shipped_to_state_name
+                    or shipped_to_state_id,
                     ship_pincode=data.get("recipient_pincode") or customer_pincode,
                     ship_country=data.get("recipient_country") or shipped_to_country,
                     ship_phone=data.get("recipient_phone") or customer_phone,
@@ -361,22 +400,22 @@ def ticket_creation(user_id, user_role):
                     sku_id = item_data.get("sku_id")
                     qty = item_data.get("quantity")
                     rate = item_data.get("price")
-                    
+
                     if sku_id and qty:
                         item = ExportOrderFileItem(
                             export_file_id=export_file.id,
                             sku_id=sku_id,
                             qty=qty,
                             rate=float(rate) if rate else 0.0,
-                            amount=(float(qty) * float(rate)) if (qty and rate) else 0.0
+                            amount=(
+                                (float(qty) * float(rate)) if (qty and rate) else 0.0
+                            ),
                         )
                         db.session.add(item)
 
                         # ✅ Also add to TicketSku for global visibility (metrics/previews)
                         ticket_sku = TicketSku(
-                            ticket_id=ticket.project_id,
-                            sku_id=sku_id,
-                            qty=qty
+                            ticket_id=ticket.project_id, sku_id=sku_id, qty=qty
                         )
                         db.session.add(ticket_sku)
 
@@ -623,7 +662,14 @@ def update_ticket_skus(user_id, user_role, ticket_id):
             and ticket.assigned_department == "Production"
         )
 
-        if is_blinkit or is_production or is_amazon_fba or is_pmn or is_swiggy or is_myntra_sjit:
+        if (
+            is_blinkit
+            or is_production
+            or is_amazon_fba
+            or is_pmn
+            or is_swiggy
+            or is_myntra_sjit
+        ):
             invalid_skus = []
 
             for s in skus_data:
@@ -647,7 +693,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
                     is_amazon_fba=is_amazon_fba,
                     is_pmn=is_pmn,
                     is_swiggy=is_swiggy,
-                    is_myntra_sjit=is_myntra_sjit
+                    is_myntra_sjit=is_myntra_sjit,
                 )
 
                 if missing_fields:
@@ -740,14 +786,13 @@ def update_ticket_skus(user_id, user_role, ticket_id):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
 
 def calculate_batch_qty(requested_qty, min_batch):
     """Logic: Round UP to the nearest multiple of the batch size."""
     if not min_batch or min_batch <= 1:
         return requested_qty
-    
+
     batches_needed = math.ceil(requested_qty / min_batch)
     return batches_needed * min_batch
 
@@ -859,17 +904,17 @@ def create_pendency_ticket_batch(user_id, user_role):
                     plan_month=datetime.now().month,
                     plan_year=datetime.now().year,
                     status="Open",
-                    created_by=user_id
+                    created_by=user_id,
                 )
                 db.session.add(target_plan)
-                db.session.flush() # 🎯 Generates target_plan.id
+                db.session.flush()  # 🎯 Generates target_plan.id
 
             # B. Link SKUs to the Plan and create Dashboard Links
             if target_plan:
                 for item in items:
                     sku_id = item["sku_id"]
                     qty = float(item["qty"])
-                    
+
                     if qty <= 0:
                         continue
 
@@ -897,7 +942,7 @@ def create_pendency_ticket_batch(user_id, user_role):
                             sku_id=sku_id,
                             raw_qty_requested=qty,
                             batch_adjusted_qty=adjusted_qty,
-                            remark=f"Synced from Pendency #{new_ticket_id}"
+                            remark=f"Synced from Pendency #{new_ticket_id}",
                         )
                         db.session.add(new_plan_item)
 
@@ -908,7 +953,7 @@ def create_pendency_ticket_batch(user_id, user_role):
                         ticket_id=new_ticket_id,
                         sku_id=sku_id,
                         qty=None,
-                        Adjusted_batch_qty=adjusted_qty
+                        Adjusted_batch_qty=adjusted_qty,
                     )
                     db.session.add(mfg_link)
 
@@ -947,7 +992,9 @@ def create_pendency_ticket_batch(user_id, user_role):
             {
                 "message": "Ticket created and synced to Manufacturing Plan successfully",
                 "ticket_id": new_ticket_id,
-                "mfg_plan_id": target_plan.id if (mfg_plan_id or new_mfg_plan_name) else None
+                "mfg_plan_id": (
+                    target_plan.id if (mfg_plan_id or new_mfg_plan_name) else None
+                ),
             },
             201,
         )
@@ -1323,12 +1370,15 @@ def update_ticket_status(user_id, user_role, ticket_id):
 
 import os
 import re
+
 # pyrefly: ignore [missing-import]
 import pytesseract
 from PIL import Image
 from uuid import uuid4
+
 # pyrefly: ignore [missing-import]
 from flask import request, render_template_string, current_app
+
 # pyrefly: ignore [missing-import]
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 
@@ -1886,7 +1936,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
             new_bin = item.get("bin")
-            received_qty = item.get("received_qty", 0)
+            received_qty = float(item.get("received_qty") or 0)
 
             if not sku_id or sku_id not in existing_sku_map:
                 continue
@@ -1921,19 +1971,37 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
                 # If completed quantity matches or exceeds assigned quantity in the ticket, mark QC and Vinculum complete
                 if (ticket_sku_item.completion_qty or 0) >= (ticket_sku_item.qty or 0):
-                    mfg_links = db.session.query(ManufacturingTicketLink).filter(
-                        ManufacturingTicketLink.ticket_id == ticket_id,
-                        ManufacturingTicketLink.sku_id == sku_id
-                    ).all()
+                    mfg_links = (
+                        db.session.query(ManufacturingTicketLink)
+                        .filter(
+                            ManufacturingTicketLink.ticket_id == ticket_id,
+                            ManufacturingTicketLink.sku_id == sku_id,
+                        )
+                        .all()
+                    )
                     for mfg_link in mfg_links:
                         mfg_link.is_qc_complete = True
                         mfg_link.is_vinculum_updated = True
                         db.session.add(mfg_link)
 
                 # Collect for email only if qty > 0
-                if int(received_qty) > 0:
+                if received_qty > 0:
 
                     product = db.session.get(Product, sku_id)
+
+                    if product:
+                        try:
+                            from core.apis.planner.hero_planner import (
+                                push_to_hero_allocation_bucket,
+                            )
+
+                            push_to_hero_allocation_bucket(
+                                product.sku, received_qty, "TICKET", ticket_id
+                            )
+                        except Exception as e:
+                            print(
+                                f"Failed to push ticket allocation to hero bucket: {e}"
+                            )
 
                     # ---------- PACKAGING JOURNAL FLOW ----------
                     if is_packaging_ticket:
@@ -2037,9 +2105,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
 
         if is_packaging_ticket and stock_journal_skus:
             try:
-                main_recipients = ["bhaskar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+                main_recipients = [
+                    "bhaskar@hairdramacompany.com",
+                    "utsav@hairdramacompany.com",
+                ]
                 # main_recipients = ["shiva@hairdramacompany.com"]
-                cc_recipients = ["tulsiram.prajapat@hairdramacompany.com", "utsav@hairdramacompany.com"]
+                cc_recipients = [
+                    "tulsiram.prajapat@hairdramacompany.com",
+                    "utsav@hairdramacompany.com",
+                ]
 
                 updater = db.session.get(User, user_id)
                 owner = db.session.get(User, ticket.owner_id)
@@ -2128,12 +2202,16 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
                 continue
 
             sku_row = sku_map[sku_id]
-            
+
             # Check if this SKU is in any manufacturing plan links for this ticket
-            links = db.session.query(ManufacturingTicketLink).filter(
-                ManufacturingTicketLink.ticket_id == ticket_id,
-                ManufacturingTicketLink.sku_id == sku_id
-            ).all()
+            links = (
+                db.session.query(ManufacturingTicketLink)
+                .filter(
+                    ManufacturingTicketLink.ticket_id == ticket_id,
+                    ManufacturingTicketLink.sku_id == sku_id,
+                )
+                .all()
+            )
 
             if links:
                 # If trying to send the full quantity (or more)
@@ -2154,12 +2232,14 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
                             incomplete.append("Tally Entry")
                         else:
                             completed.append("Tally Entry")
-                        
+
                         if incomplete:
                             product = db.session.get(Product, sku_id)
                             sku_code = product.sku if product else f"SKU#{sku_id}"
                             pending_str = ", ".join(incomplete)
-                            completed_str = ", ".join(completed) if completed else "None"
+                            completed_str = (
+                                ", ".join(completed) if completed else "None"
+                            )
                             msg = f"Cannot send full quantity ({new_qty}/{sku_row.qty}) for {sku_code}. The following manufacturing workflow checkmarks are pending: {pending_str}. (Completed: {completed_str})"
                             return APIResponse.respond({"message": msg}, 400)
 
@@ -2176,7 +2256,7 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
                 continue
 
             sku_row = sku_map[sku_id]
-            
+
             # --- Update sent qty and history ---
             old_qty = sku_row.sent_qty or 0
             new_qty = int(qty)
@@ -2933,7 +3013,17 @@ def generate_sku_excel():
         ws = wb.active
         ws.title = "SKUs"
 
-        ws.append(["SKU ID", "SKU Code", "Product Name", "Qty", "UOM", "Completion Qty", "Sent Qty"])
+        ws.append(
+            [
+                "SKU ID",
+                "SKU Code",
+                "Product Name",
+                "Qty",
+                "UOM",
+                "Completion Qty",
+                "Sent Qty",
+            ]
+        )
 
         for cell in ws[1]:
             cell.font = Font(bold=True)
@@ -3555,15 +3645,11 @@ def ticket_overview(user_id, user_role):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
-
-
-
 @ticket_resources.route("/cron/deadline-summary", methods=["POST"])
 def cron_deadline_summary():
     # 1. Security Check for cron-job.org
-    auth_token = request.headers.get('Authorization')
-    if auth_token != "Bearer HAIRDRAMA_CRON_SECRET_123": # Use your secret key
+    auth_token = request.headers.get("Authorization")
+    if auth_token != "Bearer HAIRDRAMA_CRON_SECRET_123":  # Use your secret key
         return {"message": "Unauthorized"}, 403
 
     today = datetime.now().date()
@@ -3572,9 +3658,9 @@ def cron_deadline_summary():
     # 2. Fetch all relevant pending tickets
     # We fetch tickets due tomorrow, today, or already passed
     active_tickets = Ticket.query.filter(
-        Ticket.status != 'Completed',
-        Ticket.status != 'Cancelled',
-        Ticket.deadline_date <= tomorrow 
+        Ticket.status != "Completed",
+        Ticket.status != "Cancelled",
+        Ticket.deadline_date <= tomorrow,
     ).all()
 
     # 3. Group tickets by Owner
@@ -3582,12 +3668,8 @@ def cron_deadline_summary():
 
     for t in active_tickets:
         if t.owner_id not in owner_buckets:
-            owner_buckets[t.owner_id] = {
-                "overdue": [],
-                "today": [],
-                "tomorrow": []
-            }
-        
+            owner_buckets[t.owner_id] = {"overdue": [], "today": [], "tomorrow": []}
+
         # Categorize
         if t.deadline_date < today:
             owner_buckets[t.owner_id]["overdue"].append(t)
@@ -3610,23 +3692,20 @@ def cron_deadline_summary():
         # Construct Email Data
         subject = f"📅 Hairdrama Ticket Summary: {today.strftime('%d %b')}"
         html_content = helpers.generate_summary_html(owner.email, buckets)
-        
+
         # Using your existing async mailer
         # CCing the standard list you used in ticket_creation
-        recipients = ["utsav@hairdramacompany.com",owner.email,]
-        
+        recipients = [
+            "utsav@hairdramacompany.com",
+            owner.email,
+        ]
+
         send_ticket_email_async(
-            subject=subject,
-            recipients=recipients,
-            html=html_content
+            subject=subject, recipients=recipients, html=html_content
         )
         emails_sent += 1
 
     return {"status": "success", "emails_sent": emails_sent}, 200
-
-
-
-
 
 
 @ticket_resources.route(
@@ -3656,19 +3735,16 @@ def get_unallocated_production_skus(user_id, user_role):
                 TicketSku,
                 Product,
             )
-
             # JOIN ticket_skus
             .join(
                 TicketSku,
                 Ticket.project_id == TicketSku.ticket_id,
             )
-
             # JOIN products
             .join(
                 Product,
                 Product.id == TicketSku.sku_id,
             )
-
             # LEFT JOIN manufacturing links
             .outerjoin(
                 ManufacturingTicketLink,
@@ -3677,16 +3753,15 @@ def get_unallocated_production_skus(user_id, user_role):
                     ManufacturingTicketLink.sku_id == TicketSku.sku_id,
                 ),
             )
-
             # FILTERS
             .filter(
                 Ticket.assigned_department == "Production",
-
-                Ticket.status.notin_([
-                    "Completed",
-                    "Cancelled",
-                ]),
-
+                Ticket.status.notin_(
+                    [
+                        "Completed",
+                        "Cancelled",
+                    ]
+                ),
                 # IMPORTANT:
                 # only not allocated SKUs
                 ManufacturingTicketLink.id.is_(None),
@@ -3730,74 +3805,31 @@ def get_unallocated_production_skus(user_id, user_role):
                     "project_name": ticket.project_name,
                     "status": ticket.status,
                     "state": ticket.state,
-
                     "deadline_date": (
-                        str(ticket.deadline_date)
-                        if ticket.deadline_date
-                        else None
+                        str(ticket.deadline_date) if ticket.deadline_date else None
                     ),
-
                     "revised_deadline": (
                         str(ticket.revised_deadline)
                         if ticket.revised_deadline
                         else None
                     ),
-
                     "created_at": (
-                        ticket.created_at.isoformat()
-                        if ticket.created_at
-                        else None
+                        ticket.created_at.isoformat() if ticket.created_at else None
                     ),
-
                     # SKU DETAILS
                     "ticket_sku_id": ticket_sku.id,
                     "sku_id": ticket_sku.sku_id,
-
-                    "sku_code": (
-                        product.sku
-                        if product
-                        else "N/A"
-                    ),
-
-                    "product_name": (
-                        product.name
-                        if product
-                        else "Unknown"
-                    ),
-
-                    "image_url": (
-                        product.image_url
-                        if product
-                        else None
-                    ),
-
-                    "description": (
-                        product.description
-                        if product
-                        else None
-                    ),
-
+                    "sku_code": (product.sku if product else "N/A"),
+                    "product_name": (product.name if product else "Unknown"),
+                    "image_url": (product.image_url if product else None),
+                    "description": (product.description if product else None),
                     "uom": (
                         ticket_sku.uom
-                        or (
-                            product.unit_of_measure
-                            if product
-                            else "Nos"
-                        )
+                        or (product.unit_of_measure if product else "Nos")
                     ),
-
                     "qty": ticket_sku.qty,
-
-                    "completion_qty": (
-                        ticket_sku.completion_qty or 0
-                    ),
-
-                    "available_stock": (
-                        product.available_stock
-                        if product
-                        else 0
-                    ),
-
+                    "completion_qty": (ticket_sku.completion_qty or 0),
+                    "available_stock": (product.available_stock if product else 0),
                     "min_batch_qty": (
                         product.min_batch_qty
                         if product and product.min_batch_qty
@@ -3820,7 +3852,6 @@ def get_unallocated_production_skus(user_id, user_role):
             rollback_db=False,
             error=e,
         )
-
 
 
 @ticket_resources.route(
@@ -3852,9 +3883,7 @@ def pending_dispatch_dashboard(user_id, user_role):
             "NPD-Customer-Query",
         ]
 
-        valid_ticket_types = (
-            marketing_types + customer_query_types
-        )
+        valid_ticket_types = marketing_types + customer_query_types
 
         # ✅ Show completed tickets
         # from 26-May-2025 onwards
@@ -3866,11 +3895,7 @@ def pending_dispatch_dashboard(user_id, user_role):
         print("========== DEBUG START ==========")
 
         all_completed = (
-            db.session.query(Ticket)
-            .filter(
-                Ticket.status.ilike("Completed")
-            )
-            .all()
+            db.session.query(Ticket).filter(Ticket.status.ilike("Completed")).all()
         )
 
         print(
@@ -3879,51 +3904,37 @@ def pending_dispatch_dashboard(user_id, user_role):
         )
 
         for t in all_completed:
-            print({
-                "project_id": t.project_id,
-                "status": t.status,
-                "ticket_type": t.ticket_type,
-                "is_dispatched": t.is_dispatched,
-                "completion_date": t.completion_date,
-            })
+            print(
+                {
+                    "project_id": t.project_id,
+                    "status": t.status,
+                    "ticket_type": t.ticket_type,
+                    "is_dispatched": t.is_dispatched,
+                    "completion_date": t.completion_date,
+                }
+            )
 
         print("========== DEBUG END ==========")
 
         # ✅ Main Query
         query = (
             db.select(Ticket)
-            .options(
-                selectinload(Ticket.skus)
-                .selectinload(TicketSku.sku)
-            )
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(
                 Ticket.parent_id == None,
-
                 Ticket.status.ilike("Completed"),
-
-                Ticket.ticket_type.in_(
-                    valid_ticket_types
-                ),
-
+                Ticket.ticket_type.in_(valid_ticket_types),
                 or_(
                     Ticket.is_dispatched == False,
                     Ticket.is_dispatched.is_(None),
                 ),
-
                 Ticket.completion_date != None,
-
                 Ticket.completion_date >= start_date,
             )
-            .order_by(
-                Ticket.completion_date.desc()
-            )
+            .order_by(Ticket.completion_date.desc())
         )
 
-        tickets = (
-            db.session.execute(query)
-            .scalars()
-            .all()
-        )
+        tickets = db.session.execute(query).scalars().all()
 
         response = []
 
@@ -3933,106 +3944,50 @@ def pending_dispatch_dashboard(user_id, user_role):
                 {
                     "project_id": t.project_id,
                     "project_name": t.project_name,
-
                     "ticket_type": t.ticket_type,
-
                     "status": t.status,
-
                     "state": t.state,
-
                     "owner_id": t.owner_id,
-
                     "requester_id": t.requester_id,
-
                     "created_at": (
-                        t.created_at.strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        )
+                        t.created_at.strftime("%Y-%m-%d %H:%M:%S")
                         if t.created_at
                         else None
                     ),
-
                     "completion_date": (
-                        t.completion_date.strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        )
+                        t.completion_date.strftime("%Y-%m-%d %H:%M:%S")
                         if t.completion_date
                         else None
                     ),
-
                     "deadline_date": (
-                        t.deadline_date.strftime(
-                            "%Y-%m-%d"
-                        )
+                        t.deadline_date.strftime("%Y-%m-%d")
                         if t.deadline_date
                         else None
                     ),
-
                     "customer_name": t.customer_name,
-
                     "customer_phone": t.customer_phone,
-
-                    "customer_address": (
-                        t.customer_address
-                    ),
-
-                    "customer_pincode": (
-                        t.customer_pincode
-                    ),
-
+                    "customer_address": (t.customer_address),
+                    "customer_pincode": (t.customer_pincode),
                     "channel": t.channel,
-
                     "currency": t.currency,
-
                     "remarks": t.remarks,
-
-                    "status_remarks": (
-                        t.status_remarks
-                    ),
-
-                    "is_dispatched": (
-                        t.is_dispatched
-                    ),
-
+                    "status_remarks": (t.status_remarks),
+                    "is_dispatched": (t.is_dispatched),
                     "is_dispatched_at": (
-                        t.is_dispatched_at.strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        )
+                        t.is_dispatched_at.strftime("%Y-%m-%d %H:%M:%S")
                         if t.is_dispatched_at
                         else None
                     ),
-
-                    "is_dispatched_by": (
-                        t.is_dispatched_by
-                    ),
-
+                    "is_dispatched_by": (t.is_dispatched_by),
                     "skus": [
                         {
                             "sku_id": s.sku_id,
-
-                            "sku_name": (
-                                s.sku.sku
-                                if s.sku
-                                else None
-                            ),
-
+                            "sku_name": (s.sku.sku if s.sku else None),
                             "qty": s.qty,
-
                             "uom": s.uom,
-
-                            "sent_qty": (
-                                s.sent_qty or 0
-                            ),
-
-                            "completion_qty": (
-                                s.completion_qty or 0
-                            ),
-
-                            "bin": (
-                                s.sku.bin
-                                if s.sku
-                                else None
-                            ),
+                            "sent_qty": (s.sent_qty or 0),
+                            "completion_qty": (s.completion_qty or 0),
+                            "bin": (s.sku.bin if s.sku else None),
                         }
                         for s in t.skus
                     ],
@@ -4049,8 +4004,7 @@ def pending_dispatch_dashboard(user_id, user_role):
         return HDCoError.server_error(
             rollback_db=False,
             error=e,
-        )        
-
+        )
 
 
 @ticket_resources.route(
@@ -4075,36 +4029,28 @@ def mark_ticket_dispatched(
 
         if not ticket:
             return APIResponse.respond(
-                {
-                    "message": "Ticket not found"
-                },
+                {"message": "Ticket not found"},
                 404,
             )
 
         # ✅ Already dispatched
         if ticket.is_dispatched:
             return APIResponse.respond(
-                {
-                    "message": "Ticket already dispatched"
-                },
+                {"message": "Ticket already dispatched"},
                 400,
             )
 
         # ✅ Update Dispatch Status
         ticket.is_dispatched = True
 
-        ticket.is_dispatched_at = (
-            helpers.get_ist_now()
-        )
+        ticket.is_dispatched_at = helpers.get_ist_now()
 
         ticket.is_dispatched_by = user_id
 
         # ✅ Audit
         ticket.updated_by = user_id
 
-        ticket.updated_at = (
-            helpers.get_ist_now()
-        )
+        ticket.updated_at = helpers.get_ist_now()
 
         # ✅ Activity Log
         ticket.add_log(
@@ -4117,23 +4063,15 @@ def mark_ticket_dispatched(
         return APIResponse.respond(
             {
                 "message": "Ticket marked as dispatched successfully",
-
                 "data": {
                     "project_id": ticket.project_id,
-
                     "is_dispatched": ticket.is_dispatched,
-
                     "is_dispatched_at": (
-                        ticket.is_dispatched_at.strftime(
-                            "%Y-%m-%d %H:%M:%S"
-                        )
+                        ticket.is_dispatched_at.strftime("%Y-%m-%d %H:%M:%S")
                         if ticket.is_dispatched_at
                         else None
                     ),
-
-                    "is_dispatched_by": (
-                        ticket.is_dispatched_by
-                    ),
+                    "is_dispatched_by": (ticket.is_dispatched_by),
                 },
             },
             200,
@@ -4147,4 +4085,3 @@ def mark_ticket_dispatched(
             rollback_db=False,
             error=e,
         )
-

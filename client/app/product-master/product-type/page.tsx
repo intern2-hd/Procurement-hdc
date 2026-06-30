@@ -73,6 +73,13 @@ import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog";
 import { Combobox } from "@/components/ui/combobox";
 import { Switch } from "@/components/ui/switch";
 import { MultiSelect } from "@/components/ui/multi-select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 const PER_PAGE = 20;
 
@@ -209,9 +216,43 @@ function TypeProductsView({
   const [hasPrev, setHasPrev] = useState(false);
   const [totalItems, setTotalItems] = useState(0);
   const [selectedProductType, setSelectedProductType] =
-    useState<string>("finished_goods");
+    useState<string>("Finished Goods");
   const [selectedCategoryIds, setSelectedCategoryIds] = useState<number[]>([]);
   const [selectedRmCategoryIds, setSelectedRmCategoryIds] = useState<number[]>([]);
+
+  const [yearFilter, setYearFilter] = useState<number | null>(null);
+  const [monthFilter, setMonthFilter] = useState<number | null>(null);
+  const [isInitialized, setIsInitialized] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedPage = sessionStorage.getItem("typeViewPage");
+      const savedType = sessionStorage.getItem("typeViewType");
+      const savedYear = sessionStorage.getItem("typeViewYear");
+      const savedMonth = sessionStorage.getItem("typeViewMonth");
+
+      if (savedPage) setPage(parseInt(savedPage));
+      if (savedType) setSelectedProductType(savedType);
+      if (savedYear) setYearFilter(parseInt(savedYear));
+      if (savedMonth) setMonthFilter(parseInt(savedMonth));
+
+      setIsInitialized(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isInitialized && typeof window !== "undefined") {
+      sessionStorage.setItem("typeViewPage", page.toString());
+      sessionStorage.setItem("typeViewType", selectedProductType);
+
+      if (yearFilter) sessionStorage.setItem("typeViewYear", yearFilter.toString());
+      else sessionStorage.removeItem("typeViewYear");
+
+      if (monthFilter)
+        sessionStorage.setItem("typeViewMonth", monthFilter.toString());
+      else sessionStorage.removeItem("typeViewMonth");
+    }
+  }, [page, selectedProductType, yearFilter, monthFilter, isInitialized]);
 
   // View mode: card or table
   const [viewMode, setViewMode] = useState<"card" | "table">("table");
@@ -571,6 +612,8 @@ function TypeProductsView({
       productType = selectedProductType,
       categoryIds = selectedCategoryIds,
       rmCategoryIds = selectedRmCategoryIds,
+      year = yearFilter,
+      month = monthFilter,
     ) => {
       setIsLoadingProducts(true);
       const valid = await validationToken();
@@ -588,6 +631,10 @@ function TypeProductsView({
           typeFilter,
           categoryIds,
           rmCategoryIds,
+          null, // isApproved
+          null, // approvalStage
+          year,
+          month,
         );
         setProducts(res?.products ?? []);
         setHasMore(res?.pagination?.has_next ?? false);
@@ -613,15 +660,20 @@ function TypeProductsView({
       selectedProductType,
       selectedCategoryIds,
       selectedRmCategoryIds,
+      yearFilter,
+      monthFilter,
     ],
   );
 
   useEffect(() => {
+    if (!isInitialized) return;
     loadProducts(
       1,
       selectedProductType,
       selectedCategoryIds,
       selectedRmCategoryIds,
+      yearFilter,
+      monthFilter,
     );
   }, [
     mainType.id,
@@ -629,6 +681,9 @@ function TypeProductsView({
     selectedProductType,
     selectedCategoryIds,
     selectedRmCategoryIds,
+    yearFilter,
+    monthFilter,
+    isInitialized,
   ]);
 
   const handleImageChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -874,16 +929,16 @@ function TypeProductsView({
           }}
         >
           <TabsList className="bg-muted/50 p-1">
-            <TabsTrigger value="finished_goods" className="px-4">
+            <TabsTrigger value="Finished Goods" className="px-4">
               Finished Goods
             </TabsTrigger>
-            <TabsTrigger value="raw_material" className="px-4">
+            <TabsTrigger value="Raw Material" className="px-4">
               Raw Material
             </TabsTrigger>
-            <TabsTrigger value="packaging" className="px-4">
+            <TabsTrigger value="Packaging" className="px-4">
               Packaging
             </TabsTrigger>
-            <TabsTrigger value="semi_finished" className="px-4">
+            <TabsTrigger value="Semi Finished" className="px-4">
               Semi Finished
             </TabsTrigger>
             <TabsTrigger value="none" className="px-4 text-rose-500">
@@ -893,9 +948,9 @@ function TypeProductsView({
         </Tabs>
 
         <div className="flex flex-col md:flex-row gap-4 w-full md:w-auto">
-          {(selectedProductType === "finished_goods" ||
-            selectedProductType === "packaging" ||
-            selectedProductType === "semi_finished" ||
+          {(selectedProductType === "Finished Goods" ||
+            selectedProductType === "Packaging" ||
+            selectedProductType === "Semi Finished" ||
             selectedProductType === "none") && (
             <div className="w-full md:w-64">
               <MultiSelect
@@ -926,7 +981,7 @@ function TypeProductsView({
             </div>
           )}
 
-          {(selectedProductType === "raw_material" ||
+          {(selectedProductType === "Raw Material" ||
             selectedProductType === "none") && (
             <div className="w-full md:w-64">
               <MultiSelect
@@ -956,6 +1011,56 @@ function TypeProductsView({
               />
             </div>
           )}
+
+          <div className="flex gap-4 w-full md:w-auto">
+            <Select
+              value={yearFilter ? yearFilter.toString() : "all"}
+              onValueChange={(val) => {
+                const newYear = val === "all" ? null : parseInt(val);
+                setYearFilter(newYear);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-32">
+                <SelectValue placeholder="Year" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Any Year</SelectItem>
+                <SelectItem value="2026">2026</SelectItem>
+                <SelectItem value="2025">2025</SelectItem>
+                <SelectItem value="2024">2024</SelectItem>
+                <SelectItem value="2023">2023</SelectItem>
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={monthFilter ? monthFilter.toString() : "all"}
+              onValueChange={(val) => {
+                const newMonth = val === "all" ? null : parseInt(val);
+                setMonthFilter(newMonth);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-40">
+                <SelectValue placeholder="Month" />
+              </SelectTrigger>
+              <SelectContent className="max-h-60 overflow-y-auto">
+                <SelectItem value="all">Any Month</SelectItem>
+                <SelectItem value="1">January</SelectItem>
+                <SelectItem value="2">February</SelectItem>
+                <SelectItem value="3">March</SelectItem>
+                <SelectItem value="4">April</SelectItem>
+                <SelectItem value="5">May</SelectItem>
+                <SelectItem value="6">June</SelectItem>
+                <SelectItem value="7">July</SelectItem>
+                <SelectItem value="8">August</SelectItem>
+                <SelectItem value="9">September</SelectItem>
+                <SelectItem value="10">October</SelectItem>
+                <SelectItem value="11">November</SelectItem>
+                <SelectItem value="12">December</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 
