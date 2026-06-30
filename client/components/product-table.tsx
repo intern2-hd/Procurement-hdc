@@ -207,7 +207,8 @@ export const ProductTable = ({
           stage2Missing.push("Procurement Type");
         }
         if (!product.name || !product.description) stage2Missing.push("Name/Desc");
-        if (!product.mrp || !product.asp) stage2Missing.push("Pricing");
+        if (!product.mrp || !product.asp || !product.cop)
+          stage2Missing.push("Pricing");
         if (product.cogs == null || product.cogs <= 0) stage2Missing.push("COGS");
         if (product.requires_dimensions !== false) {
           if (
