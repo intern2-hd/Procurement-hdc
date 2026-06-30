@@ -517,6 +517,30 @@ def list_all(user_id, user_role):
             .all()
         )
 
+        myntra_ticket_ids = [t.project_id for t in root_tickets if t.channel == 'Myntra-Sjit']
+        myntra_status_map = {}
+        if myntra_ticket_ids:
+            from core.models.Project.MyntraSjit_file import MyntraSjitFile, MyntraSjitCartonLabel
+            myntra_files = db.session.query(MyntraSjitFile).filter(MyntraSjitFile.ticket_id.in_(myntra_ticket_ids)).all()
+            
+            # Bulk query to find which files have new carton labels (O(1) query)
+            file_ids = [mf.id for mf in myntra_files]
+            carton_labels = db.session.query(MyntraSjitCartonLabel.file_id).filter(MyntraSjitCartonLabel.file_id.in_(file_ids)).all() if file_ids else []
+            files_with_new_labels = {cl[0] for cl in carton_labels}
+
+            for mf in myntra_files:
+                has_new = mf.id in files_with_new_labels
+                has_legacy = bool(mf.cartoon_label_path)
+                has_packing = bool(mf.packing_list_path)
+                has_po = bool(mf.external_order_number)
+                
+                if has_new or has_legacy:
+                    myntra_status_map[mf.ticket_id] = "carton_uploaded"
+                elif has_packing:
+                    myntra_status_map[mf.ticket_id] = "packing_uploaded"
+                elif has_po:
+                    myntra_status_map[mf.ticket_id] = "po_uploaded"
+
         def serialize_ticket_for_list(t):
             """Helper to serialize ticket data for the main list view."""
             return {
@@ -545,6 +569,7 @@ def list_all(user_id, user_role):
                 "tally_voucher_no": t.tally_voucher_number,
                 "activity_log": t.activity_log,
                 "location": t.location,
+                "myntra_status": myntra_status_map.get(t.project_id) if t.channel == 'Myntra-Sjit' else None,
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,

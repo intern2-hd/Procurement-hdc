@@ -21,7 +21,7 @@ from core.libs.one_drive import (
 from core.libs.helpers import get_ist_now, safe_filename
 from core.models.product.product import Product
 from core.models.Project.Ticket import Ticket
-from core.models.Project.MyntraSjit_file import MyntraSjitFile, MyntraSjitFileItem
+from core.models.Project.MyntraSjit_file import MyntraSjitFile, MyntraSjitFileItem, MyntraSjitCartonLabel
 from core.models.Project.States import State
 
 MyntraSjit_file_processing_resources = Blueprint(
@@ -278,6 +278,20 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
             mapped_items = f.items.filter(MyntraSjitFileItem.sku_id != None).count()
             unmapped_items = total_items - mapped_items
 
+            carton_labels = []
+            if f.cartoon_label_path:
+                carton_labels.append({
+                    "id": "legacy",
+                    "path": f.cartoon_label_path,
+                    "filename": f.cartoon_label_filename
+                })
+            for label in f.carton_labels.all():
+                carton_labels.append({
+                    "id": label.id,
+                    "path": label.cartoon_label_path,
+                    "filename": label.cartoon_label_filename
+                })
+
             response.append(
                 {
                     "file_id": f.id,
@@ -291,6 +305,7 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                     "vinculum_invoice_number": f.vinculum_invoice_number,
                     "cartoon_label_path": f.cartoon_label_path,
                     "cartoon_label_filename": f.cartoon_label_filename,
+                    "carton_labels": carton_labels,
                     "packing_list_path": f.packing_list_path,
                     "packing_list_filename": f.packing_list_filename,
                     "packing_instruction_note": f.packing_instruction_note,
@@ -345,6 +360,20 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
                 }
             )
 
+        carton_labels = []
+        if file.cartoon_label_path:
+            carton_labels.append({
+                "id": "legacy",
+                "path": file.cartoon_label_path,
+                "filename": file.cartoon_label_filename
+            })
+        for label in file.carton_labels.all():
+            carton_labels.append({
+                "id": label.id,
+                "path": label.cartoon_label_path,
+                "filename": label.cartoon_label_filename
+            })
+
         response = {
             "file_id": file.id,
             "external_order_number": file.external_order_number,
@@ -355,6 +384,7 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             "vinculum_invoice_number": file.vinculum_invoice_number,
             "cartoon_label_path": file.cartoon_label_path,
             "cartoon_label_filename": file.cartoon_label_filename,
+            "carton_labels": carton_labels,
             "packing_list_path": file.packing_list_path,
             "packing_list_filename": file.packing_list_filename,
             "packing_instruction_note": file.packing_instruction_note,
@@ -711,6 +741,9 @@ def ensure_schema():
         if altered:
             db.session.commit()
             print("DB Schema checks passed, altered columns successfully.")
+            
+        # Ensure new table exists
+        MyntraSjitCartonLabel.__table__.create(db.engine, checkfirst=True)
     except Exception as e:
         print(f"Error checking/adding columns to myntra_sjit_files: {e}")
 
@@ -784,8 +817,12 @@ def upload_myntra_sjit_cartoon_label(user_id, user_role, file_id):
         )
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
         
-        file_rec.cartoon_label_path = view_url
-        file_rec.cartoon_label_filename = original_filename
+        new_label = MyntraSjitCartonLabel(
+            file_id=file_id,
+            cartoon_label_path=view_url,
+            cartoon_label_filename=original_filename
+        )
+        db.session.add(new_label)
         db.session.commit()
         
         if os.path.exists(temp_path):
@@ -800,6 +837,24 @@ def upload_myntra_sjit_cartoon_label(user_id, user_role, file_id):
         db.session.rollback()
         if 'temp_path' in locals() and os.path.exists(temp_path):
             os.remove(temp_path)
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+@MyntraSjit_file_processing_resources.route(
+    "/delete-cartoon-label/<int:label_id>", methods=["DELETE"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def delete_myntra_sjit_cartoon_label(user_id, user_role, label_id):
+    try:
+        label = MyntraSjitCartonLabel.query.get(label_id)
+        if not label:
+            return APIResponse.respond({"message": "Label not found"}, 404)
+        
+        db.session.delete(label)
+        db.session.commit()
+        return APIResponse.respond({"message": "Carton label deleted successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
