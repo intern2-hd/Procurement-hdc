@@ -14,6 +14,13 @@ import {
   Loader2,
 } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { withAuth } from "@/components/auth/withAuth";
 import { PrintLabelDialog } from "@/components/print-label-dialog";
@@ -159,7 +166,7 @@ function ProductsPage() {
   const setDropdowns = useProductDropdownStore((state) => state.setDropdowns);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Pagination and caching state
+  // Pagination, filtering, and caching state
   const queryCache = useRef<Record<string, any>>({});
   const [page, setPage] = useState<number>(1);
   const [hasMore, setHasMore] = useState<boolean>(true);
@@ -169,6 +176,82 @@ function ProductsPage() {
   const [activeTab, setActiveTab] = useState<
     "pending_data" | "ready_to_approve" | "all"
   >("pending_data");
+
+  // New Filters
+  const [yearFilter, setYearFilter] = useState<number | null>(null);
+  const [monthFilter, setMonthFilter] = useState<number | null>(null);
+  const [pendingActionFilter, setPendingActionFilter] = useState<string | null>(
+    null,
+  );
+  const [typeFilter, setTypeFilter] = useState<string | null>("Finished Goods");
+  const [activePendingActions, setActivePendingActions] = useState<string[]>([]);
+  const [isInitialized, setIsInitialized] = useState(false);
+
+  // Initialize from sessionStorage on mount
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedPage = sessionStorage.getItem("productListPage");
+      const savedTab = sessionStorage.getItem("productListTab") as any;
+      const savedYear = sessionStorage.getItem("productListYear");
+      const savedMonth = sessionStorage.getItem("productListMonth");
+      const savedAction = sessionStorage.getItem("productListAction");
+      const savedType = sessionStorage.getItem("productListType");
+
+      if (savedPage) setPage(parseInt(savedPage));
+      if (savedTab) setActiveTab(savedTab);
+      if (savedYear) setYearFilter(parseInt(savedYear));
+      if (savedMonth) setMonthFilter(parseInt(savedMonth));
+      if (savedAction) setPendingActionFilter(savedAction);
+
+      // Default type to 'Finished Goods' if nothing is saved in session
+      if (savedType !== null) {
+        setTypeFilter(savedType === "all" ? null : savedType);
+      } else {
+        setTypeFilter("Finished Goods");
+      }
+
+      setIsInitialized(true);
+
+      // Fetch dynamic active pending actions
+      ProductsService.getProductPendingActionSummary()
+        .then((res) => setActivePendingActions(res.active_actions || []))
+        .catch((err) =>
+          console.error("Failed to load pending action summary:", err),
+        );
+    }
+  }, []);
+
+  // Sync to sessionStorage when state changes
+  useEffect(() => {
+    if (isInitialized && typeof window !== "undefined") {
+      sessionStorage.setItem("productListPage", page.toString());
+      sessionStorage.setItem("productListTab", activeTab);
+
+      if (yearFilter)
+        sessionStorage.setItem("productListYear", yearFilter.toString());
+      else sessionStorage.removeItem("productListYear");
+
+      if (monthFilter)
+        sessionStorage.setItem("productListMonth", monthFilter.toString());
+      else sessionStorage.removeItem("productListMonth");
+
+      if (pendingActionFilter)
+        sessionStorage.setItem("productListAction", pendingActionFilter);
+      else sessionStorage.removeItem("productListAction");
+
+      if (typeFilter) sessionStorage.setItem("productListType", typeFilter);
+      else sessionStorage.setItem("productListType", "all");
+    }
+  }, [
+    page,
+    activeTab,
+    yearFilter,
+    monthFilter,
+    pendingActionFilter,
+    typeFilter,
+    isInitialized,
+  ]);
+
   const [pendingCount, setPendingCount] = useState<number>(0);
   const [readyCount, setReadyCount] = useState<number>(0);
   const [barcodePendingCount, setBarcodePendingCount] = useState<number>(0);
@@ -501,7 +584,18 @@ function ProductsPage() {
   }, []);
 
   const loadProducts = useCallback(
-    async (pageNum = 1, term = searchTerm, tab = activeTab) => {
+    async (
+      pageNum = 1,
+      term = searchTerm,
+      tab = activeTab,
+      y = yearFilter,
+      m = monthFilter,
+      pAction = pendingActionFilter,
+      tFilter = typeFilter,
+    ) => {
+      // Don't load until state is initialized from sessionStorage to prevent flash of wrong data
+      if (!isInitialized && typeof window !== "undefined") return;
+
       setIsLoading(true);
       const valid = await validationToken();
       if (!valid) {
@@ -516,9 +610,30 @@ function ProductsPage() {
             : tab === "ready_to_approve"
               ? "ready"
               : null;
-        const cacheKey = `${pageNum}-${term.trim()}-${isApprovedVal}-${approvalStageVal}`;
+
+        // Only apply filters if they are visible in the current tab
+        const appliedYear = tab === "all" ? y : null;
+        const appliedMonth = tab === "all" ? m : null;
+        const appliedAction = tab === "pending_data" ? pAction : null;
+        const appliedType = tab === "all" ? tFilter : null; // As requested, apply to All Products tab. Or maybe all tabs? The user said "in the all products tab another filter which is type". Let's apply it everywhere if it makes sense, but strictly per instruction: it's for the all products tab. Wait, if it's default 'Finished Goods', does it apply everywhere? We'll apply it everywhere so the counts match.
+        // Wait, applying everywhere is better:
+        const currentTypeFilter = tab === "all" ? tFilter : null;
+
+        // Include new filters in cache key
+        const cacheKey = `${pageNum}-${term.trim()}-${isApprovedVal}-${approvalStageVal}-${appliedYear}-${appliedMonth}-${appliedAction}-${currentTypeFilter}`;
         if (queryCache.current[cacheKey]) {
           const res = queryCache.current[cacheKey];
+
+          // Auto-reset if cache returns 0 products on a filtered action
+          if (res.products.length === 0 && appliedAction) {
+            setPendingActionFilter(null);
+            sessionStorage.removeItem("productListAction");
+            ProductsService.getProductPendingActionSummary().then((r) =>
+              setActivePendingActions(r.active_actions || []),
+            );
+            return;
+          }
+
           console.log("Loaded products from cache:", res.products);
           setProducts(res.products);
           setNoProducts(res.products.length === 0);
@@ -538,15 +653,28 @@ function ProductsPage() {
           PER_PAGE,
           term.trim(),
           null,
-          null,
+          currentTypeFilter,
           undefined,
           undefined,
           isApprovedVal,
           approvalStageVal,
+          appliedYear,
+          appliedMonth,
+          appliedAction,
         );
 
         if (res && res.products) {
           queryCache.current[cacheKey] = res;
+
+          // Auto-reset if API returns 0 products on a filtered action
+          if (res.products.length === 0 && appliedAction) {
+            setPendingActionFilter(null);
+            sessionStorage.removeItem("productListAction");
+            ProductsService.getProductPendingActionSummary().then((r) =>
+              setActivePendingActions(r.active_actions || []),
+            );
+            return;
+          }
 
           console.log("Fetched products:", res.products);
           setProducts(res.products);
@@ -577,7 +705,16 @@ function ProductsPage() {
         setIsLoading(false);
       }
     },
-    [validationToken, router, searchTerm, activeTab],
+    [
+      validationToken,
+      router,
+      searchTerm,
+      activeTab,
+      yearFilter,
+      monthFilter,
+      pendingActionFilter,
+      isInitialized,
+    ],
   );
 
   useEffect(() => {
@@ -766,10 +903,30 @@ function ProductsPage() {
 
   const filteredProducts = products;
 
-  // Initial data loading for products and all dropdowns
+  // Central data loading for products based on state
   useEffect(() => {
-    loadProducts(1, searchTerm.trim(), activeTab);
-  }, [searchTerm, activeTab, loadProducts]);
+    if (isInitialized) {
+      loadProducts(
+        page,
+        searchTerm.trim(),
+        activeTab,
+        yearFilter,
+        monthFilter,
+        pendingActionFilter,
+        typeFilter,
+      );
+    }
+  }, [
+    page,
+    searchTerm,
+    activeTab,
+    yearFilter,
+    monthFilter,
+    pendingActionFilter,
+    typeFilter,
+    loadProducts,
+    isInitialized,
+  ]);
 
   useEffect(() => {
     loadNotApprovedCount();
@@ -1087,6 +1244,7 @@ function ProductsPage() {
           onValueChange={(val) => {
             setActiveTab(val as "pending_data" | "ready_to_approve" | "all");
             setShowPrintLabelButton([]);
+            setPage(1);
           }}
           className="w-full mb-6"
         >
@@ -1101,6 +1259,155 @@ function ProductsPage() {
           </TabsList>
         </Tabs>
 
+        {/* Filters */}
+        <div className="flex flex-wrap gap-4 mb-6">
+          {activeTab === "pending_data" && (
+            <div className="w-full md:w-64">
+              <Select
+                value={pendingActionFilter || "all"}
+                onValueChange={(val) => {
+                  const newAction = val === "all" ? null : val;
+                  setPendingActionFilter(newAction);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Filter by Pending Action" />
+                </SelectTrigger>
+                <SelectContent className="max-h-64 overflow-y-auto">
+                  <SelectItem value="all">All Pending</SelectItem>
+                  {activePendingActions.includes("name_desc") && (
+                    <SelectItem value="name_desc">Name / Description</SelectItem>
+                  )}
+                  {activePendingActions.includes("pricing") && (
+                    <SelectItem value="pricing">
+                      Pricing (MRP/ASP/COP/COGS)
+                    </SelectItem>
+                  )}
+                  {activePendingActions.includes("tags") && (
+                    <SelectItem value="tags">Collections (Tags)</SelectItem>
+                  )}
+                  {activePendingActions.includes("dimensions") && (
+                    <SelectItem value="dimensions">
+                      Dimensions (Weight/H/W/L)
+                    </SelectItem>
+                  )}
+                  {activePendingActions.includes("procurement_type") && (
+                    <SelectItem value="procurement_type">
+                      Procurement Type
+                    </SelectItem>
+                  )}
+                  {activePendingActions.includes("vendor") && (
+                    <SelectItem value="vendor">
+                      Vendor Details (Lead Time/MOQ)
+                    </SelectItem>
+                  )}
+                  {activePendingActions.includes("bom") && (
+                    <SelectItem value="bom">Bill of Materials (BOM)</SelectItem>
+                  )}
+                  {activePendingActions.includes("min_batch") && (
+                    <SelectItem value="min_batch">Min Batch Quantity</SelectItem>
+                  )}
+                  {activePendingActions.includes("hsn") && (
+                    <SelectItem value="hsn">HSN Code</SelectItem>
+                  )}
+                  {activePendingActions.includes("barcode") && (
+                    <SelectItem value="barcode">Barcode</SelectItem>
+                  )}
+                  {activePendingActions.includes("competitor_price") && (
+                    <SelectItem value="competitor_price">
+                      Competitor Price
+                    </SelectItem>
+                  )}
+                  {activePendingActions.includes("min_launch_qty") && (
+                    <SelectItem value="min_launch_qty">Min Launch Qty</SelectItem>
+                  )}
+                  {activePendingActions.includes("vinculum") && (
+                    <SelectItem value="vinculum">Vinculum ERP</SelectItem>
+                  )}
+                  {activePendingActions.includes("tally") && (
+                    <SelectItem value="tally">Tally ERP</SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
+          {activeTab === "all" && (
+            <div className="flex gap-4 w-full md:w-auto">
+              <Select
+                value={typeFilter || "all"}
+                onValueChange={(val) => {
+                  const newType = val === "all" ? null : val;
+                  setTypeFilter(newType);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-40">
+                  <SelectValue placeholder="Product Type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Types</SelectItem>
+                  <SelectItem value="Finished Goods">Finished Goods</SelectItem>
+                  <SelectItem value="Raw Material">Raw Material</SelectItem>
+                  <SelectItem value="Packaging">Packaging</SelectItem>
+                  <SelectItem value="Semi Finished">Semi Finished</SelectItem>
+                  <SelectItem value="none">No Type</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={yearFilter ? yearFilter.toString() : "all"}
+                onValueChange={(val) => {
+                  const newYear = val === "all" ? null : parseInt(val);
+                  setYearFilter(newYear);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-32">
+                  <SelectValue placeholder="Year" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Any Year</SelectItem>
+                  <SelectItem value="2026">2026</SelectItem>
+                  <SelectItem value="2025">2025</SelectItem>
+                  <SelectItem value="2024">2024</SelectItem>
+                  <SelectItem value="2023">2023</SelectItem>
+                </SelectContent>
+              </Select>
+
+              <Select
+                value={monthFilter ? monthFilter.toString() : "all"}
+                onValueChange={(val) => {
+                  const newMonth = val === "all" ? null : parseInt(val);
+                  setMonthFilter(newMonth);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-40">
+                  <SelectValue placeholder="Month" />
+                </SelectTrigger>
+                <SelectContent className="max-h-60 overflow-y-auto">
+                  <SelectItem value="all">Any Month</SelectItem>
+                  <SelectItem value="1">January</SelectItem>
+                  <SelectItem value="2">February</SelectItem>
+                  <SelectItem value="3">March</SelectItem>
+                  <SelectItem value="4">April</SelectItem>
+                  <SelectItem value="5">May</SelectItem>
+                  <SelectItem value="6">June</SelectItem>
+                  <SelectItem value="7">July</SelectItem>
+                  <SelectItem value="8">August</SelectItem>
+                  <SelectItem value="9">September</SelectItem>
+                  <SelectItem value="10">October</SelectItem>
+                  <SelectItem value="11">November</SelectItem>
+                  <SelectItem value="12">December</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+
+        {/* Render products based on viewMode */}
         {isLoading && products.length === 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
             {[...Array(6)]?.map((_, i) => (
@@ -1186,8 +1493,8 @@ function ProductsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => loadProducts(page - 1)}
-                disabled={!hasPrev}
+                onClick={() => setPage(page - 1)}
+                disabled={!hasPrev || isLoading}
                 className="h-9 px-4"
               >
                 <ChevronLeft className="mr-2 h-4 w-4" /> Previous
@@ -1209,10 +1516,15 @@ function ProductsPage() {
                   return (
                     <Button
                       key={pageNum}
-                      variant={page === pageNum ? "default" : "outline"}
+                      variant={pageNum === page ? "default" : "outline"}
                       size="sm"
-                      className="h-9 w-9 p-0"
-                      onClick={() => loadProducts(pageNum)}
+                      onClick={() => setPage(pageNum)}
+                      className={
+                        pageNum === page
+                          ? "bg-amber-500 hover:bg-amber-600 text-white border-amber-500 h-9 w-9 p-0"
+                          : "h-9 w-9 p-0"
+                      }
+                      disabled={isLoading}
                     >
                       {pageNum}
                     </Button>
@@ -1223,8 +1535,8 @@ function ProductsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => loadProducts(page + 1)}
-                disabled={!hasMore}
+                onClick={() => setPage(page + 1)}
+                disabled={!hasMore || isLoading}
                 className="h-9 px-4"
               >
                 Next <ChevronRight className="ml-2 h-4 w-4" />

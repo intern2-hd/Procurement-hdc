@@ -47,7 +47,51 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import Link from "next/link";
+
+const RowInput = ({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: number;
+  onChange: (val: number) => void;
+  disabled?: boolean;
+}) => {
+  const [localValue, setLocalValue] = useState<string>(value.toString());
+
+  useEffect(() => {
+    setLocalValue(value.toString());
+  }, [value]);
+
+  const handleBlur = () => {
+    const num = Number(localValue);
+    if (!isNaN(num) && num !== value) {
+      onChange(num);
+    } else {
+      setLocalValue(value.toString());
+    }
+  };
+
+  return (
+    <Input
+      type="number"
+      className="w-24 h-8 text-right"
+      value={localValue}
+      onChange={(e) => setLocalValue(e.target.value)}
+      onBlur={handleBlur}
+      disabled={disabled}
+    />
+  );
+};
 
 const PriorityIcon = ({ priority }: { priority?: string }) => {
   if (priority === "DIAMOND") {
@@ -119,10 +163,15 @@ interface PlanData {
   image_url: string;
   total_target: number;
   available_stock: number;
+  current_available_stock?: number;
   open_po_qty: number;
+  current_open_po_qty?: number;
   pr_pending_qty: number;
+  current_pr_pending_qty?: number;
   prior_target_deduction: number;
+  current_prior_target_deduction?: number;
   net_required: number;
+  current_net_required?: number;
   planned_qty?: number;
   moq?: number;
   procurement_types: string[];
@@ -133,7 +182,9 @@ interface PlanData {
   rm_multipliers?: Record<string, number>;
   priority?: string;
   ticket_requested_qty?: number;
+  current_ticket_requested_qty?: number;
   ticket_completion_qty?: number;
+  current_ticket_completion_qty?: number;
   ticket_ids?: number[];
 }
 
@@ -189,6 +240,7 @@ export default function HeroPlanningTab() {
 
   const [monthOptions, setMonthOptions] = useState<MonthOption[]>([]);
   const [selectedMonths, setSelectedMonths] = useState<string[]>([]);
+  const [activeTab, setActiveTab] = useState("buy");
 
   const [isFetching, setIsFetching] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -242,10 +294,11 @@ export default function HeroPlanningTab() {
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
 
+  const [activePlan, setActivePlan] = useState<any | null>(null);
   const [isLockedView, setIsLockedView] = useState(false);
 
   const calculatedRawMaterials = useMemo(() => {
-    if (isLockedView) return lockedRawMaterials;
+    if (isLockedView && activePlan?.status !== "DRAFT") return lockedRawMaterials;
 
     const rawReqs: Record<string, number> = {};
     inhouseItems.forEach((item) => {
@@ -261,10 +314,9 @@ export default function HeroPlanningTab() {
     Object.entries(rawReqs).forEach(([rmSku, totalReq]) => {
       const cat = rawMaterialsCatalog[rmSku];
       if (!cat) return;
-      const netReq = Math.max(
-        0,
-        Number((totalReq - (cat.available_stock || 0)).toFixed(2)),
-      );
+      const pipelineStock =
+        (cat.available_stock || 0) + (cat.purchase_list_requested_qty || 0);
+      const netReq = Math.max(0, Number((totalReq - pipelineStock).toFixed(2)));
       list.push({
         ...cat,
         total_required: Number(totalReq.toFixed(2)),
@@ -272,12 +324,18 @@ export default function HeroPlanningTab() {
       });
     });
 
-    return list.sort((a, b) => b.net_required - a.net_required);
+    return list.sort((a, b) => {
+      const orderA = a.priority === "DIAMOND" ? 1 : a.priority === "HERO" ? 2 : 3;
+      const orderB = b.priority === "DIAMOND" ? 1 : b.priority === "HERO" ? 2 : 3;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.sku.localeCompare(b.sku);
+    });
   }, [
     inhouseItems,
     inhouseEdits,
     rawMaterialsCatalog,
     isLockedView,
+    activePlan,
     lockedRawMaterials,
   ]);
 
@@ -304,6 +362,7 @@ export default function HeroPlanningTab() {
     );
   }, [calculatedRawMaterials, searchTerm]);
 
+  const [isSavingDraft, setIsSavingDraft] = useState(false);
   const [isLocking, setIsLocking] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRaisingPR, setIsRaisingPR] = useState(false);
@@ -315,7 +374,7 @@ export default function HeroPlanningTab() {
 
   const [lockedPlans, setLockedPlans] = useState<LockedPlan[]>([]);
   const [lockedPlansList, setLockedPlansList] = useState<any[]>([]);
-  const [activePlan, setActivePlan] = useState<any | null>(null);
+  const [isFetchingLockedPlans, setIsFetchingLockedPlans] = useState(true);
 
   // BOM State
   const [expandedSkus, setExpandedSkus] = useState<Set<string>>(new Set());
@@ -332,12 +391,18 @@ export default function HeroPlanningTab() {
   }, []);
 
   const fetchLockedPlans = async () => {
+    setIsFetchingLockedPlans(true);
     try {
       const res = await HeroPlannerService.getLockedPlans();
-      setLockedPlansList(Array.isArray(res) ? res : []);
-      setLockedPlans(Array.isArray(res) ? res : []);
+      const data = res.data || res;
+      let list = Array.isArray(data) ? data : [];
+
+      setLockedPlansList(list);
+      setLockedPlans(list);
     } catch {
       console.error("Failed to load locked plans");
+    } finally {
+      setIsFetchingLockedPlans(false);
     }
   };
 
@@ -371,16 +436,34 @@ export default function HeroPlanningTab() {
       setIsLockedView(false);
       setHasGenerated(false);
       setActivePlan(null);
+      setIsSupplementaryMode(false);
       return;
     }
+
+    setIsSupplementaryMode(false);
 
     setSelectedMonths((prev) => {
       const next = prev.includes(value)
         ? prev.filter((x) => x !== value)
         : [...prev, value];
-      if (!checkConsecutiveMonths(next)) {
-        toast.warning("Selected months must be consecutive without gaps.");
-        return prev;
+
+      if (next.length > 0) {
+        if (!checkConsecutiveMonths(next)) {
+          toast.warning("Selected months must be consecutive without gaps.");
+          return prev;
+        }
+
+        const firstAvailableMonth = monthOptions.find(
+          (m) => m.status === "available",
+        )?.value;
+        if (firstAvailableMonth && !next.includes(firstAvailableMonth)) {
+          toast.warning(
+            `You must start planning from the first available month (${formatMonthLabel(
+              firstAvailableMonth,
+            )}).`,
+          );
+          return prev;
+        }
       }
       return next;
     });
@@ -455,8 +538,10 @@ export default function HeroPlanningTab() {
     setExpandedSkus((prev) => new Set(prev).add(item.sku));
   };
 
-  const handleLockPlan = async () => {
-    setIsLocking(true);
+  const handleSavePlan = async (status: "DRAFT" | "CONFIRMED") => {
+    if (status === "DRAFT") setIsSavingDraft(true);
+    else setIsLocking(true);
+
     try {
       const plansToLock: any[] = [];
       procuredItems.forEach((item) => {
@@ -464,6 +549,13 @@ export default function HeroPlanningTab() {
           sku: item.sku,
           calculated_net_required: item.net_required,
           planned_qty: procuredEdits[item.sku] ?? 0,
+          snapshot_available_stock: item.available_stock,
+          snapshot_open_po_qty: item.open_po_qty,
+          snapshot_pr_pending_qty: item.pr_pending_qty,
+          snapshot_prior_target_deduction: item.prior_target_deduction,
+          snapshot_ticket_requested_qty: item.ticket_requested_qty ?? 0,
+          snapshot_ticket_completion_qty: item.ticket_completion_qty ?? 0,
+          snapshot_total_target: item.total_target,
         });
       });
       inhouseItems.forEach((item) => {
@@ -471,21 +563,48 @@ export default function HeroPlanningTab() {
           sku: item.sku,
           calculated_net_required: item.net_required,
           planned_qty: inhouseEdits[item.sku] ?? 0,
+          snapshot_available_stock: item.available_stock,
+          snapshot_open_po_qty: item.open_po_qty,
+          snapshot_pr_pending_qty: item.pr_pending_qty,
+          snapshot_prior_target_deduction: item.prior_target_deduction,
+          snapshot_ticket_requested_qty: item.ticket_requested_qty ?? 0,
+          snapshot_ticket_completion_qty: item.ticket_completion_qty ?? 0,
+          snapshot_total_target: item.total_target,
         });
       });
 
-      await HeroPlannerService.lockPlanning(selectedMonths, plansToLock);
-      toast.success("Plan Locked Successfully!");
-      setSelectedMonths([]);
-      setActivePlan(null);
-      setHasGenerated(false);
-      setIsLockedView(false);
-      await fetchMonths(true); // refresh month badges silently
+      const res = await HeroPlannerService.lockPlanning(
+        selectedMonths,
+        plansToLock,
+        status,
+        activePlan?.id,
+      );
+
       await fetchLockedPlans();
+
+      if (status === "CONFIRMED") {
+        toast.success("Plan Locked Successfully!");
+        setSelectedMonths([]);
+        setActivePlan(null);
+        setHasGenerated(false);
+        setIsLockedView(false);
+        await fetchMonths(true);
+      } else {
+        toast.success("Draft Saved Successfully!");
+        if (res && res.plan_id) {
+          await loadLockedViewForPlan({
+            ...activePlan,
+            id: res.plan_id,
+            months: selectedMonths,
+            status: "DRAFT",
+          });
+        }
+      }
     } catch {
-      toast.error("Failed to lock plan");
+      toast.error(`Failed to ${status === "DRAFT" ? "save draft" : "lock plan"}`);
     } finally {
       setIsLocking(false);
+      setIsSavingDraft(false);
     }
   };
 
@@ -494,22 +613,18 @@ export default function HeroPlanningTab() {
     setSelectedMonths(plan.months || []);
     try {
       setActivePlan(plan);
-      const dataRes = await HeroPlannerService.getLockedPlanningData(plan.id);
-      setProcuredItems(
-        (dataRes.procured || []).sort(
-          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
-        ),
-      );
-      setInhouseItems(
-        (dataRes.inhouse || []).sort(
-          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
-        ),
-      );
-      setLockedRawMaterials(
-        (dataRes.raw_materials || []).sort(
-          (a: any, b: any) => (b.planned_qty || 0) - (a.planned_qty || 0),
-        ),
-      );
+      const dataResRaw = await HeroPlannerService.getLockedPlanningData(plan.id);
+      const dataRes = dataResRaw.data || dataResRaw;
+
+      setProcuredItems(dataRes.procured || []);
+      setInhouseItems(dataRes.inhouse || []);
+      setLockedRawMaterials(dataRes.raw_materials || []);
+
+      const catalog: Record<string, any> = {};
+      (dataRes.raw_materials || []).forEach((rm: any) => {
+        catalog[rm.sku] = rm;
+      });
+      setRawMaterialsCatalog(catalog);
 
       const pEdits: Record<string, number> = {};
       (dataRes.procured || []).forEach((i: PlanData) => {
@@ -698,6 +813,8 @@ export default function HeroPlanningTab() {
     }
   };
 
+  const [isSupplementaryMode, setIsSupplementaryMode] = useState(false);
+
   const handleCreateSupplementary = async () => {
     if (!activePlan) return;
 
@@ -705,10 +822,46 @@ export default function HeroPlanningTab() {
     setIsLockedView(false);
     setActivePlan(null);
     setHasGenerated(false);
+    setIsSupplementaryMode(true);
 
     toast.success("Drafting supplementary plan. Loading SKUs...");
     await handleGenerate();
   };
+
+  const isSupplementary =
+    isSupplementaryMode || !!activePlan?.name?.includes("SUPPLEMENTARY");
+
+  const basePlanName = useMemo(() => {
+    if (activePlan?.name && !activePlan.name.includes("SUPPLEMENTARY"))
+      return activePlan.name;
+    const basePlan = lockedPlansList.find((p) => {
+      let m: string[] = [];
+      try {
+        m = Array.isArray(p.months) ? p.months : JSON.parse(p.months || "[]");
+      } catch {}
+      return (
+        p.status === "CONFIRMED" &&
+        selectedMonths.length > 0 &&
+        selectedMonths.every((sm) => m.includes(sm))
+      );
+    });
+    return basePlan?.name || "Base Plan";
+  }, [lockedPlansList, selectedMonths, activePlan]);
+
+  const hasDraftSupplementaryPlan = useMemo(() => {
+    return lockedPlansList.some((p) => {
+      let m: string[] = [];
+      try {
+        m = Array.isArray(p.months) ? p.months : JSON.parse(p.months || "[]");
+      } catch {}
+      return (
+        p.status === "DRAFT" &&
+        p.name.includes("SUPPLEMENTARY") &&
+        selectedMonths.length > 0 &&
+        selectedMonths.every((sm) => m.includes(sm))
+      );
+    });
+  }, [lockedPlansList, selectedMonths]);
 
   const getLockedStatus = (sku: string) =>
     lockedPlans.find((p) => p.sku === sku)?.status || "Locked";
@@ -723,6 +876,15 @@ export default function HeroPlanningTab() {
   const ticketEligibleCount = inhouseItems.filter(
     (i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
   ).length;
+
+  const hasProcuredPlannedPipeline = useMemo(
+    () => filteredProcuredItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
+    [filteredProcuredItems],
+  );
+  const hasInhousePlannedPipeline = useMemo(
+    () => filteredInhouseItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
+    [filteredInhouseItems],
+  );
   const plEligibleCount = calculatedRawMaterials.filter(
     (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
   ).length;
@@ -739,6 +901,88 @@ export default function HeroPlanningTab() {
     (!isPrRaised && prEligibleCount > 0) ||
     (!isTicketRaised && ticketEligibleCount > 0) ||
     (!isPlRaised && plEligibleCount > 0);
+
+  const isPlanReadOnly = isLockedView && activePlan?.status !== "DRAFT";
+
+  const [updatingSkuType, setUpdatingSkuType] = useState<string | null>(null);
+
+  const handleProcurementTypeChange = async (
+    sku: string,
+    newType: string,
+    currentTab: "buy" | "produce",
+  ) => {
+    try {
+      setUpdatingSkuType(sku);
+      await HeroPlannerService.updateProcurementType(sku, newType);
+
+      const resRaw = await HeroPlannerService.getPlanningData(
+        selectedMonths.join(","),
+        sku,
+      );
+      const res = resRaw.data || resRaw;
+
+      let pList = [...procuredItems];
+      let iList = [...inhouseItems];
+      let catalog = { ...rawMaterialsCatalog };
+
+      let movedItem: PlanData | undefined;
+
+      // Remove from current list
+      if (currentTab === "buy") {
+        movedItem = pList.find((item) => item.sku === sku);
+        pList = pList.filter((item) => item.sku !== sku);
+      } else {
+        movedItem = iList.find((item) => item.sku === sku);
+        iList = iList.filter((item) => item.sku !== sku);
+      }
+
+      if (!movedItem) {
+        toast.error(`Could not find ${sku} in current list`);
+        setUpdatingSkuType(null);
+        return;
+      }
+
+      // Add to new list and update catalog, preserving quantities
+      if (newType === "Procured") {
+        const newItem = {
+          ...movedItem,
+          is_inhouse: false,
+          rm_multipliers: undefined,
+        };
+        if (res.procured && res.procured.length > 0) {
+          newItem.procurement_types = res.procured[0].procurement_types;
+          newItem.pr_ids = res.procured[0].pr_ids;
+          newItem.po_numbers = res.procured[0].po_numbers;
+        }
+        pList.push(newItem);
+      } else if (newType === "In-House") {
+        const newItem = { ...movedItem, is_inhouse: true };
+        if (res.inhouse && res.inhouse.length > 0) {
+          newItem.procurement_types = res.inhouse[0].procurement_types;
+          newItem.rm_multipliers = res.inhouse[0].rm_multipliers;
+          newItem.has_bom = res.inhouse[0].has_bom;
+          newItem.ticket_requested_qty = res.inhouse[0].ticket_requested_qty;
+          newItem.ticket_completion_qty = res.inhouse[0].ticket_completion_qty;
+          newItem.ticket_ids = res.inhouse[0].ticket_ids;
+        }
+        iList.push(newItem);
+      }
+
+      if (res.raw_materials_catalog) {
+        catalog = { ...catalog, ...res.raw_materials_catalog };
+      }
+
+      setProcuredItems(pList);
+      setInhouseItems(iList);
+      setRawMaterialsCatalog(catalog);
+
+      toast.success(`Successfully moved ${sku} to ${newType}`);
+    } catch (e) {
+      toast.error(`Failed to update ${sku}`);
+    } finally {
+      setUpdatingSkuType(null);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -846,186 +1090,236 @@ export default function HeroPlanningTab() {
         </div>
       </div>
 
-      {/* ── Locked Plans Section ── */}
-      {lockedPlansList.length > 0 && (
+      {/* ── Saved Plans Section ── */}
+      {(isFetchingLockedPlans || lockedPlansList.length > 0) && (
         <div className="rounded-xl border bg-card p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-semibold text-foreground">
-                Locked Production Plans
-              </p>
+              <p className="text-sm font-semibold text-foreground">Saved Plans</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Previously planned months and their linked documents.
+                Draft and Locked plans with their linked documents.
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {lockedPlansList
-              .filter((p) => !p.name.includes("_SUPPLEMENTARY"))
-              .map((plan) => (
-                <div
-                  key={plan.id}
-                  className="border rounded-lg p-3 space-y-2 bg-muted/20 flex flex-col"
-                >
-                  <div className="flex justify-between items-start">
-                    <span className="font-semibold text-sm">{plan.name}</span>
-                    <Badge variant="outline">{plan.status}</Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {(Array.isArray(plan.months)
-                      ? plan.months
-                      : JSON.parse(plan.months || "[]")
-                    )
-                      .map(formatMonthLabel)
-                      .join(" + ")}
-                  </p>
 
-                  {plan.documents && plan.documents.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-2">
-                      {plan.documents.map((doc: any, i: number) => (
-                        <Link
-                          key={i}
-                          href={
+          {isFetchingLockedPlans ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="rounded-lg border bg-card p-3 space-y-3 h-28"
+                >
+                  <div className="flex justify-between items-center">
+                    <Skeleton className="h-4 w-1/3" />
+                    <Skeleton className="h-4 w-16" />
+                  </div>
+                  <Skeleton className="h-3 w-1/2" />
+                  <Skeleton className="h-6 w-full mt-2" />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {lockedPlansList
+                .filter((p) => !p.name.includes("_SUPPLEMENTARY"))
+                .map((plan) => (
+                  <div
+                    key={plan.id}
+                    className="border rounded-lg p-3 space-y-2 bg-muted/20 flex flex-col"
+                  >
+                    <div className="flex justify-between items-start">
+                      <span className="font-semibold text-sm">{plan.name}</span>
+                      <Badge variant="outline">{plan.status}</Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {(Array.isArray(plan.months)
+                        ? plan.months
+                        : JSON.parse(plan.months || "[]")
+                      )
+                        .map(formatMonthLabel)
+                        .join(" + ")}
+                    </p>
+
+                    <div className="flex items-center gap-1.5 mt-2 h-6">
+                      {/* Status Icon */}
+                      <HoverCard openDelay={150}>
+                        <HoverCardTrigger asChild>
+                          <div
+                            className={cn(
+                              "p-1 rounded-full cursor-help",
+                              plan.status === "CONFIRMED"
+                                ? "bg-emerald-100 text-emerald-600"
+                                : "bg-amber-100 text-amber-600",
+                            )}
+                          >
+                            {plan.status === "CONFIRMED" ? (
+                              <CheckCircle className="w-3.5 h-3.5" />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                        </HoverCardTrigger>
+                        <HoverCardContent className="w-auto p-2 text-xs">
+                          {plan.status === "CONFIRMED"
+                            ? "Plan Locked"
+                            : "Draft Plan"}
+                        </HoverCardContent>
+                      </HoverCard>
+
+                      {plan.documents && plan.documents.length > 0 && (
+                        <div className="w-px h-4 bg-border mx-0.5" />
+                      )}
+
+                      {plan.documents &&
+                        plan.documents.map((doc: any, i: number) => {
+                          const Icon =
+                            doc.type === "PR"
+                              ? Package
+                              : doc.type === "PURCHASE_LIST"
+                                ? ShoppingCart
+                                : ClipboardList;
+                          const href =
                             doc.type === "PR"
                               ? `/procurement/prs/${doc.id}`
                               : doc.type === "PURCHASE_LIST"
                                 ? `/procurement/purchase-list/${doc.id}`
-                                : `/project-house/sub_project/${doc.id}`
-                          }
-                          target="_blank"
-                        >
-                          <Badge
-                            variant="secondary"
-                            className="text-[10px] cursor-pointer hover:bg-secondary/80"
-                          >
-                            {doc.type}-{doc.id}
-                          </Badge>
-                        </Link>
-                      ))}
+                                : `/project-house/sub_project/${doc.id}`;
+                          const label = `${doc.type}-${doc.id}`;
+                          return (
+                            <HoverCard key={i} openDelay={150}>
+                              <HoverCardTrigger asChild>
+                                <Link
+                                  href={href}
+                                  target="_blank"
+                                  className="p-1 rounded bg-secondary text-secondary-foreground hover:bg-secondary/80 transition-colors"
+                                >
+                                  <Icon className="w-3.5 h-3.5" />
+                                </Link>
+                              </HoverCardTrigger>
+                              <HoverCardContent className="w-auto p-2 text-xs">
+                                {label}
+                              </HoverCardContent>
+                            </HoverCard>
+                          );
+                        })}
                     </div>
-                  )}
 
-                  <div className="pt-2">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full text-xs"
-                      onClick={() => loadLockedViewForPlan(plan)}
-                    >
-                      View & Manage Base Plan
-                    </Button>
-                  </div>
+                    <div className="pt-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="w-full text-xs"
+                        onClick={() => loadLockedViewForPlan(plan)}
+                      >
+                        View & Manage Base Plan
+                      </Button>
+                    </div>
 
-                  {/* Supplementary Plans */}
-                  {lockedPlansList.filter((sp) =>
-                    sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
-                  ).length > 0 && (
-                    <div className="pt-3 mt-1 border-t space-y-2">
-                      <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-                        Supplementary Plans
-                      </p>
-                      {lockedPlansList
-                        .filter((sp) =>
-                          sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
-                        )
-                        .map((sp) => (
-                          <div
-                            key={sp.id}
-                            className="bg-background rounded border p-2 flex justify-between items-center"
-                          >
-                            <div>
-                              <span className="font-semibold text-xs text-foreground block">
-                                {sp.name.replace(plan.name + "_", "")}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground">
-                                {sp.status}
-                              </span>
-                            </div>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 text-[10px] px-2 border border-input/50 bg-muted/30 hover:bg-muted"
-                              onClick={() => loadLockedViewForPlan(sp)}
+                    {/* Supplementary Plans */}
+                    {lockedPlansList.filter((sp) =>
+                      sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
+                    ).length > 0 && (
+                      <div className="pt-3 mt-1 border-t space-y-2">
+                        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+                          Supplementary Plans
+                        </p>
+                        {lockedPlansList
+                          .filter((sp) =>
+                            sp.name.startsWith(plan.name + "_SUPPLEMENTARY"),
+                          )
+                          .map((sp) => (
+                            <div
+                              key={sp.id}
+                              className="bg-background rounded border p-2 flex justify-between items-center"
                             >
-                              View
-                            </Button>
-                          </div>
-                        ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-          </div>
+                              <div>
+                                <span className="font-semibold text-xs text-foreground block">
+                                  {sp.name.replace(plan.name + "_", "")}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  {sp.status}
+                                </span>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-6 text-[10px] px-2 border border-input/50 bg-muted/30 hover:bg-muted"
+                                onClick={() => loadLockedViewForPlan(sp)}
+                              >
+                                View
+                              </Button>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+            </div>
+          )}
         </div>
       )}
 
       {/* ── Generated Plan ── */}
-      {hasGenerated && (
+      {isFetching && (
+        <div className="rounded-xl border bg-card p-6 space-y-6">
+          <Skeleton className="h-8 w-1/4" />
+          <div className="space-y-2">
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+            <Skeleton className="h-10 w-full" />
+          </div>
+          <Skeleton className="h-[400px] w-full" />
+        </div>
+      )}
+      {!isFetching && hasGenerated && (
         <div className="rounded-xl border bg-card overflow-hidden">
           {/* Plan Header */}
           <div className="flex items-center justify-between px-5 py-4 border-b">
             <div>
-              <h3 className="text-base font-bold">
-                {isLockedView ? "Locked Plan" : "Draft Plan"}
+              <h3 className="text-base font-bold flex items-center gap-2">
+                {isLockedView && activePlan
+                  ? activePlan.name
+                  : isSupplementaryMode
+                    ? `Supplementary Plan for '${basePlanName}'`
+                    : "New Plan Generation"}
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
                 {selectedMonths.map(formatMonthLabel).join(" + ")}
               </p>
             </div>
-            {!isLockedView && (
-              <Button
-                onClick={handleLockPlan}
-                disabled={isLocking}
-                size="sm"
-                className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2"
-              >
-                {isLocking ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <CheckCircle className="w-4 h-4" />
-                )}
-                Lock Plan
-              </Button>
-            )}
-
-            {isLockedView && activePlan && (
-              <div className="flex items-center gap-2 mr-4">
-                {!isPrRaised && prEligibleCount > 0 && isAllowedToRaise && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 gap-2 border-green-200 bg-green-50 text-green-700 hover:bg-green-100"
-                    onClick={handleRaisePR}
-                    disabled={isRaisingPR}
-                  >
-                    {isRaisingPR ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Package className="w-4 h-4" />
-                    )}
-                    Raise PR ({prEligibleCount.toString().padStart(2, "0")})
-                  </Button>
-                )}
-                {!isTicketRaised && ticketEligibleCount > 0 && isAllowedToRaise && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8 gap-2 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
-                    onClick={handleRaiseTicket}
-                    disabled={isRaisingTicket}
-                  >
-                    {isRaisingTicket ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <ClipboardList className="w-4 h-4" />
-                    )}
-                    Raise Ticket ({ticketEligibleCount.toString().padStart(2, "0")})
-                  </Button>
-                )}
+            {!isPlanReadOnly && (
+              <div className="flex gap-2">
+                <Button
+                  onClick={() => handleSavePlan("DRAFT")}
+                  disabled={isSavingDraft || isLocking}
+                  size="sm"
+                  variant="secondary"
+                  className="gap-2 border-primary/20 bg-primary/5 text-primary hover:bg-primary/10"
+                >
+                  {isSavingDraft ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <FileText className="w-4 h-4" />
+                  )}
+                  Save Draft
+                </Button>
+                <Button
+                  onClick={() => handleSavePlan("CONFIRMED")}
+                  disabled={isLocking || isSavingDraft}
+                  size="sm"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white gap-2"
+                >
+                  {isLocking ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CheckCircle className="w-4 h-4" />
+                  )}
+                  Lock Plan
+                </Button>
               </div>
             )}
 
-            {isLockedView && (
+            {isPlanReadOnly && (
               <Badge className="bg-emerald-100 text-emerald-700 border border-emerald-300 gap-1">
                 <CheckCheck className="h-3 w-3" />
                 Locked
@@ -1034,102 +1328,200 @@ export default function HeroPlanningTab() {
           </div>
 
           {/* Supplementary Plan Starter */}
-          {isLockedView && activePlan && !isAnyActionPending && (
-            <div className="flex items-center gap-3 px-4 pb-4">
-              <div className="flex-1 max-w-sm">
-                <p className="text-sm font-semibold text-muted-foreground">
-                  Need more material?
-                </p>
-                <p className="text-xs text-muted-foreground mb-1">
-                  Start a new supplementary plan for the same months.
-                </p>
+          {isPlanReadOnly &&
+            activePlan &&
+            !isAnyActionPending &&
+            !hasDraftSupplementaryPlan && (
+              <div className="flex items-center gap-3 px-4 pb-4">
+                <div className="flex-1 max-w-sm">
+                  <p className="text-sm font-semibold text-muted-foreground">
+                    Need more material?
+                  </p>
+                  <p className="text-xs text-muted-foreground mb-1">
+                    Start a new supplementary plan for the same months.
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-2 border-primary/20 text-primary hover:bg-primary/5"
+                  onClick={handleCreateSupplementary}
+                >
+                  <Plus className="w-4 h-4" />
+                  Create Supplementary Plan
+                </Button>
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 gap-2 border-primary/20 text-primary hover:bg-primary/5"
-                onClick={handleCreateSupplementary}
-              >
-                <Plus className="w-4 h-4" />
-                Create Supplementary Plan
-              </Button>
-            </div>
-          )}
+            )}
 
           {/* Inner tabs: Procured / In-House / Raw Materials */}
           <div className="p-4 pt-0">
-            <Tabs defaultValue="buy" className="w-full">
-              <TabsList className="mb-4">
-                <TabsTrigger value="buy">
-                  Procured (Buy)
-                  {procuredItems.length > 0 && (
-                    <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                      {procuredItems.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="build">
-                  In-House (Build)
-                  {inhouseItems.length > 0 && (
-                    <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                      {inhouseItems.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-                <TabsTrigger value="rm">
-                  Raw Materials
-                  {calculatedRawMaterials.length > 0 && (
-                    <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                      {calculatedRawMaterials.length}
-                    </span>
-                  )}
-                </TabsTrigger>
-              </TabsList>
-
-              {/* ── Procured Tab ── */}
-              <TabsContent value="buy">
-                {isLockedView && activePlan && (
-                  <div className="flex justify-end mb-3">
-                    {!isPrRaised && prEligibleCount > 0 && isAllowedToRaise && (
-                      <Button
-                        size="sm"
-                        className="h-8"
-                        onClick={handleRaisePR}
-                        disabled={isRaisingPR}
-                      >
-                        {isRaisingPR ? (
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        ) : (
-                          <ShoppingCart className="w-4 h-4 mr-2" />
-                        )}
-                        Raise PR ({prEligibleCount.toString().padStart(2, "0")})
-                      </Button>
+            <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+              <div className="flex items-center justify-between mb-4">
+                <TabsList>
+                  <TabsTrigger value="buy">
+                    Procured (Buy)
+                    {procuredItems.length > 0 && (
+                      <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
+                        {procuredItems.length}
+                      </span>
                     )}
-                    {isPrRaised && (
-                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
-                        <span className="text-sm font-medium text-muted-foreground">
-                          Linked Documents:
-                        </span>
-                        {activePlan.documents
-                          .filter((d: any) => d.type === "PR")
-                          .map((doc: any, i: number) => (
-                            <Link
-                              key={i}
-                              href={`/procurement/prs/${doc.id}`}
-                              target="_blank"
+                  </TabsTrigger>
+                  <TabsTrigger value="produce">
+                    In-House (Produce)
+                    {inhouseItems.length > 0 && (
+                      <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
+                        {inhouseItems.length}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                  <TabsTrigger value="rm">
+                    Raw Materials
+                    {calculatedRawMaterials.length > 0 && (
+                      <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
+                        {calculatedRawMaterials.length}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                </TabsList>
+
+                {isPlanReadOnly && activePlan && (
+                  <div className="flex items-center gap-2">
+                    {activeTab === "buy" && (
+                      <>
+                        {!isPrRaised && prEligibleCount > 0 && isAllowedToRaise && (
+                          <Button
+                            size="sm"
+                            className="h-8"
+                            onClick={handleRaisePR}
+                            disabled={isRaisingPR}
+                          >
+                            {isRaisingPR ? (
+                              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                            ) : (
+                              <ShoppingCart className="w-4 h-4 mr-2" />
+                            )}
+                            Raise PR ({prEligibleCount.toString().padStart(2, "0")})
+                          </Button>
+                        )}
+                        {isPrRaised && (
+                          <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                            <span className="text-sm font-medium text-muted-foreground">
+                              Linked Documents:
+                            </span>
+                            {activePlan.documents
+                              .filter((d: any) => d.type === "PR")
+                              .map((doc: any, i: number) => (
+                                <Link
+                                  key={i}
+                                  href={`/procurement/prs/${doc.id}`}
+                                  target="_blank"
+                                >
+                                  <Badge
+                                    variant="secondary"
+                                    className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                                  >
+                                    PR-{doc.id}
+                                  </Badge>
+                                </Link>
+                              ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {activeTab === "produce" && (
+                      <>
+                        {!isTicketRaised &&
+                          ticketEligibleCount > 0 &&
+                          isAllowedToRaise && (
+                            <Button
+                              size="sm"
+                              className="h-8 gap-2 border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
+                              onClick={handleRaiseTicket}
+                              disabled={isRaisingTicket}
                             >
-                              <Badge
-                                variant="secondary"
-                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
-                              >
-                                PR-{doc.id}
-                              </Badge>
-                            </Link>
-                          ))}
-                      </div>
+                              {isRaisingTicket ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <ClipboardList className="w-4 h-4" />
+                              )}
+                              Raise Ticket (
+                              {ticketEligibleCount.toString().padStart(2, "0")})
+                            </Button>
+                          )}
+                        {isTicketRaised && (
+                          <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                            <span className="text-sm font-medium text-muted-foreground">
+                              Linked Documents:
+                            </span>
+                            {activePlan.documents
+                              .filter((d: any) => d.type === "TICKET")
+                              .map((doc: any, i: number) => (
+                                <Link
+                                  key={i}
+                                  href={`/project-house/sub_project/${doc.id}`}
+                                  target="_blank"
+                                >
+                                  <Badge
+                                    variant="secondary"
+                                    className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                                  >
+                                    Ticket-{doc.id}
+                                  </Badge>
+                                </Link>
+                              ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {activeTab === "rm" && (
+                      <>
+                        {!isPlRaised && plEligibleCount > 0 && isAllowedToRaise && (
+                          <Button
+                            size="sm"
+                            className="h-8 gap-2 border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100"
+                            onClick={handleRaisePurchaseList}
+                            disabled={isRaisingPL}
+                          >
+                            {isRaisingPL ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <ShoppingCart className="w-4 h-4" />
+                            )}
+                            Create Purchase List (
+                            {plEligibleCount.toString().padStart(2, "0")})
+                          </Button>
+                        )}
+                        {isPlRaised && (
+                          <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
+                            <span className="text-sm font-medium text-muted-foreground">
+                              Linked Documents:
+                            </span>
+                            {activePlan.documents
+                              .filter((d: any) => d.type === "PURCHASE_LIST")
+                              .map((doc: any, i: number) => (
+                                <Link
+                                  key={i}
+                                  href={`/procurement/purchase-list/${doc.id}`}
+                                  target="_blank"
+                                >
+                                  <Badge
+                                    variant="secondary"
+                                    className="cursor-pointer hover:bg-secondary/80 text-[10px]"
+                                  >
+                                    PL-{doc.id}
+                                  </Badge>
+                                </Link>
+                              ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
+              </div>
+
+              {/* ── Procured Tab ── */}
+              <TabsContent value="buy">
                 <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
                   <Table>
                     <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
@@ -1142,11 +1534,16 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right">
                           Prior Deduction
                         </TableHead>
+                        {hasProcuredPlannedPipeline && (
+                          <TableHead className="text-right">
+                            Planned (Not Raised)
+                          </TableHead>
+                        )}
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
                         <TableHead className="text-right">
-                          {isLockedView ? "Order Qty" : "Plan Qty"}
+                          {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
                         </TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1160,19 +1557,74 @@ export default function HeroPlanningTab() {
                               imageUrl={item.image_url!}
                               priority={item.priority}
                             />
+                            {!isPlanReadOnly && !isSupplementary && (
+                              <div className="mt-1">
+                                <Select
+                                  value="Procured"
+                                  onValueChange={(val) =>
+                                    handleProcurementTypeChange(
+                                      item.sku,
+                                      val,
+                                      "buy",
+                                    )
+                                  }
+                                  disabled={updatingSkuType === item.sku}
+                                >
+                                  <SelectTrigger className="h-6 text-[10px] w-24">
+                                    <SelectValue />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem
+                                      value="Procured"
+                                      className="text-[10px]"
+                                    >
+                                      Procured
+                                    </SelectItem>
+                                    <SelectItem
+                                      value="In-House"
+                                      className="text-[10px]"
+                                    >
+                                      In-House
+                                    </SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
                           </TableCell>
                           <TableCell className="text-right">
                             {item.total_target.toLocaleString("en-IN")}
                           </TableCell>
                           <TableCell className="text-right">
-                            {item.available_stock.toLocaleString("en-IN")}
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {item.available_stock.toLocaleString("en-IN")}
+                              </span>
+                              {isPlanReadOnly &&
+                                item.current_available_stock !== undefined &&
+                                item.current_available_stock !==
+                                  item.available_stock && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live:{" "}
+                                    {item.current_available_stock.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex flex-col items-end gap-1">
                               {item.po_numbers && item.po_numbers.length > 0 ? (
                                 <HoverCard openDelay={150}>
                                   <HoverCardTrigger className="cursor-help underline decoration-dotted underline-offset-4">
-                                    {item.open_po_qty.toLocaleString("en-IN")}
+                                    <div className="flex flex-col items-end gap-0.5">
+                                      <span>
+                                        {item.open_po_qty.toLocaleString("en-IN")}
+                                      </span>
+                                    </div>
                                   </HoverCardTrigger>
                                   <HoverCardContent className="w-auto p-2 max-w-xs z-50 text-left">
                                     <p className="text-xs font-semibold mb-2 text-muted-foreground">
@@ -1196,6 +1648,19 @@ export default function HeroPlanningTab() {
                                   {item.open_po_qty.toLocaleString("en-IN")}
                                 </span>
                               )}
+                              {isPlanReadOnly &&
+                                item.current_open_po_qty !== undefined &&
+                                item.current_open_po_qty !== item.open_po_qty && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap -mt-1"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live:{" "}
+                                    {item.current_open_po_qty.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
                             </div>
                           </TableCell>
                           <TableCell className="text-right">
@@ -1203,6 +1668,20 @@ export default function HeroPlanningTab() {
                               <span>
                                 {item.pr_pending_qty.toLocaleString("en-IN")}
                               </span>
+                              {isPlanReadOnly &&
+                                item.current_pr_pending_qty !== undefined &&
+                                item.current_pr_pending_qty !==
+                                  item.pr_pending_qty && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap -mt-1"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live:{" "}
+                                    {item.current_pr_pending_qty.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
                               {item.pr_ids && item.pr_ids.length > 0 && (
                                 <div className="flex flex-wrap justify-end gap-1">
                                   {item.pr_ids.map((pr) => (
@@ -1224,26 +1703,71 @@ export default function HeroPlanningTab() {
                             </div>
                           </TableCell>
                           <TableCell className="text-right text-rose-500">
-                            -{item.prior_target_deduction.toLocaleString("en-IN")}
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                -
+                                {item.prior_target_deduction.toLocaleString(
+                                  "en-IN",
+                                )}
+                              </span>
+                              {isPlanReadOnly &&
+                                item.current_prior_target_deduction !== undefined &&
+                                item.current_prior_target_deduction !==
+                                  item.prior_target_deduction && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live: -
+                                    {item.current_prior_target_deduction.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
+                            </div>
                           </TableCell>
+                          {hasProcuredPlannedPipeline && (
+                            <TableCell className="text-right text-indigo-600/80">
+                              {(item.planned_pipeline_qty || 0) > 0
+                                ? (item.planned_pipeline_qty || 0).toLocaleString(
+                                    "en-IN",
+                                  )
+                                : "0"}
+                            </TableCell>
+                          )}
                           <TableCell className="text-right font-bold text-foreground">
-                            {item.net_required.toLocaleString("en-IN")}
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {item.net_required.toLocaleString("en-IN")}
+                              </span>
+                              {isPlanReadOnly &&
+                                item.current_net_required !== undefined &&
+                                item.current_net_required !== item.net_required && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                    title="Current live net required based on latest inventory"
+                                  >
+                                    Live:{" "}
+                                    {item.current_net_required.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
-                              {isLockedView ? (
+                              {isPlanReadOnly ? (
                                 <span className="font-semibold text-foreground pr-2">
                                   {procuredEdits[item.sku] ?? 0}
                                 </span>
                               ) : (
-                                <Input
-                                  type="number"
-                                  className="w-24 h-8 text-right"
+                                <RowInput
                                   value={procuredEdits[item.sku] ?? 0}
-                                  onChange={(e) =>
+                                  onChange={(val) =>
                                     setProcuredEdits({
                                       ...procuredEdits,
-                                      [item.sku]: Number(e.target.value),
+                                      [item.sku]: val,
                                     })
                                   }
                                 />
@@ -1268,52 +1792,37 @@ export default function HeroPlanningTab() {
               </TabsContent>
 
               {/* ── In-House Tab ── */}
-              <TabsContent value="build">
-                {isLockedView && activePlan && (
-                  <div className="flex justify-end mb-3">
-                    {!isTicketRaised &&
-                      ticketEligibleCount > 0 &&
-                      isAllowedToRaise && (
-                        <Button
-                          size="sm"
-                          className="h-8"
-                          onClick={handleRaiseTicket}
-                          disabled={isRaisingTicket}
-                        >
-                          {isRaisingTicket ? (
-                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                          ) : (
-                            <FileText className="w-4 h-4 mr-2" />
-                          )}
-                          Raise Ticket (
-                          {ticketEligibleCount.toString().padStart(2, "0")})
-                        </Button>
-                      )}
-                    {isTicketRaised && (
-                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
-                        <span className="text-sm font-medium text-muted-foreground">
-                          Linked Documents:
-                        </span>
-                        {activePlan.documents
-                          .filter((d: any) => d.type === "TICKET")
-                          .map((doc: any, i: number) => (
-                            <Link
-                              key={i}
-                              href={`/project-house/sub_project/${doc.id}`}
-                              target="_blank"
+              <TabsContent value="produce" className="space-y-4">
+                {filteredInhouseItems.filter((i) => !i.has_bom).length > 0 && (
+                  <div className="bg-destructive/10 border border-destructive/20 text-destructive p-3 rounded-md flex gap-3 items-start text-sm">
+                    <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-semibold mb-1">
+                        BOM Missing for In-House SKUs (
+                        {filteredInhouseItems.filter((i) => !i.has_bom).length})
+                      </p>
+                      <p className="text-muted-foreground">
+                        The following SKUs are marked as In-House but do not have a
+                        Bill of Materials configured. They will not generate raw
+                        material requirements.
+                      </p>
+                      <div className="flex flex-wrap gap-2 mt-2">
+                        {filteredInhouseItems
+                          .filter((i) => !i.has_bom)
+                          .map((item) => (
+                            <Badge
+                              variant="outline"
+                              className="bg-destructive/5 text-destructive border-destructive/20 font-mono"
+                              key={item.sku}
                             >
-                              <Badge
-                                variant="secondary"
-                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
-                              >
-                                Ticket-{doc.id}
-                              </Badge>
-                            </Link>
+                              {item.sku}
+                            </Badge>
                           ))}
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
+
                 <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
                   <Table>
                     <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
@@ -1326,11 +1835,16 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right">
                           Prior Deduction
                         </TableHead>
+                        {hasInhousePlannedPipeline && (
+                          <TableHead className="text-right">
+                            Planned (Not Raised)
+                          </TableHead>
+                        )}
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
                         <TableHead className="text-right">
-                          {isLockedView ? "Order Qty" : "Plan Qty"}
+                          {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
                         </TableHead>
                       </TableRow>
                     </TableHeader>
@@ -1345,11 +1859,11 @@ export default function HeroPlanningTab() {
                           >
                             <TableCell>
                               <div className="flex items-center gap-2">
-                                {item.has_bom && (
+                                {item.has_bom ? (
                                   <Button
                                     variant="ghost"
                                     size="icon"
-                                    className="h-6 w-6 -ml-2 text-muted-foreground hover:text-foreground"
+                                    className="h-6 w-6 -ml-2 shrink-0 text-muted-foreground hover:text-foreground"
                                     onClick={() => toggleBom(item)}
                                   >
                                     {loadingSku === item.sku ? (
@@ -1360,26 +1874,85 @@ export default function HeroPlanningTab() {
                                       <ChevronRight className="h-4 w-4" />
                                     )}
                                   </Button>
+                                ) : (
+                                  <div className="w-6 h-6 -ml-2 shrink-0" />
                                 )}
-                                {!item.has_bom && (
-                                  <AlertTriangle
-                                    className="h-4 w-4 text-amber-500 mr-2"
-                                    title="BOM missing!"
-                                  />
-                                )}
-                                <ProductImageHover
-                                  sku={item.sku}
-                                  name={item.name}
-                                  imageUrl={item.image_url}
-                                  priority={item.priority}
-                                />
+                                <div className="flex flex-col">
+                                  <div className="flex items-center gap-2">
+                                    <ProductImageHover
+                                      sku={item.sku}
+                                      name={item.name}
+                                      imageUrl={item.image_url}
+                                      priority={item.priority}
+                                    />
+                                    {!item.has_bom && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] text-destructive bg-destructive/10 border-destructive/20 h-5 px-1.5 py-0 whitespace-nowrap"
+                                      >
+                                        BOM Missing
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  {!isPlanReadOnly && !isSupplementary && (
+                                    <div className="mt-1 ml-6">
+                                      <Select
+                                        value="In-House"
+                                        onValueChange={(val) =>
+                                          handleProcurementTypeChange(
+                                            item.sku,
+                                            val,
+                                            "produce",
+                                          )
+                                        }
+                                        disabled={updatingSkuType === item.sku}
+                                      >
+                                        <SelectTrigger className="h-6 text-[10px] w-24">
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem
+                                            value="Procured"
+                                            className="text-[10px]"
+                                          >
+                                            Procured
+                                          </SelectItem>
+                                          <SelectItem
+                                            value="In-House"
+                                            className="text-[10px]"
+                                          >
+                                            In-House
+                                          </SelectItem>
+                                        </SelectContent>
+                                      </Select>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             </TableCell>
                             <TableCell className="text-right">
                               {item.total_target.toLocaleString("en-IN")}
                             </TableCell>
                             <TableCell className="text-right">
-                              {item.available_stock.toLocaleString("en-IN")}
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  {item.available_stock.toLocaleString("en-IN")}
+                                </span>
+                                {isPlanReadOnly &&
+                                  item.current_available_stock !== undefined &&
+                                  item.current_available_stock !==
+                                    item.available_stock && (
+                                    <span
+                                      className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                      title="Live snapshot comparison"
+                                    >
+                                      Live:{" "}
+                                      {item.current_available_stock.toLocaleString(
+                                        "en-IN",
+                                      )}
+                                    </span>
+                                  )}
+                              </div>
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex flex-col items-end gap-1">
@@ -1388,6 +1961,20 @@ export default function HeroPlanningTab() {
                                     "en-IN",
                                   ) || 0}
                                 </span>
+                                {isPlanReadOnly &&
+                                  item.current_ticket_requested_qty !== undefined &&
+                                  item.current_ticket_requested_qty !==
+                                    item.ticket_requested_qty && (
+                                    <span
+                                      className="text-[10px] text-amber-600 font-medium whitespace-nowrap -mt-1"
+                                      title="Live snapshot comparison"
+                                    >
+                                      Live:{" "}
+                                      {item.current_ticket_requested_qty.toLocaleString(
+                                        "en-IN",
+                                      )}
+                                    </span>
+                                  )}
                                 {item.ticket_ids && item.ticket_ids.length > 0 && (
                                   <div className="flex flex-wrap justify-end gap-1 mt-1">
                                     {item.ticket_ids.map((tid: number) => (
@@ -1414,26 +2001,73 @@ export default function HeroPlanningTab() {
                               ) || 0}
                             </TableCell>
                             <TableCell className="text-right text-rose-500">
-                              -{item.prior_target_deduction.toLocaleString("en-IN")}
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  -
+                                  {item.prior_target_deduction.toLocaleString(
+                                    "en-IN",
+                                  )}
+                                </span>
+                                {isPlanReadOnly &&
+                                  item.current_prior_target_deduction !==
+                                    undefined &&
+                                  item.current_prior_target_deduction !==
+                                    item.prior_target_deduction && (
+                                    <span
+                                      className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                      title="Live snapshot comparison"
+                                    >
+                                      Live: -
+                                      {item.current_prior_target_deduction.toLocaleString(
+                                        "en-IN",
+                                      )}
+                                    </span>
+                                  )}
+                              </div>
                             </TableCell>
+                            {hasInhousePlannedPipeline && (
+                              <TableCell className="text-right text-indigo-600/80">
+                                {(item.planned_pipeline_qty || 0) > 0
+                                  ? (item.planned_pipeline_qty || 0).toLocaleString(
+                                      "en-IN",
+                                    )
+                                  : "0"}
+                              </TableCell>
+                            )}
                             <TableCell className="text-right font-bold text-foreground">
-                              {item.net_required.toLocaleString("en-IN")}
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  {item.net_required.toLocaleString("en-IN")}
+                                </span>
+                                {isPlanReadOnly &&
+                                  item.current_net_required !== undefined &&
+                                  item.current_net_required !==
+                                    item.net_required && (
+                                    <span
+                                      className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                      title="Current live net required based on latest inventory"
+                                    >
+                                      Live:{" "}
+                                      {item.current_net_required.toLocaleString(
+                                        "en-IN",
+                                      )}
+                                    </span>
+                                  )}
+                              </div>
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex justify-end">
-                                {isLockedView ? (
+                                {isPlanReadOnly ? (
                                   <span className="font-semibold text-foreground pr-2">
                                     {inhouseEdits[item.sku] ?? 0}
                                   </span>
                                 ) : (
-                                  <Input
-                                    type="number"
-                                    className="w-24 h-8 text-right"
+                                  <RowInput
                                     value={inhouseEdits[item.sku] ?? 0}
-                                    onChange={(e) =>
+                                    onChange={(val) =>
                                       setInhouseEdits({
                                         ...inhouseEdits,
-                                        [item.sku]: Number(e.target.value),
+                                        [item.sku]: val,
                                       })
                                     }
                                   />
@@ -1532,49 +2166,6 @@ export default function HeroPlanningTab() {
 
               {/* ── Raw Materials Tab ── */}
               <TabsContent value="rm">
-                {isLockedView && activePlan && (
-                  <div className="flex justify-end mb-3">
-                    {!isPlRaised && plEligibleCount > 0 && isAllowedToRaise && (
-                      <Button
-                        size="sm"
-                        className="h-8"
-                        onClick={handleRaisePurchaseList}
-                        disabled={isRaisingPL}
-                      >
-                        {isRaisingPL ? (
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        ) : (
-                          <ShoppingCart className="w-4 h-4 mr-2" />
-                        )}
-                        Create Purchase List (
-                        {plEligibleCount.toString().padStart(2, "0")})
-                      </Button>
-                    )}
-                    {isPlRaised && (
-                      <div className="flex gap-2 items-center bg-muted/30 px-3 py-1.5 rounded-md border">
-                        <span className="text-sm font-medium text-muted-foreground">
-                          Linked Documents:
-                        </span>
-                        {activePlan.documents
-                          .filter((d: any) => d.type === "PURCHASE_LIST")
-                          .map((doc: any, i: number) => (
-                            <Link
-                              key={i}
-                              href={`/procurement/purchase-list/${doc.id}`}
-                              target="_blank"
-                            >
-                              <Badge
-                                variant="secondary"
-                                className="cursor-pointer hover:bg-secondary/80 text-[10px]"
-                              >
-                                PL-{doc.id}
-                              </Badge>
-                            </Link>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                )}
                 <div className="overflow-auto max-h-[calc(100vh-280px)] rounded-md border border-b-0">
                   <Table>
                     <TableHeader className="sticky top-0 z-30 shadow-sm bg-muted">
@@ -1589,7 +2180,7 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
-                        <TableHead className="text-right">Order Qty</TableHead>
+                        <TableHead className="text-right">Planned Qty</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -1646,19 +2237,17 @@ export default function HeroPlanningTab() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
-                              {isLockedView ? (
+                              {isPlanReadOnly ? (
                                 <span className="font-semibold text-foreground pr-2">
                                   {rawEdits[item.sku] ?? 0}
                                 </span>
                               ) : (
-                                <Input
-                                  type="number"
-                                  className="w-24 h-8 text-right"
+                                <RowInput
                                   value={rawEdits[item.sku] ?? 0}
-                                  onChange={(e) =>
+                                  onChange={(val) =>
                                     setRawEdits({
                                       ...rawEdits,
-                                      [item.sku]: Number(e.target.value),
+                                      [item.sku]: val,
                                     })
                                   }
                                 />

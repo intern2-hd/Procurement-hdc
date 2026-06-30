@@ -8,6 +8,7 @@ export type OrderSku = {
   sku: string;
   total_qty?: number | null; // 🔹 Changed
   open_qty?: number | null; // 🔹 Added
+  allocated_qty?: number | null;
   pending_qty?: number | null;
   priority_flag?: boolean | null;
   order_date?: string | null;
