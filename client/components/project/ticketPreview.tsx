@@ -1408,7 +1408,30 @@ const handleSkuSync = async () => {
                     </td>
 
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
-                      {ticket.project_name || "N/A"}
+                      <div className="flex items-center gap-2">
+                        <span>{ticket.project_name || "N/A"}</span>
+                        {ticket.channel === "Myntra-Sjit" && ticket.myntra_status && (
+                          <TooltipProvider>
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <div
+                                  className={cn(
+                                    "w-3 h-3 rounded-full shadow-sm cursor-help flex-shrink-0",
+                                    ticket.myntra_status === "carton_uploaded" ? "bg-green-500" :
+                                    ticket.myntra_status === "packing_uploaded" ? "bg-blue-500" :
+                                    ticket.myntra_status === "po_uploaded" ? "bg-yellow-400" : "bg-gray-300"
+                                  )}
+                                />
+                              </TooltipTrigger>
+                              <TooltipContent>
+                                {ticket.myntra_status === "carton_uploaded" ? "Carton Label Uploaded" :
+                                 ticket.myntra_status === "packing_uploaded" ? "Packing List Uploaded" :
+                                 "PO Uploaded"}
+                              </TooltipContent>
+                            </Tooltip>
+                          </TooltipProvider>
+                        )}
+                      </div>
                     </td>
 
                     <td className="px-4 py-4 min-w-[200px]">

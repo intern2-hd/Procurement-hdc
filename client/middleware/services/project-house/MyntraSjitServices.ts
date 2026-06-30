@@ -144,4 +144,18 @@ export class MyntraSjitServices {
             },
         });
     }
+
+    public static deleteMyntraSjitCartoonLabel(
+        labelId: string
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/project/myntra-sjit/delete-cartoon-label/${labelId}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "Label not found",
+                400: "Bad Request",
+            },
+        });
+    }
 }

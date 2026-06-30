@@ -41,6 +41,13 @@ class MyntraSjitFile(db.Model):
         lazy="dynamic"
     )
 
+    carton_labels = db.relationship(
+        "MyntraSjitCartonLabel",
+        backref="file",
+        cascade="all, delete-orphan",
+        lazy="dynamic"
+    )
+
     def __repr__(self):
         return f"<MyntraSjitFile {self.id} | ExternalOrder: {self.external_order_number}>"
 
@@ -78,3 +85,18 @@ class MyntraSjitFileItem(db.Model):
 
     def __repr__(self):
         return f"<MyntraSjitFileItem {self.id} | Style: {self.style_id} | SKU: {self.sku_code}>"
+
+
+class MyntraSjitCartonLabel(db.Model):
+    __tablename__ = "myntra_sjit_carton_labels"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    file_id = db.Column(db.Integer, db.ForeignKey("myntra_sjit_files.id"), nullable=False, index=True)
+    
+    cartoon_label_path = db.Column(db.String(1000), nullable=False)
+    cartoon_label_filename = db.Column(db.String(1000), nullable=False)
+    
+    uploaded_at = db.Column(db.DateTime, default=helpers.get_ist_now, nullable=False)
+
+    def __repr__(self):
+        return f"<MyntraSjitCartonLabel {self.id} | File: {self.file_id}>"
