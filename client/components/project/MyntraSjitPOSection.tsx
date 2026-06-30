@@ -132,6 +132,18 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
     }
   };
 
+  const handleDeleteCartoonLabel = async (labelId: string) => {
+    if (!window.confirm("Are you sure you want to delete this label?")) return;
+    try {
+      await MyntraSjitServices.deleteMyntraSjitCartoonLabel(labelId);
+      toast.success("Carton label deleted successfully");
+      loadUploadedFiles();
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to delete label");
+    }
+  };
+
   const handleUploadPackingList = async () => {
     if (!existingFile?.file_id || !packingListFile) return;
     try {
@@ -463,20 +475,35 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
                           Carton Label
                         </label>
                       </div>
-                      {existingFile?.cartoon_label_path && (
-                        <div className="flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl">
-                          <div className="flex items-center gap-2 text-xs text-green-700 dark:text-green-400 font-medium">
-                            <span className="text-sm">✓</span>
-                            <span>Carton Label Uploaded</span>
-                          </div>
-                          <a
-                            href={existingFile.cartoon_label_path}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs bg-white dark:bg-gray-900 border border-green-200 dark:border-green-800 hover:bg-green-50 dark:hover:bg-green-950/50 text-green-700 dark:text-green-400 font-bold px-3 py-1.5 rounded-lg transition-colors shadow-sm"
-                          >
-                            View Label
-                          </a>
+                      {existingFile?.carton_labels?.length > 0 && (
+                        <div className="space-y-2">
+                          {existingFile.carton_labels.map((label: any, idx: number) => (
+                            <div key={label.id} className="flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl">
+                              <div className="flex items-center gap-2 text-xs text-green-700 dark:text-green-400 font-medium truncate max-w-[180px]">
+                                <span className="text-sm">✓</span>
+                                <span className="truncate">{label.filename || `Label ${idx + 1}`}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={label.path}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-xs bg-white dark:bg-gray-900 border border-green-200 dark:border-green-800 hover:bg-green-50 dark:hover:bg-green-950/50 text-green-700 dark:text-green-400 font-bold px-3 py-1.5 rounded-lg transition-colors shadow-sm"
+                                >
+                                  View
+                                </a>
+                                {label.id !== "legacy" && (
+                                  <Button
+                                    variant="outline"
+                                    onClick={() => handleDeleteCartoonLabel(String(label.id))}
+                                    className="text-xs px-2 py-1 h-auto text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                                  >
+                                    Delete
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       )}
                       <div className="flex gap-2">
@@ -494,7 +521,7 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
                           disabled={uploadingCartoon || !cartoonFile}
                           className="text-xs px-3 whitespace-nowrap font-bold"
                         >
-                          {uploadingCartoon ? "Uploading..." : existingFile?.cartoon_label_path ? "Replace Label" : "Upload Label"}
+                          {uploadingCartoon ? "Uploading..." : "Upload Label"}
                         </Button>
                       </div>
                     </div>

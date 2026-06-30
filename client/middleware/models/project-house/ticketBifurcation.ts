@@ -47,4 +47,5 @@ export type TicketBifurcation = {
   activity_log?: string | null;
   follow_on_remarks?: string | null;
   is_locked?: boolean;
+  myntra_status?: "po_uploaded" | "packing_uploaded" | "carton_uploaded" | null;
 };
