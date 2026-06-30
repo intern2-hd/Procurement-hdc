@@ -572,7 +572,7 @@ def get_pending_action_summary(user_id, user_role):
                 active_pending_keys.add("procurement_type")
             if not p.name or not p.description:
                 active_pending_keys.add("name_desc")
-            if not p.mrp or not p.asp:
+            if not p.mrp or not p.asp or not p.cop:
                 active_pending_keys.add("pricing")
             if p.cogs is None or p.cogs <= 0:
                 active_pending_keys.add(
@@ -826,6 +826,11 @@ def list_products(user_id, user_role):
                 )
 
         if approval_stage:
+            # Enforce that only Finished Goods are included in the approval workflow tabs
+            products_query = products_query.filter(
+                Product.type == TypeEnum.finished_goods
+            )
+
             # Procured requires vendor details (ID 2)
             procured_cond = db.or_(
                 db.not_(
@@ -842,29 +847,27 @@ def list_products(user_id, user_role):
                 ),
             )
 
-            # In-House or Job Work requires min_batch_qty (ID 1, 3) or at least one BOM component
+            # In-House or Job Work requires min_batch_qty (ID 1, 3) AND at least one BOM component
             inhouse_cond = db.or_(
                 db.not_(
                     Product.procurement_type_links.any(
                         ProductProcurementType.procurement_type_id.in_([1, 3])
                     )
                 ),
-                db.or_(
+                db.and_(
                     db.and_(
                         Product.min_batch_qty != None,
                         Product.min_batch_qty > 0,
                     ),
-                    # BOM Material exists
-                    db.session.query(BOMMaterial.id)
-                    .filter(BOMMaterial.parent_id == Product.id)
-                    .exists(),
+                    # BOM Material exists based on the has_bom flag to match frontend
+                    Product.has_bom == True,
                 ),
             )
 
-            # Barcode condition: either we have a barcode, or the main product type doesn't require one
+            # Barcode condition: either we have a barcode, or the product doesn't require one
             barcode_cond = db.or_(
                 db.and_(Product.barcode != None, Product.barcode != ""),
-                Product.main_product_type.has(requires_barcode=False),
+                Product.requires_barcode_sku == False,
             )
 
             # Core readiness conditions
@@ -881,14 +884,19 @@ def list_products(user_id, user_role):
                 Product.cogs > 0,
                 Product.cop != None,
                 Product.cop > 0,
-                Product.weight != None,
-                Product.weight > 0,
-                Product.height_dimension != None,
-                Product.height_dimension > 0,
-                Product.width_dimension != None,
-                Product.width_dimension > 0,
-                Product.length_dimension != None,
-                Product.length_dimension > 0,
+                db.or_(
+                    Product.requires_dimensions == False,
+                    db.and_(
+                        Product.weight != None,
+                        Product.weight > 0,
+                        Product.height_dimension != None,
+                        Product.height_dimension > 0,
+                        Product.width_dimension != None,
+                        Product.width_dimension > 0,
+                        Product.length_dimension != None,
+                        Product.length_dimension > 0,
+                    ),
+                ),
                 Product.hsn != None,
                 barcode_cond,
                 Product.created_in_vinculum == True,
