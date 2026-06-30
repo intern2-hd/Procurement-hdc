@@ -2094,31 +2094,31 @@ def lock_hero_planning(user_id, user_role):
         db.session.add(item)
 
     # --- Bulk Update SKUs ---
-    target_skus = [p.get("sku") for p in plans if p.get("sku")]
-    if target_skus:
-        from core.models.product.product import Product, ProductStatusEnum, TypeEnum
-
-        # 1. Update Procured and In-House SKUs (Target SKUs)
-        Product.query.filter(Product.sku.in_(target_skus)).update(
-            {
-                Product.type: TypeEnum.finished_goods,
-                Product.status: ProductStatusEnum.active,
-            },
-            synchronize_session=False,
-        )
-
-        # 2. Identify Raw Materials for these SKUs
-        rm_reqs = _resolve_raw_materials_optimized({sku: 1.0 for sku in target_skus})
-        rm_ids = list(rm_reqs.keys())
-
-        # We need to exclude the target_skus themselves in case they have no BOM
-        # and got returned as leaf nodes.
-        if rm_ids:
-            Product.query.filter(
-                Product.id.in_(rm_ids), Product.sku.not_in(target_skus)
-            ).update(
-                {Product.status: ProductStatusEnum.active}, synchronize_session=False
-            )
+    # target_skus = [p.get("sku") for p in plans if p.get("sku")]
+    # if target_skus:
+    #     from core.models.product.product import Product, ProductStatusEnum, TypeEnum
+    #
+    #     # 1. Update Procured and In-House SKUs (Target SKUs)
+    #     Product.query.filter(Product.sku.in_(target_skus)).update(
+    #         {
+    #             Product.type: TypeEnum.finished_goods,
+    #             Product.status: ProductStatusEnum.active,
+    #         },
+    #         synchronize_session=False,
+    #     )
+    #
+    #     # 2. Identify Raw Materials for these SKUs
+    #     rm_reqs = _resolve_raw_materials_optimized({sku: 1.0 for sku in target_skus})
+    #     rm_ids = list(rm_reqs.keys())
+    #
+    #     # We need to exclude the target_skus themselves in case they have no BOM
+    #     # and got returned as leaf nodes.
+    #     if rm_ids:
+    #         Product.query.filter(
+    #             Product.id.in_(rm_ids), Product.sku.not_in(target_skus)
+    #         ).update(
+    #             {Product.status: ProductStatusEnum.active}, synchronize_session=False
+    #         )
 
     db.session.commit()
     return APIResponse.respond(
