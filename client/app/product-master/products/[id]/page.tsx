@@ -1505,10 +1505,47 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         bombing: bombingFormState.bombingData,
       };
 
+      const isEquivalent = (orig: any, newVal: any): boolean => {
+        const isEmpty = (v: any) => v === null || v === undefined || v === "";
+        if (isEmpty(orig) && isEmpty(newVal)) return true;
+
+        if (Array.isArray(orig) && Array.isArray(newVal)) {
+          if (orig.length !== newVal.length) return false;
+          const usedIndices = new Set();
+          return orig.every((o) => {
+            const matchIndex = newVal.findIndex(
+              (n, idx) => !usedIndices.has(idx) && isEquivalent(o, n),
+            );
+            if (matchIndex !== -1) {
+              usedIndices.add(matchIndex);
+              return true;
+            }
+            return false;
+          });
+        }
+
+        if (
+          typeof orig === "object" &&
+          orig !== null &&
+          typeof newVal === "object" &&
+          newVal !== null
+        ) {
+          const keys = new Set([...Object.keys(orig), ...Object.keys(newVal)]);
+          for (let key of keys) {
+            if (!isEquivalent(orig[key], newVal[key])) return false;
+          }
+          return true;
+        }
+
+        return String(orig) === String(newVal);
+      };
+
       // 1. Only save BOM if it was actually modified
-      const isBomModified =
-        JSON.stringify(bombingFormState.bombingData) !==
-        JSON.stringify(productBombingData);
+      const isBomModified = !isEquivalent(
+        bombingFormState.bombingData,
+        productBombingData,
+      );
+
       if (isBomModified) {
         await ProductBomingService.patchBomingEdit({
           product_id: id,
@@ -1518,12 +1555,15 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
       // Calculate differential payload to prevent stale state overwrites
       const finalPayload: any = { id: Number(id) };
+
       Object.keys(adjustedForm).forEach((key) => {
         if (key === "id") return;
+        if (key === "bombing") return; // Handled separately
+
         const originalVal = (product as any)?.[key];
         const newVal = (adjustedForm as any)[key];
 
-        if (JSON.stringify(originalVal) !== JSON.stringify(newVal)) {
+        if (!isEquivalent(originalVal, newVal)) {
           finalPayload[key] = newVal;
         }
       });

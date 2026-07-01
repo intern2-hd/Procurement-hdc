@@ -567,17 +567,21 @@ def get_pending_action_summary(user_id, user_role):
                 else False
             )
 
+            stage2_missing = False
+
             # Stage 2 checks
             if not p.procurement_type_links:
                 active_pending_keys.add("procurement_type")
+                stage2_missing = True
             if not p.name or not p.description:
                 active_pending_keys.add("name_desc")
-            if not p.mrp or not p.asp:
+                stage2_missing = True
+            if not p.mrp or not p.asp or not p.cop:
                 active_pending_keys.add("pricing")
+                stage2_missing = True
             if p.cogs is None or p.cogs <= 0:
-                active_pending_keys.add(
-                    "pricing"
-                )  # Maps to Pricing (MRP/ASP/COP/COGS) in UI
+                active_pending_keys.add("pricing")
+                stage2_missing = True
             if p.requires_dimensions is not False:
                 if (
                     not p.weight
@@ -586,16 +590,21 @@ def get_pending_action_summary(user_id, user_role):
                     or not p.width_dimension
                 ):
                     active_pending_keys.add("dimensions")
+                    stage2_missing = True
             if is_procured and (
                 not p.vendor_lead_time or not p.moq or not p.preferred_vendor_links
             ):
                 active_pending_keys.add("vendor")
+                stage2_missing = True
             if is_in_house and not p.min_batch_qty:
                 active_pending_keys.add("min_batch")
+                stage2_missing = True
             if is_in_house and not p.has_bom:
                 active_pending_keys.add("bom")
+                stage2_missing = True
             if not p.hsn:
                 active_pending_keys.add("hsn")
+                stage2_missing = True
 
             # Parallel checks
             if p.competitor_price is None:
@@ -603,9 +612,17 @@ def get_pending_action_summary(user_id, user_role):
             if p.min_launch_qty is None:
                 active_pending_keys.add("min_launch_qty")
 
+            if stage2_missing:
+                continue
+
             # Barcode check
+            barcode_missing = False
             if p.requires_barcode_sku is not False and not p.barcode:
                 active_pending_keys.add("barcode")
+                barcode_missing = True
+
+            if barcode_missing:
+                continue
 
             # Stage 4 checks
             if not p.created_in_vinculum:
@@ -707,6 +724,76 @@ def list_products(user_id, user_role):
                 db.extract("month", Product.created_at) == month
             )
 
+        # Define readiness conditions for staged filtering
+        procured_cond = db.or_(
+            db.not_(
+                Product.procurement_type_links.any(
+                    ProductProcurementType.procurement_type_id == 2
+                )
+            ),
+            db.and_(
+                Product.vendor_lead_time != None,
+                Product.vendor_lead_time > 0,
+                Product.moq != None,
+                Product.moq > 0,
+                Product.preferred_vendor_links.any(),
+            ),
+        )
+
+        inhouse_cond = db.or_(
+            db.not_(
+                Product.procurement_type_links.any(
+                    ProductProcurementType.procurement_type_id.in_([1, 3])
+                )
+            ),
+            db.and_(
+                db.and_(
+                    Product.min_batch_qty != None,
+                    Product.min_batch_qty > 0,
+                ),
+                Product.has_bom == True,
+            ),
+        )
+
+        stage2_ready_conds = db.and_(
+            Product.procurement_type_links.any(),
+            Product.name != None,
+            Product.name != "",
+            Product.description != None,
+            Product.description != "",
+            Product.mrp != None,
+            Product.mrp > 0,
+            Product.asp != None,
+            Product.asp > 0,
+            Product.cogs != None,
+            Product.cogs > 0,
+            Product.cop != None,
+            Product.cop > 0,
+            db.or_(
+                Product.requires_dimensions == False,
+                db.and_(
+                    Product.weight != None,
+                    Product.weight > 0,
+                    Product.height_dimension != None,
+                    Product.height_dimension > 0,
+                    Product.width_dimension != None,
+                    Product.width_dimension > 0,
+                    Product.length_dimension != None,
+                    Product.length_dimension > 0,
+                ),
+            ),
+            Product.hsn != None,
+            procured_cond,
+            inhouse_cond,
+        )
+
+        barcode_cond = db.or_(
+            db.and_(Product.barcode != None, Product.barcode != ""),
+            Product.requires_barcode_sku == False,
+        )
+
+        stage3_ready_conds = db.and_(stage2_ready_conds, barcode_cond)
+
         if pending_action:
             # Optimize: Pending actions only apply to unapproved finished goods
             products_query = products_query.filter(
@@ -802,7 +889,8 @@ def list_products(user_id, user_role):
             elif pending_action == "barcode":
                 products_query = products_query.filter(
                     db.and_(
-                        Product.main_product_type.has(requires_barcode=True),
+                        stage2_ready_conds,
+                        Product.requires_barcode_sku != False,
                         db.or_(Product.barcode == None, Product.barcode == ""),
                     )
                 )
@@ -812,90 +900,36 @@ def list_products(user_id, user_role):
                 products_query = products_query.filter(Product.min_launch_qty == None)
             elif pending_action == "vinculum":
                 products_query = products_query.filter(
-                    db.or_(
-                        Product.created_in_vinculum == False,
-                        Product.created_in_vinculum == None,
+                    db.and_(
+                        stage3_ready_conds,
+                        db.or_(
+                            Product.created_in_vinculum == False,
+                            Product.created_in_vinculum == None,
+                        ),
                     )
                 )
             elif pending_action == "tally":
                 products_query = products_query.filter(
-                    db.or_(
-                        Product.created_in_tally == False,
-                        Product.created_in_tally == None,
+                    db.and_(
+                        stage3_ready_conds,
+                        db.or_(
+                            Product.created_in_tally == False,
+                            Product.created_in_tally == None,
+                        ),
                     )
                 )
 
         if approval_stage:
-            # Procured requires vendor details (ID 2)
-            procured_cond = db.or_(
-                db.not_(
-                    Product.procurement_type_links.any(
-                        ProductProcurementType.procurement_type_id == 2
-                    )
-                ),
-                db.and_(
-                    Product.vendor_lead_time != None,
-                    Product.vendor_lead_time > 0,
-                    Product.moq != None,
-                    Product.moq > 0,
-                    Product.preferred_vendor_links.any(),
-                ),
-            )
-
-            # In-House or Job Work requires min_batch_qty (ID 1, 3) or at least one BOM component
-            inhouse_cond = db.or_(
-                db.not_(
-                    Product.procurement_type_links.any(
-                        ProductProcurementType.procurement_type_id.in_([1, 3])
-                    )
-                ),
-                db.or_(
-                    db.and_(
-                        Product.min_batch_qty != None,
-                        Product.min_batch_qty > 0,
-                    ),
-                    # BOM Material exists
-                    db.session.query(BOMMaterial.id)
-                    .filter(BOMMaterial.parent_id == Product.id)
-                    .exists(),
-                ),
-            )
-
-            # Barcode condition: either we have a barcode, or the main product type doesn't require one
-            barcode_cond = db.or_(
-                db.and_(Product.barcode != None, Product.barcode != ""),
-                Product.main_product_type.has(requires_barcode=False),
+            # Enforce that only Finished Goods are included in the approval workflow tabs
+            products_query = products_query.filter(
+                Product.type == TypeEnum.finished_goods
             )
 
             # Core readiness conditions
             ready_conds = db.and_(
-                Product.name != None,
-                Product.name != "",
-                Product.description != None,
-                Product.description != "",
-                Product.mrp != None,
-                Product.mrp > 0,
-                Product.asp != None,
-                Product.asp > 0,
-                Product.cogs != None,
-                Product.cogs > 0,
-                Product.cop != None,
-                Product.cop > 0,
-                Product.weight != None,
-                Product.weight > 0,
-                Product.height_dimension != None,
-                Product.height_dimension > 0,
-                Product.width_dimension != None,
-                Product.width_dimension > 0,
-                Product.length_dimension != None,
-                Product.length_dimension > 0,
-                Product.hsn != None,
-                barcode_cond,
+                stage3_ready_conds,
                 Product.created_in_vinculum == True,
                 Product.created_in_tally == True,
-                Product.procurement_type_links.any(),
-                procured_cond,
-                inhouse_cond,
                 Product.competitor_price != None,
                 Product.min_launch_qty != None,
             )
