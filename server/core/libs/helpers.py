@@ -1277,6 +1277,15 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
             if m:
                 city = m.group(1).strip()
 
+    # ---------------------------------------------------------
+    # WAREHOUSE NAME (NEW)
+    # ---------------------------------------------------------
+    warehouse_name = None
+    for ln in lines:
+        if "BCPL" in ln.upper():
+            warehouse_name = ln.strip()
+            break
+
     return {
         "ro_number": ro_number,
         "address_raw": address_raw,
@@ -1287,6 +1296,7 @@ def extract_blinkit_pdf_fields(pdf_path: str) -> Dict[str, Optional[str]]:
         "gst_number": gst_number,
         "delivered_to_gst_no": delivered_to_gst_no,
         "net_amount": net_amount,
+        "warehouse_name": warehouse_name,
     }
 
 

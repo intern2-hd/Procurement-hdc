@@ -292,6 +292,11 @@ def get_blinkit_file(user_id, user_role, ticket_id):
         # Fetch All Items
         items = BlinkitFileItem.query.filter_by(file_id=file_record.id).all()
 
+        total_qty = sum((i.qty or 0) for i in items)
+        charge_per_qty = 0
+        if total_qty > 0 and file_record.courier_charges:
+            charge_per_qty = file_record.courier_charges / total_qty
+
         response_data = {
             "file_id": file_record.id,
             "file_url": file_record.file_path,
@@ -301,8 +306,17 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "uploaded_pdf_url": file_record.uploaded_pdf_url,
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
             "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
+            "warehouse_name": file_record.warehouse_name,
             "is_dispatched_approved": file_record.is_dispatched_approved,
-            "dispatched_approved_at": file_record.dispatched_approved_at,
+            "dispatched_approved_at": file_record.dispatched_approved_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.dispatched_approved_at else None,
+            "approval_remarks": file_record.approval_remarks,
+            "courier_charges": file_record.courier_charges,
+            "courier_charges_added_by": file_record.courier_charges_added_by,
+            "courier_charges_added_at": file_record.courier_charges_added_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.courier_charges_added_at else None,
+            "security_otp": file_record.security_otp,
+            "otp_generated_at": file_record.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.otp_generated_at else None,
+            "total_qty": total_qty,
+            "charge_per_qty": round(charge_per_qty, 4),
             "items": [
                 {
                     "id": i.id,
@@ -310,10 +324,12 @@ def get_blinkit_file(user_id, user_role, ticket_id):
                     "ro_number": i.ro_number,
                     "ship_address": i.ship_address,
                     "sku_id": i.sku_id,
+                    "sku_name": i.product.sku if i.product else None,
                     "qty": i.qty,
                     "mrp": i.mrp,
                     "barcode": i.barcode,
                     "product_description": i.product_description,
+                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2)
                 }
                 for i in items
             ],
@@ -426,6 +442,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         file_record.uploaded_pdf_url = view_url
         file_record.uploaded_pdf_filename = safe_filename
         file_record.uploaded_pdf_onedrive_id = uploaded_item_id
+        file_record.warehouse_name = extracted.get("warehouse_name")
 
         # ------------------------------
         # UPDATE Items
@@ -1453,6 +1470,112 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         return APIResponse.respond(
             {"message": "Successfully Approved & Ticket Completed"}, 200
         )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+import random
+import string
+
+@Blinkit_file_processing_resources.route("/add-courier-charges/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def add_courier_charges(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        courier_charges = data.get("courier_charges")
+
+        if courier_charges is None:
+            return APIResponse.respond({"message": "Courier charges are required"}, 400)
+
+        blinkit_file = BlinkitFile.query.get(file_id)
+        if not blinkit_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        if not blinkit_file.is_dispatched_approved:
+            return APIResponse.respond({"message": "Ticket must be approved before adding courier charges"}, 400)
+
+        # Generate OTP
+        otp = "".join(random.choices(string.digits, k=6))
+        
+        blinkit_file.courier_charges = float(courier_charges)
+        blinkit_file.courier_charges_added_by = user_id
+        blinkit_file.courier_charges_added_at = get_ist_now()
+        blinkit_file.security_otp = otp
+        blinkit_file.otp_generated_at = get_ist_now()
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "Courier charges added and OTP generated",
+            "security_otp": otp
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Blinkit_file_processing_resources.route("/ready-for-security", methods=["GET"])
+@check_jwt
+@role_required([1, 7, 12])
+def get_ready_for_security(user_id, user_role):
+    try:
+        # Fetch all Blinkit files with Excel generated but ticket not dispatched
+        files = BlinkitFile.query.join(Ticket).filter(
+            BlinkitFile.generated_excel_url.isnot(None),
+            Ticket.is_dispatched == False
+        ).all()
+
+        results = []
+        for f in files:
+            results.append({
+                "file_id": f.id,
+                "ticket_id": f.ticket_id,
+                "project_name": f.ticket.project_name,
+                "courier_charges": f.courier_charges,
+                "otp_generated_at": f.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.otp_generated_at else None,
+                "approved_by": f.dispatched_approved_by,
+            })
+
+        return APIResponse.respond({"data": results}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@Blinkit_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 7, 12])
+def verify_security_otp(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        otp = data.get("otp")
+
+        if not otp:
+            return APIResponse.respond({"message": "OTP is required"}, 400)
+
+        blinkit_file = BlinkitFile.query.get(file_id)
+        if not blinkit_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        if blinkit_file.security_otp != str(otp):
+            return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Mark ticket as dispatched
+        ticket = Ticket.query.get(blinkit_file.ticket_id)
+        if ticket:
+            ticket.is_dispatched = True
+            ticket.is_dispatched_at = get_ist_now()
+            ticket.is_dispatched_by = user_id
+            
+            # Add to activity log
+            from core.models.user.user import User
+            updater = User.query.get(user_id)
+            updater_email = updater.email if updater else f"User {user_id}"
+            ticket.add_log(f"Ticket dispatched from security gate via OTP", updater_email)
+
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Ticket successfully dispatched"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

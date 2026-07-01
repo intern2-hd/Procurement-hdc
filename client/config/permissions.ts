@@ -18,6 +18,7 @@ import {
   ShoppingBag,
   AlertCircle,
   Calendar,
+  ShieldCheck,
 } from "lucide-react";
 
 // ===================================
@@ -98,6 +99,16 @@ export const mainNavLinks: NavLink[] = [
     name: "Planners",
     url: "/planners/beauty-skus",
     roles: [1, 2, 3, 5, 7, 10],
+  },
+  {
+    name: "Security",
+    url: "/security/dashboard",
+    roles: [1, 7, 12],
+  },
+   {
+    name: "Gate-Entry",
+    url: "/procurement/process",
+    roles: [7,12],
   },
 ];
 
@@ -369,6 +380,13 @@ export const mainActionCards: ActionCard[] = [
     url: "/planners/beauty-skus",
     icon: Calendar,
     roles: [1, 2, 3, 5, 7, 10],
+  },
+  {
+    title: "Security Gate",
+    description: "Verify dispatch OTPs for outgoing vehicles.",
+    url: "/security/dashboard",
+    icon: ShieldCheck,
+    roles: [1, 7, 12],
   },
 ];
 

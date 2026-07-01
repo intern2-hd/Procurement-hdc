@@ -310,8 +310,10 @@ export default function BlinkitSection({
     approvalRemarks={fileData.approval_remarks}
     apporavedAt={fileData.dispatched_approved_at}
     ticketDeadline={ticketDeadline}
-
+    courierCharges={fileData.courier_charges}
+    securityOtp={fileData.security_otp}
     items={fileData.items}
+    warehouseName={fileData.warehouse_name}
   />
 )}
 

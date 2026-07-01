@@ -27,6 +27,7 @@ class BlinkitFile(db.Model):
     uploaded_pdf_url = db.Column(db.String(500), nullable=True)
     uploaded_pdf_filename = db.Column(db.String(300), nullable=True)
     uploaded_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
+    warehouse_name = db.Column(db.String(200), nullable=True)
 
 
     is_dispatched_approved = db.Column(db.Boolean, default=False, nullable=True)
@@ -34,6 +35,11 @@ class BlinkitFile(db.Model):
     dispatched_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     approval_remarks = db.Column(db.String(500), nullable=True)
 
+    courier_charges = db.Column(db.Float, nullable=True)
+    courier_charges_added_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    courier_charges_added_at = db.Column(db.DateTime, nullable=True)
+    security_otp = db.Column(db.String(10), nullable=True)
+    otp_generated_at = db.Column(db.DateTime, nullable=True)
 
     # relationship
     ticket = db.relationship("Ticket", backref="blinkit_files")
