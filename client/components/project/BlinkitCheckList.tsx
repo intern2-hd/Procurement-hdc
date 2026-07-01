@@ -14,13 +14,17 @@ const TICKET_REMARKS = [
 ];
 
 export default function BlinkitCheckList({ 
-  fileId, initialApproved, approvalRemarks, apporavedAt, ticketDeadline 
+  fileId, initialApproved, approvalRemarks, apporavedAt, ticketDeadline, courierCharges, securityOtp, items = [], warehouseName 
 }: { 
   fileId: number,
   initialApproved: boolean,
   approvalRemarks: string,
   apporavedAt: string | null | Date,
-  ticketDeadline: string | null | Date
+  ticketDeadline: string | null | Date,
+  courierCharges?: number | null,
+  securityOtp?: string | null,
+  items?: any[],
+  warehouseName?: string | null
 }) {
   const [uploadingVinculum, setUploadingVinculum] = useState(false);
   const [uploadingEway, setUploadingEway] = useState(false);
@@ -35,6 +39,11 @@ export default function BlinkitCheckList({
   const [remarks, setRemarks] = useState("");
   const [hardErrors, setHardErrors] = useState<string[]>([]);
   const [delayRemark, setDelayRemark] = useState("");
+
+  const [courierChargeInput, setCourierChargeInput] = useState<string>("");
+  const [savedCourierCharges, setSavedCourierCharges] = useState<number | null>(courierCharges || null);
+  const [savedSecurityOtp, setSavedSecurityOtp] = useState<string | null>(securityOtp || null);
+  const [savingCourierCharges, setSavingCourierCharges] = useState(false);
 
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
@@ -125,6 +134,24 @@ export default function BlinkitCheckList({
       }
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleAddCourierCharges = async () => {
+    if (!courierChargeInput || isNaN(parseFloat(courierChargeInput))) {
+      toast.error("Please enter a valid amount");
+      return;
+    }
+    setSavingCourierCharges(true);
+    try {
+      const res = await BlinkitServices.addCourierCharges(fileId, parseFloat(courierChargeInput));
+      setSavedSecurityOtp(res.security_otp);
+      setSavedCourierCharges(parseFloat(courierChargeInput));
+      toast.success("Courier charges saved and OTP generated!");
+    } catch (err: any) {
+      toast.error(err.body?.message || "Failed to add courier charges");
+    } finally {
+      setSavingCourierCharges(false);
     }
   };
 
@@ -232,6 +259,90 @@ export default function BlinkitCheckList({
                 <h4 className="font-bold text-xl">Dispatch Approved</h4>
                 <p className="text-xs opacity-80 font-mono">{apporavedAt ? `Timestamp: ${new Date(apporavedAt).toLocaleString()}` : ""}</p>
                 {approvalRemarks && <p className="mt-2 text-sm italic bg-black/10 p-2 rounded">"{approvalRemarks}"</p>}
+
+                {/* Courier Charges & OTP Section */}
+                <div className="mt-6 pt-4 border-t border-emerald-500/50">
+                  {savedSecurityOtp ? (
+                    <div className="bg-white text-emerald-900 p-4 rounded-xl shadow-inner text-left">
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="text-sm font-bold opacity-70">Courier Charges Added</span>
+                        <span className="font-black text-lg">₹{savedCourierCharges}</span>
+                      </div>
+
+                      {warehouseName && (
+                        <div className="flex justify-between items-center mb-4">
+                          <span className="text-sm font-bold opacity-70">Warehouse</span>
+                          <span className="font-bold text-sm bg-emerald-100 px-2 py-0.5 rounded text-emerald-800">{warehouseName}</span>
+                        </div>
+                      )}
+
+                      {/* Courier Charges Allocation Report */}
+                      {items && items.length > 0 && (
+                        <div className="mt-4 mb-6 bg-emerald-50/50 border border-emerald-100 rounded-lg overflow-hidden">
+                          <div className="px-3 py-2 bg-emerald-100/50 border-b border-emerald-100 text-xs font-bold text-emerald-800 flex justify-between items-center">
+                            <span className="uppercase">Courier Allocation Report</span>
+                            <div className="flex gap-4 text-right">
+                              <span>Total Qty: <span className="font-black">{items.reduce((acc, i) => acc + (i.qty || 0), 0)}</span></span>
+                              <span>Per Qty Charge: <span className="font-black">₹{((savedCourierCharges || 0) / (items.reduce((acc, i) => acc + (i.qty || 0), 0) || 1)).toFixed(2)}</span></span>
+                            </div>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-emerald-50 text-emerald-700/70 border-b border-emerald-100">
+                                <tr>
+                                  <th className="px-3 py-2 font-bold">SKU Name</th>
+                                  <th className="px-3 py-2 font-bold text-center">Qty</th>
+                                  <th className="px-3 py-2 font-bold text-right">Allocated Charge</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-emerald-50">
+                                {items.map((item, idx) => (
+                                  <tr key={idx} className="hover:bg-emerald-50/50 transition-colors">
+                                    <td className="px-3 py-2 font-mono font-medium text-emerald-900">{item.sku_name || item.item_code}</td>
+                                    <td className="px-3 py-2 text-center font-bold text-emerald-800">{item.qty || 0}</td>
+                                    <td className="px-3 py-2 text-right font-black text-emerald-900">
+                                      ₹{item.allocated_courier_charge ? Number(item.allocated_courier_charge).toFixed(2) : "0.00"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col items-center mt-4 bg-emerald-50 p-3 rounded-lg border border-emerald-100">
+                        <span className="text-xs font-bold uppercase text-emerald-600 mb-1">Security Gate OTP</span>
+                        <span className="text-3xl font-black tracking-widest text-emerald-800">{savedSecurityOtp}</span>
+                        <p className="text-[10px] text-emerald-600 mt-2 font-medium">Share this OTP with the security guard</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white/10 p-4 rounded-xl text-left space-y-3">
+                      <p className="text-sm font-bold">Add Courier Charges</p>
+                      <p className="text-xs opacity-80">When the courier arrives, add the charges to generate the security OTP.</p>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-emerald-900 font-bold opacity-50">₹</span>
+                          <input 
+                            type="number" 
+                            placeholder="0.00"
+                            value={courierChargeInput}
+                            onChange={(e) => setCourierChargeInput(e.target.value)}
+                            className="w-full pl-8 pr-3 py-2 rounded-lg text-emerald-900 font-bold outline-none ring-2 ring-emerald-300 focus:ring-emerald-500 transition-all placeholder:font-normal placeholder:text-emerald-900/30"
+                          />
+                        </div>
+                        <button 
+                          onClick={handleAddCourierCharges}
+                          disabled={savingCourierCharges || !courierChargeInput}
+                          className="bg-white text-emerald-700 px-4 py-2 rounded-lg font-bold hover:bg-emerald-50 active:scale-95 transition-all disabled:opacity-50 disabled:active:scale-100 shadow-md flex items-center gap-2"
+                        >
+                          {savingCourierCharges ? <Loader2 size={16} className="animate-spin" /> : "Save & Get OTP"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
              </div>
           ) : showWarning ? (
              <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl space-y-4 shadow-lg shadow-amber-500/10">

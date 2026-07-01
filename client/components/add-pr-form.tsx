@@ -1408,6 +1408,11 @@ const finalBomData =
                                       label: "Web Maintenance",
                                       value: "Web Maintenance",
                                     },
+
+                                    {label:"Scrap Material",
+                                     value: "Scrap Material",
+                                    },
+                                    
                                   ]}
                                   value={String(field.value)}
                                   // disabled={!isEditable}
