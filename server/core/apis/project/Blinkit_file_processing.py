@@ -1443,11 +1443,8 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         blinkit_file.dispatched_approved_by = user_id
         blinkit_file.approval_remarks = user_remarks
 
-        # Update Ticket Fields
+        # Update Ticket Fields (DO NOT mark as Completed yet, happens at OTP verification)
         previous_status = ticket.status
-        ticket.status = "Completed"
-        ticket.state = "completed"
-        ticket.completion_date = full_now
 
         # Combine remarks: User approval remarks + Delay remarks
         final_status_remark = f"Approved by {user_id}. {user_remarks}"
@@ -1462,13 +1459,13 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
         ticket.add_log(
-            f"Status changed: {previous_status} → Completed (Blinkit Dispatch Approved)",
+            f"Blinkit Dispatch Approved",
             updater_email,
         )
 
         db.session.commit()
         return APIResponse.respond(
-            {"message": "Successfully Approved & Ticket Completed"}, 200
+            {"message": "Successfully Approved Dispatch"}, 200
         )
 
     except Exception as e:
@@ -1523,7 +1520,8 @@ def get_ready_for_security(user_id, user_role):
         # Fetch all Blinkit files with Excel generated but ticket not dispatched
         files = BlinkitFile.query.join(Ticket).filter(
             BlinkitFile.generated_excel_url.isnot(None),
-            Ticket.is_dispatched == False
+            Ticket.is_dispatched == False,
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
         ).all()
 
         results = []
@@ -1567,11 +1565,23 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
             
+            # Mark the ticket as Completed
+            ticket.status = "Completed"
+            ticket.state = "completed"
+
+            # Update sub-tickets mapped via parent_id to Completed
+            db.session.query(Ticket).filter(
+                Ticket.parent_id == ticket.project_id
+            ).update(
+                {"status": "Completed", "state": "completed"}, 
+                synchronize_session=False
+            )
+            
             # Add to activity log
             from core.models.user.user import User
             updater = User.query.get(user_id)
             updater_email = updater.email if updater else f"User {user_id}"
-            ticket.add_log(f"Ticket dispatched from security gate via OTP", updater_email)
+            ticket.add_log(f"Ticket dispatched from security gate via OTP and marked Completed", updater_email)
 
         db.session.commit()
 

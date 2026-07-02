@@ -75,6 +75,7 @@ from core.apis.project.Export_Order import Export_Order_File_Processing
 from core.apis.Worker.ProductionTask import Production_Task_Routes
 from core.apis.warehouse.packing_resources import packing_resources
 from core.apis.warehouse.cycle_count import cycle_count_resources
+from core.apis.Worker.production_sla_api import Production_SLA_Routes
 
 from core.apis.purchase_list.purchase_list import purchase_list_resources
 from core.apis.issue.issue_resources import issue_resources
@@ -138,6 +139,7 @@ ALL_API_ROUTES = [
     (social_ticket_resources, "/project/socialTicket"),
     (Export_Order_File_Processing, "/project/exportOrder"),
     (Production_Task_Routes, "/worker/productionTask"),
+    (Production_SLA_Routes, "/worker/production-sla"),
     (packing_resources, "/warehouse/packing"),
     (cycle_count_resources, "/warehouse/cycle-count"),
     (purchase_list_resources, "/purchase-list"),
