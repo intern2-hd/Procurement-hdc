@@ -2450,6 +2450,9 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     products = Product.query.filter(Product.sku.in_(list(skus_locked.keys()))).all()
     product_map = {p.sku: p for p in products}
     product_ids = [p.id for p in products]
+    # Build the id->sku inverse once (previously rebuilt on every iteration of
+    # the three loops below — O(P x R)). Pure equivalence.
+    product_id_to_sku = {v.id: k for k, v in product_map.items()}
 
     # Fetch procurement types
     from core.models.product.product import ProductProcurementType, ProcurementType
@@ -2465,7 +2468,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     )
     sku_proc_types = {}
     for pt in proc_types:
-        sku = {v.id: k for k, v in product_map.items()}.get(pt.product_id)
+        sku = product_id_to_sku.get(pt.product_id)
         if sku:
             sku_proc_types.setdefault(sku, []).append(pt.name)
 
@@ -2505,7 +2508,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     )
     pr_pending_map = {}
     for r in pr_pending_query:
-        sku = {v.id: k for k, v in product_map.items()}.get(r.skuid)
+        sku = product_id_to_sku.get(r.skuid)
         if sku:
             pr_pending_map[sku] = {
                 "qty": float(r.pr_pending_qty or 0),
@@ -2533,7 +2536,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     )
     open_tickets_map = {}
     for r in open_tickets_query:
-        sku = {v.id: k for k, v in product_map.items()}.get(r.sku_id)
+        sku = product_id_to_sku.get(r.sku_id)
         if sku:
             open_tickets_map[sku] = {
                 "requested_qty": float(r.requested_qty or 0),
@@ -3872,27 +3875,64 @@ def _get_targeted_component_skus(min_month_str=None):
         now = datetime.datetime.now()
         min_month_str = now.strftime("%Y-%m")
 
+    # Per-request memoization: push_to_hero_allocation_bucket calls this once per
+    # inwarded item, so within a single gate-entry / ticket request the identical
+    # target set would otherwise be recomputed many times. The set is derived only
+    # from HeroSKUTarget, which is not written during those requests, so caching it
+    # for the request (keyed by min_month_str) is safe.
+    if has_request_context():
+        memo = getattr(g, "_targeted_skus_memo", None)
+        if memo is None:
+            memo = g._targeted_skus_memo = {}
+        if min_month_str in memo:
+            return memo[min_month_str]
+
     targets = (
         db.session.query(HeroSKUTarget.sku)
         .filter(HeroSKUTarget.month >= min_month_str)
         .distinct()
         .all()
     )
+    target_skus = [t[0] for t in targets]
 
     trackable_skus = set()
-    for t in targets:
-        sku = t[0]
-        prod = Product.query.filter_by(sku=sku).first()
-        if prod:
+    if target_skus:
+        # Batch-load the target products (was one query per sku).
+        prod_by_sku = {
+            p.sku: p for p in Product.query.filter(Product.sku.in_(target_skus)).all()
+        }
+        bundle_prods = []
+        for sku in target_skus:
+            prod = prod_by_sku.get(sku)
+            if not prod:
+                continue
             if prod.is_bundle:
-                comps = _get_direct_components_optimized(prod.id, prod.sku)
-                for c in comps:
-                    c_prod = Product.query.get(c["component_id"])
-                    if c_prod:
-                        trackable_skus.add(c_prod.sku)
+                bundle_prods.append(prod)
             else:
                 trackable_skus.add(sku)
 
+        # Resolve bundle components, then batch-load those component products
+        # (was one Product.query.get() per component).
+        bundle_comps = {}
+        comp_ids = set()
+        for prod in bundle_prods:
+            comps = _get_direct_components_optimized(prod.id, prod.sku)
+            bundle_comps[prod.id] = comps
+            for c in comps:
+                comp_ids.add(c["component_id"])
+        comp_by_id = {}
+        if comp_ids:
+            comp_by_id = {
+                p.id: p for p in Product.query.filter(Product.id.in_(comp_ids)).all()
+            }
+        for prod in bundle_prods:
+            for c in bundle_comps.get(prod.id, []):
+                c_prod = comp_by_id.get(c["component_id"])
+                if c_prod:
+                    trackable_skus.add(c_prod.sku)
+
+    if has_request_context():
+        g._targeted_skus_memo[min_month_str] = trackable_skus
     return trackable_skus
 
 
@@ -4137,11 +4177,17 @@ def monthly_report_cron():
         db.session.query(HeroAllocationBucket).delete()
 
         # 2. Process Component SKUs from DB
+        # Batch-load stock for all trackable skus (was one Product query per sku).
+        from sqlalchemy.orm import load_only
+
+        stock_by_sku = {
+            p.sku: p.available_stock
+            for p in Product.query.filter(Product.sku.in_(list(trackable_skus)))
+            .options(load_only(Product.sku, Product.available_stock))
+            .all()
+        }
         for sku in trackable_skus:
-            live_qty = 0.0
-            prod = Product.query.filter_by(sku=sku).first()
-            if prod:
-                live_qty = float(prod.available_stock or 0.0)
+            live_qty = float(stock_by_sku.get(sku) or 0.0)
 
             # Upsert Snapshot for NEXT MONTH
             snap = HeroMonthlySnapshot.query.filter_by(
