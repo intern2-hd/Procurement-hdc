@@ -66,9 +66,20 @@ def _get_product_by_sku(sku: str):
 
 
 def _prefetch_all_products():
-    """Bulk-load ALL products into g caches in a single query.
-    With ~8500 products, this takes <100ms and eliminates all
-    subsequent per-product DB lookups."""
+    """Bulk-load the products that can participate in Hero planning into g caches.
+
+    Phase-2a memory optimization: instead of hydrating the ENTIRE product catalog,
+    load only the products that can actually be referenced during a Hero request:
+    every product that appears in any BOM table (as a BOM parent or as a
+    component / bombing component). Products that are neither BOM parents nor
+    components are never traversed here; the few request-specific finished goods
+    that are not in any BOM (e.g. procured hero targets) are still loaded lazily
+    and safely by _get_product_by_id/_get_product_by_sku on first lookup — the DB
+    fallback there preserves identical behaviour, just not eagerly.
+
+    BOM data itself is still prefetched whole (see _prefetch_all_bom_data); this
+    change only narrows which Product rows are hydrated, so the direct_comps_cache
+    keys and every traversal/RM-resolution semantic are unchanged."""
     if has_request_context():
         if getattr(g, "_products_prefetched", False):
             return  # Already done for this request
@@ -78,12 +89,37 @@ def _prefetch_all_products():
             g.product_cache_by_sku = {}
 
         from sqlalchemy.orm import load_only
+        from sqlalchemy import or_
+        from core.models.product.BOMMaterial import BOMMaterial
+        from core.models.product.bombing import ProductBOM, ProductBombing
 
-        # Phase-1 memory optimization: only hydrate the columns actually read on
-        # cached products (audit-verified set). load_only defers the remaining
-        # ~60 columns (incl. large text fields) instead of dropping them, so
-        # behaviour is unchanged; a missed column would auto-load, not error.
-        all_products = Product.query.options(
+        # Collect every product id/sku any BOM table can reference, so the
+        # subsequent whole-BOM prefetch and the tree traversal find every parent
+        # and component already in cache (no per-row DB fallback / N+1). These are
+        # lightweight id-only scans over the small BOM tables (~2300 rows total).
+        needed_ids = set()
+        needed_skus = set()
+        for parent_id, component_id in db.session.query(
+            BOMMaterial.parent_id, BOMMaterial.component_id
+        ).all():
+            needed_ids.add(parent_id)
+            needed_ids.add(component_id)
+        for parent_id, component_id in db.session.query(
+            ProductBOM.parent_id, ProductBOM.component_id
+        ).all():
+            needed_ids.add(parent_id)
+            needed_ids.add(component_id)
+        for product_id, comp_sku in db.session.query(
+            ProductBombing.product_id, ProductBombing.sku
+        ).all():
+            needed_ids.add(product_id)
+            needed_skus.add(comp_sku)
+        needed_ids.discard(None)
+        needed_skus.discard(None)
+
+        # Same audit-verified column projection as Phase 1 (load_only defers the
+        # ~60 unused columns; a missed column would auto-load, not error).
+        query = Product.query.options(
             load_only(
                 Product.id,
                 Product.sku,
@@ -94,7 +130,17 @@ def _prefetch_all_products():
                 Product.unit_of_measure,
                 Product.is_bundle,
             )
-        ).all()
+        )
+        conds = []
+        if needed_ids:
+            conds.append(Product.id.in_(needed_ids))
+        if needed_skus:
+            conds.append(Product.sku.in_(needed_skus))
+        # If there is no BOM data at all, conds is empty and we fall back to the
+        # previous whole-catalog load (degenerate, tiny-system case).
+        if conds:
+            query = query.filter(or_(*conds))
+        all_products = query.all()
         for p in all_products:
             g.product_cache_by_id[p.id] = p
             g.product_cache_by_sku[p.sku] = p
