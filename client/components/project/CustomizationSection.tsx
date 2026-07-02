@@ -89,6 +89,9 @@ export default function CustomizationSection({ ticketId, allSkus = [], ticketDea
 }, [ticketId]);
 
     const handleApprove = async () => {
+        if (user?.id === 225) {
+            return showToast("You are not authorized to approve tickets.", "error");
+        }
         setIsApproving(true);
         try {
             const response = await PmnFileServices.approvePmnByTicket(ticketId.toString());

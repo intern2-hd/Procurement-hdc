@@ -402,8 +402,11 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
         pmn_file.generated_excel_filename = excel_name
         pmn_file.file_path = f"onedrive://{item_id}" # Update placeholder to real path
         
-        # 6.5. Update sub-tickets mapped via parent_id to Completed
-        db.session.query(Ticket).filter(Ticket.parent_id == ticket.project_id).update(
+        # 6.5. Update sub-tickets mapped via parent_id to Completed (excluding Production)
+        db.session.query(Ticket).filter(
+            Ticket.parent_id == ticket.project_id,
+            (Ticket.assigned_department != "Production") | (Ticket.assigned_department.is_(None))
+        ).update(
             {"status": "Completed", "state": "completed"}, 
             synchronize_session=False
         )
@@ -459,24 +462,15 @@ def generate_customization_excel(user_id, user_role, ticket_id):
         if not ticket_skus:
             return APIResponse.respond({"message": "No SKUs found for this customization request"}, 400)
 
-        # 2. Create the PmnFile record "On the Fly" (Acts as the header/history record)
-        new_file_record = PmnFile(
-            ticket_id=ticket.project_id,
-            file_path="GENERATED_FROM_CUSTOMIZATION",
-            original_filename=f"Customization_{ticket.project_id}_Export.xlsx",
-            uploaded_by=user_id,
-            external_no=(
-    PmnFile.generateCustom_next_external_no()
-    if is_offline_order
-    else PmnFile.generate_next_external_no()
-), 
-            remarks=ticket.remarks,
-            is_approved=True,
-            approved_by=existing_pmn.approved_by,
-            approved_at=existing_pmn.approved_at
+        # 2. Update the existing PmnFile record instead of creating a duplicate
+        new_file_record = existing_pmn
+        new_file_record.file_path = "GENERATED_FROM_CUSTOMIZATION"
+        new_file_record.original_filename = f"Customization_{ticket.project_id}_Export.xlsx"
+        new_file_record.external_no = (
+            PmnFile.generateCustom_next_external_no()
+            if is_offline_order
+            else (existing_pmn.external_no or PmnFile.generate_next_external_no())
         )
-        db.session.add(new_file_record)
-        db.session.flush() 
 
         # 3. Excel Setup
         wb = Workbook()
@@ -732,6 +726,9 @@ def approve_pmn_by_ticket(user_id, user_role, ticket_id):
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
         # Check Authorization
+        if user_id == 225:
+            return APIResponse.respond({"message": "You are not authorized to approve tickets."}, 403)
+            
         if not (user_role in [1, 2] or ticket.created_by == user_id):
             return APIResponse.respond({"message": "Unauthorized"}, 403)
 

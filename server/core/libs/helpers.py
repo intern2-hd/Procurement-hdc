@@ -568,14 +568,26 @@ def send_inventory_update_email(
             [
                 f"""
                 <tr>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        Inventory Increase
+                    </td>
                     <td style="padding:8px; border:1px solid #ddd;">
                         {item.get('sku', '-')}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        {item.get('bin', '-')}
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        
                     </td>
                     <td style="padding:8px; border:1px solid #ddd; text-align:center;">
                         {item.get('qty', '-')}
                     </td>
                     <td style="padding:8px; border:1px solid #ddd; text-align:center;">
-                        {item.get('bin', '-')}
+                        Misc
+                    </td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">
+                        Increase Inventory
                     </td>
                 </tr>
                 """
@@ -632,9 +644,13 @@ using the button below.
 
         <table style="width:100%; border-collapse:collapse; font-family:sans-serif;">
             <tr style="background-color:#f2f2f2;">
+                <th style="padding:8px; border:1px solid #ddd;">Stock adj Mode</th>
                 <th style="padding:8px; border:1px solid #ddd;">SKU</th>
-                <th style="padding:8px; border:1px solid #ddd;">Received Qty</th>
-                <th style="padding:8px; border:1px solid #ddd;">Bin Location</th>
+                <th style="padding:8px; border:1px solid #ddd;">Adjusted Bin</th>
+                <th style="padding:8px; border:1px solid #ddd;">ID</th>
+                <th style="padding:8px; border:1px solid #ddd;">Qty</th>
+                <th style="padding:8px; border:1px solid #ddd;">Reason</th>
+                <th style="padding:8px; border:1px solid #ddd;">Remarks</th>
             </tr>
             {table_rows}
         </table>
