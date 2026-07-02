@@ -23,6 +23,21 @@ import re
 import io
 from datetime import datetime
 import pytz
+from collections import namedtuple
+
+LightProduct = namedtuple(
+    "LightProduct",
+    [
+        "id",
+        "sku",
+        "name",
+        "image_url",
+        "moq",
+        "available_stock",
+        "unit_of_measure",
+        "is_bundle",
+    ],
+)
 
 
 def _current_month():
@@ -41,9 +56,28 @@ def _get_product_by_id(prod_id: int):
             g.product_cache_by_id = {}
         if prod_id in g.product_cache_by_id:
             return g.product_cache_by_id[prod_id]
-    prod = Product.query.get(prod_id)
-    if has_request_context() and prod:
-        g.product_cache_by_id[prod_id] = prod
+
+    row = (
+        db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.moq,
+            Product.available_stock,
+            Product.unit_of_measure,
+            Product.is_bundle,
+        )
+        .filter(Product.id == prod_id)
+        .first()
+    )
+
+    if not row:
+        return None
+
+    prod = LightProduct(*row)
+    if has_request_context():
+        g.product_cache_by_id[prod.id] = prod
         if not hasattr(g, "product_cache_by_sku"):
             g.product_cache_by_sku = {}
         g.product_cache_by_sku[prod.sku] = prod
@@ -56,8 +90,27 @@ def _get_product_by_sku(sku: str):
             g.product_cache_by_sku = {}
         if sku in g.product_cache_by_sku:
             return g.product_cache_by_sku[sku]
-    prod = Product.query.filter_by(sku=sku).first()
-    if has_request_context() and prod:
+
+    row = (
+        db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.moq,
+            Product.available_stock,
+            Product.unit_of_measure,
+            Product.is_bundle,
+        )
+        .filter(Product.sku == sku)
+        .first()
+    )
+
+    if not row:
+        return None
+
+    prod = LightProduct(*row)
+    if has_request_context():
         g.product_cache_by_sku[sku] = prod
         if not hasattr(g, "product_cache_by_id"):
             g.product_cache_by_id = {}
@@ -68,18 +121,10 @@ def _get_product_by_sku(sku: str):
 def _prefetch_all_products():
     """Bulk-load the products that can participate in Hero planning into g caches.
 
-    Phase-2a memory optimization: instead of hydrating the ENTIRE product catalog,
-    load only the products that can actually be referenced during a Hero request:
-    every product that appears in any BOM table (as a BOM parent or as a
-    component / bombing component). Products that are neither BOM parents nor
-    components are never traversed here; the few request-specific finished goods
-    that are not in any BOM (e.g. procured hero targets) are still loaded lazily
-    and safely by _get_product_by_id/_get_product_by_sku on first lookup — the DB
-    fallback there preserves identical behaviour, just not eagerly.
-
-    BOM data itself is still prefetched whole (see _prefetch_all_bom_data); this
-    change only narrows which Product rows are hydrated, so the direct_comps_cache
-    keys and every traversal/RM-resolution semantic are unchanged."""
+    Phase-2b memory optimization: instead of hydrating SQLAlchemy ORM objects,
+    load lightweight NamedTuples directly from the DB cursor. This avoids
+    massive memory spikes (OOM issues) entirely while retaining O(1) lookups.
+    """
     if has_request_context():
         if getattr(g, "_products_prefetched", False):
             return  # Already done for this request
@@ -88,15 +133,11 @@ def _prefetch_all_products():
         if not hasattr(g, "product_cache_by_sku"):
             g.product_cache_by_sku = {}
 
-        from sqlalchemy.orm import load_only
         from sqlalchemy import or_
         from core.models.product.BOMMaterial import BOMMaterial
         from core.models.product.bombing import ProductBOM, ProductBombing
 
-        # Collect every product id/sku any BOM table can reference, so the
-        # subsequent whole-BOM prefetch and the tree traversal find every parent
-        # and component already in cache (no per-row DB fallback / N+1). These are
-        # lightweight id-only scans over the small BOM tables (~2300 rows total).
+        # Collect every product id/sku any BOM table can reference
         needed_ids = set()
         needed_skus = set()
         for parent_id, component_id in db.session.query(
@@ -117,31 +158,29 @@ def _prefetch_all_products():
         needed_ids.discard(None)
         needed_skus.discard(None)
 
-        # Same audit-verified column projection as Phase 1 (load_only defers the
-        # ~60 unused columns; a missed column would auto-load, not error).
-        query = Product.query.options(
-            load_only(
-                Product.id,
-                Product.sku,
-                Product.name,
-                Product.image_url,
-                Product.moq,
-                Product.available_stock,
-                Product.unit_of_measure,
-                Product.is_bundle,
-            )
+        query = db.session.query(
+            Product.id,
+            Product.sku,
+            Product.name,
+            Product.image_url,
+            Product.moq,
+            Product.available_stock,
+            Product.unit_of_measure,
+            Product.is_bundle,
         )
+
         conds = []
         if needed_ids:
             conds.append(Product.id.in_(needed_ids))
         if needed_skus:
             conds.append(Product.sku.in_(needed_skus))
-        # If there is no BOM data at all, conds is empty and we fall back to the
-        # previous whole-catalog load (degenerate, tiny-system case).
+
         if conds:
             query = query.filter(or_(*conds))
+
         all_products = query.all()
-        for p in all_products:
+        for row in all_products:
+            p = LightProduct(*row)
             g.product_cache_by_id[p.id] = p
             g.product_cache_by_sku[p.sku] = p
         g._products_prefetched = True
