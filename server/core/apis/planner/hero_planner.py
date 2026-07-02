@@ -77,7 +77,24 @@ def _prefetch_all_products():
         if not hasattr(g, "product_cache_by_sku"):
             g.product_cache_by_sku = {}
 
-        all_products = Product.query.all()
+        from sqlalchemy.orm import load_only
+
+        # Phase-1 memory optimization: only hydrate the columns actually read on
+        # cached products (audit-verified set). load_only defers the remaining
+        # ~60 columns (incl. large text fields) instead of dropping them, so
+        # behaviour is unchanged; a missed column would auto-load, not error.
+        all_products = Product.query.options(
+            load_only(
+                Product.id,
+                Product.sku,
+                Product.name,
+                Product.image_url,
+                Product.moq,
+                Product.available_stock,
+                Product.unit_of_measure,
+                Product.is_bundle,
+            )
+        ).all()
         for p in all_products:
             g.product_cache_by_id[p.id] = p
             g.product_cache_by_sku[p.sku] = p
@@ -1023,6 +1040,18 @@ def get_hero_planning(user_id, user_role):
     Return hero sku planning data for requested months.
     Query param `months`: comma separated list of YYYY-MM
     """
+    # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
+    import time as _perf_time
+    import logging as _perf_log
+
+    _hero_perf_t0 = _perf_time.perf_counter()
+    try:
+        import resource as _perf_res
+
+        _hero_rss0_kb = _perf_res.getrusage(_perf_res.RUSAGE_SELF).ru_maxrss
+    except Exception:
+        _hero_rss0_kb = None
+    # --- end instrumentation ---
     months_param = request.args.get("months")
     if not months_param:
         return APIResponse.respond({"error": "months param required"}, 400)
@@ -1217,17 +1246,6 @@ def get_hero_planning(user_id, user_role):
         .all()
     )
     current_month_str = _current_month()
-    current_sales_query = (
-        db.session.query(
-            ProductMTDSales.sku,
-            func.sum(ProductMTDSales.qty_mtd).label("sales_qty"),
-        )
-        .filter(ProductMTDSales.month == current_month_str)
-        .filter(ProductMTDSales.sku.in_(skus))
-        .group_by(ProductMTDSales.sku)
-        .all()
-    )
-    current_sales_map = {r.sku: float(r.sales_qty or 0) for r in current_sales_query}
 
     prior_target_map = {}
     for r in prior_targets_query:
@@ -1500,6 +1518,33 @@ def get_hero_planning(user_id, user_role):
                 "priority": rm_priorities.get(rm_prod.sku, "NORMAL"),
             }
 
+    # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
+    try:
+        _hero_dur_ms = (_perf_time.perf_counter() - _hero_perf_t0) * 1000.0
+        try:
+            import resource as _perf_res
+
+            _hero_rss1_kb = _perf_res.getrusage(_perf_res.RUSAGE_SELF).ru_maxrss
+        except Exception:
+            _hero_rss1_kb = None
+        _perf_log.getLogger("hero.perf").info(
+            "get_hero_planning months=%s skus=%s procured=%d inhouse=%d "
+            "dur_ms=%.1f peak_rss_kb=%s peak_delta_kb=%s",
+            months_param,
+            request.args.get("skus"),
+            len(procured_list),
+            len(inhouse_list),
+            _hero_dur_ms,
+            _hero_rss1_kb,
+            (
+                None
+                if (_hero_rss0_kb is None or _hero_rss1_kb is None)
+                else (_hero_rss1_kb - _hero_rss0_kb)
+            ),
+        )
+    except Exception:
+        pass
+    # --- end instrumentation ---
     return APIResponse.respond(
         {
             "procured": procured_list,
@@ -1757,18 +1802,6 @@ def get_hero_planning_raw_materials(user_id, user_role):
         .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
         .all()
     )
-    current_sales_query = (
-        db.session.query(
-            ProductMTDSales.sku,
-            func.sum(ProductMTDSales.qty_mtd).label("sales_qty"),
-        )
-        .filter(ProductMTDSales.month == current_month_str)
-        .filter(ProductMTDSales.sku.in_(skus))
-        .group_by(ProductMTDSales.sku)
-        .all()
-    )
-    current_sales_map = {r.sku: float(r.sales_qty or 0) for r in current_sales_query}
-
     prior_target_map = {}
     for r in prior_targets_query:
         sku = r.sku
