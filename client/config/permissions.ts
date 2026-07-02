@@ -193,6 +193,9 @@ export const dashboardNavLinks: NavLink[] = [
     url: "/dashboard/procurement",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
+  {
+    name: "Production_Sla", url:"/dashboard/production-sla", roles:[1,2,3,4,5,7,9,10]
+  },
 ];
 
 export const procurementNavLinks: NavLink[] = [
