@@ -2930,6 +2930,7 @@ def get_sku_global_capacity_with_details(user_id, user_role):
         )
 
         # 2. Main Query: Get all SKUs and their total stats
+        from sqlalchemy import or_
         capacity_query = (
             db.session.query(
                 Product.id,
@@ -2944,6 +2945,11 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             ).outerjoin(
                 ticket_commitments_subquery,
                 Product.id == ticket_commitments_subquery.c.sku_id,
+            ).filter(
+                or_(
+                    Product.available_stock > 0,
+                    ticket_commitments_subquery.c.sku_id != None
+                )
             )
         ).all()
 

@@ -156,7 +156,7 @@ export const SkuAllocationModal: React.FC<SkuAllocationModalProps> = ({
             const newBomMap = new Map();
             const promises = data.map(async (parentSku) => {
                 try {
-                    const response = await ProductBomingService.getBomingByProductId(parentSku.sku_id);
+                    const response = await ProductBomingService.getNewBomingByProductId(parentSku.sku_id);
                     if (response && Array.isArray(response)) {
                         newBomMap.set(parentSku.sku_id, response);
                     }

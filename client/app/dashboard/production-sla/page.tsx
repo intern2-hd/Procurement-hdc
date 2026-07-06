@@ -25,6 +25,8 @@ function ProductionSlaPage() {
     to: new Date(),
   });
 
+  const [page, setPage] = useState(1);
+
   const { data, isLoading, isError, refetch, isRefetching } = useQuery({
     queryKey: ["production-sla-report", dateRange?.from, dateRange?.to],
     queryFn: () => {
@@ -32,6 +34,21 @@ function ProductionSlaPage() {
       return ProductionSlaService.getReport(
         format(dateRange.from, "yyyy-MM-dd"),
         format(dateRange.to, "yyyy-MM-dd")
+      );
+    },
+    enabled: !!(dateRange?.from && dateRange?.to),
+    staleTime: 1000 * 60 * 5, // 5 minutes
+  });
+
+  const { data: skuData, isLoading: isSkuLoading, isRefetching: isSkuRefetching } = useQuery({
+    queryKey: ["production-sla-sku-details", dateRange?.from, dateRange?.to, page],
+    queryFn: () => {
+      if (!dateRange?.from || !dateRange?.to) return null;
+      return ProductionSlaService.getSkuDetails(
+        format(dateRange.from, "yyyy-MM-dd"),
+        format(dateRange.to, "yyyy-MM-dd"),
+        page,
+        50
       );
     },
     enabled: !!(dateRange?.from && dateRange?.to),
@@ -47,6 +64,12 @@ function ProductionSlaPage() {
     } else if (preset === "this-month") {
       setDateRange({ from: startOfMonth(today), to: today });
     }
+    setPage(1);
+  };
+  
+  const handleDateSelect = (range: any) => {
+    setDateRange(range);
+    setPage(1);
   };
 
   // Sometimes the API client automatically unwraps the { data: ... } wrapper, sometimes it wraps it again.
@@ -57,6 +80,15 @@ function ProductionSlaPage() {
       ? rawData.data 
       : rawData?.summary 
         ? rawData 
+        : null;
+
+  const rawSkuData: any = skuData;
+  const skuDetailsData = rawSkuData?.data?.data?.meta
+    ? rawSkuData.data.data
+    : rawSkuData?.data?.meta
+      ? rawSkuData.data
+      : rawSkuData?.meta
+        ? rawSkuData
         : null;
 
   return (
@@ -131,7 +163,7 @@ function ProductionSlaPage() {
                     mode="range"
                     defaultMonth={dateRange?.from}
                     selected={dateRange}
-                    onSelect={(range) => setDateRange(range as any)}
+                    onSelect={handleDateSelect}
                     numberOfMonths={2}
                     className="text-slate-900 dark:text-white"
                   />
@@ -172,7 +204,12 @@ function ProductionSlaPage() {
             </p>
           </div>
         ) : (
-          <ProductionSlaReport data={reportData} />
+          <ProductionSlaReport 
+            data={reportData} 
+            skuData={skuDetailsData} 
+            onPageChange={setPage}
+            isSkuLoading={isSkuLoading || isSkuRefetching}
+          />
         )}
       </div>
     </main>
