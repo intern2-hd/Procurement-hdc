@@ -103,7 +103,7 @@ export const mainNavLinks: NavLink[] = [
   {
     name: "Security",
     url: "/security/dashboard",
-    roles: [1, 7, 12],
+    roles: [7,12],
   },
    {
     name: "Gate-Entry",
@@ -192,6 +192,9 @@ export const dashboardNavLinks: NavLink[] = [
     name: "Procurement",
     url: "/dashboard/procurement",
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
+  {
+    name: "Production_Sla", url:"/dashboard/production-sla", roles:[1,2,3,4,5,7,9,10]
   },
 ];
 
@@ -386,7 +389,7 @@ export const mainActionCards: ActionCard[] = [
     description: "Verify dispatch OTPs for outgoing vehicles.",
     url: "/security/dashboard",
     icon: ShieldCheck,
-    roles: [1, 7, 12],
+    roles: [7, 12],
   },
 ];
 

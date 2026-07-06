@@ -1443,11 +1443,8 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         blinkit_file.dispatched_approved_by = user_id
         blinkit_file.approval_remarks = user_remarks
 
-        # Update Ticket Fields
+        # Update Ticket Fields (DO NOT mark as Completed yet, happens at OTP verification)
         previous_status = ticket.status
-        ticket.status = "Completed"
-        ticket.state = "completed"
-        ticket.completion_date = full_now
 
         # Combine remarks: User approval remarks + Delay remarks
         final_status_remark = f"Approved by {user_id}. {user_remarks}"
@@ -1462,13 +1459,13 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
         ticket.add_log(
-            f"Status changed: {previous_status} → Completed (Blinkit Dispatch Approved)",
+            f"Blinkit Dispatch Approved",
             updater_email,
         )
 
         db.session.commit()
         return APIResponse.respond(
-            {"message": "Successfully Approved & Ticket Completed"}, 200
+            {"message": "Successfully Approved Dispatch"}, 200
         )
 
     except Exception as e:
@@ -1523,7 +1520,8 @@ def get_ready_for_security(user_id, user_role):
         # Fetch all Blinkit files with Excel generated but ticket not dispatched
         files = BlinkitFile.query.join(Ticket).filter(
             BlinkitFile.generated_excel_url.isnot(None),
-            Ticket.is_dispatched == False
+            Ticket.is_dispatched == False,
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
         ).all()
 
         results = []
@@ -1567,11 +1565,23 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
             
+            # Mark the ticket as Completed
+            ticket.status = "Completed"
+            ticket.state = "completed"
+
+            # Update sub-tickets mapped via parent_id to Completed
+            db.session.query(Ticket).filter(
+                Ticket.parent_id == ticket.project_id
+            ).update(
+                {"status": "Completed", "state": "completed"}, 
+                synchronize_session=False
+            )
+            
             # Add to activity log
             from core.models.user.user import User
             updater = User.query.get(user_id)
             updater_email = updater.email if updater else f"User {user_id}"
-            ticket.add_log(f"Ticket dispatched from security gate via OTP", updater_email)
+            ticket.add_log(f"Ticket dispatched from security gate via OTP and marked Completed", updater_email)
 
         db.session.commit()
 
@@ -1579,3 +1589,79 @@ def verify_security_otp(user_id, user_role, file_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+from datetime import datetime
+import os
+
+@Blinkit_file_processing_resources.route("/courier-allocation-report", methods=["GET"])
+def get_courier_allocation_report():
+    """
+    API for Data Scientists to extract the Courier Allocation Report for Blinkit tickets.
+    Query Params: start_date, end_date (ISO format)
+    Headers: X-API-KEY: <secret_key>
+    """
+    try:
+        api_key = request.headers.get("X-API-KEY")
+        expected_key = os.environ.get("DATA_SCIENTIST_API_KEY", "HD_DATA_2026_SECRET")
+        
+        if not api_key or api_key != expected_key:
+            return APIResponse.respond({"message": "Unauthorized API Key"}, 401)
+
+        start_date_str = request.args.get('start_date')
+        end_date_str = request.args.get('end_date')
+
+        query = BlinkitFile.query.join(Ticket).filter(
+            BlinkitFile.courier_charges.isnot(None),
+            BlinkitFile.courier_charges > 0
+        )
+
+        if start_date_str:
+            try:
+                start_date = datetime.fromisoformat(start_date_str.replace('Z', '+00:00'))
+                query = query.filter(BlinkitFile.courier_charges_added_at >= start_date)
+            except ValueError:
+                pass
+                
+        if end_date_str:
+            try:
+                end_date = datetime.fromisoformat(end_date_str.replace('Z', '+00:00'))
+                query = query.filter(BlinkitFile.courier_charges_added_at <= end_date)
+            except ValueError:
+                pass
+
+        # Order by latest first
+        query = query.order_by(BlinkitFile.courier_charges_added_at.desc())
+        files = query.all()
+        
+        report_data = []
+
+        for f in files:
+            items = BlinkitFileItem.query.filter_by(file_id=f.id).all()
+            total_qty = sum((i.qty or 0) for i in items)
+            
+            charge_per_qty = 0
+            if total_qty > 0 and f.courier_charges:
+                charge_per_qty = f.courier_charges / total_qty
+
+            items_list = []
+            for i in items:
+                items_list.append({
+                    "sku_name": i.product.sku if i.product else i.item_code,
+                    "qty": i.qty or 0,
+                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2)
+                })
+
+            report_data.append({
+                "ticket_id": f.ticket_id,
+                "warehouse_name": f.warehouse_name,
+                "total_courier_charges": f.courier_charges,
+                "total_qty": total_qty,
+                "charge_per_qty": round(charge_per_qty, 4),
+                "date_added": f.courier_charges_added_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.courier_charges_added_at else None,
+                "items": items_list
+            })
+
+        return APIResponse.respond({"data": report_data}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)

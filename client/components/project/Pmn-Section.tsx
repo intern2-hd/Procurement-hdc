@@ -7,6 +7,7 @@ import {
     X, Info, Hash, RefreshCcw, Image as ImageIcon, Mic, Download, ShieldCheck, Lock, User, MapPin, Phone
 } from "lucide-react";
 import { PmnFileServices } from "@/middleware/services/project-house/PmnService";
+import useAuthStore from "@/stores/authStore";
 
 // --- Toast Component ---
 const Toast = ({ message, type, onClose }: { message: string, type: 'success' | 'error', onClose: () => void }) => (
@@ -37,6 +38,8 @@ export default function PmnSection({ ticketId, allSkus = [] }: { ticketId: numbe
     const [isApproving, setIsApproving] = useState(false);
     const [fileData, setFileData] = useState<any>(null);
 
+    const user = useAuthStore((state: any) => state.user);
+
     const showToast = (message: string, type: 'success' | 'error') => {
         setToast({ message, type });
         setTimeout(() => setToast(null), 5000);
@@ -52,7 +55,12 @@ export default function PmnSection({ ticketId, allSkus = [] }: { ticketId: numbe
         const fetchInitialData = async () => {
             try {
                 const response = await PmnFileServices.getPmnFile(ticketId.toString());
-                if (response?.file_info) setFileData(response.file_info);
+                if (response?.file_info) {
+                    setFileData({
+                        ...response.file_info,
+                        generatedUrl: response.file_info.generated_excel_url || null
+                    });
+                }
                 if (response?.attachments) setAttachments(response.attachments);
                 if (response?.customer_info) setCustomerInfo(response.customer_info);
             } catch (error) { console.log("Init fetch failed"); } 
@@ -62,6 +70,9 @@ export default function PmnSection({ ticketId, allSkus = [] }: { ticketId: numbe
     }, [ticketId]);
 
     const handleApprove = async () => {
+        if (user?.id === 225) {
+            return showToast("You are not authorized to approve tickets.", "error");
+        }
         setIsApproving(true);
         try {
             // WE NOW PASS TICKET ID because PmnFile record might not exist yet

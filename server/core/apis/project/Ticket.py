@@ -2339,9 +2339,10 @@ def update_ticket_sent_skus(user_id, user_role, ticket_id):
             "nagji@hairdramacompany.com",
             "sabina.shaikh@hairdramacompany.com",
             "utsav@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
         ]
 
-        cc_list = ["bhaskar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+        cc_list = ["bhaskar@hairdramacompany.com"]
 
         owner = db.session.get(User, ticket.owner_id)
         updater = db.session.get(User, user_id)
