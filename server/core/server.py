@@ -95,6 +95,28 @@ for blueprint, url_prefix in ALL_API_ROUTES:
 # 3. APP CONFIGURATION & ROUTES
 # ==============================================================================
 
+import time
+import os
+import psutil
+
+process = psutil.Process(os.getpid())
+
+@app.before_request
+def before_request_logging():
+    request.start_time = time.time()
+    mem = process.memory_info().rss / 1024 / 1024
+    print(f"[MEMORY] Before {request.method} {request.path}: {mem:.2f} MB", flush=True)
+
+@app.after_request
+def after_request_logging(response):
+    if hasattr(request, 'start_time'):
+        duration = time.time() - request.start_time
+    else:
+        duration = 0
+    mem = process.memory_info().rss / 1024 / 1024
+    print(f"[MEMORY] After {request.method} {request.path}: {mem:.2f} MB (Took {duration:.2f}s)", flush=True)
+    return response
+
 
 @app.route("/", methods=["GET"])
 def ready():

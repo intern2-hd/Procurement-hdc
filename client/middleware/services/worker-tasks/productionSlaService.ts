@@ -37,16 +37,27 @@ export interface ProductionSlaReportResponse {
     };
     perfect_match: number;
   };
-  sku_details: {
-    sku: string;
-    product_name: string;
-    ticket_id: number;
-    ticket_name: string;
-    qty: number;
-    completion_date: string | null;
-    avg_seconds_per_unit: number;
-    bom_variance_pct: number;
-  }[];
+}
+
+export interface ProductionSlaSkuDetail {
+  sku: string;
+  product_name: string;
+  ticket_id: number;
+  ticket_name: string;
+  qty: number;
+  completion_date: string | null;
+  avg_seconds_per_unit: number;
+  bom_variance_pct: number;
+}
+
+export interface ProductionSlaSkuDetailsResponse {
+  data: ProductionSlaSkuDetail[];
+  meta: {
+    total: number;
+    page: number;
+    limit: number;
+    total_pages: number;
+  };
 }
 
 export class ProductionSlaService {
@@ -60,6 +71,29 @@ export class ProductionSlaService {
       query: {
         from_date: fromDate,
         to_date: toDate,
+      },
+      errors: {
+        400: `Bad Request`,
+        403: `Forbidden`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+  public static getSkuDetails(
+    fromDate: string,
+    toDate: string,
+    page: number = 1,
+    limit: number = 50
+  ): CancelablePromise<ProductionSlaSkuDetailsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/production-sla/sku-details`,
+      query: {
+        from_date: fromDate,
+        to_date: toDate,
+        page,
+        limit,
       },
       errors: {
         400: `Bad Request`,

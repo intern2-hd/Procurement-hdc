@@ -214,33 +214,34 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         db.session.commit()
 
         # ---------------------------------------------------
-        # Save Excel Rows
+        # Save Excel Rows (BULK OPTIMIZED)
         # ---------------------------------------------------
+        item_codes = list(set([row.get("item_code") for row in rows if row.get("item_code")]))
+        
+        product_map = {}
+        if item_codes:
+            products = Product.query.filter(Product.blinkit_item_code.in_(item_codes)).all()
+            product_map = {p.blinkit_item_code: p.id for p in products}
+
+        items_to_add = []
         for row in rows:
-
             item_code = row.get("item_code")
-
-            product = None
-
-            if item_code:
-                product = Product.query.filter_by(
-                    blinkit_item_code=item_code
-                ).first()
+            sku_id = product_map.get(item_code)
 
             item = BlinkitFileItem(
                 file_id=file_record.id,
                 item_code=item_code,
-                sku_id=product.id if product else None,
+                sku_id=sku_id,
                 qty=row.get("qty"),
                 mrp=row.get("mrp"),
                 barcode=row.get("barcode"),
-                product_description=row.get(
-                    "product_description"
-                ),
+                product_description=row.get("product_description"),
                 unit_cost=row.get("unit_cost"),
             )
+            items_to_add.append(item)
 
-            db.session.add(item)
+        if items_to_add:
+            db.session.bulk_save_objects(items_to_add)
 
         db.session.commit()
 
@@ -289,8 +290,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
         if not file_record:
             return APIResponse.respond({"message": "No Blinkit file found"}, 404)
 
-        # Fetch All Items
-        items = BlinkitFileItem.query.filter_by(file_id=file_record.id).all()
+        # Fetch All Items with Product joined
+        from sqlalchemy.orm import joinedload
+        items = BlinkitFileItem.query.options(joinedload(BlinkitFileItem.product)).filter_by(file_id=file_record.id).all()
 
         total_qty = sum((i.qty or 0) for i in items)
         charge_per_qty = 0
@@ -842,7 +844,7 @@ def address_match(blinkit_addr: str, vinculum_addr: str) -> bool:
 
 
 @Blinkit_file_processing_resources.route(
-    "/vinculum/process/<int:file_id>", methods=["POST"]  # NEW ROUTE
+    "/vinculum/process/<int:file_id>", methods=["POST", "PUT"]
 )
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
@@ -898,27 +900,43 @@ def process_vinculum_invoice(user_id, user_role, file_id):
         except:
             pass
 
-        # ---------------- 3. SAVE DB (Invoice & Data) ----------------
-        # (Same logic as original upload_vinculum_invoice)
-        invoice = VinculumInvoice(
-            blinkit_file_id=file_id,
-            invoice_filename=safe_filename,
-            invoice_url=view_url,
-            invoice_onedrive_id=onedrive_id,
-            uploaded_by=user_id,
-        )
-        db.session.add(invoice)
+        # ---------------- 3. SAVE DB (Invoice & Data) (UPSERT) ----------------
+        invoice = VinculumInvoice.query.filter_by(blinkit_file_id=file_id).first()
+        if invoice:
+            invoice.invoice_filename = safe_filename
+            invoice.invoice_url = view_url
+            invoice.invoice_onedrive_id = onedrive_id
+            invoice.uploaded_by = user_id
+        else:
+            invoice = VinculumInvoice(
+                blinkit_file_id=file_id,
+                invoice_filename=safe_filename,
+                invoice_url=view_url,
+                invoice_onedrive_id=onedrive_id,
+                uploaded_by=user_id,
+            )
+            db.session.add(invoice)
+            
         db.session.flush()
 
-        invoice_data = VinculumInvoiceData(
-            vinculum_invoice_id=invoice.id,
-            ro_number=extracted.get("ro_number"),
-            ship_address=extracted.get("ship_address"),
-            net_amount=extracted.get("net_amount"),
-            gst_no=extracted.get("gst_no"),
-            raw_extracted=extracted,
-        )
-        db.session.add(invoice_data)
+        invoice_data = VinculumInvoiceData.query.filter_by(vinculum_invoice_id=invoice.id).first()
+        if invoice_data:
+            invoice_data.ro_number = extracted.get("ro_number")
+            invoice_data.ship_address = extracted.get("ship_address")
+            invoice_data.net_amount = extracted.get("net_amount")
+            invoice_data.gst_no = extracted.get("gst_no")
+            invoice_data.raw_extracted = extracted
+        else:
+            invoice_data = VinculumInvoiceData(
+                vinculum_invoice_id=invoice.id,
+                ro_number=extracted.get("ro_number"),
+                ship_address=extracted.get("ship_address"),
+                net_amount=extracted.get("net_amount"),
+                gst_no=extracted.get("gst_no"),
+                raw_extracted=extracted,
+            )
+            db.session.add(invoice_data)
+            
         db.session.flush()  # Ensure invoice_data is available for comparison save
 
         # ---------------- 4. PERFORM COMPARISON (New Merged Logic) ----------------
@@ -1125,7 +1143,7 @@ def compare_eway_with_blinkit(blinkit_item, eway_data):
 
 
 @Blinkit_file_processing_resources.route(
-    "/upload-ewaybill/<int:file_id>", methods=["POST"]
+    "/upload-ewaybill/<int:file_id>", methods=["POST", "PUT"]
 )
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
@@ -1217,34 +1235,50 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
             pass
 
         # ------------------------------
-        # INSERT INTO eway_bills
+        # INSERT OR UPDATE eway_bills
         # ------------------------------
-        eway_bill = EWayBill(
-            blinkit_file_id=file_id,
-            eway_bill_no=extracted.get("eway_bill_no"),
-            bill_filename=uploaded_file.filename,
-            bill_url=view_url,
-            bill_onedrive_id=uploaded_item_id,
-            uploaded_by=user_id,
-        )
-
-        db.session.add(eway_bill)
+        eway_bill = EWayBill.query.filter_by(blinkit_file_id=file_id).first()
+        if eway_bill:
+            eway_bill.eway_bill_no = extracted.get("eway_bill_no")
+            eway_bill.bill_filename = uploaded_file.filename
+            eway_bill.bill_url = view_url
+            eway_bill.bill_onedrive_id = uploaded_item_id
+            eway_bill.uploaded_by = user_id
+        else:
+            eway_bill = EWayBill(
+                blinkit_file_id=file_id,
+                eway_bill_no=extracted.get("eway_bill_no"),
+                bill_filename=uploaded_file.filename,
+                bill_url=view_url,
+                bill_onedrive_id=uploaded_item_id,
+                uploaded_by=user_id,
+            )
+            db.session.add(eway_bill)
+            
         db.session.flush()
 
         # ------------------------------
-        # INSERT INTO eway_bill_data
+        # INSERT OR UPDATE eway_bill_data
         # ------------------------------
-        eway_data = EWayBillData(
-            eway_bill_id=eway_bill.id,
-            place_of_delivery=extracted.get("place_of_delivery"),
-            pincode_of_delivery=extracted.get("pincode_of_delivery"),
-            gstin_of_suppliar=extracted.get("gstin_of_suppliar"),
-            gstin_of_recipient=extracted.get("gstin_of_recipient"),
-            net_amount=extracted.get("net_amount"),
-            raw_extracted=extracted,
-        )
-
-        db.session.add(eway_data)
+        eway_data = EWayBillData.query.filter_by(eway_bill_id=eway_bill.id).first()
+        if eway_data:
+            eway_data.place_of_delivery = extracted.get("place_of_delivery")
+            eway_data.pincode_of_delivery = extracted.get("pincode_of_delivery")
+            eway_data.gstin_of_suppliar = extracted.get("gstin_of_suppliar")
+            eway_data.gstin_of_recipient = extracted.get("gstin_of_recipient")
+            eway_data.net_amount = extracted.get("net_amount")
+            eway_data.raw_extracted = extracted
+        else:
+            eway_data = EWayBillData(
+                eway_bill_id=eway_bill.id,
+                place_of_delivery=extracted.get("place_of_delivery"),
+                pincode_of_delivery=extracted.get("pincode_of_delivery"),
+                gstin_of_suppliar=extracted.get("gstin_of_suppliar"),
+                gstin_of_recipient=extracted.get("gstin_of_recipient"),
+                net_amount=extracted.get("net_amount"),
+                raw_extracted=extracted,
+            )
+            db.session.add(eway_data)
 
         blinkit_item = BlinkitFileItem.query.filter_by(file_id=file_id).first()
 
