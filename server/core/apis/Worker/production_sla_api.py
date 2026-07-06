@@ -6,7 +6,7 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from datetime import datetime
 from pytz import timezone
-
+import math
 Production_SLA_Routes = Blueprint("ProductionSLARoutes", __name__)
 
 @Production_SLA_Routes.route("/report", methods=["GET"], strict_slashes=False)
@@ -324,7 +324,52 @@ def get_sla_report(user_id, user_role):
             "perfect_match": int(q4_res[7]) if q4_res and q4_res[7] is not None else 0,
         }
 
-        # Query 5: SKU Details Breakdown
+        data = {
+            "summary": {
+                "total_skus": total_skus,
+                "total_qty": total_qty,
+                "date_range": { "from": from_date_str, "to": to_date_str }
+            },
+            "sla_pipeline": {
+                "avg_rm_to_vinculum_hours": avg_pipeline_hours
+            },
+            "department_time": department_time,
+            "bom_variance": bom_variance
+        }
+
+        return APIResponse.respond(data, 200)
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@Production_SLA_Routes.route("/sku-details", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 5, 7])
+def get_sla_sku_details(user_id, user_role):
+    try:
+        from_date_str = request.args.get("from_date")
+        to_date_str = request.args.get("to_date")
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 50))
+
+        if not from_date_str or not to_date_str:
+            return APIResponse.respond({"error": "from_date and to_date are required"}, 400)
+
+        offset = (page - 1) * limit
+
+        from_dt_str = f"{from_date_str} 00:00:00+05:30"
+        to_dt_str = f"{to_date_str} 23:59:59+05:30"
+
+        params = {
+            "from_date": from_dt_str,
+            "to_date": to_dt_str,
+            "limit": limit,
+            "offset": offset
+        }
+
         q5_sql = """
         WITH target_skus AS (
             SELECT DISTINCT 
@@ -406,7 +451,8 @@ def get_sla_report(user_id, user_role):
             ts.qty,
             ts.completion_qty_added_at,
             st.seconds_per_unit,
-            sv.avg_variance_pct
+            sv.avg_variance_pct,
+            COUNT(*) OVER() AS full_count
         FROM 
             target_skus ts
         JOIN 
@@ -416,11 +462,14 @@ def get_sla_report(user_id, user_role):
         LEFT JOIN 
             sku_variance sv ON ts.sku_id = sv.sku_id
         ORDER BY 
-            ts.completion_qty_added_at DESC NULLS LAST;
+            ts.completion_qty_added_at DESC NULLS LAST
+        LIMIT :limit OFFSET :offset;
         """
         q5_res = db.session.execute(text(q5_sql), params).fetchall()
         
         sku_details = []
+        full_count = 0
+        
         for row in q5_res:
             sku_details.append({
                 "sku": row[0],
@@ -432,19 +481,17 @@ def get_sla_report(user_id, user_role):
                 "avg_seconds_per_unit": float(row[6]) if row[6] is not None else 0.0,
                 "bom_variance_pct": float(row[7]) if row[7] is not None else 0.0,
             })
+            if full_count == 0 and len(row) > 8 and row[8] is not None:
+                full_count = int(row[8])
 
         data = {
-            "summary": {
-                "total_skus": total_skus,
-                "total_qty": total_qty,
-                "date_range": { "from": from_date_str, "to": to_date_str }
-            },
-            "sla_pipeline": {
-                "avg_rm_to_vinculum_hours": avg_pipeline_hours
-            },
-            "department_time": department_time,
-            "bom_variance": bom_variance,
-            "sku_details": sku_details
+            "data": sku_details,
+            "meta": {
+                "total": full_count,
+                "page": page,
+                "limit": limit,
+                "total_pages": math.ceil(full_count / limit) if limit else 1
+            }
         }
 
         return APIResponse.respond(data, 200)

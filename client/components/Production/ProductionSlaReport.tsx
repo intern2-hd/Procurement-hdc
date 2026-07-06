@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { ProductionSlaReportResponse } from "@/middleware/services/worker-tasks/productionSlaService";
+import { ProductionSlaReportResponse, ProductionSlaSkuDetailsResponse } from "@/middleware/services/worker-tasks/productionSlaService";
 import { 
   Package, 
   Clock, 
@@ -9,12 +9,25 @@ import {
   TrendingDown,
   Layers,
   ChevronDown,
-  ChevronRight
+  ChevronRight,
+  ChevronLeft,
+  Loader2
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
+import { Button } from "@/components/ui/button";
 
-export default function ProductionSlaReport({ data }: { data: ProductionSlaReportResponse }) {
+export default function ProductionSlaReport({ 
+  data,
+  skuData,
+  onPageChange,
+  isSkuLoading
+}: { 
+  data: ProductionSlaReportResponse;
+  skuData: ProductionSlaSkuDetailsResponse | null;
+  onPageChange: (page: number) => void;
+  isSkuLoading: boolean;
+}) {
   const [expandedSkus, setExpandedSkus] = useState<boolean>(false);
 
   return (
@@ -185,8 +198,9 @@ export default function ProductionSlaReport({ data }: { data: ProductionSlaRepor
         </button>
 
         {expandedSkus && (
-          <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-gray-800 bg-white dark:bg-gray-950/50">
-            <table className="w-full text-left text-sm whitespace-nowrap">
+          <>
+            <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200 dark:border-gray-800 bg-white dark:bg-gray-950/50">
+              <table className="w-full text-left text-sm whitespace-nowrap">
               <thead className="bg-slate-100 dark:bg-gray-900 border-b border-slate-200 dark:border-gray-800 text-slate-600 dark:text-gray-400">
                 <tr>
                   <th className="px-4 py-3 font-semibold">SKU / Product</th>
@@ -197,8 +211,8 @@ export default function ProductionSlaReport({ data }: { data: ProductionSlaRepor
                   <th className="px-4 py-3 font-semibold text-right">Completion Date</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-gray-800/50">
-                {data.sku_details.map((sku, i) => (
+              <tbody className={cn("divide-y divide-slate-200 dark:divide-gray-800/50 relative", isSkuLoading && "opacity-50 pointer-events-none")}>
+                {skuData?.data && skuData.data.length > 0 ? skuData.data.map((sku, i) => (
                   <tr key={i} className="transition-colors hover:bg-slate-50 dark:hover:bg-gray-800/30">
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-800 dark:text-gray-200">{sku.sku}</div>
@@ -230,10 +244,47 @@ export default function ProductionSlaReport({ data }: { data: ProductionSlaRepor
                       {sku.completion_date ? format(new Date(sku.completion_date), "dd MMM yyyy, HH:mm") : 'Pending'}
                     </td>
                   </tr>
-                ))}
+                )) : (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                      {isSkuLoading ? <Loader2 className="mx-auto h-6 w-6 animate-spin text-slate-400" /> : "No SKU data found."}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
+          
+          {skuData?.meta && skuData.meta.total_pages > 1 && (
+            <div className="flex flex-col sm:flex-row items-center justify-between mt-4 px-2 gap-4">
+              <div className="text-sm text-slate-500 dark:text-gray-400">
+                Showing page <span className="font-medium text-slate-900 dark:text-gray-200">{skuData.meta.page}</span> of <span className="font-medium text-slate-900 dark:text-gray-200">{skuData.meta.total_pages}</span> (Total SKUs: {skuData.meta.total})
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onPageChange(skuData.meta.page - 1)}
+                  disabled={skuData.meta.page <= 1 || isSkuLoading}
+                  className="bg-white dark:bg-gray-900 border-slate-200 dark:border-gray-700 hover:bg-slate-100 dark:hover:bg-gray-800 hover:text-slate-900 dark:hover:text-white"
+                >
+                  <ChevronLeft className="h-4 w-4 mr-1" />
+                  Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onPageChange(skuData.meta.page + 1)}
+                  disabled={skuData.meta.page >= skuData.meta.total_pages || isSkuLoading}
+                  className="bg-white dark:bg-gray-900 border-slate-200 dark:border-gray-700 hover:bg-slate-100 dark:hover:bg-gray-800 hover:text-slate-900 dark:hover:text-white"
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4 ml-1" />
+                </Button>
+              </div>
+            </div>
+          )}
+          </>
         )}
       </div>
 

@@ -260,7 +260,7 @@ def ensure_multi_folder(access_token, *folders):
 
 def upload_file(access_token, sku_folder_id, folder_name, file_path, file_name):
     """Upload file to OneDrive by folder name."""
-    url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root:/{folder_name}/{file_name}:/content"
+    url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/root:/{urllib.parse.quote(folder_name)}/{urllib.parse.quote(file_name)}:/content"
     headers = {"Authorization": f"Bearer {access_token}"}
 
     with open(file_path, "rb") as f:
@@ -283,7 +283,7 @@ def upload_file_by_id(access_token, folder_id, file_path, file_name):
     if not folder_id or not isinstance(folder_id, str):
         raise ValueError(f"Invalid folder_id: {folder_id}")
 
-    url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{folder_id}:/{file_name}:/content"
+    url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{folder_id}:/{urllib.parse.quote(file_name)}:/content"
     headers = {"Authorization": f"Bearer {access_token}"}
 
     # Check file size for large file handling
@@ -306,7 +306,7 @@ def upload_file_by_id(access_token, folder_id, file_path, file_name):
 def upload_large_file_by_id(access_token, folder_id, file_path, file_name):
     """Upload large file using resumable upload session."""
     # Create upload session
-    session_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{folder_id}:/{file_name}:/createUploadSession"
+    session_url = f"https://graph.microsoft.com/v1.0/users/{USER_ID}/drive/items/{folder_id}:/{urllib.parse.quote(file_name)}:/createUploadSession"
     headers = {"Authorization": f"Bearer {access_token}"}
     session_data = {"item": {"@microsoft.graph.conflictBehavior": "rename"}}
 

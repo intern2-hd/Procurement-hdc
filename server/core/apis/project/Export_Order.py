@@ -1673,17 +1673,28 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
 
         item_table = Table(
             item_rows,
-            colWidths=[8 * mm, 75 * mm, 18 * mm, 20 * mm, 18 * mm, 22 * mm, 12 * mm, 8 * mm, 10 * mm, 18 * mm, 20 * mm, 11 * mm, 20 * mm],
+            colWidths=[10 * mm, 86 * mm, 18 * mm, 20 * mm, 18 * mm, 22 * mm, 14 * mm, 10 * mm, 10 * mm, 20 * mm, 22 * mm, 10 * mm, 22 * mm],
             repeatRows=1,
         )
-        item_table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#F9FAFB")),
+        
+        table_style = [
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#E5E7EB")),
             ("BOX", (0, 0), (-1, -1), 1, colors.black),
             ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.grey),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ]))
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("ALIGN", (1, 1), (1, -1), "LEFT"),  # Left align description
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]
+        
+        for i in range(1, len(item_rows)):
+            if i % 2 == 0:
+                table_style.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F9FAFB")))
+            else:
+                table_style.append(("BACKGROUND", (0, i), (-1, i), colors.white))
+                
+        item_table.setStyle(TableStyle(table_style))
         story.append(item_table)
 
         # SECTION 4: Bottom Layout & Calculations
