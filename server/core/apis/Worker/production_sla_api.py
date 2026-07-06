@@ -139,17 +139,25 @@ def get_sla_report(user_id, user_role):
         departments AS (
             SELECT unnest(ARRAY['Embroidery', 'Stitching', 'HandLadies']) AS department
         ),
+        task_time AS (
+            SELECT 
+                task_id, 
+                SUM(COALESCE(total_seconds, 0)) AS total_seconds
+            FROM 
+                task_sessions
+            GROUP BY 
+                task_id
+        ),
         per_sku_dept AS (
             SELECT 
                 pt.sku_id,
                 u.department,
-                SUM(COALESCE(ses.total_seconds, 0))::numeric AS total_seconds,
-                SUM(pt.assigned_qty)::numeric AS total_qty,
-                SUM(COALESCE(ses.total_seconds, 0))::numeric / NULLIF(SUM(pt.assigned_qty), 0) AS seconds_per_unit
+                SUM(COALESCE(tt.total_seconds, 0))::numeric AS total_seconds,
+                SUM(pt.assigned_qty)::numeric AS total_qty
             FROM 
                 production_tasks pt
             JOIN 
-                task_sessions ses ON ses.task_id = pt.id
+                task_time tt ON tt.task_id = pt.id
             JOIN 
                 users u ON pt.worker_id = u.id
             JOIN 
@@ -161,29 +169,23 @@ def get_sla_report(user_id, user_role):
             GROUP BY 
                 pt.sku_id, u.department
         ),
-        sku_dept_grid AS (
-            SELECT 
-                s.sku_id,
-                d.department,
-                COALESCE(psd.seconds_per_unit, 0) AS seconds_per_unit,
-                COALESCE(psd.total_seconds, 0) AS total_seconds
-            FROM 
-                all_target_sku_ids s
-            CROSS JOIN 
-                departments d
-            LEFT JOIN 
-                per_sku_dept psd ON psd.sku_id = s.sku_id AND psd.department = d.department
-        ),
         dept_summary AS (
             SELECT 
-                department,
-                COUNT(DISTINCT sku_id) AS sku_count,
-                ROUND(AVG(seconds_per_unit)::numeric, 1) AS avg_secs,
-                SUM(total_seconds)::numeric AS dept_total_seconds
+                d.department,
+                COUNT(psd.sku_id) AS sku_count,
+                COALESCE(SUM(psd.total_seconds)::numeric, 0) AS dept_total_seconds,
+                COALESCE(SUM(psd.total_qty)::numeric, 0) AS dept_total_units,
+                CASE 
+                    WHEN SUM(psd.total_qty) > 0 THEN 
+                        ROUND((SUM(psd.total_seconds) / SUM(psd.total_qty))::numeric, 1)
+                    ELSE 0 
+                END AS avg_secs
             FROM 
-                sku_dept_grid
+                departments d
+            LEFT JOIN 
+                per_sku_dept psd ON d.department = psd.department
             GROUP BY 
-                department
+                d.department
         )
         SELECT 
             department AS "Department",
@@ -194,7 +196,8 @@ def get_sla_report(user_id, user_role):
                 ROUND(avg_secs % 60, 0), 's'
             ) AS "Avg Time Per Unit",
             ROUND((dept_total_seconds / 3600.0)::numeric, 1) AS "Total Dept Time Hours",
-            ROUND((dept_total_seconds / NULLIF(sku_count, 0) / 3600.0)::numeric, 1) AS "Avg Dept Time Per SKU Hours"
+            ROUND((dept_total_seconds / NULLIF(sku_count, 0) / 3600.0)::numeric, 1) AS "Avg Dept Time Per SKU Hours",
+            dept_total_units AS "Total Units"
         FROM dept_summary
 
         UNION ALL
@@ -208,7 +211,8 @@ def get_sla_report(user_id, user_role):
                 ROUND(SUM(avg_secs)::numeric % 60, 0), 's'
             ),
             ROUND((SUM(dept_total_seconds) / 3600.0)::numeric, 1),
-            ROUND((SUM(dept_total_seconds) / NULLIF((SELECT COUNT(*) FROM all_target_sku_ids), 0) / 3600.0)::numeric, 1)
+            ROUND((SUM(dept_total_seconds) / NULLIF((SELECT COUNT(*) FROM all_target_sku_ids), 0) / 3600.0)::numeric, 1),
+            SUM(dept_total_units)
         FROM dept_summary
         """
         q3_res = db.session.execute(text(q3_sql), params).fetchall()
@@ -222,6 +226,7 @@ def get_sla_report(user_id, user_role):
                 "avg_time_per_unit": row[3],
                 "total_dept_hours": float(row[4]) if row[4] is not None else 0.0,
                 "avg_dept_hours_per_sku": float(row[5]) if row[5] is not None else 0.0,
+                "total_units": float(row[6]) if row[6] is not None else 0.0,
             })
 
         # Re-sort to match expected ordering (Embroidery, Stitching, HandLadies, OVERALL)

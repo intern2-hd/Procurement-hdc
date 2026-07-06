@@ -21,6 +21,7 @@ export interface ProductionSlaReportResponse {
     avg_time_per_unit: string;
     total_dept_hours: number;
     avg_dept_hours_per_sku: number;
+    total_units: number;
   }[];
   bom_variance: {
     total_skus: number;

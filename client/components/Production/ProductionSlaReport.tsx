@@ -34,7 +34,7 @@ export default function ProductionSlaReport({ data }: { data: ProductionSlaRepor
           iconBg="bg-blue-200/50 dark:bg-gray-950/50"
         />
         <SummaryCard 
-          title="Avg Pipeline SLA" 
+          title="Avg Completion SLA" 
           value={`${data.sla_pipeline.avg_rm_to_vinculum_hours}h`}
           subtitle="RM Issue to Vinculum"
           icon={<Clock className="h-6 w-6 text-yellow-600 dark:text-yellow-400" />}
@@ -84,7 +84,7 @@ export default function ProductionSlaReport({ data }: { data: ProductionSlaRepor
               <thead className="bg-slate-100 dark:bg-gray-900 border-b border-slate-200 dark:border-gray-800 text-slate-600 dark:text-gray-400">
                 <tr>
                   <th className="px-4 py-3 font-semibold">Department</th>
-                  <th className="px-4 py-3 font-semibold text-right">SKUs Active</th>
+                  <th className="px-4 py-3 font-semibold text-right">WORKED SKUs</th>
                   <th className="px-4 py-3 font-semibold text-right">Avg Time / Unit</th>
                   <th className="px-4 py-3 font-semibold text-right">Total Hours</th>
                 </tr>

@@ -424,7 +424,11 @@ def excelStructure(
     ]
 
     for i in range(0, len(skuData)):
-        pr_remark = prRemarks[i] if prRemarks and i < len(prRemarks) else "-"
+        pr_remark = (
+            prRemarks[i].get("remarks", "-")
+            if prRemarks and i < len(prRemarks) and isinstance(prRemarks[i], dict)
+            else "-"
+        )
         if igstData[i] == "":
             new_row = [
                 i + 1,
