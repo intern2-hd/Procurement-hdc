@@ -1589,3 +1589,79 @@ def verify_security_otp(user_id, user_role, file_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+from datetime import datetime
+import os
+
+@Blinkit_file_processing_resources.route("/courier-allocation-report", methods=["GET"])
+def get_courier_allocation_report():
+    """
+    API for Data Scientists to extract the Courier Allocation Report for Blinkit tickets.
+    Query Params: start_date, end_date (ISO format)
+    Headers: X-API-KEY: <secret_key>
+    """
+    try:
+        api_key = request.headers.get("X-API-KEY")
+        expected_key = os.environ.get("DATA_SCIENTIST_API_KEY", "HD_DATA_2026_SECRET")
+        
+        if not api_key or api_key != expected_key:
+            return APIResponse.respond({"message": "Unauthorized API Key"}, 401)
+
+        start_date_str = request.args.get('start_date')
+        end_date_str = request.args.get('end_date')
+
+        query = BlinkitFile.query.join(Ticket).filter(
+            BlinkitFile.courier_charges.isnot(None),
+            BlinkitFile.courier_charges > 0
+        )
+
+        if start_date_str:
+            try:
+                start_date = datetime.fromisoformat(start_date_str.replace('Z', '+00:00'))
+                query = query.filter(BlinkitFile.courier_charges_added_at >= start_date)
+            except ValueError:
+                pass
+                
+        if end_date_str:
+            try:
+                end_date = datetime.fromisoformat(end_date_str.replace('Z', '+00:00'))
+                query = query.filter(BlinkitFile.courier_charges_added_at <= end_date)
+            except ValueError:
+                pass
+
+        # Order by latest first
+        query = query.order_by(BlinkitFile.courier_charges_added_at.desc())
+        files = query.all()
+        
+        report_data = []
+
+        for f in files:
+            items = BlinkitFileItem.query.filter_by(file_id=f.id).all()
+            total_qty = sum((i.qty or 0) for i in items)
+            
+            charge_per_qty = 0
+            if total_qty > 0 and f.courier_charges:
+                charge_per_qty = f.courier_charges / total_qty
+
+            items_list = []
+            for i in items:
+                items_list.append({
+                    "sku_name": i.product.sku if i.product else i.item_code,
+                    "qty": i.qty or 0,
+                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2)
+                })
+
+            report_data.append({
+                "ticket_id": f.ticket_id,
+                "warehouse_name": f.warehouse_name,
+                "total_courier_charges": f.courier_charges,
+                "total_qty": total_qty,
+                "charge_per_qty": round(charge_per_qty, 4),
+                "date_added": f.courier_charges_added_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.courier_charges_added_at else None,
+                "items": items_list
+            })
+
+        return APIResponse.respond({"data": report_data}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)

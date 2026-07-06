@@ -127,8 +127,9 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
 
   // Deduplicate: group item-level rows into unique PO entries
   const uniquePOs = useMemo(() => {
+    const normalize = (str?: string) => (str || "").toLowerCase().replace(/[^a-z0-9]/gi, "");
     const vendorRows = poList.filter(
-      (p) => p.party_name?.toLowerCase() === selectedVendor?.toLowerCase(),
+      (p) => normalize(p.party_name) === normalize(selectedVendor),
     );
     // Group by order_number
     const grouped: Record<
@@ -754,18 +755,18 @@ export default function GateEntryBifurcation({ entry }) {
     }
   };
 
-  // INITIAL LOAD (Unchanged)
+  // INITIAL LOAD & PROCESS TYPE CHANGE
   useEffect(() => {
     fetchVendors();
     if (
-      entry?.process_type &&
-      (entry?.process_type === "purchase_goods" ||
-        entry?.process_type === "job_work" ||
-        entry?.process_type === "Service & Expense")
+      processType &&
+      (processType === "purchase_goods" ||
+        processType === "job_work" ||
+        processType === "Service & Expense")
     ) {
       fetchPOs();
     }
-  }, [entry, fetchVendors, fetchPOs]);
+  }, [processType, fetchVendors, fetchPOs]);
 
   // LOAD PRO DATA ON TYPE CHANGE (NEW)
   useEffect(() => {
