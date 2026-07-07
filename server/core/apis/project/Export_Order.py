@@ -487,6 +487,7 @@ def generate_export_excel(user_id, user_role, file_id):
 
         # 5. Save and Upload
         temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
         excel_name = f"EXPORT_{file_record.external_order_number.replace('/', '_')}.xlsx"
         excel_path = os.path.join(temp_dir, excel_name)
         wb.save(excel_path)
@@ -724,6 +725,7 @@ def generate_exclusive_excel(user_id, user_role, file_id):
 
         # 5. Save and Upload
         temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
         excel_name = f"EXPORT_{file_record.external_order_number.replace('/', '_')}.xlsx"
         excel_path = os.path.join(temp_dir, excel_name)
         wb.save(excel_path)
