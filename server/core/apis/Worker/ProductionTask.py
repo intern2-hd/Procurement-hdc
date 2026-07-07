@@ -963,37 +963,41 @@ def get_tv_dashboard_data():
          .filter(ProductionTask.status == 'assigned').all()
 
         # ---------------------------------------------------------
-        # 2. BATCH: IN PROGRESS (Optimized Join)
+        # 2. BATCH: IN PROGRESS (Optimized)
         # ---------------------------------------------------------
-        # We calculate everything in one query to keep the TV refresh fast
-        acc_subquery = (
-            db.session.query(func.sum(TaskSession.total_seconds))
-            .filter(TaskSession.task_id == ProductionTask.id)
-            .correlate(ProductionTask) # 👈 This tells SQLAlchemy to link to the outer table
-            .as_scalar()
-        )
-
+        # First get all active sessions
         in_progress_query = db.session.query(
             ProductionTask.id, 
             User.name, 
             Product.sku, 
             TaskSession.start_time, 
-            Product.image_url,
-            func.coalesce(acc_subquery, 0).label("accumulated_seconds")
+            Product.image_url
         ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
          .filter(TaskSession.status == 'active').all()
 
+        active_task_ids = [r.id for r in in_progress_query]
+
+        # Bulk fetch accumulated seconds
+        accumulated_map = {}
+        if active_task_ids:
+            acc_data = db.session.query(
+                TaskSession.task_id, 
+                func.sum(TaskSession.total_seconds)
+            ).filter(TaskSession.task_id.in_(active_task_ids))\
+             .group_by(TaskSession.task_id).all()
+            accumulated_map = {r[0]: (r[1] or 0) for r in acc_data}
+
         in_progress_results = []
         for r in in_progress_query:
-            # Fix the string/datetime bug we found earlier
-            st = r[3]
+            st = r.start_time
             if isinstance(st, str):
                 st = datetime.fromisoformat(st.replace('Z', ''))
             
             live_seconds = (now - st).total_seconds()
-            total_seconds = int(r.accumulated_seconds + live_seconds)
+            acc_seconds = accumulated_map.get(r.id, 0)
+            total_seconds = int(acc_seconds + live_seconds)
             
             in_progress_results.append({
                 "id": r.id,
@@ -1005,10 +1009,10 @@ def get_tv_dashboard_data():
             })
 
         # ---------------------------------------------------------
-        # 3. BATCH: COMPLETED TODAY (Smart Filter)
+        # 3. BATCH: COMPLETED TODAY (Optimized Filter)
         # ---------------------------------------------------------
         # We look for tasks where the status is 'completed' AND 
-        # the session actually ended today.
+        # the session actually ended today. Filtering BEFORE group_by is critical.
         completed_data = db.session.query(
             ProductionTask.id, 
             User.name, 
@@ -1019,8 +1023,8 @@ def get_tv_dashboard_data():
          .join(Product, ProductionTask.sku_id == Product.id)\
          .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .filter(ProductionTask.status == 'completed')\
+         .filter(TaskSession.end_time >= today_start)\
          .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
-         .having(func.max(TaskSession.end_time) >= today_start)\
          .order_by(func.max(TaskSession.end_time).desc()).all()
 
         return jsonify({

@@ -104,8 +104,8 @@ process = psutil.Process(os.getpid())
 @app.before_request
 def before_request_logging():
     request.start_time = time.time()
-    mem = process.memory_info().rss / 1024 / 1024
-    print(f"[MEMORY] Before {request.method} {request.path}: {mem:.2f} MB", flush=True)
+    request.start_mem = process.memory_info().rss / 1024 / 1024
+    # We no longer print 'Before' to avoid spamming the logs.
 
 @app.after_request
 def after_request_logging(response):
@@ -113,8 +113,15 @@ def after_request_logging(response):
         duration = time.time() - request.start_time
     else:
         duration = 0
-    mem = process.memory_info().rss / 1024 / 1024
-    print(f"[MEMORY] After {request.method} {request.path}: {mem:.2f} MB (Took {duration:.2f}s)", flush=True)
+    
+    end_mem = process.memory_info().rss / 1024 / 1024
+    start_mem = getattr(request, 'start_mem', end_mem)
+    mem_delta = end_mem - start_mem
+    
+    # 🚨 ONLY log if it took longer than 1.5 seconds OR consumed more than 5 MB of memory
+    if duration >= 1.5 or mem_delta >= 5.0:
+        print(f"[🔥 BOTTLENECK DETECTED] {request.method} {request.path} | Duration: {duration:.2f}s | Memory Added: +{mem_delta:.2f} MB (Total: {end_mem:.2f} MB)", flush=True)
+    
     return response
 
 

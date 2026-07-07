@@ -1384,6 +1384,19 @@ def get_batch_skus_for_allocation(user_id, user_role):
             ProductionDispatch.status != 'closed'
         ).order_by(ProductionDispatch.created_at.desc()).all()
 
+        unique_sku_ids = list(set([m.product_id for m in active_manifests]))
+        assigned_totals_map = {}
+        if unique_sku_ids:
+            totals = db.session.query(
+                ProductionTask.sku_id,
+                db.func.sum(ProductionTask.assigned_qty)
+            ).filter(
+                ProductionTask.sku_id.in_(unique_sku_ids),
+                ProductionTask.work_type == 'production',
+                ProductionTask.ticket_id == None
+            ).group_by(ProductionTask.sku_id).all()
+            assigned_totals_map = {row[0]: (row[1] or 0) for row in totals}
+
         grouped_data = {}
 
         for m in active_manifests:
@@ -1392,14 +1405,7 @@ def get_batch_skus_for_allocation(user_id, user_role):
 
             # Initialize SKU group if not present
             if sku_code not in grouped_data:
-                # Calculate TOTAL actually assigned to karigars for this SKU (Production only)
-                total_assigned_to_karigars = db.session.query(
-                    db.func.sum(ProductionTask.assigned_qty)
-                ).filter(
-                    ProductionTask.sku_id == sku_id,
-                    ProductionTask.work_type == 'production',
-                    ProductionTask.ticket_id == None
-                ).scalar() or 0
+                total_assigned_to_karigars = assigned_totals_map.get(sku_id, 0)
 
                 grouped_data[sku_code] = {
                     "sku_id": sku_id,
