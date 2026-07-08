@@ -536,13 +536,20 @@ def ticket_creation(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
+        ticket_type = request.args.get('type', 'active')
 
         query = (
             db.select(Ticket)
             .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.parent_id == None)
-            .order_by(Ticket.created_at.desc())
         )
+        
+        if ticket_type == 'closed':
+            query = query.filter(Ticket.status.in_(['Completed', 'Cancelled']))
+        else:
+            query = query.filter(or_(Ticket.status.notin_(['Completed', 'Cancelled']), Ticket.status == None))
+            
+        query = query.order_by(Ticket.created_at.desc())
 
         root_tickets = db.session.execute(query).scalars().all()
 
@@ -1040,11 +1047,13 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
     Only 3 total queries.
     """
     try:
+        from sqlalchemy.orm import selectinload, load_only
+        from core.models.product.product import Product
         # 1️⃣ Fetch Ticket + SKUs + SKU Product in ONE joined eager query
         ticket = (
             db.session.query(Ticket)
             .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku)  # SKU + Product
+                selectinload(Ticket.skus).selectinload(TicketSku.sku).load_only(Product.sku, Product.bin)  # Load only required columns
             )
             .filter(Ticket.project_id == ticket_id)
             .first()
@@ -1135,13 +1144,23 @@ def get_all_sub_tickets(user_id, user_role):
     Fetches ALL sub-tickets (parent_id IS NOT NULL) with their SKUs — optimized to avoid N+1 queries.
     """
     try:
+        ticket_type = request.args.get('type', 'active')
+        
+        from sqlalchemy.orm import selectinload, load_only
+        from core.models.product.product import Product
         # 1️⃣ Fetch all sub-tickets in one query + eager load SKUs + SKU details
         query = (
             db.session.query(Ticket)
-            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
+            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku).load_only(Product.sku, Product.bin))
             .filter(Ticket.parent_id.isnot(None))
-            .order_by(Ticket.created_at.desc())
         )
+        
+        if ticket_type == 'closed':
+            query = query.filter(Ticket.status.in_(['Completed', 'Cancelled']))
+        else:
+            query = query.filter(or_(Ticket.status.notin_(['Completed', 'Cancelled']), Ticket.status == None))
+            
+        query = query.order_by(Ticket.created_at.desc())
 
         sub_tickets = query.all()
 
@@ -2617,10 +2636,12 @@ def get_all_tickets_and_subtickets(user_id, user_role):
         # Collect all ticket IDs we need SKUs for (roots + subs)
         all_ticket_ids = set(root_ids + [s.project_id for s in sub_tickets])
 
+        from sqlalchemy.orm import selectinload, load_only
+        from core.models.product.product import Product
         # 3) Load all TicketSku rows for those ticket ids in one query, include sku details
         ticket_skus = (
             db.session.query(TicketSku)
-            .options(selectinload(TicketSku.sku))
+            .options(selectinload(TicketSku.sku).load_only(Product.sku))
             .filter(TicketSku.ticket_id.in_(all_ticket_ids))
             .all()
         )
@@ -2914,47 +2935,7 @@ def set_start_date(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def get_sku_global_capacity_with_details(user_id, user_role):
     try:
-        # 1. Subquery for total commitments per SKU (Aggregated)
-        ticket_commitments_subquery = (
-            db.session.query(
-                TicketSku.sku_id,
-                func.sum(cast(TicketSku.qty, Integer)).label("total_requested"),
-                func.sum(cast(TicketSku.completion_qty, Integer)).label(
-                    "total_completed"
-                ),
-            )
-            .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
-            .filter(Ticket.status.in_(["Raised", "Accepted"]))
-            .group_by(TicketSku.sku_id)
-            .subquery()
-        )
-
-        # 2. Main Query: Get all SKUs and their total stats
-        from sqlalchemy import or_
-        capacity_query = (
-            db.session.query(
-                Product.id,
-                Product.sku,
-                Product.available_stock,
-                func.coalesce(ticket_commitments_subquery.c.total_requested, 0).label(
-                    "total_requested"
-                ),
-                func.coalesce(ticket_commitments_subquery.c.total_completed, 0).label(
-                    "total_completed"
-                ),
-            ).outerjoin(
-                ticket_commitments_subquery,
-                Product.id == ticket_commitments_subquery.c.sku_id,
-            ).filter(
-                or_(
-                    Product.available_stock > 0,
-                    ticket_commitments_subquery.c.sku_id != None
-                )
-            )
-        ).all()
-
-        # 3. BATCH FETCH Details: Get all unfulfilled details for ALL SKUs in ONE query
-        # This replaces the loop-based query.
+        # 1. Fetch ALL unfulfilled details for ALL SKUs in ONE query
         all_commitments_query = (
             db.session.query(
                 TicketSku.sku_id,
@@ -2973,9 +2954,20 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             .all()
         )
 
-        # 4. Map details to SKU IDs for O(1) lookup
+        # 2. Aggregate details in Python (O(N))
         details_map = defaultdict(list)
+        total_requested_map = defaultdict(int)
+        total_completed_map = defaultdict(int)
+        active_sku_ids = set()
+
         for det in all_commitments_query:
+            qty = int(det.qty) if det.qty else 0
+            completion_qty = int(det.completion_qty) if det.completion_qty else 0
+            
+            total_requested_map[det.sku_id] += qty
+            total_completed_map[det.sku_id] += completion_qty
+            active_sku_ids.add(det.sku_id)
+            
             details_map[det.sku_id].append(
                 {
                     "ticket_id": det.project_id,
@@ -2993,25 +2985,37 @@ def get_sku_global_capacity_with_details(user_id, user_role):
                 }
             )
 
-        # 5. Build Final Response (No more DB hits in this loop)
-        final_capacity_data = []
-        for row in capacity_query:
-            available_stock = row.available_stock or 0
-            total_req = row.total_requested
-            total_comp = row.total_completed
+        # 3. Fetch Products (Only those with stock > 0 OR that have active commitments)
+        from sqlalchemy import or_
+        if active_sku_ids:
+            products = db.session.query(Product.id, Product.sku, Product.available_stock).filter(
+                or_(Product.available_stock > 0, Product.id.in_(list(active_sku_ids)))
+            ).all()
+        else:
+            products = db.session.query(Product.id, Product.sku, Product.available_stock).filter(
+                Product.available_stock > 0
+            ).all()
 
+        # 4. Build Final Response
+        final_capacity_data = []
+        for p in products:
+            sku_id = p.id
+            available_stock = p.available_stock or 0
+            total_req = total_requested_map.get(sku_id, 0)
+            total_comp = total_completed_map.get(sku_id, 0)
+            
             net_commitment = total_req - total_comp
 
             final_capacity_data.append(
                 {
-                    "sku_id": row.id,
-                    "sku_name": row.sku,
+                    "sku_id": sku_id,
+                    "sku_name": p.sku,
                     "available_stock": available_stock,
                     "total_requested": total_req,
                     "total_completed": total_comp,
                     "net_commitment": net_commitment,
                     "net_available_capacity": available_stock - net_commitment,
-                    "commitments_detail": details_map.get(row.id, []),
+                    "commitments_detail": details_map.get(sku_id, []),
                 }
             )
 
@@ -3653,8 +3657,10 @@ def ticket_overview(user_id, user_role):
         by_type = {}
         by_status = {}
         for t in all_open_tickets:
-            by_type[t.ticket_type] = by_type.get(t.ticket_type, 0) + 1
-            by_status[t.status] = by_status.get(t.status, 0) + 1
+            tt = t.ticket_type if t.ticket_type is not None else "Unknown"
+            st = t.status if t.status is not None else "Unknown"
+            by_type[tt] = by_type.get(tt, 0) + 1
+            by_status[st] = by_status.get(st, 0) + 1
 
         summary = {
             "total_open_main": len(main_tickets),
@@ -4117,3 +4123,51 @@ def mark_ticket_dispatched(
             rollback_db=False,
             error=e,
         )
+
+@ticket_resources.route("/my-overdue-tickets", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_my_overdue_tickets(user_id, user_role):
+    """
+    Returns a list of tickets owned by the current user that are past their deadline
+    and not completed, cancelled, or closed.
+    """
+    try:
+        from datetime import date
+        today = date.today()
+        
+        # Check deadline_date and revised_deadline
+        query = db.session.query(
+            Ticket.project_id,
+            Ticket.project_name,
+            Ticket.deadline_date,
+            Ticket.revised_deadline,
+            Ticket.status,
+            Ticket.ticket_type
+        ).filter(
+            Ticket.requester_id == user_id,
+            Ticket.status.notin_(["Completed", "Cancelled", "Closed", "completed", "cancelled", "closed"]),
+            or_(
+                Ticket.revised_deadline < today,
+                db.and_(Ticket.revised_deadline == None, Ticket.deadline_date < today)
+            )
+        )
+        
+        overdue_tickets = query.all()
+        
+        results = []
+        for t in overdue_tickets:
+            results.append({
+                "project_id": t.project_id,
+                "project_name": t.project_name,
+                "deadline_date": str(t.deadline_date) if t.deadline_date else None,
+                "revised_deadline": str(t.revised_deadline) if t.revised_deadline else None,
+                "status": t.status,
+                "ticket_type": t.ticket_type
+            })
+            
+        return APIResponse.respond({
+            "is_bypassed": user_role == 7,
+            "overdue_tickets": results
+        }, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)

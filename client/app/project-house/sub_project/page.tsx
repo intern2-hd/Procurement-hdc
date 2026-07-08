@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import PreviewSubTicket from "@/components/project/previewSubTicket";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { UsersService } from "@/middleware";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { User } from "@/middleware/models/User";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 // Skeleton Loader
 const TicketsSkeleton = () => (
@@ -18,16 +20,18 @@ const TicketsSkeleton = () => (
 );
 
 export default function AllSubTicketsPage() {
-  // 🧠 1️⃣ Fetch Sub-Tickets (with caching)
+  const [activeTab, setActiveTab] = useState<"active" | "closed">("active");
+
+  // 🧠 1️⃣ Fetch Sub-Tickets (dependent on activeTab)
   const {
     data: subTicketsRes,
     isLoading: isSubTicketsLoading,
     refetch: refetchSubTickets,
   } = useQuery({
-    queryKey: ["subTickets"],
+    queryKey: ["subTickets", activeTab],
     queryFn: async () => {
       const start = performance.now();
-      const res = await TicketServices.getSubTickets();
+      const res = await TicketServices.getSubTickets(activeTab);
       console.log(
         "⏱ /sub-tickets API time:",
         (performance.now() - start).toFixed(2),
@@ -54,9 +58,6 @@ export default function AllSubTicketsPage() {
     await Promise.all([refetchSubTickets(), refetchUsers()]);
   };
 
-  // 🌀 4️⃣ Loading State
-  if (isSubTicketsLoading || isUsersLoading) return <TicketsSkeleton />;
-
   // ✅ 5️⃣ Normalize Data
   const allSubTickets: TicketBifurcation[] =
     subTicketsRes?.data || subTicketsRes || [];
@@ -75,14 +76,45 @@ export default function AllSubTicketsPage() {
   };
 
   return (
-    <div className="p-4">
+    <div className="p-4 space-y-4">
       <h1 className="text-3xl font-bold text-white mb-6">Global Sub-Ticket List</h1>
-      <PreviewSubTicket
-        parentTicket={dummyParentTicket}
-        subTickets={allSubTickets}
-        allUsers={allUsers}
-        onRefresh={handleRefresh}
-      />
+      
+      <Tabs defaultValue="active" onValueChange={(val) => setActiveTab(val as "active" | "closed")}>
+        <div className="flex justify-between items-center mb-4">
+          <TabsList>
+            <TabsTrigger value="active">Active Sub-Tickets</TabsTrigger>
+            <TabsTrigger value="closed">Closed Sub-Tickets</TabsTrigger>
+          </TabsList>
+        </div>
+
+        <TabsContent value="active">
+          {isSubTicketsLoading || isUsersLoading ? (
+            <TicketsSkeleton />
+          ) : (
+            <PreviewSubTicket
+              parentTicket={dummyParentTicket}
+              subTickets={allSubTickets}
+              allUsers={allUsers}
+              onRefresh={handleRefresh}
+              isClosedTab={activeTab === "closed"}
+            />
+          )}
+        </TabsContent>
+
+        <TabsContent value="closed">
+          {isSubTicketsLoading || isUsersLoading ? (
+            <TicketsSkeleton />
+          ) : (
+            <PreviewSubTicket
+              parentTicket={dummyParentTicket}
+              subTickets={allSubTickets}
+              allUsers={allUsers}
+              onRefresh={handleRefresh}
+              isClosedTab={activeTab === "closed"}
+            />
+          )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
