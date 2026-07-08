@@ -202,6 +202,44 @@ def get_my_tasks(user_id, user_role):
         if not tasks:
             return APIResponse.respond([], 200)
 
+        # =====================================================
+        # 🚀 BATCH FETCHING FOR OPTIMIZATION (O(1) lookups)
+        # =====================================================
+        task_ids = [t.id for t in tasks]
+        
+        # 1. Fetch all active sessions
+        active_sessions = db.session.query(TaskSession).filter(
+            TaskSession.task_id.in_(task_ids),
+            TaskSession.worker_id == user_id,
+            TaskSession.status == "active"
+        ).all()
+        active_session_map = {s.task_id: s for s in active_sessions}
+
+        # 2. Fetch all accumulated seconds
+        accumulated_data = db.session.query(
+            TaskSession.task_id,
+            func.sum(TaskSession.total_seconds).label("total")
+        ).filter(
+            TaskSession.task_id.in_(task_ids)
+        ).group_by(TaskSession.task_id).all()
+        accumulated_map = {row.task_id: (row.total or 0) for row in accumulated_data}
+
+        # 3. Fetch all sequence steps
+        group_ids = list(set([t.group_id for t in tasks if t.flow_type == "sequential" and t.group_id]))
+        group_steps_map = {}
+        if group_ids:
+            all_group_steps = (
+                db.session.query(ProductionTask)
+                .options(joinedload(ProductionTask.worker))
+                .filter(ProductionTask.group_id.in_(group_ids))
+                .order_by(ProductionTask.step_number.asc())
+                .all()
+            )
+            for step in all_group_steps:
+                if step.group_id not in group_steps_map:
+                    group_steps_map[step.group_id] = []
+                group_steps_map[step.group_id].append(step)
+
         result = []
 
         for task in tasks:
@@ -210,27 +248,13 @@ def get_my_tasks(user_id, user_role):
             # 🟢 ACTIVE SESSION
             # =====================================================
 
-            active_session = (
-                db.session.query(TaskSession)
-                .filter_by(
-                    task_id=task.id,
-                    worker_id=user_id,
-                    status="active"
-                )
-                .first()
-            )
+            active_session = active_session_map.get(task.id)
 
             # =====================================================
             # 🟢 TOTAL EFFORT CALCULATION
             # =====================================================
 
-            accumulated_seconds = (
-                db.session.query(
-                    func.sum(TaskSession.total_seconds)
-                )
-                .filter(TaskSession.task_id == task.id)
-                .scalar()
-            ) or 0
+            accumulated_seconds = accumulated_map.get(task.id, 0)
 
             live_effort_seconds = 0
 
@@ -253,17 +277,7 @@ def get_my_tasks(user_id, user_role):
 
             if task.flow_type == "sequential" and task.group_id:
 
-                all_steps = (
-                    db.session.query(ProductionTask)
-                    .options(joinedload(ProductionTask.worker))
-                    .filter(
-                        ProductionTask.group_id == task.group_id
-                    )
-                    .order_by(
-                        ProductionTask.step_number.asc()
-                    )
-                    .all()
-                )
+                all_steps = group_steps_map.get(task.group_id, [])
 
                 total_steps = len(all_steps)
 

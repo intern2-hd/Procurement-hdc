@@ -30,6 +30,7 @@ const TICKET_TYPES = [
   { label: "Inventory", value: "Inventory" },
   { label: "Pendency", value: "Pendency" },
   { label: "Packaging", value: "Packaging" },
+  { label: "Assembling", value: "Assembling" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },

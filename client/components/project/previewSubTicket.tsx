@@ -57,6 +57,7 @@ interface SubTicketPreviewProps {
   allUsers: User[];
   onRefresh: () => void;
   isGlobalView?: boolean;
+  isClosedTab?: boolean;
 }
 
 interface SkuCompletionQty {
@@ -123,6 +124,7 @@ export default function PreviewSubTicket({
   allUsers,
   onRefresh,
   isGlobalView = false,
+  isClosedTab = false,
 }: SubTicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
@@ -188,7 +190,6 @@ export default function PreviewSubTicket({
 
   const [activeFilter, setActiveFilter] = useState<
     | "bulk"
-    | "closed"
     | "inventory"
     | "All"
     | "marketing"
@@ -453,73 +454,68 @@ export default function PreviewSubTicket({
 
     const getStatus = (ticket: any) => ticket.status || ticket.state;
 
-    // ✅ BULK TAB
-    if (activeFilter === "bulk") {
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          (ticket.ticket_type === "Bulk" || ticket.ticket_type === "Bulk-packing"),
-      );
-    }
+    if (!isClosedTab) {
+      // ✅ BULK TAB
+      if (activeFilter === "bulk") {
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            (ticket.ticket_type === "Bulk" || ticket.ticket_type === "Bulk-packing"),
+        );
+      }
 
-    // ✅ INVENTORY TAB
-    else if (activeFilter === "inventory") {
-      const inventoryTypes = ["Inventory", "Pendency"];
+      // ✅ INVENTORY TAB
+      else if (activeFilter === "inventory") {
+        const inventoryTypes = ["Inventory", "Pendency"];
 
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          inventoryTypes.includes(ticket.ticket_type),
-      );
-    }
-    // ✅ PACKAGING TAB
-    else if (activeFilter === "packaging") {
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          ticket.ticket_type === "Packaging",
-      );
-    }
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            inventoryTypes.includes(ticket.ticket_type),
+        );
+      }
+      // ✅ PACKAGING TAB
+      else if (activeFilter === "packaging") {
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            (ticket.ticket_type === "Packaging" || ticket.ticket_type === "Assembling"),
+        );
+      }
 
-    // ✅ MARKETING TAB
-    else if (activeFilter === "marketing") {
-      const marketingTypes = ["NPD", "PMN", "Gate-Pass(GP Returnable)", "Customization", "Order"];
+      // ✅ MARKETING TAB
+      else if (activeFilter === "marketing") {
+        const marketingTypes = ["NPD", "PMN", "Gate-Pass(GP Returnable)", "Customization", "Order"];
 
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          marketingTypes.includes(ticket.ticket_type),
-      );
-    } else if (activeFilter === "customer-query") {
-      const marketingTypes = [
-        "PMN-Customer-Query",
-        "Customization-Customer-Query",
-        "Gate-Pass-Customer-Query",
-        "Order-Customer-Query",
-        "NPD-Customer-Query",
-      ];
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            marketingTypes.includes(ticket.ticket_type),
+        );
+      } else if (activeFilter === "customer-query") {
+        const marketingTypes = [
+          "PMN-Customer-Query",
+          "Customization-Customer-Query",
+          "Gate-Pass-Customer-Query",
+          "Order-Customer-Query",
+          "NPD-Customer-Query",
+        ];
 
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          marketingTypes.includes(ticket.ticket_type),
-      );
-    }
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            marketingTypes.includes(ticket.ticket_type),
+        );
+      }
 
-    // ✅ REPAIR & MAINTENANCE TAB
-    else if (activeFilter === "repair-maintenance") {
-      workingTickets = workingTickets.filter(
-        (ticket) =>
-          openStatuses.includes(getStatus(ticket)) &&
-          ticket.ticket_type === "Repair-Maintenance",
-      );
-    }
-
-    // ✅ CLOSED TAB
-    else if (activeFilter === "closed") {
-      workingTickets = workingTickets.filter((ticket) =>
-        closedStatuses.includes(getStatus(ticket)),
-      );
+      // ✅ REPAIR & MAINTENANCE TAB
+      else if (activeFilter === "repair-maintenance") {
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            ticket.ticket_type === "Repair-Maintenance",
+        );
+      }
     }
 
     // ✅ SORTING
@@ -933,44 +929,45 @@ export default function PreviewSubTicket({
         </Link>
       </div>
       <div className="mb-6 flex space-x-3 border-b border-gray-200 dark:border-gray-700">
-        {(
-          [
-            "Bulk",
-            "Inventory",
-            "Packaging",
-            "Marketing",
-            "Customer-Query",
-            "Repair-Maintenance",
-            "Closed",
-          ] as const
-        ).map((filter) => (
-          <button
-            key={filter}
-            onClick={() =>
-              // Fixed: Removed trailing commas and pipe errors inside the cast
-              setActiveFilter(
-                filter.toLowerCase() as
-                  | "bulk"
-                  | "inventory"
-                  | "packaging"
-                  | "closed"
-                  | "customer-query"
-                  | "marketing"
-                  | "repair-maintenance",
-              )
+        {!isClosedTab && (
+          <div className="flex space-x-3">
+            {(
+              [
+                "Bulk",
+                "Inventory",
+                "Packaging",
+                "Marketing",
+                "Customer-Query",
+                "Repair-Maintenance",
+              ] as const
+            ).map((filter) => (
+              <button
+                key={filter}
+                onClick={() =>
+                  setActiveFilter(
+                    filter.toLowerCase() as
+                      | "bulk"
+                      | "inventory"
+                      | "packaging"
+                      | "customer-query"
+                      | "marketing"
+                      | "repair-maintenance",
+                  )
+                }
+                className={`
+            py-2 px-4 text-sm font-medium transition-colors duration-200
+            ${
+              activeFilter === filter.toLowerCase()
+                ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
+                : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
             }
-            className={`
-        py-2 px-4 text-sm font-medium transition-colors duration-200
-        ${
-          activeFilter === filter.toLowerCase()
-            ? "border-b-2 border-blue-600 text-blue-600 dark:text-blue-400"
-            : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-        }
-      `}
-          >
-            {filter} Tickets
-          </button>
-        ))}
+          `}
+              >
+                {filter === "Packaging" ? "Packaging/Assembling" : filter.replace("-", " ")} Tickets
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex-grow"></div>
         <div className="text-sm text-gray-500 dark:text-gray-400 py-2">
           Total Tickets: {filteredTickets.length}

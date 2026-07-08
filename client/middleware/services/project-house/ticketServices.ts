@@ -80,10 +80,10 @@ export class TicketServices {
   }
   // Required structural change in your TicketServices class:
 
-  public static getTickets(): CancelablePromise<any> {
+  public static getTickets(type: 'active' | 'closed' = 'active'): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/project/ticket/all",
+      url: `/project/ticket/all?type=${type}`,
 
       errors: {
         403: `Forbidden: Token missing or invalid.`,
@@ -134,10 +134,10 @@ export class TicketServices {
     });
   }
 
-  public static getSubTickets(): CancelablePromise<any> {
+  public static getSubTickets(type: 'active' | 'closed' = 'active'): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
-      url: `/project/ticket/all-sub-tickets`,
+      url: `/project/ticket/all-sub-tickets?type=${type}`,
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         404: `Parent ticket not found.`,
@@ -399,4 +399,15 @@ public static getPendingDispatchTickets(): CancelablePromise<any> {
     },
   });
 }
+
+  public static getMyOverdueTickets(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/my-overdue-tickets`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }
