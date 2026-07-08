@@ -88,6 +88,12 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         c.showPage()
 
 
+
+
+
+
+
+
 # Simplified label: MRP, SKU, Barcode, PMY/Origin only
 def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offset=6, y_offset=4):
     """
@@ -275,6 +281,42 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 #         # Center the EAN number specifically under the barcode
 #         ean_center_x = barcode_x + (bc.width / 2)
 #         c.drawCentredString(ean_center_x, y_offset + 2, str(barcode_data))
+
+#         c.showPage()
+
+
+
+
+# set-0348 ink - cartidge printer...///
+
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+#     """
+#     Custom draw label for specific SKU box with one column MRP, Batch, Month/Year
+#     """
+#     batch_no = "HD6D001"
+#     mfg_date = "JUNE - 2026"
+
+#     for _ in range(int(copies)):
+#         # Left margin for text
+#         left_text_x = x_offset + 5
+#         # Top starting position
+#         top_y = height - y_offset
+        
+#         # --- 1. Draw Text (Left Side) ---
+#         c.setFont("Helvetica-Bold", 16)
+#         c.drawString(left_text_x, top_y - 16, f"{mrp}/-") # Price
+        
+#         c.setFont("Helvetica-Bold", 12)
+#         c.drawString(left_text_x, top_y - 36, f"{batch_no}") # Batch
+#         c.drawString(left_text_x, top_y - 56, f"{mfg_date}") # MFG Date
+
+#         # --- 2. Draw Barcode (Right Side) ---
+#         # Increased height slightly since text is removed
+#         # bc = code128.Code128(barcode_data, barHeight=45, barWidth=1.0)
+        
+#         # barcode_x = width - bc.width - x_offset - 5
+#         # barcode_y = y_offset + 8
+#         # bc.drawOn(c, barcode_x, barcode_y)
 
 #         c.showPage()
 

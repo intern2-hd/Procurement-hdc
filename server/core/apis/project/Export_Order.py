@@ -1555,6 +1555,8 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
             Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
             Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
+            Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
+            Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
         ]
 
         shipper_recipient_data = [
