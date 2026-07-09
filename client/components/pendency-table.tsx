@@ -324,14 +324,7 @@ export const columns: ColumnDef<OrderSku>[] = [
       return <div className="text-center">{row.getValue("open_qty")}</div>;
     },
   },
-  {
-    accessorKey: "allocated_qty",
-    header: "Allocated Qty",
-    cell: ({ row }) => {
-      // ONLY show for child rows
-      return <div className="text-center">{row.getValue("allocated_qty")}</div>;
-    },
-  },
+
   {
     accessorKey: "remarks",
     header: "Remarks",

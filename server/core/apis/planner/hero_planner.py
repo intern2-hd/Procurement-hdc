@@ -3003,10 +3003,12 @@ def get_hero_unallocated(user_id, user_role):
         day=1, hour=0, minute=0, second=0, microsecond=0
     )
     pendency_agg = (
-        db.session.query(OrderSku.sku, db.func.sum(OrderSku.open_qty))
+        db.session.query(
+            OrderSku.sku, db.func.sum(OrderSku.open_qty - OrderSku.allocated_qty)
+        )
         .filter(
             OrderSku.app_status == "Pending",
-            OrderSku.open_qty > 0,
+            (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
             OrderSku.order_date < start_of_current_month,
         )
         .group_by(OrderSku.sku)
@@ -3111,7 +3113,7 @@ def get_allocation_context(user_id, user_role, sku):
         OrderSku.query.filter(
             OrderSku.sku == sku,
             OrderSku.app_status == "Pending",
-            OrderSku.open_qty > 0,
+            (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
             OrderSku.order_date < start_of_current_month,
         )
         .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
@@ -3121,14 +3123,15 @@ def get_allocation_context(user_id, user_role, sku):
     pendency_orders = []
     total_pendency = 0
     for o in orders:
-        total_pendency += o.open_qty
+        remaining_qty = o.open_qty - o.allocated_qty
+        total_pendency += remaining_qty
         pendency_orders.append(
             {
                 "order_no": o.extern_order_no,
                 "order_date": o.order_date.isoformat() if o.order_date else None,
                 "priority": o.priority_flag,
                 "customer_name": o.customer_name,
-                "pending_qty": o.open_qty,
+                "pending_qty": remaining_qty,
                 "allocated_qty": o.allocated_qty,
                 "remarks": o.remarks,
             }
@@ -3398,7 +3401,7 @@ def allocate_hero_stock(user_id, user_role):
                 OrderSku.query.filter(
                     OrderSku.sku == sku,
                     OrderSku.app_status == "Pending",
-                    OrderSku.open_qty > 0,
+                    (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
                     OrderSku.order_date < start_of_month,
                 )
                 .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
