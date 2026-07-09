@@ -3,13 +3,13 @@ import {
   ColumnDef,
   flexRender,
   getCoreRowModel,
-  getPaginationRowModel,
   getSortedRowModel,
   getExpandedRowModel,
   SortingState,
   ExpandedState,
   useReactTable,
 } from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
 
 import {
   Table,
@@ -352,8 +352,8 @@ export const columns: ColumnDef<OrderSku>[] = [
           // All other roles: Open the VIEW dialog
           if (onViewRemark && remarkText) {
             onViewRemark(remarkText);
-          } else if (onViewRemark && !remarkText) {
-            // Optional: You could show a "No remark" toast
+          } else if (remarkText) {
+            // No handler available — skip
           }
         }
       };
@@ -532,7 +532,6 @@ export const columns: ColumnDef<OrderSku>[] = [
 ];
 
 // The main table component
-// The main table component
 export function PendencyTable({
   data,
   rowSelection,
@@ -546,21 +545,9 @@ export function PendencyTable({
   ]);
   const [expanded, setExpanded] = React.useState<ExpandedState>({});
 
-  // // ✅ Custom sort function registered correctly
-  // const sortingFns = {
-  //   priorityFirst: (rowA: any, rowB: any, columnId: string) => {
-  //     const a = rowA.original.priority_flag ? 1 : 0;
-  //     const b = rowB.original.priority_flag ? 1 : 0;
-  //     if (a !== b) return b - a; // Priority true first
-  //     // fallback: order number compare
-  //     return rowA.original.extern_order_no.localeCompare(
-  //       rowB.original.extern_order_no,
-  //     );
-  //   },
-  // };
   const canSeeSensitive = userRole && [5, 4, 7, 1].includes(userRole);
 
-  // Hide sensitive columns for others
+  // Hide sensitive columns for others — use the boolean, not the number
   const filteredColumns = React.useMemo(() => {
     if (canSeeSensitive) return columns;
     return columns.filter(
@@ -571,9 +558,9 @@ export function PendencyTable({
           "order_type",
           "order_amount",
           "ship_city",
-        ].includes(col.accessorKey as string),
+        ].includes((col as any).accessorKey as string),
     );
-  }, [userRole]);
+  }, [canSeeSensitive]);
 
   const table = useReactTable({
     data,
@@ -582,7 +569,6 @@ export function PendencyTable({
     getSortedRowModel: getSortedRowModel(),
     getExpandedRowModel: getExpandedRowModel(),
     getSubRows: (row) => (row as any).subRows,
-    // sortingFns, // ✅ properly passed in
     onSortingChange: setSorting,
     onRowSelectionChange: setRowSelection,
     onExpandedChange: setExpanded,
@@ -600,47 +586,30 @@ export function PendencyTable({
       expanded,
     },
     initialState: {
-      sortBy: [{ id: "extern_order_no", desc: false }], // Define initial sort
+      sorting: [{ id: "extern_order_no", desc: false }],
     },
   });
 
-  //   // ✅ Default sort logic applied manually
-  //   const sortedRows = React.useMemo(() => {
-  //   // 1️⃣ Group by order number
-  //   const groups: Record<string, any[]> = {};
-  //   table.getRowModel().rows.forEach((row) => {
-  //     const orderNo = row.original.extern_order_no;
-  //     if (!groups[orderNo]) groups[orderNo] = [];
-  //     groups[orderNo].push(row);
-  //   });
+  // --- Virtualization ---
+  const { rows } = table.getRowModel();
+  const parentRef = React.useRef<HTMLDivElement>(null);
 
-  //   // 2️⃣ Detect whether the order has any priority SKU
-  //   const groupedEntries = Object.entries(groups).map(([orderNo, rows]) => {
-  //     const hasPriority = rows.some((r) => !!r.original.priority_flag);
-  //     return { orderNo, rows, hasPriority };
-  //   });
+  const rowVirtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => 44, // Estimated row height in px
+    overscan: 15, // Render extra rows above/below viewport for smooth scrolling
+  });
 
-  //   // 3️⃣ Check sort direction (default asc)
-  //   const orderCol = sorting.find((s) => s.id === "extern_order_no");
-  //   const desc = orderCol ? orderCol.desc : false;
-
-  //   // 4️⃣ Sort:
-  //   //   - Priority groups always come first.
-  //   //   - Within each priority level, order numbers ascend/descend.
-  //   groupedEntries.sort((a, b) => {
-  //     if (a.hasPriority !== b.hasPriority) return a.hasPriority ? -1 : 1;
-  //     return desc
-  //       ? b.orderNo.localeCompare(a.orderNo)
-  //       : a.orderNo.localeCompare(b.orderNo);
-  //   });
-
-  //   // 5️⃣ Flatten back
-  //   return groupedEntries.flatMap((g) => g.rows);
-  // }, [table.getRowModel().rows, sorting]);
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const totalSize = rowVirtualizer.getTotalSize();
 
   return (
     <div className="w-full">
-      <div className="rounded-md border  relative max-h-[70vh] overflow-auto">
+      <div
+        ref={parentRef}
+        className="rounded-md border relative max-h-[70vh] overflow-auto"
+      >
         <Table className="min-w-full">
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
@@ -663,25 +632,58 @@ export function PendencyTable({
           </TableHeader>
 
           <TableBody>
-            {table.getRowModel().rows.length ? ( // ✅ Use table.getRowModel().rows directly
-              table.getRowModel().rows.map((row) => (
-                <TableRow
-                  key={row.id}
-                  data-state={row.getIsSelected() && "selected"}
-                  onClick={() => {
-                    if (row.getCanExpand()) {
-                      row.getToggleExpandedHandler()();
-                    }
-                  }}
-                  className={row.getCanExpand() ? "cursor-pointer" : ""}
-                >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className="text-center">
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
+            {rows.length ? (
+              <>
+                {/* Top spacer for virtualization */}
+                {virtualRows.length > 0 && virtualRows[0].start > 0 && (
+                  <tr>
+                    <td
+                      colSpan={filteredColumns.length}
+                      style={{ height: `${virtualRows[0].start}px` }}
+                    />
+                  </tr>
+                )}
+                {virtualRows.map((virtualRow) => {
+                  const row = rows[virtualRow.index];
+                  return (
+                    <TableRow
+                      key={row.id}
+                      ref={rowVirtualizer.measureElement}
+                      data-index={virtualRow.index}
+                      data-state={row.getIsSelected() && "selected"}
+                      onClick={() => {
+                        if (row.getCanExpand()) {
+                          row.getToggleExpandedHandler()();
+                        }
+                      }}
+                      className={row.getCanExpand() ? "cursor-pointer" : ""}
+                    >
+                      {row.getVisibleCells().map((cell) => (
+                        <TableCell key={cell.id} className="text-center">
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  );
+                })}
+                {/* Bottom spacer for virtualization */}
+                {virtualRows.length > 0 &&
+                  virtualRows[virtualRows.length - 1].end < totalSize && (
+                    <tr>
+                      <td
+                        colSpan={filteredColumns.length}
+                        style={{
+                          height: `${
+                            totalSize - virtualRows[virtualRows.length - 1].end
+                          }px`,
+                        }}
+                      />
+                    </tr>
+                  )}
+              </>
             ) : (
               <TableRow>
                 <TableCell colSpan={columns.length} className="h-24 text-center">

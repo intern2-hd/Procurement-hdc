@@ -589,6 +589,10 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
         all_file_keys = set(file_data_map.keys())
         file_keys = list(all_file_keys)
 
+        # Free aggregated DataFrame — no longer needed
+        del aggregated
+        gc.collect()
+
         db_records = (
             db.session.query(OrderSku)
             .filter(
@@ -602,6 +606,10 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
 
         db_data_map = {(r.extern_order_no, r.sku): r for r in db_records}
         db_keys = set(db_data_map.keys())
+
+        # Free the ORM record list — we only need the map now
+        del db_records
+        gc.collect()
 
         # --- Find differences ---
         keys_to_insert = all_file_keys - db_keys
@@ -703,7 +711,13 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
             print(f"Closed {len(keys_to_close)}")
 
         db.session.commit()
-        log_memory_usage("Committed")
+
+        # --- OOM Prevention: Release heavy objects after commit ---
+        del file_data_map
+        del db_data_map
+        db.session.expire_all()
+        gc.collect()
+        log_memory_usage("Post-commit cleanup")
 
         return APIResponse.respond(
             {
@@ -913,12 +927,13 @@ def get_all_order_skus(user_id, user_role):
         if cached_data:
             return APIResponse.respond(cached_data, 200)
 
-        # 🔹 3. CACHE MISS: Run your database query
+        # 🔹 3. CACHE MISS: Run your database query (Exclude Closed)
         order_skus = (
             db.session.query(
                 OrderSku, Product.image_url, Product.name.label("product_name")
             )
             .outerjoin(Product, OrderSku.sku == Product.sku)
+            .filter(OrderSku.app_status != "Closed")
             .all()
         )
 
@@ -975,6 +990,133 @@ def get_all_order_skus(user_id, user_role):
         cache.set(cache_key, results, timeout=3600)
 
         return APIResponse.respond(results, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@pendency_resources.route("/closed", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_closed_orders(user_id, user_role):
+    """Server-side paginated Closed orders with search"""
+    try:
+        can_view_sensitive = user_role in [5, 4, 7, 1]
+
+        search_term = request.args.get("search", "").strip().lower()
+        page = int(request.args.get("page", 1))
+        limit = int(request.args.get("limit", 20))
+
+        # 1. Base query for unique closed orders
+        base_query = db.session.query(OrderSku.extern_order_no).filter(
+            OrderSku.app_status == "Closed"
+        )
+
+        if search_term:
+            from sqlalchemy import or_, func
+
+            search_filter = or_(
+                func.lower(OrderSku.extern_order_no).contains(search_term),
+                func.lower(OrderSku.sku).contains(search_term),
+                func.lower(OrderSku.order_status).contains(search_term),
+                func.lower(OrderSku.line_status).contains(search_term),
+            )
+            if can_view_sensitive:
+                search_filter = or_(
+                    search_filter,
+                    func.lower(OrderSku.customer_name).contains(search_term),
+                    func.lower(OrderSku.ship_city).contains(search_term),
+                )
+            base_query = base_query.filter(search_filter)
+
+        # Group by order_no to get distinct orders, sort by newest date AND order_no for stable pagination
+        order_query = base_query.group_by(
+            OrderSku.extern_order_no, OrderSku.order_date
+        ).order_by(
+            OrderSku.order_date.desc().nulls_last(), OrderSku.extern_order_no.desc()
+        )
+
+        # Paginate at the ORDER level (not SKU level)
+        paginated = order_query.paginate(page=page, per_page=limit, error_out=False)
+        order_numbers = [item[0] for item in paginated.items]
+
+        if not order_numbers:
+            return APIResponse.respond(
+                {
+                    "items": [],
+                    "total_orders": paginated.total,
+                    "pages": paginated.pages,
+                    "current_page": page,
+                },
+                200,
+            )
+
+        # 2. Fetch all SKUs for these specific orders
+        order_skus = (
+            db.session.query(
+                OrderSku, Product.image_url, Product.name.label("product_name")
+            )
+            .outerjoin(Product, OrderSku.sku == Product.sku)
+            .filter(OrderSku.extern_order_no.in_(order_numbers))
+            .filter(OrderSku.app_status == "Closed")
+            .all()
+        )
+
+        results = []
+        for sku, image_url, product_name in order_skus:
+            item = {
+                "extern_order_no": sku.extern_order_no,
+                "sku": sku.sku,
+                "total_qty": sku.total_qty,
+                "open_qty": sku.open_qty,
+                "allocated_qty": sku.allocated_qty,
+                "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+                "priority_flag": sku.priority_flag,
+                "order_date": sku.order_date.isoformat() if sku.order_date else None,
+                "order_status": sku.order_status,
+                "line_status": sku.line_status,
+                "app_status": sku.app_status,
+                "remarks": sku.remarks,
+                "remarks_updated_at": (
+                    sku.remarks_updated_at.isoformat()
+                    if sku.remarks_updated_at
+                    else None
+                ),
+                "actionable_date": (
+                    sku.actionable_date.isoformat() if sku.actionable_date else None
+                ),
+                "actionable_date_updated_at": (
+                    sku.actionable_date_updated_at.isoformat()
+                    if sku.actionable_date_updated_at
+                    else None
+                ),
+                "image_url": image_url,
+                "product_name": product_name,
+            }
+            if can_view_sensitive:
+                item.update(
+                    {
+                        "customer_name": sku.customer_name,
+                        "phone_number": sku.phone_number,
+                        "order_type": sku.order_type,
+                        "order_amount": sku.order_amount,
+                        "ship_city": sku.ship_city,
+                        "ship_by_date": (
+                            sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                        ),
+                    }
+                )
+            results.append(item)
+
+        return APIResponse.respond(
+            {
+                "items": results,
+                "total_orders": paginated.total,
+                "pages": paginated.pages,
+                "current_page": page,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -1244,8 +1386,8 @@ def update_status(user_id, user_role):
 
         update_query = db.session.query(OrderSku).filter(
             tuple_(
-                func.upper(func.trim(OrderSku.extern_order_no)),
-                func.upper(func.trim(OrderSku.sku)),
+                OrderSku.extern_order_no,
+                OrderSku.sku,
             ).in_(keys_to_update)
         )
 
@@ -1327,8 +1469,8 @@ def update_priority(user_id, user_role):
         # Batch update
         update_query = db.session.query(OrderSku).filter(
             tuple_(
-                func.upper(func.trim(OrderSku.extern_order_no)),
-                func.upper(func.trim(OrderSku.sku)),
+                OrderSku.extern_order_no,
+                OrderSku.sku,
             ).in_(keys)
         )
         updated_count = update_query.update(update_data, synchronize_session=False)
@@ -1338,8 +1480,8 @@ def update_priority(user_id, user_role):
             db.session.query(OrderSku.extern_order_no, OrderSku.sku, OrderSku.open_qty)
             .filter(
                 tuple_(
-                    func.upper(func.trim(OrderSku.extern_order_no)),
-                    func.upper(func.trim(OrderSku.sku)),
+                    OrderSku.extern_order_no,
+                    OrderSku.sku,
                 ).in_(keys)
             )
             .all()
@@ -1453,8 +1595,8 @@ def update_remarks(user_id, user_role):
             db.session.query(OrderSku)
             .filter(
                 tuple_(
-                    func.upper(func.trim(OrderSku.extern_order_no)),
-                    func.upper(func.trim(OrderSku.sku)),
+                    OrderSku.extern_order_no,
+                    OrderSku.sku,
                 ).in_(keys)
             )
             .update(update_data, synchronize_session=False)
@@ -1465,8 +1607,8 @@ def update_remarks(user_id, user_role):
             db.session.query(OrderSku.extern_order_no, OrderSku.sku, OrderSku.open_qty)
             .filter(
                 tuple_(
-                    func.upper(func.trim(OrderSku.extern_order_no)),
-                    func.upper(func.trim(OrderSku.sku)),
+                    OrderSku.extern_order_no,
+                    OrderSku.sku,
                 ).in_(keys)
             )
             .all()
@@ -1609,3 +1751,161 @@ def get_last_sku_upload_time(user_id, user_role):
 
     last_upload_time = _get_last_upload_time_from_db()
     return jsonify({"last_upload_time": last_upload_time})
+
+
+@pendency_resources.route("/upload_placeholder", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def upload_placeholder(user_id, user_role):
+    data = request.get_json()
+    if not data:
+        return APIResponse.respond({"message": "Invalid request payload"}, 400)
+
+    orders_list = data.get("orders", [])
+    if not orders_list or not isinstance(orders_list, list):
+        return APIResponse.respond({"message": "At least one order is required"}, 400)
+
+    created_items = []
+
+    try:
+        # --- Phase 1: Validate all orders before any DB writes ---
+        parsed_orders = []
+        for oi, order_data in enumerate(orders_list, 1):
+            extern_order_no = str(order_data.get("extern_order_no", "")).strip().upper()
+            order_date_str = order_data.get("order_date")
+            skus = order_data.get("skus", [])
+
+            if not extern_order_no:
+                return APIResponse.respond(
+                    {"message": f"Order {oi}: Order Number is required"}, 400
+                )
+            if not skus or not isinstance(skus, list):
+                return APIResponse.respond(
+                    {"message": f"Order {oi}: At least one SKU is required"}, 400
+                )
+
+            try:
+                if order_date_str:
+                    order_date = datetime.fromisoformat(
+                        order_date_str.replace("Z", "+00:00")
+                    )
+                else:
+                    order_date = helpers.get_ist_now_aware()
+            except Exception as e:
+                return APIResponse.respond(
+                    {"message": f"Order {oi}: Invalid order date: {e}"}, 400
+                )
+
+            parsed_skus = []
+            for si, item in enumerate(skus, 1):
+                sku_str = str(item.get("sku", "")).strip().upper()
+                if not sku_str:
+                    return APIResponse.respond(
+                        {"message": f"Order {oi}, Item {si}: SKU cannot be empty"},
+                        400,
+                    )
+                qty = int(item.get("order_qty", 0))
+                if qty <= 0:
+                    return APIResponse.respond(
+                        {
+                            "message": f"Order {oi}, Item {si}: Quantity must be greater than 0"
+                        },
+                        400,
+                    )
+                parsed_skus.append({"sku": sku_str, "qty": qty})
+
+            parsed_orders.append(
+                {
+                    "extern_order_no": extern_order_no,
+                    "order_date": order_date,
+                    "skus": parsed_skus,
+                }
+            )
+
+        # --- Phase 2: Bulk duplicate check (single query) ---
+        all_keys = []
+        for po in parsed_orders:
+            for ps in po["skus"]:
+                all_keys.append((po["extern_order_no"], ps["sku"]))
+
+        if all_keys:
+            existing = (
+                db.session.query(OrderSku.extern_order_no, OrderSku.sku)
+                .filter(tuple_(OrderSku.extern_order_no, OrderSku.sku).in_(all_keys))
+                .all()
+            )
+            if existing:
+                dup = existing[0]
+                return APIResponse.respond(
+                    {"message": f"Order {dup[0]} with SKU {dup[1]} already exists!"},
+                    400,
+                )
+
+        # --- Phase 3: Insert all records ---
+        for po in parsed_orders:
+            order_date_iso = po["order_date"].isoformat() if po["order_date"] else None
+            for ps in po["skus"]:
+                new_order = OrderSku(
+                    extern_order_no=po["extern_order_no"],
+                    sku=ps["sku"],
+                    total_qty=ps["qty"],
+                    open_qty=ps["qty"],
+                    order_date=po["order_date"],
+                    app_status="Pending",
+                    order_status="Placeholder",
+                    customer_name="Placeholder",
+                )
+                db.session.add(new_order)
+
+                # Build response item for optimistic UI
+                created_items.append(
+                    {
+                        "extern_order_no": po["extern_order_no"],
+                        "sku": ps["sku"],
+                        "total_qty": ps["qty"],
+                        "open_qty": ps["qty"],
+                        "allocated_qty": 0,
+                        "pending_qty": ps["qty"],
+                        "priority_flag": False,
+                        "order_date": order_date_iso,
+                        "order_status": "Placeholder",
+                        "line_status": None,
+                        "app_status": "Pending",
+                        "remarks": None,
+                        "remarks_updated_at": None,
+                        "actionable_date": None,
+                        "actionable_date_updated_at": None,
+                        "customer_name": "Placeholder",
+                        "phone_number": None,
+                        "ship_by_date": None,
+                        "order_type": None,
+                        "order_amount": None,
+                        "ship_city": None,
+                        "image_url": None,
+                        "product_name": None,
+                    }
+                )
+
+        db.session.commit()
+
+        # Clear cache so it reflects immediately
+        cache.delete("pendency-summary")
+        cache.delete("all-pendency:sensitive")
+        cache.delete("all-pendency:non-sensitive")
+
+        total_orders = len(parsed_orders)
+        total_items = len(created_items)
+        return APIResponse.respond(
+            {
+                "message": f"{total_orders} order(s) with {total_items} item(s) added successfully",
+                "created_items": created_items,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
+        return HDCoError.server_error(rollback_db=False, error=e)
