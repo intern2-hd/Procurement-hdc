@@ -3094,6 +3094,27 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         entry.status = "pending_pb"  # Moves to Purchase Booking Pending
         entry.updated_by = user_id
 
+        # 🆕 Push passed QC to hero allocation bucket
+        try:
+            from core.apis.planner.hero_planner import push_to_hero_allocation_bucket
+
+            passed_items = (
+                db.session.query(
+                    QCBatchItem.sku, func.sum(func.coalesce(QCBatchItem.passed_qty, 0))
+                )
+                .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
+                .filter(QCBatch.gate_entry_id == gate_entry_id)
+                .group_by(QCBatchItem.sku)
+                .all()
+            )
+            for sku, passed_qty in passed_items:
+                if sku and passed_qty and passed_qty > 0:
+                    push_to_hero_allocation_bucket(
+                        sku, float(passed_qty), "GATE_ENTRY", entry.id
+                    )
+        except Exception as e:
+            print(f"Failed to push QC finalized items to hero bucket: {e}")
+
         # 🆕 Trigger lead time calculation on success finalization
         try:
             calculate_and_update_vendor_lead_time(entry)
@@ -3366,6 +3387,34 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
             entry.status = "pending_pb"
             entry.qc_completed = True
             entry.updated_by = user_id
+
+            # 🆕 Push passed QC to hero allocation bucket
+            try:
+                from core.apis.planner.hero_planner import (
+                    push_to_hero_allocation_bucket,
+                )
+                from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+                from sqlalchemy import func
+
+                passed_items = (
+                    db.session.query(
+                        QCBatchItem.sku,
+                        func.sum(func.coalesce(QCBatchItem.passed_qty, 0)),
+                    )
+                    .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
+                    .filter(QCBatch.gate_entry_id == gate_entry_id)
+                    .group_by(QCBatchItem.sku)
+                    .all()
+                )
+                for sku, passed_qty in passed_items:
+                    if sku and passed_qty and passed_qty > 0:
+                        push_to_hero_allocation_bucket(
+                            sku, float(passed_qty), "GATE_ENTRY", entry.id
+                        )
+            except Exception as e:
+                print(
+                    f"Failed to push QC finalized items to hero bucket on approval: {e}"
+                )
 
             # 🆕 Trigger lead time calculation on approval
             try:

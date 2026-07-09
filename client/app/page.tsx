@@ -21,6 +21,8 @@ import { formatDistanceToNow, differenceInMilliseconds } from "date-fns";
 import { mainActionCards, updateDataLinks } from "@/config/permissions";
 import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
 import { toast } from "sonner";
+import { StaleDataWarning } from "@/components/stale-data-warning";
+import useTimestampStore from "@/stores/timestampStore";
 
 const SYNC_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -32,6 +34,7 @@ export default function HomePage() {
   const [mounted, setMounted] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const role = user?.role;
+  const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
   // This logic now uses the imported configurations
   const accessibleCards = mainActionCards.filter(
@@ -135,6 +138,7 @@ export default function HomePage() {
 
     try {
       const res = await OrderSkuService.syncVinculumStock();
+      invalidateCache();
       toast.success(res.message || "File uploaded successfully!", {
         description: `reset: ${res.reset}, Skipped: ${res.skipped}, Uploaded: ${res.total_uploaded}, Updated: ${res.updated}`,
       });
@@ -150,6 +154,7 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-background p-6">
+      <StaleDataWarning />
       <div
         className={cn(
           "max-w-6xl mx-auto transition-all duration-700",

@@ -452,7 +452,7 @@ def get_hero_targets(user_id, user_role):
         from core.models.user.user import User
 
         logs = (
-            db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+            db.session.query(HeroSKUAllocationLog, User.email.label("user_name"))
             .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
             .filter(HeroSKUAllocationLog.month == month)
             .order_by(HeroSKUAllocationLog.allocated_at.desc())
@@ -3411,22 +3411,18 @@ def allocate_hero_stock(user_id, user_role):
                 "%d %b %Y, %I:%M %p IST"
             )  # e.g. "28 Jun 2026, 11:20 AM IST"
             alloc_user = User.query.get(user_id)
-            alloc_by_name = alloc_user.name if alloc_user else f"User #{user_id}"
+            alloc_by_name = alloc_user.email if alloc_user else f"User #{user_id}"
 
             for order in orders:
                 if rem_pendency <= 0:
                     break
 
-                can_allocate = min(order.open_qty, rem_pendency)
-                order.allocated_qty += can_allocate
-                order.open_qty -= can_allocate
-                rem_pendency -= can_allocate
+                can_allocate = min(order.open_qty - order.allocated_qty, rem_pendency)
+                if can_allocate <= 0:
+                    continue
 
-                msg = f"Allocated {can_allocate} by {alloc_by_name} on {now_str}."
-                if order.remarks:
-                    order.remarks += f"\n{msg}"
-                else:
-                    order.remarks = msg
+                order.allocated_qty += can_allocate
+                rem_pendency -= can_allocate
 
         # 4. Handle Target Allocations
         for ta in target_allocs:
@@ -3533,7 +3529,7 @@ def get_hero_allocations(user_id, user_role):
     from core.models.user.user import User
 
     logs = (
-        db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+        db.session.query(HeroSKUAllocationLog, User.email.label("user_name"))
         .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
         .filter(HeroSKUAllocationLog.month == month)
         .order_by(HeroSKUAllocationLog.allocated_at.desc())
@@ -4430,7 +4426,7 @@ def monthly_report_cron():
         from core.models.user.user import User
 
         allocs = (
-            db.session.query(HeroSKUAllocationLog, User.name.label("user_name"))
+            db.session.query(HeroSKUAllocationLog, User.email.label("user_name"))
             .outerjoin(User, HeroSKUAllocationLog.allocated_by == User.id)
             .filter(
                 HeroSKUAllocationLog.month == target_month_str,

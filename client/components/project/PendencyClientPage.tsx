@@ -57,6 +57,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import useTimestampStore from "@/stores/timestampStore";
+
 type NestedOrderSku = OrderSku & {
   subRows?: OrderSku[];
 };
@@ -111,6 +113,7 @@ function PendencyClientPage() {
   const [isPriorityDialogOpen, setIsPriorityDialogOpen] = useState(false);
   const [actionableDate, setActionableDate] = useState<Date | undefined>(undefined);
   const userRole = useStore((state) => state.user?.role);
+  const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
   // This state will hold the item(s) to be updated
   const [remarkUpdateData, setRemarkUpdateData] = useState<{
@@ -379,6 +382,7 @@ function PendencyClientPage() {
         fromDateStr,
         toDateStr,
       );
+      invalidateCache();
       toast.success(res.message || "File uploaded successfully!", {
         description: `Inserted: ${res.inserted}, Updated: ${res.updated}, Closed: ${res.closed}`,
       });
@@ -410,6 +414,7 @@ function PendencyClientPage() {
 
     try {
       const res = await OrderSkuService.postStockUpload(file);
+      invalidateCache();
       toast.success(res.message || "Stock uploaded successfully!", {
         description: `Updated: ${res.updated}, Skipped: ${res.skipped}, Reset: ${res.reset}, Total_uploaded: ${res.total_uploaded}`,
       });
