@@ -64,6 +64,23 @@ export class ManufacturingPlanService {
         });
     }
 
+    /**
+     * Get BOM status for a specific parent SKU inside a plan.
+     * @param planId The Plan ID
+     * @param skuId The Parent SKU ID
+     */
+    public static getBomStatus(planId: number, skuId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/get-bom-status",
+            query: { plan_id: planId, sku_id: skuId },
+            errors: {
+                400: "Bad Request",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
    /**
    * Direct Excel Download (No Auth)
    * @param id The Manufacturing Plan ID
@@ -318,6 +335,16 @@ public static scanAndIssueMaterial(barcode: string, manifestId: number): Cancela
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/ledgers/completed",
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static getSfgWorkflowLedger(): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/ledgers/sfg",
             errors: {
                 500: "Internal Server Error",
             },

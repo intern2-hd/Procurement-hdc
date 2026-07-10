@@ -347,7 +347,8 @@ export default function SKUCompletionQtyEditor({
     if (!isLocked) return false;
 
     const ADMIN_ROLE = 7;
-    const SPECIAL_USER_ID = 12;
+    const SPECIAL_USER_ID = 225;
+    
 
     return currentUserRole === ADMIN_ROLE || currentUserId === SPECIAL_USER_ID;
   }, [isTerminalStatus, isLocked, currentUserRole, currentUserId]);

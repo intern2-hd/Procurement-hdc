@@ -148,7 +148,7 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
         c.showPage()
 
 
-#  current demo lebel and all ... in live 
+#  Previous  demo lebel and all ... in not live 
 
 # def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
 #     """
@@ -293,7 +293,7 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 #     """
 #     Custom draw label for specific SKU box with one column MRP, Batch, Month/Year
 #     """
-#     batch_no = "HD6D001"
+#     batch_no = "HD6D002"
 #     mfg_date = "JUNE - 2026"
 
 #     for _ in range(int(copies)):
