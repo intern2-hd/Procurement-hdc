@@ -1163,6 +1163,8 @@ def create_production_dispatch(user_id, user_role):
 
         processed_count = 0
 
+        from core.models.product.BOMMaterial import BOMMaterial
+
         # 3. Loop through selected SKUs (Level 2)
         for item in items_to_process:
             sku_id = item.get("sku_id")
@@ -1179,7 +1181,6 @@ def create_production_dispatch(user_id, user_role):
             parent_ticket_id_for_sfg = None
             if not monthly_item:
                 # 🚀 NEW: Allow SFGs (components of parent FGs in this plan) to be batched
-                from core.models.product.BOMMaterial import BOMMaterial
                 sfg_data = db.session.query(BOMMaterial, ManufacturingTicketLink).join(
                     ManufacturingPlanItem, ManufacturingPlanItem.sku_id == BOMMaterial.parent_id
                 ).join(
