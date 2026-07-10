@@ -1706,7 +1706,7 @@ def verify_vinculum_screenshot(file_path, expected_skus):
     }
 
 
-@ticket_resources.route("/direct-update-status", methods=["GET", "POST"])
+@ticket_resources.route("/direct-update-status", methods=["GET"], strict_slashes=False)
 def direct_update_status():
     token = request.args.get("token")
     if not token:
@@ -1714,8 +1714,8 @@ def direct_update_status():
 
     serializer = URLSafeTimedSerializer(current_app.secret_key)
     try:
-        # 30-minute expiration
-        data = serializer.loads(token, salt="ticket-email-action", max_age=5400)
+        # 3-day expiration (259200 seconds)
+        data = serializer.loads(token, salt="ticket-email-action", max_age=259200)
     except SignatureExpired:
         return "<h3>Link expired. Please reopen from portal.</h3>", 410
     except BadSignature:
@@ -1745,142 +1745,82 @@ def direct_update_status():
             SUCCESS_TEMPLATE, message=f"Ticket #{ticket_id} is already unlocked."
         )
 
-    # 3. Get Expected Data for Verification
-    ticket_skus = (
-        db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).all()
-    )
-    expected_data = []
-    for ts in ticket_skus:
-        if ts.sent_qty and ts.sent_qty > 0:
-            product = db.session.get(Product, ts.sku_id)
-            expected_data.append(
-                {
-                    "sku": product.sku if product else "Unknown",
-                    "qty": ts.sent_qty,
-                    # Bulk logic
-                    "bin": product.bin if ticket.ticket_type != "Bulk" else "Saleable",
-                }
+    # --- DB UPDATE (Directly on GET) ---
+    previous_status = ticket.status
+    try:
+        if action == "unlock":
+            ticket.is_locked = False
+            db.session.query(TicketSku).filter(
+                TicketSku.ticket_id == ticket_id
+            ).update({TicketSku.sent_qty: 0}, synchronize_session=False)
+            ticket.add_log(
+                "Ticket unlocked via email action",
+                user.email,
+            )
+        elif action == "complete":
+            ticket.status = "Completed"
+            ticket.is_locked = True
+            ticket.updated_by = user.id
+            ticket.status_remarks = (
+                "Completed via email action"
+            )
+            if not ticket.completion_date:
+                ticket.completion_date = helpers.get_ist_now()
+            ticket.add_log(
+                f"Status changed: {previous_status} → Completed via email action",
+                user.email,
             )
 
-    # --- GET: Show Upload Form ---
-    if request.method == "GET":
-        return render_template_string(
-            CONFIRMATION_PAGE_TEMPLATE, tid=ticket_id, action=action, token=token
-        )
+        db.session.commit()
 
-    # --- POST: Process Upload or Force Submit ---
-    if request.method == "POST":
-        is_force = request.form.get("force_submit") == "true"
-
-        if not is_force:
-            file = request.files.get("screenshot")
-            if not file or file.filename == "":
-                return "<h3>Error: Please upload a screenshot.</h3>", 400
-
-            # Save temp file for OCR
-            os.makedirs("temp_uploads", exist_ok=True)
-            temp_path = os.path.join("temp_uploads", f"{uuid4().hex}.png")
-            file.save(temp_path)
-
+        # 4. Trigger Notifications
+        if action == "complete":
             try:
-                # RUN VERIFICATION logic
-                verification = verify_vinculum_screenshot(temp_path, expected_data)
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-            except Exception as e:
-                if os.path.exists(temp_path):
-                    os.remove(temp_path)
-                return f"<h3>OCR Error: {str(e)}</h3>", 500
+                recipients = {user.email} if user.email else set()
+                owner = db.session.get(User, ticket.owner_id)
+                if owner and owner.email:
+                    recipients.add(owner.email)
 
-            # If mismatch or system errors found in image
-            if not verification["success"]:
-                return render_template_string(
-                    MISMATCH_TEMPLATE,
-                    tid=ticket_id,
-                    action=action,
-                    token=token,
-                    results=verification["rows"],
-                    errors=verification["errors"],
-                    # Admin roles 1 or 7
-                    can_force=user.role in [1, 2, 4, 7],
-                )
+                if (
+                    ticket.assigned_department == "Production"
+                    and ticket.ticket_type
+                    in [
+                        "Inventory",
+                        "Pendency",
+                        "Bulk",
+                        "PMN",
+                        "Order",
+                        "NPD",
+                        "NPD-Customer-Query",
+                        "Gate-Pass(GP Returnable)",
+                        "PMN-Customer-Query",
+                        "Order-Customer-Query",
+                        "Customization-Customer-Query",
+                        "Gate-Pass-Customer-Query",
+                        "Customization",
+                    ]
+                ):
+                    recipients.add("nagji@hairdramacompany.com")
+                    recipients.add("sabina.shaikh@hairdramacompany.com")
 
-        # --- DB UPDATE ---
-        previous_status = ticket.status
-        try:
-            if action == "unlock":
-                ticket.is_locked = False
-                db.session.query(TicketSku).filter(
-                    TicketSku.ticket_id == ticket_id
-                ).update({TicketSku.sent_qty: 0}, synchronize_session=False)
-                ticket.add_log(
-                    f"Ticket unlocked via email action {'(Forced)' if is_force else ''}",
-                    user.email,
-                )
-            elif action == "complete":
-                ticket.status = "Completed"
-                ticket.is_locked = True
-                ticket.updated_by = user.id
-                ticket.status_remarks = (
-                    f"Completed via email action {'(Forced)' if is_force else ''}"
-                )
-                if not ticket.completion_date:
-                    ticket.completion_date = helpers.get_ist_now()
-                ticket.add_log(
-                    f"Status changed: {previous_status} → Completed via email action {'(Forced)' if is_force else ''}",
-                    user.email,
-                )
+                if recipients:
+                    send_status_update_email(
+                        recipients=list(recipients),
+                        ticket_id=ticket_id,
+                        old_status=previous_status,
+                        new_status="Completed",
+                        project_name=ticket.project_name or "N/A",
+                        remarks="Completed via email action",
+                    )
+            except Exception as mail_err:
+                print(f"Email trigger failed: {mail_err}")
 
-            db.session.commit()
+        success_msg = f"Ticket #{ticket_id} has been {action}ed successfully."
+        return render_template_string(SUCCESS_TEMPLATE, message=success_msg)
 
-            # 4. Trigger Notifications
-            if action == "complete":
-                try:
-                    recipients = {user.email} if user.email else set()
-                    owner = db.session.get(User, ticket.owner_id)
-                    if owner and owner.email:
-                        recipients.add(owner.email)
-
-                    if (
-                        ticket.assigned_department == "Production"
-                        and ticket.ticket_type
-                        in [
-                            "Inventory",
-                            "Pendency",
-                            "Bulk",
-                            "PMN",
-                            "Order",
-                            "NPD",
-                            "NPD-Customer-Query",
-                            "Gate-Pass(GP Returnable)",
-                            "PMN-Customer-Query",
-                            "Order-Customer-Query",
-                            "Customization-Customer-Query",
-                            "Gate-Pass-Customer-Query",
-                            "Customization",
-                        ]
-                    ):
-                        recipients.add("nagji@hairdramacompany.com")
-                        recipients.add("sabina.shaikh@hairdramacompany.com")
-
-                    if recipients:
-                        send_status_update_email(
-                            recipients=list(recipients),
-                            ticket_id=ticket_id,
-                            old_status=previous_status,
-                            new_status="Completed",
-                            project_name=ticket.project_name or "N/A",
-                            remarks="Completed via email action",
-                        )
-                except Exception as mail_err:
-                    print(f"Email trigger failed: {mail_err}")
-
-            success_msg = f"Ticket #{ticket_id} has been {action}ed successfully."
-            return render_template_string(SUCCESS_TEMPLATE, message=success_msg)
-
-        except Exception as e:
-            db.session.rollback()
-            return f"<h3>Error updating ticket: {str(e)}</h3>", 500
+    except Exception as e:
+        db.session.rollback()
+        return f"<h3>Error updating ticket: {str(e)}</h3>", 500
 
 
 # update completion qty for sku
@@ -1916,6 +1856,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             return APIResponse.respond(
                 {"message": f"Ticket {ticket_id} not found"}, 404
             )
+            
+        ticket.is_final = is_final
 
         ticket_skus = (
             db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).all()
@@ -2119,8 +2061,8 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         )
 
         if should_send_mail:
-            main_admin_email = "bhaskar@hairdramacompany.com"
-            # main_admin_email = "shiva@hairdramacompany.com"
+            main_admin_email = "sabina.shaikh@hairdramacompany.com"
+            # main_admin_email = "modiutsav2003@gmail.com"
 
             # 2. Build CC list (Owner, Updater, and Utsav)
             cc_list = ["utsav@hairdramacompany.com"]
@@ -2429,6 +2371,17 @@ def unlock_ticket(user_id, user_role, ticket_id):
 
         ticket.is_locked = False
 
+        updater_email = get_user_email_by_id(user_id)
+
+        if ticket.is_final:
+            ticket.status = "Completed"
+            if not ticket.completion_date:
+                ticket.completion_date = helpers.get_ist_now()
+            ticket.status_remarks = "Completed upon unlock"
+            ticket.add_log("Ticket unlocked and marked Completed (is_final is true)", updater_email)
+        else:
+            ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
+
         (
             db.session.query(TicketSku)
             .filter(TicketSku.ticket_id == ticket_id)
@@ -2437,10 +2390,6 @@ def unlock_ticket(user_id, user_role, ticket_id):
                 synchronize_session=False,
             )
         )
-
-        # Activity Log
-        updater_email = get_user_email_by_id(user_id)
-        ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
 
         db.session.add(ticket)
         db.session.commit()
