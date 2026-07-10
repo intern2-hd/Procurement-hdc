@@ -576,7 +576,7 @@ def send_inventory_update_email(
                         {item.get('bin', '-')}
                     </td>
                     <td style="padding:8px; border:1px solid #ddd; text-align:center;">
-                        
+
                     </td>
                     <td style="padding:8px; border:1px solid #ddd; text-align:center;">
                         {item.get('qty', '-')}
@@ -946,15 +946,13 @@ def ticket_created_email(ticket, created_by_name):
     </html>
     """
 
+
 def extract_blinkit_rows(file_path):
 
     print("READING FILE:", file_path)
 
     # Read Excel directly from local file
-    df = pd.read_excel(
-        file_path,
-        engine="openpyxl"
-    )
+    df = pd.read_excel(file_path, engine="openpyxl")
 
     print("COLUMNS:", df.columns.tolist())
     print("TOTAL ROWS:", len(df))
@@ -971,19 +969,10 @@ def extract_blinkit_rows(file_path):
         unit_cost_raw = r.get("Landing Rate")
 
         # Normalize item code
-        item_code = (
-            str(item_code_raw)
-            .replace(".0", "")
-            .strip()
-        )
+        item_code = str(item_code_raw).replace(".0", "").strip()
 
         # Skip invalid/header/footer rows
-        if item_code.lower() in [
-            "nan",
-            "",
-            "total",
-            "total amount"
-        ]:
+        if item_code.lower() in ["nan", "", "total", "total amount"]:
             continue
 
         # -----------------------
@@ -1014,11 +1003,7 @@ def extract_blinkit_rows(file_path):
         barcode = None
 
         if pd.notna(upc_raw):
-            barcode = (
-                str(upc_raw)
-                .replace(".0", "")
-                .strip()
-            )
+            barcode = str(upc_raw).replace(".0", "").strip()
 
         # -----------------------
         # Unit Cost
@@ -1038,9 +1023,7 @@ def extract_blinkit_rows(file_path):
                 "mrp": mrp,
                 "barcode": barcode,
                 "product_description": (
-                    str(desc_raw).strip()
-                    if pd.notna(desc_raw)
-                    else None
+                    str(desc_raw).strip() if pd.notna(desc_raw) else None
                 ),
                 "unit_cost": unit_cost,
             }
@@ -1815,7 +1798,9 @@ def extract_eway_bill_fields(file_path: str) -> Dict[str, Optional[str]]:
     # --------------------------------------------------
     # 5. DOCUMENT DATE
     # --------------------------------------------------
-    date_m = re.search(r"Doc(?:ument)?\.?\s*Date\s*[:\-]?\s*([\d/\-]{8,10})", joined_text, re.I)
+    date_m = re.search(
+        r"Doc(?:ument)?\.?\s*Date\s*[:\-]?\s*([\d/\-]{8,10})", joined_text, re.I
+    )
     extracted["doc_date"] = date_m.group(1).strip() if date_m else None
 
     extracted["raw_extracted"] = {"text_sample": text[:1000]}
@@ -2428,79 +2413,81 @@ def customization_ticket_email(ticket, created_by):
     """
 
 
+@async_task
 def send_pendency_update_email(
-    subject, items, action_type, updater_email, action_date=None, remark_text=None
+    app, subject, items, action_type, updater_email, action_date=None, remark_text=None
 ):
-    try:
-        mail = setup_mail()
+    with app.app_context():
+        try:
+            mail = setup_mail()
 
-        # 1. Base recipients (Common for both)
-        recipients = [
-            "nagji@hairdramacompany.com",
-            "sabina.shaikh@hairdramacompany.com",
-        ]
-        # recipients = ["shiva@hairdramacompany.com"]
-
-        # 2. Priority Specific (Add extra people if it's a priority update)
-        if action_type == "Priority Update":
-            priority_extras = [
-                "Preksha@hairdramacompany.com",
-                "banshi.makadiya@hairdramacompany.com",
-                "nilesh.waghela@hairdramacompany.com",
-                "kusum.chauhan@hairdramacompany.com",
+            # 1. Base recipients (Common for both)
+            recipients = [
+                "nagji@hairdramacompany.com",
+                "sabina.shaikh@hairdramacompany.com",
             ]
-            recipients.extend(priority_extras)
+            # recipients = ["shiva@hairdramacompany.com"]
 
-        # 3. Setup CC
-        cc_list = []
-        if updater_email:
-            cc_list.append(updater_email)
+            # 2. Priority Specific (Add extra people if it's a priority update)
+            if action_type == "Priority Update":
+                priority_extras = [
+                    "Preksha@hairdramacompany.com",
+                    "banshi.makadiya@hairdramacompany.com",
+                    "nilesh.waghela@hairdramacompany.com",
+                    "kusum.chauhan@hairdramacompany.com",
+                ]
+                recipients.extend(priority_extras)
 
-        # Build Table Rows
-        table_rows = ""
-        for order, sku, qty in items:
-            table_rows += f"""
-            <tr>
-                <td style="padding:8px; border:1px solid #ddd;">{order}</td>
-                <td style="padding:8px; border:1px solid #ddd;">{sku}</td>
-                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{qty if qty is not None else 0}</td>
-            </tr>
+            # 3. Setup CC
+            cc_list = []
+            if updater_email:
+                cc_list.append(updater_email)
+
+            # Build Table Rows
+            table_rows = ""
+            for order, sku, qty in items:
+                table_rows += f"""
+                <tr>
+                    <td style="padding:8px; border:1px solid #ddd;">{order}</td>
+                    <td style="padding:8px; border:1px solid #ddd;">{sku}</td>
+                    <td style="padding:8px; border:1px solid #ddd; text-align:center;">{qty if qty is not None else 0}</td>
+                </tr>
+                """
+
+            html_body = f"""
+            <p>Hello,</p>
+            <p>The following items have been updated by <b>{updater_email}</b>:</p>
+            <p><b>Action:</b> {action_type}</p>
+            {f'<p><b>Dispatch Date:</b> {action_date}</p>' if action_date else ''}
+            {f'<p><b>Remark:</b> {remark_text}</p>' if remark_text else ''}
+
+            <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd;">
+                <thead>
+                    <tr style="background-color: #f2f2f2;">
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Order No</th>
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">SKU</th>
+                        <th style="padding:8px; border:1px solid #ddd; text-align:left;">Open Qty</th>
+                    </tr>
+                </thead>
+                <tbody>{table_rows}</tbody>
+            </table>
+            <p>Regards,<br><b>Tech Team – HDC</b></p>
             """
 
-        html_body = f"""
-        <p>Hello,</p>
-        <p>The following items have been updated by <b>{updater_email}</b>:</p>
-        <p><b>Action:</b> {action_type}</p>
-        {f'<p><b>Dispatch Date:</b> {action_date}</p>' if action_date else ''}
-        {f'<p><b>Remark:</b> {remark_text}</p>' if remark_text else ''}
+            msg = Message(
+                subject=subject,
+                recipients=list(set(recipients)),  # Use set to avoid duplicates
+                cc=list(set(cc_list)),
+                html=html_body,
+                sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            )
 
-        <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd;">
-            <thead>
-                <tr style="background-color: #f2f2f2;">
-                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">Order No</th>
-                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">SKU</th>
-                    <th style="padding:8px; border:1px solid #ddd; text-align:left;">Open Qty</th>
-                </tr>
-            </thead>
-            <tbody>{table_rows}</tbody>
-        </table>
-        <p>Regards,<br><b>Tech Team – HDC</b></p>
-        """
-
-        msg = Message(
-            subject=subject,
-            recipients=list(set(recipients)),  # Use set to avoid duplicates
-            cc=list(set(cc_list)),
-            html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
-        )
-
-        with mail.connect() as conn:
-            conn.send(msg)
-        return True
-    except Exception as e:
-        print(f"❌ Mail failed: {e}")
-        return False
+            with mail.connect() as conn:
+                conn.send(msg)
+            return True
+        except Exception as e:
+            print(f"❌ Mail failed: {e}")
+            return False
 
 
 def extract_pincode_and_city(address: str):
@@ -3196,14 +3183,13 @@ def generate_summary_html(owner_name, buckets):
     """
 
 
-
-
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\d[A-Z0-9]{2}\b"
 
 
 # ---------------------------------------------------
 # SAFE FLOAT
 # ---------------------------------------------------
+
 
 def safe_float(v):
 
@@ -3227,6 +3213,7 @@ def safe_float(v):
 # SAFE INT
 # ---------------------------------------------------
 
+
 def safe_int(v):
 
     try:
@@ -3244,6 +3231,7 @@ def safe_int(v):
 # NORMALIZE TEXT
 # ---------------------------------------------------
 
+
 def normalize_text(v):
 
     if pd.isna(v):
@@ -3256,24 +3244,18 @@ def normalize_text(v):
 # CITY / STATE / PINCODE
 # ---------------------------------------------------
 
+
 def extract_city_state_pincode(address_text):
 
     city = None
     state = None
     pincode = None
 
-    lines = [
-        line.strip()
-        for line in address_text.splitlines()
-        if line.strip()
-    ]
+    lines = [line.strip() for line in address_text.splitlines() if line.strip()]
 
     for line in lines:
 
-        match = re.search(
-            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)\s*-\s*(\d{6})",
-            line
-        )
+        match = re.search(r"([A-Za-z\s]+),\s*([A-Za-z\s]+)\s*-\s*(\d{6})", line)
 
         if match:
 
@@ -3292,6 +3274,7 @@ def extract_city_state_pincode(address_text):
 # MAIN EXTRACT FUNCTION
 # ---------------------------------------------------
 
+
 def extract_swiggy_excel_data(file_url):
 
     # ---------------------------------------------------
@@ -3306,28 +3289,15 @@ def extract_swiggy_excel_data(file_url):
     # RAW EXCEL
     # ---------------------------------------------------
 
-    raw_df = pd.read_excel(
-        excel_data,
-        header=None
-    )
+    raw_df = pd.read_excel(excel_data, header=None)
 
     # ---------------------------------------------------
     # FULL TEXT
     # ---------------------------------------------------
 
     full_text = "\n".join(
-
         [
-            " ".join(
-
-                [
-                    normalize_text(cell)
-                    for cell in row
-                    if normalize_text(cell)
-                ]
-
-            )
-
+            " ".join([normalize_text(cell) for cell in row if normalize_text(cell)])
             for _, row in raw_df.iterrows()
         ]
     )
@@ -3341,11 +3311,7 @@ def extract_swiggy_excel_data(file_url):
 
     po_number = None
 
-    po_match = re.search(
-        r"PO\s*No\s*[:\-]?\s*([A-Z0-9]+)",
-        full_text,
-        re.I
-    )
+    po_match = re.search(r"PO\s*No\s*[:\-]?\s*([A-Z0-9]+)", full_text, re.I)
 
     if po_match:
 
@@ -3358,19 +3324,14 @@ def extract_swiggy_excel_data(file_url):
     po_date = None
 
     date_match = re.search(
-        r"PO\s*Date\s*[:\-]?\s*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})",
-        full_text,
-        re.I
+        r"PO\s*Date\s*[:\-]?\s*([A-Za-z]{3}\s+\d{1,2},\s+\d{4})", full_text, re.I
     )
 
     if date_match:
 
         try:
 
-            po_date = datetime.strptime(
-                date_match.group(1).strip(),
-                "%b %d, %Y"
-            ).date()
+            po_date = datetime.strptime(date_match.group(1).strip(), "%b %d, %Y").date()
 
         except:
 
@@ -3382,19 +3343,13 @@ def extract_swiggy_excel_data(file_url):
 
     total_amount = None
 
-    total_match = re.search(
-        r"Grand\s+Total\s*\(INR\)\s*([\d,]+\.\d+)",
-        full_text,
-        re.I
-    )
+    total_match = re.search(r"Grand\s+Total\s*\(INR\)\s*([\d,]+\.\d+)", full_text, re.I)
 
     if total_match:
 
         try:
 
-            total_amount = float(
-                total_match.group(1).replace(",", "")
-            )
+            total_amount = float(total_match.group(1).replace(",", ""))
 
         except:
 
@@ -3406,22 +3361,11 @@ def extract_swiggy_excel_data(file_url):
 
     ship_phone = None
 
-    all_numbers = re.findall(
-        r"\b[6-9]\d{9}\b",
-        full_text
-    )
+    all_numbers = re.findall(r"\b[6-9]\d{9}\b", full_text)
 
-    blocked_numbers = [
-        "9067666770"
-    ]
+    blocked_numbers = ["9067666770"]
 
-    valid_numbers = [
-
-        num
-        for num in all_numbers
-        if num not in blocked_numbers
-
-    ]
+    valid_numbers = [num for num in all_numbers if num not in blocked_numbers]
 
     if valid_numbers:
 
@@ -3434,28 +3378,16 @@ def extract_swiggy_excel_data(file_url):
     ship_address = None
 
     address_match = re.search(
-        r"Shipping\s+Address(.*?)(?:S\.?\s*No|Item\s*Code)",
-        full_text,
-        re.S | re.I
+        r"Shipping\s+Address(.*?)(?:S\.?\s*No|Item\s*Code)", full_text, re.S | re.I
     )
 
     if address_match:
 
         raw_block = address_match.group(1)
 
-        raw_block = re.sub(
-            r"\n+",
-            "\n",
-            raw_block
-        )
+        raw_block = re.sub(r"\n+", "\n", raw_block)
 
-        lines = [
-
-            line.strip()
-            for line in raw_block.splitlines()
-            if line.strip()
-
-        ]
+        lines = [line.strip() for line in raw_block.splitlines() if line.strip()]
 
         cleaned_lines = []
 
@@ -3465,15 +3397,10 @@ def extract_swiggy_excel_data(file_url):
 
             lower_line = line.lower()
 
-        # remove garbage header leftovers
-            if lower_line in [
-               "s.",
-               "s",
-               "s.no",
-               "no"
-            ]:
-              
-               continue
+            # remove garbage header leftovers
+            if lower_line in ["s.", "s", "s.no", "no"]:
+
+                continue
 
             if line not in seen:
 
@@ -3481,9 +3408,7 @@ def extract_swiggy_excel_data(file_url):
 
                 seen.add(line)
 
-        ship_address = "\n".join(
-            cleaned_lines
-        )
+        ship_address = "\n".join(cleaned_lines)
 
     print("FINAL ADDRESS")
     print(ship_address)
@@ -3498,13 +3423,7 @@ def extract_swiggy_excel_data(file_url):
 
     if ship_address:
 
-        (
-            ship_city,
-            ship_state,
-            ship_pincode
-        ) = extract_city_state_pincode(
-            ship_address
-        )
+        (ship_city, ship_state, ship_pincode) = extract_city_state_pincode(ship_address)
 
     # ---------------------------------------------------
     # GST NUMBER
@@ -3514,10 +3433,7 @@ def extract_swiggy_excel_data(file_url):
 
     if ship_address:
 
-        gst_match = re.search(
-            GST_REGEX,
-            ship_address
-        )
+        gst_match = re.search(GST_REGEX, ship_address)
 
         if gst_match:
 
@@ -3531,19 +3447,9 @@ def extract_swiggy_excel_data(file_url):
 
     for idx, row in raw_df.iterrows():
 
-        row_text = " ".join(
+        row_text = " ".join([normalize_text(x).lower() for x in row])
 
-            [
-                normalize_text(x).lower()
-                for x in row
-            ]
-
-        )
-
-        if (
-            "item code" in row_text
-            and "qty" in row_text
-        ):
+        if "item code" in row_text and "qty" in row_text:
 
             header_row_index = idx
 
@@ -3551,9 +3457,7 @@ def extract_swiggy_excel_data(file_url):
 
     if header_row_index is None:
 
-        raise Exception(
-            "Could not identify item table header"
-        )
+        raise Exception("Could not identify item table header")
 
     # ---------------------------------------------------
     # READ TABLE
@@ -3561,10 +3465,7 @@ def extract_swiggy_excel_data(file_url):
 
     excel_data.seek(0)
 
-    df = pd.read_excel(
-        excel_data,
-        header=header_row_index
-    )
+    df = pd.read_excel(excel_data, header=header_row_index)
 
     # ---------------------------------------------------
     # NORMALIZE COLUMNS
@@ -3576,11 +3477,7 @@ def extract_swiggy_excel_data(file_url):
 
         col = normalize_text(col).lower()
 
-        col = re.sub(
-            r"\s+",
-            " ",
-            col
-        )
+        col = re.sub(r"\s+", " ", col)
 
         normalized_columns.append(col)
 
@@ -3622,17 +3519,12 @@ def extract_swiggy_excel_data(file_url):
 
     for _, r in df.iterrows():
 
-        item_code = normalize_text(
-            r.get("item code")
-        ).replace(".0", "")
+        item_code = normalize_text(r.get("item code")).replace(".0", "")
 
         if not item_code:
             continue
 
-        if item_code.lower() in [
-            "total",
-            "nan"
-        ]:
+        if item_code.lower() in ["total", "nan"]:
             continue
 
         # -----------------------------------
@@ -3643,25 +3535,19 @@ def extract_swiggy_excel_data(file_url):
 
         if unit_base_cost_idx is not None:
 
-            unit_base_cost = safe_float(
-                r.iloc[unit_base_cost_idx]
-            )
+            unit_base_cost = safe_float(r.iloc[unit_base_cost_idx])
 
         igst_rate = 0
 
         if igst_rate_idx is not None:
 
-            igst_rate = safe_float(
-                r.iloc[igst_rate_idx]
-            ) or 0
+            igst_rate = safe_float(r.iloc[igst_rate_idx]) or 0
 
         igst_amount = None
 
         if igst_amount_idx is not None:
 
-            igst_amount = safe_float(
-                r.iloc[igst_amount_idx]
-            )
+            igst_amount = safe_float(r.iloc[igst_amount_idx])
 
         # -----------------------------------
         # GST ADDITION
@@ -3671,74 +3557,34 @@ def extract_swiggy_excel_data(file_url):
 
         if unit_base_cost and igst_rate:
 
-            gst_value = (
-                unit_base_cost * igst_rate
-            ) / 100
+            gst_value = (unit_base_cost * igst_rate) / 100
 
-            final_unit_cost = round(
-                unit_base_cost + gst_value,
-                3
-            )
+            final_unit_cost = round(unit_base_cost + gst_value, 3)
 
-        print(
-            "BASE:",
-            unit_base_cost,
-            "IGST:",
-            igst_rate,
-            "FINAL:",
-            final_unit_cost
-        )
+        print("BASE:", unit_base_cost, "IGST:", igst_rate, "FINAL:", final_unit_cost)
 
         # -----------------------------------
         # ITEM
         # -----------------------------------
 
         item = {
-
             "item_code": item_code,
-
-            "product_description": normalize_text(
-                r.get("item desc")
-            ),
-
-            "hsn_code": normalize_text(
-                r.get("hsn code")
-            ),
-
-            "qty": safe_int(
-                r.get("qty")
-            ),
-
-            "mrp": safe_float(
-                r.get("mrp")
-            ),
-
+            "product_description": normalize_text(r.get("item desc")),
+            "hsn_code": normalize_text(r.get("hsn code")),
+            "qty": safe_int(r.get("qty")),
+            "mrp": safe_float(r.get("mrp")),
             # FINAL COST WITH GST
             "unit_base_cost": final_unit_cost,
-
-            "taxable_value": safe_float(
-                r.get("taxable value (inr)")
-            ),
-
+            "taxable_value": safe_float(r.get("taxable value (inr)")),
             "gst_percent": igst_rate,
-
             "gst_amount": igst_amount,
-
-            "total_amount": safe_float(
-                r.get("total (inr)")
-            ),
-
+            "total_amount": safe_float(r.get("total (inr)")),
             # SHIPPING
             "ship_address": ship_address,
-
             "ship_city": ship_city,
-
             "ship_state": ship_state,
-
             "ship_pincode": ship_pincode,
-
             "ship_phone": ship_phone,
-
             "gst_no": gst_no,
         }
 
@@ -3749,25 +3595,12 @@ def extract_swiggy_excel_data(file_url):
     # ---------------------------------------------------
 
     return {
-
         "po_number": po_number,
-
         "po_date": po_date,
-
         "vendor_name": "Swiggy",
-
         "total_amount": total_amount,
-
         "items": items,
     }
-
-
-
-
-
-
-
-
 
 
 GST_REGEX = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[A-Z0-9]\b"
@@ -3790,7 +3623,6 @@ def clean_text(text):
 
 
 def extract_swiggy_vinculum_invoice_fields(pdf_path):
-
     """
     Extract required data from Swiggy Vinculum Invoice PDF
     """
@@ -3820,17 +3652,11 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
 
     external_order_no = None
 
-    ext_match = re.search(
-        r"Extern\s+Order\s+No\s*:\s*([A-Z0-9]+)",
-        text,
-        re.I
-    )
+    ext_match = re.search(r"Extern\s+Order\s+No\s*:\s*([A-Z0-9]+)", text, re.I)
 
     if ext_match:
 
-        external_order_no = (
-            ext_match.group(1).strip()
-        )
+        external_order_no = ext_match.group(1).strip()
 
     # ---------------------------------------------------
     # ORDER NO
@@ -3838,17 +3664,11 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
 
     order_no = None
 
-    order_match = re.search(
-        r"(?<!Extern\s)Order\s+No\s*:\s*([A-Z0-9]+)",
-        text,
-        re.I
-    )
+    order_match = re.search(r"(?<!Extern\s)Order\s+No\s*:\s*([A-Z0-9]+)", text, re.I)
 
     if order_match:
 
-        order_no = (
-            order_match.group(1).strip()
-        )
+        order_no = order_match.group(1).strip()
 
     # ---------------------------------------------------
     # INVOICE NO
@@ -3856,17 +3676,11 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
 
     invoice_no = None
 
-    invoice_match = re.search(
-        r"Invoice\s+No\s*:\s*([A-Z0-9\/\-]+)",
-        text,
-        re.I
-    )
+    invoice_match = re.search(r"Invoice\s+No\s*:\s*([A-Z0-9\/\-]+)", text, re.I)
 
     if invoice_match:
 
-        invoice_no = (
-            invoice_match.group(1).strip()
-        )
+        invoice_no = invoice_match.group(1).strip()
 
     # ---------------------------------------------------
     # GRAND TOTAL
@@ -3874,19 +3688,13 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
 
     grand_total = None
 
-    grand_match = re.search(
-        r"Grand\s+Total\s+([0-9,]+\.\d+)",
-        text,
-        re.I
-    )
+    grand_match = re.search(r"Grand\s+Total\s+([0-9,]+\.\d+)", text, re.I)
 
     if grand_match:
 
         try:
 
-            grand_total = float(
-                grand_match.group(1).replace(",", "")
-            )
+            grand_total = float(grand_match.group(1).replace(",", ""))
 
         except:
 
@@ -3902,29 +3710,21 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
     address_match = re.search(
         r"Billing\s+Address\s+Shipping\s+Address(.*?)(?:S\.No|Item\s+Code)",
         text,
-        re.S | re.I
+        re.S | re.I,
     )
 
     if address_match:
 
-        full_address_block = (
-            address_match.group(1).strip()
-        )
+        full_address_block = address_match.group(1).strip()
 
-        full_address_block = clean_text(
-            full_address_block
-        )
+        full_address_block = clean_text(full_address_block)
 
         # ---------------------------------------------------
         # SPLIT DUPLICATE BLOCKS
         # Usually same address repeated twice
         # ---------------------------------------------------
 
-        lines = [
-            x.strip()
-            for x in full_address_block.split("\n")
-            if x.strip()
-        ]
+        lines = [x.strip() for x in full_address_block.split("\n") if x.strip()]
 
         # Split into 2 equal halves if duplicated
         mid = len(lines) // 2
@@ -3948,16 +3748,11 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
 
     if shipping_address:
 
-        gst_match = re.search(
-            GST_REGEX,
-            shipping_address
-        )
+        gst_match = re.search(GST_REGEX, shipping_address)
 
         if gst_match:
 
-            ship_gstin_number = (
-                gst_match.group(0)
-            )
+            ship_gstin_number = gst_match.group(0)
 
     # ---------------------------------------------------
     # CITY / STATE / PINCODE
@@ -3970,71 +3765,39 @@ def extract_swiggy_vinculum_invoice_fields(pdf_path):
     if shipping_address:
 
         city_match = re.search(
-            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)-(\d{6})",
-            shipping_address,
-            re.I
+            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)-(\d{6})", shipping_address, re.I
         )
 
         if city_match:
 
-            ship_city = (
-                city_match.group(1).strip()
-            )
+            ship_city = city_match.group(1).strip()
 
-            ship_state = (
-                city_match.group(2).strip()
-            )
+            ship_state = city_match.group(2).strip()
 
-            ship_pincode = (
-                city_match.group(3).strip()
-            )
+            ship_pincode = city_match.group(3).strip()
 
     # ---------------------------------------------------
     # FINAL RESPONSE
     # ---------------------------------------------------
 
     extracted = {
-
-        "external_order_no":
-            external_order_no,
-
-        "order_no":
-            order_no,
-
-        "invoice_no":
-            invoice_no,
-
-        "grand_total":
-            grand_total,
-
-        "billing_address":
-            billing_address,
-
-        "shipping_address":
-            shipping_address,
-
-        "ship_city":
-            ship_city,
-
-        "ship_state":
-            ship_state,
-
-        "ship_pincode":
-            ship_pincode,
-
-        "ship_gst":
-            ship_gstin_number,
-
-        "raw_text":
-            text[:5000]
+        "external_order_no": external_order_no,
+        "order_no": order_no,
+        "invoice_no": invoice_no,
+        "grand_total": grand_total,
+        "billing_address": billing_address,
+        "shipping_address": shipping_address,
+        "ship_city": ship_city,
+        "ship_state": ship_state,
+        "ship_pincode": ship_pincode,
+        "ship_gst": ship_gstin_number,
+        "raw_text": text[:5000],
     }
 
     print("EXTRACTED DATA")
     print(extracted)
 
     return extracted
-
-
 
 
 # Content tIcket mail integration../
@@ -4082,7 +3845,7 @@ def social_ticket_created_email(
               </td>
             </tr>
 
-            
+
 
             <tr>
               <td style="padding:8px 0;">
@@ -4114,7 +3877,7 @@ def social_ticket_created_email(
               </td>
             </tr>
 
-            
+
 
             <tr>
               <td style="padding:8px 0;">
@@ -4192,21 +3955,22 @@ def social_ticket_created_email(
     """
 
 
-
 def social_ticket_update_email(
     ticket,
     changes,
     updated_by_name,
 ):
 
-    changes_html = "".join([
-        f"""
+    changes_html = "".join(
+        [
+            f"""
         <li style="margin-bottom:8px;">
             {change}
         </li>
         """
-        for change in changes
-    ])
+            for change in changes
+        ]
+    )
 
     return f"""
     <html>

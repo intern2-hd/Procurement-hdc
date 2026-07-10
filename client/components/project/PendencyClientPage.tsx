@@ -1,7 +1,7 @@
 "use client";
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import useSearchStore from "@/stores/searchStore";
 import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
@@ -12,6 +12,7 @@ import GapTicketCreatorModal from "../GapTicketCreatorModal";
 import { User } from "@/middleware/models/User";
 import { UsersService } from "@/middleware";
 import { Product, ProductsService } from "@/middleware";
+import { AddPlaceholderOrderDialog } from "./AddPlaceholderOrderDialog";
 import { Button } from "@/components/ui/button";
 import { OrderSummary } from "../order-summary";
 
@@ -21,7 +22,7 @@ const PendencyUploadDialog = dynamic(() =>
 );
 import { toast } from "sonner";
 import { format, formatDistanceToNow, subDays } from "date-fns";
-import { ChevronDown, Edit3 } from "lucide-react";
+import { ChevronDown, Edit3, Loader2 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -57,6 +58,8 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import useTimestampStore from "@/stores/timestampStore";
+
 type NestedOrderSku = OrderSku & {
   subRows?: OrderSku[];
 };
@@ -107,10 +110,24 @@ function PendencyClientPage() {
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [rowSelection, setRowSelection] = useState<Record<string, boolean>>({});
   const [stockDialogOpen, setStockDialogOpen] = useState(false);
+  const [placeholderDialogOpen, setPlaceholderDialogOpen] = useState(false);
   const [isRemarksDialogOpen, setIsRemarksDialogOpen] = useState(false);
   const [isPriorityDialogOpen, setIsPriorityDialogOpen] = useState(false);
   const [actionableDate, setActionableDate] = useState<Date | undefined>(undefined);
   const userRole = useStore((state) => state.user?.role);
+  const invalidateCache = useTimestampStore((state) => state.invalidateCache);
+
+  // --- Loading states for double-click prevention ---
+  const [isStatusUpdating, setIsStatusUpdating] = useState(false);
+  const [isPriorityUpdating, setIsPriorityUpdating] = useState(false);
+  const [isRemarksUpdating, setIsRemarksUpdating] = useState(false);
+
+  // 🔹 Closed Tab Pagination State
+  const [closedSkus, setClosedSkus] = useState<OrderSku[]>([]);
+  const [closedPage, setClosedPage] = useState(1);
+  const [closedTotalPages, setClosedTotalPages] = useState(1);
+  const [closedTotalOrders, setClosedTotalOrders] = useState(0);
+  const [isFetchingClosed, setIsFetchingClosed] = useState(false);
 
   // This state will hold the item(s) to be updated
   const [remarkUpdateData, setRemarkUpdateData] = useState<{
@@ -119,7 +136,7 @@ function PendencyClientPage() {
   } | null>(null);
   const [viewRemark, setViewRemark] = React.useState<string | null>(null);
 
-  // Main data loading function
+  // Main data loading function (Pending + Actions)
   const loadAllData = async () => {
     const valid = await validationToken();
     if (!valid) {
@@ -150,6 +167,38 @@ function PendencyClientPage() {
       setIsLoading(false);
     }
   };
+
+  const loadClosedOrders = useCallback(
+    async (page: number, search: string, isLoadMore: boolean = false) => {
+      try {
+        setIsFetchingClosed(true);
+        const res = await OrderSkuService.getClosedOrders(page, 20, search);
+        if (isLoadMore) {
+          setClosedSkus((prev) => [...prev, ...res.items]);
+        } else {
+          setClosedSkus(res.items);
+        }
+        setClosedTotalPages(res.pages);
+        setClosedTotalOrders(res.total_orders);
+      } catch (err) {
+        console.error("Failed to load closed orders", err);
+        toast.error("Failed to load closed orders");
+      } finally {
+        setIsFetchingClosed(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (activeTab === "Closed") {
+      const handler = setTimeout(() => {
+        setClosedPage(1); // Reset page on new search
+        loadClosedOrders(1, searchTerm, false);
+      }, 400); // Debounce search
+      return () => clearTimeout(handler);
+    }
+  }, [activeTab, searchTerm, loadClosedOrders]);
 
   // Function to load the last upload time
   const fetchLastUploadTime = async () => {
@@ -309,6 +358,7 @@ function PendencyClientPage() {
     // 1. Get the new remark text (or null)
     const newRemarkText = remarks.trim() === "" ? null : remarks.trim();
 
+    setIsRemarksUpdating(true);
     try {
       const res = await OrderSkuService.updateRemarks({
         items: remarkUpdateData.items,
@@ -340,9 +390,29 @@ function PendencyClientPage() {
         return sku;
       };
 
-      // 4. Manually update the 'allSkus' state
+      // 4. Manually update BOTH allSkus and actionableSkus (no extra API call)
       setAllSkus((prevSkus) => prevSkus.map(updateSkuLogic));
-      await fetchActionableOrders();
+      setActionableSkus((prev) => {
+        let updated = prev.map(updateSkuLogic);
+        if (!newRemarkText) {
+          // If remark was cleared, remove from actionable if it has no priority
+          updated = updated.filter((s) => {
+            const wasUpdated = updatedKeys.has(`${s.extern_order_no}-${s.sku}`);
+            return !wasUpdated || s.priority_flag;
+          });
+        } else {
+          // If remark was set, add to actionable if not already there
+          const existingKeys = new Set(
+            updated.map((s) => `${s.extern_order_no}-${s.sku}`),
+          );
+          const newlyActionable = allSkus
+            .filter((s) => updatedKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .filter((s) => !existingKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .map(updateSkuLogic);
+          updated = [...newlyActionable, ...updated];
+        }
+        return updated;
+      });
 
       // 5. Clear selection and close dialog
       setRowSelection({});
@@ -351,15 +421,8 @@ function PendencyClientPage() {
     } catch (err: any) {
       console.error("Remarks Update Error: ", err);
       toast.error("Failed to update remarks", { description: err.message });
-    }
-  };
-  const fetchActionableOrders = async () => {
-    try {
-      const actionsData = await OrderSkuService.getActionableOrders();
-      setActionableSkus(actionsData);
-    } catch (error) {
-      console.error("Failed to refresh actionable orders:", error);
-      toast.error("Failed to refresh Actions tab.");
+    } finally {
+      setIsRemarksUpdating(false);
     }
   };
 
@@ -379,6 +442,7 @@ function PendencyClientPage() {
         fromDateStr,
         toDateStr,
       );
+      invalidateCache();
       toast.success(res.message || "File uploaded successfully!", {
         description: `Inserted: ${res.inserted}, Updated: ${res.updated}, Closed: ${res.closed}`,
       });
@@ -410,6 +474,7 @@ function PendencyClientPage() {
 
     try {
       const res = await OrderSkuService.postStockUpload(file);
+      invalidateCache();
       toast.success(res.message || "Stock uploaded successfully!", {
         description: `Updated: ${res.updated}, Skipped: ${res.skipped}, Reset: ${res.reset}, Total_uploaded: ${res.total_uploaded}`,
       });
@@ -460,6 +525,7 @@ function PendencyClientPage() {
       }...`,
     );
 
+    setIsPriorityUpdating(true);
     try {
       const res = await OrderSkuService.updatePriority({
         items: itemsToUpdate,
@@ -489,12 +555,35 @@ function PendencyClientPage() {
         return sku;
       };
       setAllSkus((prevSkus) => prevSkus.map(updateSkuLogic));
-      await fetchActionableOrders();
+      // Optimistic update for actionableSkus (no extra API call)
+      setActionableSkus((prev) => {
+        let updated = prev.map(updateSkuLogic);
+        if (!priorityFlag) {
+          // Removing priority: items may no longer be actionable (only if no remarks)
+          updated = updated.filter((s) => {
+            const wasUpdated = updatedKeys.has(`${s.extern_order_no}-${s.sku}`);
+            return !wasUpdated || s.remarks || s.priority_flag;
+          });
+        } else {
+          // Setting priority: add to actionable if not already there
+          const existingKeys = new Set(
+            updated.map((s) => `${s.extern_order_no}-${s.sku}`),
+          );
+          const newlyActionable = allSkus
+            .filter((s) => updatedKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .filter((s) => !existingKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .map(updateSkuLogic);
+          updated = [...newlyActionable, ...updated];
+        }
+        return updated;
+      });
       setRowSelection({});
       setIsPriorityDialogOpen(false);
     } catch (err: any) {
       console.error("Priority Update Error: ", err);
       toast.error("Failed to update priority", { description: err.message });
+    } finally {
+      setIsPriorityUpdating(false);
     }
   };
 
@@ -517,12 +606,10 @@ function PendencyClientPage() {
 
     const pending: OrderSku[] = [];
     const oldPendency: OrderSku[] = [];
-    const closed: OrderSku[] = [];
     const actions: OrderSku[] = [];
 
     for (const sku of allSkus) {
-      if (sku.app_status === "Closed") closed.push(sku);
-      else if (new Date(sku.order_date) < ninetyDaysAgo) oldPendency.push(sku);
+      if (new Date(sku.order_date) < ninetyDaysAgo) oldPendency.push(sku);
       else pending.push(sku);
     }
     for (const sku of actionableSkus) {
@@ -531,10 +618,11 @@ function PendencyClientPage() {
 
     const getUniqueOrders = (list: OrderSku[]) =>
       new Set(list.map((i) => i.extern_order_no)).size;
+
     const newCounts = {
       Pending: getUniqueOrders(pending),
       "Old Pendency": getUniqueOrders(oldPendency),
-      Closed: getUniqueOrders(closed),
+      Closed: closedTotalOrders, // API-provided total
       Actions: getUniqueOrders(actions),
     };
 
@@ -542,22 +630,24 @@ function PendencyClientPage() {
       activeTab === "Old Pendency"
         ? oldPendency
         : activeTab === "Closed"
-          ? closed
-          : activeTab === "Actions" // Add this case
+          ? closedSkus
+          : activeTab === "Actions"
             ? actions
             : pending;
 
-    const filtered = term
-      ? activeList.filter((sku) =>
-          [
-            sku.extern_order_no,
-            sku.sku,
-            sku.customer_name,
-            sku.order_status,
-            sku.line_status,
-          ].some((v) => v?.toLowerCase().includes(term)),
-        )
-      : activeList;
+    // Apply local search filtering ONLY for non-Closed tabs (Closed is server-side filtered)
+    const filtered =
+      term && activeTab !== "Closed"
+        ? activeList.filter((sku) =>
+            [
+              sku.extern_order_no,
+              sku.sku,
+              sku.customer_name,
+              sku.order_status,
+              sku.line_status,
+            ].some((v) => v?.toLowerCase().includes(term)),
+          )
+        : activeList;
 
     // Group by order no once
     const grouped = Object.values(
@@ -574,7 +664,14 @@ function PendencyClientPage() {
     }));
 
     return { groupedData: grouped, counts: newCounts };
-  }, [allSkus, actionableSkus, activeTab, searchTerm]);
+  }, [
+    allSkus,
+    actionableSkus,
+    activeTab,
+    searchTerm,
+    closedSkus,
+    closedTotalOrders,
+  ]);
 
   // 🔹 This function updates the app_status for the selected rows
   const handleUpdateStatus = async (newStatus: "Pending" | "Closed") => {
@@ -592,6 +689,7 @@ function PendencyClientPage() {
 
     toast.info(`Updating ${itemsToUpdate.length} items to "${newStatus}"...`);
 
+    setIsStatusUpdating(true);
     try {
       const res = await OrderSkuService.updateStatus({
         items: itemsToUpdate,
@@ -613,11 +711,22 @@ function PendencyClientPage() {
       };
 
       setAllSkus((prevSkus) => prevSkus.map(updateSkuLogic));
-      await fetchActionableOrders();
+      // Optimistic update for actionableSkus (no extra API call)
+      if (newStatus === "Closed") {
+        // Closed items are no longer actionable
+        setActionableSkus((prev) =>
+          prev.filter((s) => !updatedKeys.has(`${s.extern_order_no}-${s.sku}`)),
+        );
+      } else {
+        // Re-opened items: update their status
+        setActionableSkus((prev) => prev.map(updateSkuLogic));
+      }
       setRowSelection({});
     } catch (err: any) {
       console.error("Status Update Error: ", err);
       toast.error("Failed to update status", { description: err.message });
+    } finally {
+      setIsStatusUpdating(false);
     }
   };
   const memoHandleEditRemark = React.useCallback(handleEditRemark, [rowSelection]);
@@ -679,6 +788,9 @@ function PendencyClientPage() {
             </div>
 
             <div className="flex gap-3">
+              <Button onClick={() => setPlaceholderDialogOpen(true)}>
+                Add Order
+              </Button>
               <Button onClick={() => setUploadDialogOpen(true)}>
                 Upload Pendency
               </Button>
@@ -697,6 +809,18 @@ function PendencyClientPage() {
                 open={stockDialogOpen}
                 setOpen={setStockDialogOpen}
                 hideDatePickers
+              />
+
+              <AddPlaceholderOrderDialog
+                open={placeholderDialogOpen}
+                onOpenChange={setPlaceholderDialogOpen}
+                allSkus={allProducts}
+                onSuccess={(createdItems: OrderSku[]) => {
+                  // Optimistic insert — no full page refresh needed
+                  if (createdItems && createdItems.length > 0) {
+                    setAllSkus((prev) => [...prev, ...createdItems]);
+                  }
+                }}
               />
             </div>
           </div>
@@ -749,7 +873,7 @@ function PendencyClientPage() {
         // All other tabs ("Pending", "Actions", "Old", "Closed")
         // get this Action Bar and Table
         <>
-                    {/* --- ACTION BAR (SINGLE COPY) --- */}
+          {/* --- ACTION BAR (SINGLE COPY) --- */}
           <div className="flex items-center gap-2 mb-5">
             <span className="text-sm text-muted-foreground">
               {Object.keys(rowSelection).length} selected
@@ -759,16 +883,33 @@ function PendencyClientPage() {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  disabled={Object.keys(rowSelection).length === 0}
+                  disabled={
+                    Object.keys(rowSelection).length === 0 || isStatusUpdating
+                  }
                 >
-                  Update Status <ChevronDown className="h-4 w-4 ml-2" />
+                  {isStatusUpdating ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Updating...
+                    </>
+                  ) : (
+                    <>
+                      Update Status <ChevronDown className="h-4 w-4 ml-2" />
+                    </>
+                  )}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
-                <DropdownMenuItem onClick={() => handleUpdateStatus("Pending")}>
+                <DropdownMenuItem
+                  onClick={() => handleUpdateStatus("Pending")}
+                  disabled={isStatusUpdating}
+                >
                   Move to Pending
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleUpdateStatus("Closed")}>
+                <DropdownMenuItem
+                  onClick={() => handleUpdateStatus("Closed")}
+                  disabled={isStatusUpdating}
+                >
                   Mark as Closed
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -778,16 +919,33 @@ function PendencyClientPage() {
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="outline"
-                  disabled={Object.keys(rowSelection).length === 0}
+                  disabled={
+                    Object.keys(rowSelection).length === 0 || isPriorityUpdating
+                  }
                 >
-                  Update Priority <ChevronDown className="h-4 w-4 ml-2" />
+                  {isPriorityUpdating ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Updating...
+                    </>
+                  ) : (
+                    <>
+                      Update Priority <ChevronDown className="h-4 w-4 ml-2" />
+                    </>
+                  )}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent>
-                <DropdownMenuItem onClick={() => handleUpdatePriority(true)}>
+                <DropdownMenuItem
+                  onClick={() => handleUpdatePriority(true)}
+                  disabled={isPriorityUpdating}
+                >
                   Mark as Priority
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleUpdatePriority(false)}>
+                <DropdownMenuItem
+                  onClick={() => handleUpdatePriority(false)}
+                  disabled={isPriorityUpdating}
+                >
                   Remove Priority
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -803,14 +961,46 @@ function PendencyClientPage() {
             </Button>
           </div>
           {/* 🔹 Our new data table */}
-          <PendencyTable
-            data={groupedData}
-            rowSelection={rowSelection}
-            setRowSelection={setRowSelection}
-            onEditRemark={memoHandleEditRemark}
-            onViewRemark={memoHandleViewRemark}
-            userRole={userRole}
-          />
+          {activeTab === "Closed" && isFetchingClosed && closedSkus.length === 0 ? (
+            <div className="space-y-4">
+              {[...Array(5)].map((_, i) => (
+                <Skeleton key={i} className="h-12 w-full" />
+              ))}
+            </div>
+          ) : (
+            <PendencyTable
+              data={groupedData}
+              rowSelection={rowSelection}
+              setRowSelection={setRowSelection}
+              onEditRemark={memoHandleEditRemark}
+              onViewRemark={memoHandleViewRemark}
+              userRole={userRole}
+            />
+          )}
+          {activeTab === "Closed" && closedPage < closedTotalPages && (
+            <div className="flex justify-center mt-6 mb-8">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  const nextPage = closedPage + 1;
+                  setClosedPage(nextPage);
+                  loadClosedOrders(nextPage, searchTerm, true);
+                }}
+                disabled={isFetchingClosed}
+              >
+                {isFetchingClosed ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading more
+                    orders...
+                  </>
+                ) : (
+                  `Load More Orders (${
+                    closedTotalOrders - groupedData.length
+                  } remaining)`
+                )}
+              </Button>
+            </div>
+          )}
         </>
       )}
       {remarkUpdateData && (
@@ -819,6 +1009,7 @@ function PendencyClientPage() {
           setOpen={setIsRemarksDialogOpen}
           initialValue={remarkUpdateData.initialValue}
           initialDate={actionableDate}
+          isSubmitting={isRemarksUpdating}
           onSubmit={(remarks: string, date: Date | undefined) =>
             handleSaveRemarks(remarks, date)
           }
@@ -858,14 +1049,22 @@ function PendencyClientPage() {
             <Button
               variant="outline"
               onClick={() => setIsPriorityDialogOpen(false)}
+              disabled={isPriorityUpdating}
             >
               Cancel
             </Button>
             <Button
               onClick={() => handleUpdatePriority(true, actionableDate)}
-              disabled={!actionableDate}
+              disabled={!actionableDate || isPriorityUpdating}
             >
-              Set Priority
+              {isPriorityUpdating ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  Setting...
+                </>
+              ) : (
+                "Set Priority"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>
