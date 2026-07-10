@@ -103,7 +103,36 @@ export class OrderSkuService {
   public static getAllOrderSkus(): CancelablePromise<Array<OrderSku>> {
     return __request(OpenAPI, {
       method: "GET",
-      url: "/project/orders/all", // Matches API route
+      url: "/project/orders/all",
+      errors: {
+        400: "Bad Request",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static getClosedOrders(
+    page: number = 1,
+    limit: number = 20,
+    search: string = "",
+  ): CancelablePromise<{
+    items: Array<OrderSku>;
+    total_orders: number;
+    pages: number;
+    current_page: number;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/orders/closed",
+      query: {
+        page: page,
+        limit: limit,
+        search: search,
+      },
+      errors: {
+        400: "Bad Request",
+        500: "Internal Server Error",
+      },
     });
   }
 
@@ -239,6 +268,25 @@ export class OrderSkuService {
       // We don't need body, mediaType, or formData.
       errors: {
         500: "Internal Server Error during Vinculum sync or database update",
+      },
+    });
+  }
+
+  public static uploadPlaceholder(
+    requestBody: Array<{
+      extern_order_no: string;
+      order_date: string;
+      skus: Array<{ sku: string; order_qty: number }>;
+    }>,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/orders/upload_placeholder",
+      body: { orders: requestBody },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        500: "Internal Server Error",
       },
     });
   }

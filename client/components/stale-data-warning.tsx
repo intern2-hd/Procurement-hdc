@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import useTimestampStore from "@/stores/timestampStore";
+import { formatDistanceToNow, differenceInHours } from "date-fns";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { AlertCircle } from "lucide-react";
+
+export function StaleDataWarning() {
+  const [open, setOpen] = useState(false);
+  const [staleItems, setStaleItems] = useState<
+    { name: string; time: string | null; owner: string }[]
+  >([]);
+
+  const { inventoryTime, poTime, vinculumTime, pendencyTime, fetchTimestamps } =
+    useTimestampStore();
+
+  useEffect(() => {
+    fetchTimestamps();
+  }, [fetchTimestamps]);
+
+  useEffect(() => {
+    // Check if any timestamps are > 24 hours old
+    const checkStale = () => {
+      const items = [
+        { name: "Tally Inventory", time: inventoryTime, owner: "Bhaskar" },
+        { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
+        { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
+        { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
+      ];
+
+      const stale = items.filter((item) => {
+        if (!item.time) return false;
+        const diff = differenceInHours(new Date(), new Date(item.time));
+        return diff > 24;
+      });
+
+      if (stale.length > 0) {
+        setStaleItems(stale);
+        setOpen(true);
+      }
+    };
+
+    // We wait for timestamps to be fetched (if they are null, they are either fetching or missing)
+    // Only check if we have at least one fetched (we could be more strict, but this works)
+    if (inventoryTime || poTime || vinculumTime || pendencyTime) {
+      checkStale();
+    }
+  }, [inventoryTime, poTime, vinculumTime, pendencyTime]);
+
+  return (
+    <Dialog open={open}>
+      <DialogContent
+        className="sm:max-w-md border-red-500/50 shadow-lg shadow-red-500/20 [&>button]:hidden"
+        onInteractOutside={(e) => e.preventDefault()}
+        onEscapeKeyDown={(e) => e.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
+            <AlertCircle className="h-5 w-5" />
+            Warning: Stale Data Detected
+          </DialogTitle>
+          <DialogDescription>
+            The following data has not been updated in over 24 hours. Please contact
+            the responsible person to update it.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 py-4">
+          {staleItems.map((item, index) => (
+            <div
+              key={index}
+              className="flex flex-col gap-1 rounded-md border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 p-3"
+            >
+              <div className="font-semibold text-red-600 dark:text-red-400">
+                {item.name}
+              </div>
+              <div className="text-sm flex justify-between mt-1">
+                <span className="font-bold text-red-600 dark:text-red-400">
+                  Updated:{" "}
+                  {item.time
+                    ? formatDistanceToNow(new Date(item.time), { addSuffix: true })
+                    : "N/A"}
+                </span>
+                <span className="font-medium text-foreground">
+                  Responsible: {item.owner}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <DialogFooter>
+          <Button onClick={() => setOpen(false)} className="w-full sm:w-auto">
+            Okay
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -30,6 +30,7 @@ import { useProcurementDropdownStore } from "@/stores/dropdownStore";
 import { Opr, PurchaseOrderRemark } from "@/middleware/models/procurement/Opr";
 import { OprTable } from "@/components/Npo-table";
 import { withAuth } from "@/components/auth/withAuth";
+import useTimestampStore from "@/stores/timestampStore";
 
 import { PODetail } from "@/components/poDeatils";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
@@ -79,6 +80,7 @@ function OpenPurchaseOrderPage() {
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
   const [isExporting, setIsExporting] = useState(false);
+  const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
   const toggleStatusFilter = (column: string, value: string) => {
     // If the user clicks "Reset" or clicks the exact same filter again, clear it
@@ -256,6 +258,7 @@ function OpenPurchaseOrderPage() {
 
       // Step 2: POST the data to our new endpoint to be processed (insert, update, close)
       const response = await OpenPurchaseOrderService.processSyncedPOs(openPOData);
+      invalidateCache();
 
       // The backend will send back a success message, which we display here.
       toast.success(response.message || "Sync completed successfully!");
@@ -470,6 +473,7 @@ function OpenPurchaseOrderPage() {
   const handleFileUpload = async (file: File) => {
     try {
       const res = await OpenPurchaseOrderService.postBulkOpenPurchseOrders(file);
+      invalidateCache();
       toast.success("File uploaded successfully!");
     } catch (err: any) {
       console.error("Inventory Uploading Error: ", err);
