@@ -29,6 +29,7 @@ import { formatDistanceToNow } from "date-fns";
 import { User } from "@/middleware/models/User";
 import { fetchIfEmpty } from "@/middleware/functions/fetchIfEmpty";
 import { useProcurementDropdownStore } from "@/stores/dropdownStore";
+import useTimestampStore from "@/stores/timestampStore";
 
 function MRsPage() {
   const searchTerm = useSearchStore((state) => state.searchTerm);
@@ -46,6 +47,7 @@ function MRsPage() {
 
   const { globalVendors, globalMRType, globalOwners, setDropdowns } =
     useProcurementDropdownStore();
+  const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
   const loadAllData = async () => {
     const valid = await validationToken();
@@ -154,6 +156,7 @@ function MRsPage() {
   const handleFileUpload = async (file: File) => {
     try {
       const res = await InventoryService.postBulkInventory(file);
+      invalidateCache();
       toast.success("File uploaded successfully!");
       fetchLastUploadTime();
     } catch (err: any) {

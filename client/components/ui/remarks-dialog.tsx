@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { DatePicker } from "@/components/ui/date-picker"; // Import your DatePicker
 import { Label } from "@/components/ui/label";
+import { Loader2 } from "lucide-react";
 
 interface RemarksDialogProps {
   open: boolean;
@@ -22,6 +23,7 @@ interface RemarksDialogProps {
   // This is the existing remark text (if any)
   initialValue?: string | null;
   initialDate?: Date | undefined;
+  isSubmitting?: boolean;
 }
 
 export function RemarksDialog({
@@ -30,6 +32,7 @@ export function RemarksDialog({
   onSubmit,
   initialValue,
   initialDate,
+  isSubmitting = false,
 }: RemarksDialogProps) {
   const [remarks, setRemarks] = React.useState(initialValue || "");
   const [actionDate, setActionDate] = React.useState<Date | undefined>(initialDate);
@@ -46,8 +49,9 @@ export function RemarksDialog({
     onSubmit(remarks, actionDate);
   };
 
-  // Close dialog without saving
+  // Close dialog without saving — prevent close while submitting
   const handleClose = (isOpen: boolean) => {
+    if (isSubmitting) return; // Block close while saving
     if (!isOpen) {
       setRemarks(initialValue || ""); // Reset text on close
       setActionDate(initialDate);
@@ -57,42 +61,55 @@ export function RemarksDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onPointerDownOutside={(e) => {
+          if (isSubmitting) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Update Remarks & Action Date</DialogTitle>
         </DialogHeader>
         <div className="py-4 grid gap-4">
-                   {" "}
           <div className="space-y-2">
-                        <Label htmlFor="remarks">Remarks</Label>           {" "}
+            <Label htmlFor="remarks">Remarks</Label>
             <Textarea
               id="remarks"
               placeholder="This remark will be applied to all selected items. Leave blank to clear."
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
               className="min-h-[100px]"
+              disabled={isSubmitting}
             />
-                     {" "}
           </div>
-                              {/* --- ADD DATE PICKER --- */}         {" "}
+          {/* --- DATE PICKER --- */}
           <div className="space-y-2">
-                       {" "}
-            <Label htmlFor="actionDate">Actionable Date (Required)</Label>         
-             {" "}
+            <Label htmlFor="actionDate">Actionable Date (Required)</Label>
             <DatePicker
               value={actionDate}
               onChange={setActionDate}
               placeholder="Select a date"
             />
-                     {" "}
           </div>
-                    {/* --- END ADD --- */}       {" "}
         </div>
         <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Cancel</Button>
-          </DialogClose>
-          <Button onClick={handleSubmit}>Save</Button>
+          <Button
+            variant="outline"
+            onClick={() => handleClose(false)}
+            disabled={isSubmitting}
+          >
+            Cancel
+          </Button>
+          <Button onClick={handleSubmit} disabled={isSubmitting}>
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                Saving...
+              </>
+            ) : (
+              "Save"
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
