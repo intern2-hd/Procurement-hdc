@@ -197,11 +197,12 @@ export function AddPlaceholderOrderDialog({
         </DialogHeader>
 
         <div className="flex-1 pr-4 overflow-y-auto overflow-x-hidden min-h-0">
-          <div className="space-y-4 py-2">
+          <div className="space-y-4 py-2 min-h-[350px] pb-25">
             {orders.map((order, orderIndex) => (
               <div
                 key={order.id}
-                className="border rounded-lg p-4 bg-muted/20 space-y-3"
+                className="border rounded-lg p-4 bg-muted/20 space-y-3 relative"
+                style={{ zIndex: 100 - orderIndex }}
               >
                 {/* Order Header */}
                 <div className="flex items-center justify-between">
@@ -269,9 +270,10 @@ export function AddPlaceholderOrderDialog({
                     {order.items.map((item, itemIndex) => (
                       <div
                         key={itemIndex}
-                        className="flex items-center gap-2 p-2 bg-background rounded-md"
+                        className="flex items-center gap-2 p-2 bg-background rounded-md relative"
+                        style={{ zIndex: 50 - itemIndex }}
                       >
-                        <div className="flex-1 relative z-50">
+                        <div className="flex-1 relative">
                           <OptimizedCombobox
                             options={skuOptions}
                             value={item.sku}

@@ -772,10 +772,7 @@ function PendencyClientPage() {
             </div>
 
             <div className="flex gap-3">
-              <Button
-                variant="secondary"
-                onClick={() => setPlaceholderDialogOpen(true)}
-              >
+              <Button onClick={() => setPlaceholderDialogOpen(true)}>
                 Add Order
               </Button>
               <Button onClick={() => setUploadDialogOpen(true)}>
@@ -860,7 +857,7 @@ function PendencyClientPage() {
         // All other tabs ("Pending", "Actions", "Old", "Closed")
         // get this Action Bar and Table
         <>
-                    {/* --- ACTION BAR (SINGLE COPY) --- */}
+          {/* --- ACTION BAR (SINGLE COPY) --- */}
           <div className="flex items-center gap-2 mb-5">
             <span className="text-sm text-muted-foreground">
               {Object.keys(rowSelection).length} selected

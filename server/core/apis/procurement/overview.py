@@ -509,10 +509,10 @@ def get_procurement_decision_making(user_id, user_role):
             "PR Approve to RFQ Raise": "Abhishek Chavada",
             "RFQ Raise to PO Raise": "Abhishek Chavada",
             "PO Raise to PO Request Review": "Bhavin",
-            "PO Req Review to PO Create": "Bhaskar",
+            "PO Req Review to PO Create": "Abhishek Chavada",
             "PO Create to PO Review": "Bhavin",
             "PO Review to PO Approve": "Vivek",
-            "PO Approve to PO Release": "Bhaskar",
+            "PO Approve to PO Release": "Abhishek Chavada",
             "Gate Entry to GRN/QC Done": "Shavez",
             "GRN/QC Done to Purchase Booking": "Inder",
         }
