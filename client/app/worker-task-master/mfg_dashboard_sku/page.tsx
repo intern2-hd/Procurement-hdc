@@ -19,7 +19,7 @@ import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflow
 
 export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<"pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending">("pending");
+  const [activeTab, setActiveTab] = useState<"pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process" | "sfg_completed">("pending");
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -27,7 +27,7 @@ export default function MfgPlanLedgerPage() {
       const storedTab = sessionStorage.getItem("mfg_activeTab");
       const storedSearchTerm = sessionStorage.getItem("mfg_searchTerm");
 
-      if (storedTab === "pending" || storedTab === "completed" || storedTab === "pending_tickets" || storedTab === "batch_plan" || storedTab === "task_pending") {
+      if (storedTab === "pending" || storedTab === "completed" || storedTab === "pending_tickets" || storedTab === "batch_plan" || storedTab === "task_pending" || storedTab === "sfg_process" || storedTab === "sfg_completed") {
         setActiveTab(storedTab as any);
       }
       if (storedSearchTerm) {
@@ -56,9 +56,22 @@ export default function MfgPlanLedgerPage() {
     refetch 
   } = useQuery({
     queryKey: ["mfg-plan-ledger", activeTab],
-    queryFn: () => activeTab === "completed" 
-      ? ManufacturingPlanService.getMfgPlanCompletedLedger() 
-      : ManufacturingPlanService.getMfgPlanLedger(),
+    queryFn: async () => {
+      if (activeTab === "completed") {
+        return ManufacturingPlanService.getMfgPlanCompletedLedger();
+      }
+      if (activeTab === "sfg_completed") {
+        const [pending, completed] = await Promise.all([
+          ManufacturingPlanService.getMfgPlanLedger(),
+          ManufacturingPlanService.getMfgPlanCompletedLedger()
+        ]);
+        const pendingData = Array.isArray(pending) ? pending : pending?.data || [];
+        const completedData = Array.isArray(completed) ? completed : completed?.data || [];
+        // Return a combined array so the filter logic can pick up SFGs from both
+        return { data: [...pendingData, ...completedData] };
+      }
+      return ManufacturingPlanService.getMfgPlanLedger();
+    },
     enabled: activeTab !== "pending_tickets",
     staleTime: 1000 * 60,
   });
@@ -73,13 +86,28 @@ export default function MfgPlanLedgerPage() {
   // Filter logic
   const filteredData = useMemo(() => {
     let result = ledgerData;
-    if (activeTab === "batch_plan") {
-      result = result.filter((item: any) => !item.daily_plan_id);
-    } else if (activeTab === "task_pending") {
-      result = result.filter((item: any) => item.daily_plan_id && !item.has_tasks);
-    } else if (activeTab === "pending") {
-      result = result.filter((item: any) => item.daily_plan_id);
+    
+    // 1. Separate SFG vs Main SKUs
+    if (activeTab === "sfg_process" || activeTab === "sfg_completed") {
+      result = result.filter((item: any) => item.batch_type?.toUpperCase() === "SFG");
+      
+      if (activeTab === "sfg_process") {
+         result = result.filter((item: any) => !(item.is_material_issued && item.is_production_complete && item.is_extra_material_submitted));
+      } else {
+         // for sfg_completed, they might already be returned by getMfgPlanCompletedLedger, but just in case we filter
+         result = result.filter((item: any) => (item.is_material_issued && item.is_production_complete && item.is_extra_material_submitted));
+      }
+    } else {
+      result = result.filter((item: any) => item.batch_type !== "SFG");
+      if (activeTab === "batch_plan") {
+        result = result.filter((item: any) => !item.daily_plan_id);
+      } else if (activeTab === "task_pending") {
+        result = result.filter((item: any) => item.daily_plan_id && !item.has_tasks);
+      } else if (activeTab === "pending") {
+        result = result.filter((item: any) => item.daily_plan_id);
+      }
     }
+
     return result.filter((item: any) => 
       item.sku_code?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.sku_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||

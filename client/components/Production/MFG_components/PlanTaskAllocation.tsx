@@ -232,18 +232,17 @@ const isProductionCompleted =
                         <span className="text-[11px] font-black text-indigo-600 uppercase tracking-tighter">{item.sku_code}</span>
                         <span className="text-sm font-black text-slate-700 uppercase line-clamp-1">{item.product_name}</span>
                         {item.is_qc_rework && (
-  <Badge
-    className="
-      bg-red-100
-      text-red-700
-      border-red-200
-      mb-1
-      w-fit
-    "
-  >
-    QC REWORK
-  </Badge>
-)}
+                          <Badge
+                            className="bg-red-100 text-red-700 border-red-200 mb-1 w-fit uppercase"
+                          >
+                            QC REWORK
+                          </Badge>
+                        )}
+                        {item.is_sfg && (
+                          <Badge className="bg-amber-100 text-amber-700 border-amber-200 mb-1 w-fit text-[8px] font-black tracking-widest px-1.5 py-0 uppercase">
+                            SFG TASK
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </TableCell>

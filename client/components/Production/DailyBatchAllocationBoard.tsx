@@ -158,9 +158,14 @@ export default function DailyBatchAllocationBoard({ groupedSkus, allUsers, onRef
                           <img src={group.image_url || "/placeholder.png"} className="h-full w-full object-cover" />
                         </div>
                       </div>
-                      <div className="flex flex-col overflow-hidden">
+                      <div className="flex flex-col overflow-hidden items-start">
                         <span className="text-[11px] font-black text-slate-900 truncate uppercase">{group.sku_code}</span>
-                        <span className="text-[9px] text-slate-400 font-bold truncate uppercase">{group.product_name}</span>
+                        <span className="text-[9px] text-slate-400 font-bold truncate uppercase mb-1">{group.product_name}</span>
+                        {group.is_sfg && (
+                          <Badge className="bg-amber-100 text-amber-700 border-amber-200 text-[8px] font-black tracking-widest px-1.5 py-0 uppercase">
+                            SFG TASK
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </TableCell>

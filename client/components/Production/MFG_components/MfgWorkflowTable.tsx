@@ -28,13 +28,14 @@ import {
 
 import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
 import PendingMfgTicketList from "./PendingMfgTicketList";
+import SfgProcessTable from "./SfgProcessTable";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 
 interface MfgWorkflowTableProps {
   data: any[];
-  activeTab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending";
-  setActiveTab: (tab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending") => void;
+  activeTab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process";
+  setActiveTab: (tab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process") => void;
   refetch?: () => void;
 }
 
@@ -183,13 +184,20 @@ export default function MfgWorkflowTable({
   const filteredData = React.useMemo(() => {
     let result = data;
 
-    // Filter out rows that have daily plan assigned if on Batch-plan tab
-    if (activeTab === "batch_plan") {
-      result = result.filter((row) => !row.daily_plan_id);
-    } else if (activeTab === "task_pending") {
-      result = result.filter((row) => row.daily_plan_id && !row.has_tasks);
-    } else if (activeTab === "pending") {
-      result = result.filter((row) => row.daily_plan_id);
+    // 1. Separate SFG vs Main SKUs
+    if (activeTab.startsWith("sfg_")) {
+      result = result.filter((row) => row.batch_type?.toUpperCase() === "SFG");
+    } else {
+      result = result.filter((row) => row.batch_type?.toUpperCase() !== "SFG");
+
+      // Filter out rows that have daily plan assigned if on Batch-plan tab
+      if (activeTab === "batch_plan") {
+        result = result.filter((row) => !row.daily_plan_id);
+      } else if (activeTab === "task_pending") {
+        result = result.filter((row) => row.daily_plan_id && !row.has_tasks);
+      } else if (activeTab === "pending") {
+        result = result.filter((row) => row.daily_plan_id);
+      }
     }
 
     // 1. Search Query Filter
@@ -375,6 +383,40 @@ export default function MfgWorkflowTable({
           )}
         >
           Completed Tasks
+        </button>
+        
+        <button
+          onClick={() => {
+            setActiveTab("sfg_process");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "sfg_process"
+              ? "bg-amber-500 text-white shadow-md"
+              : "text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900"
+          )}
+        >
+          SFG Process
+        </button>
+
+        <button
+          onClick={() => {
+            setActiveTab("sfg_completed");
+            setSelectedSkus([]);
+            setSelectedStages([]);
+            setSkuSearchQuery("");
+          }}
+          className={cn(
+            "px-6 py-3 rounded-xl font-black text-xs uppercase tracking-wider transition-all",
+            activeTab === "sfg_completed"
+              ? "bg-emerald-500 text-white shadow-md"
+              : "text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900"
+          )}
+        >
+          SFG Completed
         </button>
         
       </div>
@@ -602,6 +644,16 @@ export default function MfgWorkflowTable({
                   "Material Issued",
                   "Production Com",
                   "Return Material",
+                ].map((head, i) => (
+                  <TableHead
+                    key={i}
+                    className="text-white text-center font-black uppercase text-[9px]"
+                  >
+                    {head}
+                  </TableHead>
+                ))}
+
+                {!activeTab.startsWith("sfg_") && [
                   "BOM Procure",
                   "BOM Tally",
                   "Tally Entry",
@@ -609,7 +661,7 @@ export default function MfgWorkflowTable({
                   "Vinculum",
                 ].map((head, i) => (
                   <TableHead
-                    key={i}
+                    key={`opt-${i}`}
                     className="text-white text-center font-black uppercase text-[9px]"
                   >
                     {head}
@@ -631,7 +683,13 @@ export default function MfgWorkflowTable({
                 <TableRow>
 
                   <TableCell
-                    colSpan={activeTab === "completed" ? 15 : 16}
+                    colSpan={
+                      activeTab.startsWith("sfg_")
+                        ? 11
+                        : activeTab === "completed"
+                        ? 15
+                        : 16
+                    }
                     className="h-52 text-center"
                   >
 
@@ -859,80 +917,52 @@ export default function MfgWorkflowTable({
                       <StatusCell value={row.is_extra_material_submitted} />
                     </TableCell>
 
-                    {/* BOM PROCURE */}
+                    {!activeTab.startsWith("sfg_") && (
+                      <>
+                        {/* BOM PROCURE */}
+                        <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
+                          <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`}>
+                            <StatusCell value={row.is_Bom_Apporved_Procure} />
+                          </Link>
+                        </TableCell>
 
-                    <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
+                        {/* BOM TALLY */}
+                        <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
+                          <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`}>
+                            <StatusCell value={row.is_Bom_Apporved_tally} />
+                          </Link>
+                        </TableCell>
 
-                      <Link
-                        href={`/worker-task-master/BomMaterialPannel/${row.id}`}
-                      >
-                        <StatusCell
-                          value={row.is_Bom_Apporved_Procure}
-                        />
-                      </Link>
+                        {/* TALLY */}
+                        <TableCell
+                          className="cursor-pointer hover:bg-indigo-50/50"
+                          onClick={() => openTally(row.manifest_id, row.id, row.sku_code)}
+                        >
+                          <div className="flex flex-col items-center gap-1">
+                            <StatusCell value={row.tally_production_entry} />
+                            <span className="text-[8px] font-black uppercase text-indigo-500">
+                              {row.tally_production_entry ? "View" : "Entry"}
+                            </span>
+                          </div>
+                        </TableCell>
 
-                    </TableCell>
+                        {/* QC */}
+                        <TableCell>
+                          <StatusCell
+                            value={row.is_qc_complete}
+                            isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
+                          />
+                        </TableCell>
 
-                    {/* BOM TALLY */}
-
-                    <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
-
-                      <Link
-                        href={`/worker-task-master/BomMaterialPannel/${row.id}`}
-                      >
-                        <StatusCell
-                          value={row.is_Bom_Apporved_tally}
-                        />
-                      </Link>
-
-                    </TableCell>
-
-                    {/* TALLY */}
-
-                    <TableCell
-                      className="cursor-pointer hover:bg-indigo-50/50"
-                      onClick={() =>
-                        openTally(
-                          row.manifest_id,
-                          row.id,
-                          row.sku_code
-                        )
-                      }
-                    >
-
-                      <div className="flex flex-col items-center gap-1">
-
-                        <StatusCell
-                          value={row.tally_production_entry}
-                        />
-
-                        <span className="text-[8px] font-black uppercase text-indigo-500">
-                          {row.tally_production_entry
-                            ? "View"
-                            : "Entry"}
-                        </span>
-
-                      </div>
-
-                    </TableCell>
-
-                    {/* QC */}
-
-                    <TableCell>
-                      <StatusCell
-                        value={row.is_qc_complete}
-                        isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
-                      />
-                    </TableCell>
-
-                    {/* VINCULUM */}
-
-                    <TableCell>
-                      <StatusCell
-                        value={row.is_vinculum_updated}
-                        isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
-                      />
-                    </TableCell>
+                        {/* VINCULUM */}
+                        <TableCell>
+                          <StatusCell
+                            value={row.is_vinculum_updated}
+                            isWarning={row.completion_qty !== undefined && row.completion_qty !== null && row.completion_qty > 0 && row.completion_qty < (row.ticket_qty || 0)}
+                          />
+                        </TableCell>
+                      </>
+                    )}
 
                   </TableRow>
 

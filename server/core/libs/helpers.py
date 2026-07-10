@@ -557,9 +557,7 @@ def send_inventory_update_email(
         )
 
         action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
-        # action_url = (
-        #     f"http://127.0.0.1:8000/project/ticket/direct-update-status?token={token}"
-        # )
+
 
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
@@ -599,7 +597,7 @@ def send_inventory_update_email(
 
         # ---- HTML BODY ----
         html_body = f"""
-        <p>Hi Bhaskar,</p>
+        <p>Hi Drashti,</p>
 
         <p>
 Production has submitted the following quantities for
