@@ -393,18 +393,24 @@ function PendencyClientPage() {
       // 4. Manually update BOTH allSkus and actionableSkus (no extra API call)
       setAllSkus((prevSkus) => prevSkus.map(updateSkuLogic));
       setActionableSkus((prev) => {
-        // Update existing actionable items
-        const updated = prev.map(updateSkuLogic);
-        // If remark was cleared, items may no longer be actionable (only if no priority)
+        let updated = prev.map(updateSkuLogic);
         if (!newRemarkText) {
-          return updated.filter((s) => {
+          // If remark was cleared, remove from actionable if it has no priority
+          updated = updated.filter((s) => {
             const wasUpdated = updatedKeys.has(`${s.extern_order_no}-${s.sku}`);
-            // Keep if not one of our updated items, or if it still has priority
             return !wasUpdated || s.priority_flag;
           });
+        } else {
+          // If remark was set, add to actionable if not already there
+          const existingKeys = new Set(
+            updated.map((s) => `${s.extern_order_no}-${s.sku}`),
+          );
+          const newlyActionable = allSkus
+            .filter((s) => updatedKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .filter((s) => !existingKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .map(updateSkuLogic);
+          updated = [...newlyActionable, ...updated];
         }
-        // If remark was set, items that weren't in actionable may need to be added
-        // (they'll show up on next cache refresh — optimistic is close enough)
         return updated;
       });
 
@@ -551,13 +557,23 @@ function PendencyClientPage() {
       setAllSkus((prevSkus) => prevSkus.map(updateSkuLogic));
       // Optimistic update for actionableSkus (no extra API call)
       setActionableSkus((prev) => {
-        const updated = prev.map(updateSkuLogic);
+        let updated = prev.map(updateSkuLogic);
         if (!priorityFlag) {
           // Removing priority: items may no longer be actionable (only if no remarks)
-          return updated.filter((s) => {
+          updated = updated.filter((s) => {
             const wasUpdated = updatedKeys.has(`${s.extern_order_no}-${s.sku}`);
             return !wasUpdated || s.remarks || s.priority_flag;
           });
+        } else {
+          // Setting priority: add to actionable if not already there
+          const existingKeys = new Set(
+            updated.map((s) => `${s.extern_order_no}-${s.sku}`),
+          );
+          const newlyActionable = allSkus
+            .filter((s) => updatedKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .filter((s) => !existingKeys.has(`${s.extern_order_no}-${s.sku}`))
+            .map(updateSkuLogic);
+          updated = [...newlyActionable, ...updated];
         }
         return updated;
       });
