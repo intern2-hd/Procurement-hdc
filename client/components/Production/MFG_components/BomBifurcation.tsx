@@ -117,6 +117,21 @@ const [splitQty, setSplitQty] = useState<Record<string, number>>({});
         };
       });
 
+    // CRITICAL FIX: Add existing BOM template direct materials that were NOT scanned
+    const existingDirect = bomTemplate
+      .filter((t: any) => t.level === 1 && !scannedPool.some((s: any) => s.component_id === t.component_id && s.parent_id === mainSku.id))
+      .map((t: any) => ({
+        ...t,
+        line_id: `template_${mainSku.id}_${t.component_id}`,
+        qty_per_piece: t.qty_per_piece || 0,
+        actual_consumption: t.qty_per_piece || 0,
+        per_piece_consumption: t.qty_per_piece || 0,
+        scanned_qty: t.qty_per_piece || 0,
+        is_template_only: true
+      }));
+
+    const finalDirect = [...direct, ...existingDirect];
+
     // -------------------------
     // EXTRAS
     // -------------------------
@@ -127,7 +142,7 @@ const [splitQty, setSplitQty] = useState<Record<string, number>>({});
     );
 
     setHierarchy(wipNodes);
-    setDirectMaterials(direct);
+    setDirectMaterials(finalDirect);
     setUnallocated(extras);
 
   } else {
