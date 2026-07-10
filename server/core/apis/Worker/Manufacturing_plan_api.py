@@ -198,9 +198,14 @@ def get_plan_details(user_id, user_role):
 
     try:
 
-        plan = db.session.get(
-            ManufacturingPlan,
-            plan_id
+        # Eager load items and their related product to prevent N+1 queries
+        plan = (
+            db.session.query(ManufacturingPlan)
+            .options(
+                joinedload(ManufacturingPlan.items).joinedload(ManufacturingPlanItem.product)
+            )
+            .filter(ManufacturingPlan.id == plan_id)
+            .first()
         )
 
         if not plan:
@@ -218,62 +223,73 @@ def get_plan_details(user_id, user_role):
             for item in plan.items
         ]
 
-        # =====================================================
-        # MFG LINKS
-        # =====================================================
+        mfg_link_map = {}
+        batched_map = {}
 
-        mfg_links = (
-            db.session.query(
-                ManufacturingTicketLink
-            )
-            .filter(
-                ManufacturingTicketLink.plan_id == plan.id,
-                ManufacturingTicketLink.sku_id.in_(sku_ids)
-            )
-            .all()
-        )
+        if sku_ids:
+            # =====================================================
+            # MFG LINKS
+            # =====================================================
 
-        mfg_link_map = {
-            link.sku_id: link
-            for link in mfg_links
-        }
-
-        # =====================================================
-        # BATCHED QTY
-        # =====================================================
-
-        batched_rows = (
-            db.session.query(
-                DispatchManifest.product_id,
-
-                db.func.coalesce(
-                    db.func.sum(
-                        DispatchManifest.planned_qty
-                    ),
-                    0
-                ).label("already_batched")
+            mfg_links = (
+                db.session.query(
+                    ManufacturingTicketLink
+                )
+                .filter(
+                    ManufacturingTicketLink.plan_id == plan.id,
+                    ManufacturingTicketLink.sku_id.in_(sku_ids)
+                )
+                .all()
             )
-            .join(ProductionDispatch)
-            .filter(
-                ProductionDispatch.plan_id == plan.id,
-                DispatchManifest.product_id.in_(sku_ids)
-            )
-            .group_by(
-                DispatchManifest.product_id
-            )
-            .all()
-        )
 
-        batched_map = {
-            row.product_id: float(
-                row.already_batched
+            mfg_link_map = {
+                link.sku_id: link
+                for link in mfg_links
+            }
+
+            # =====================================================
+            # BATCHED QTY
+            # =====================================================
+
+            batched_rows = (
+                db.session.query(
+                    DispatchManifest.product_id,
+                    db.func.coalesce(
+                        db.func.sum(
+                            DispatchManifest.planned_qty
+                        ),
+                        0
+                    ).label("already_batched")
+                )
+                .join(ProductionDispatch)
+                .filter(
+                    ProductionDispatch.plan_id == plan.id
+                )
+                .group_by(
+                    DispatchManifest.product_id
+                )
+                .all()
             )
-            for row in batched_rows
-        }
+
+            batched_map = {
+                row.product_id: float(
+                    row.already_batched
+                )
+                for row in batched_rows
+            }
 
         # =====================================================
         # PLAN ITEMS
         # =====================================================
+
+        from core.models.product.BOMMaterial import BOMMaterial
+        sku_ids = [item.sku_id for item in plan.items]
+        skus_with_bom = set()
+        if sku_ids:
+            bom_parents = db.session.query(BOMMaterial.parent_id).filter(
+                BOMMaterial.parent_id.in_(sku_ids)
+            ).distinct().all()
+            skus_with_bom = {row[0] for row in bom_parents}
 
         items_data = []
 
@@ -306,13 +322,13 @@ def get_plan_details(user_id, user_role):
                     item.sku_id,
 
                 "sku_code":
-                    item.product.sku,
+                    item.product.sku if item.product else None,
 
                 "image_url":
-                    item.product.image_url,
+                    item.product.image_url if item.product else None,
 
                 "product_name":
-                    item.product.name,
+                    item.product.name if item.product else None,
 
                 "raw_qty":
                     item.raw_qty_requested,
@@ -324,7 +340,7 @@ def get_plan_details(user_id, user_role):
                     already_batched,
 
                 "available_stock":
-                    item.product.available_stock or 0,
+                    item.product.available_stock if item.product else 0,
 
                 "remaining_qty":
                     remaining_to_batch,
@@ -336,7 +352,7 @@ def get_plan_details(user_id, user_role):
                     already_batched > 0,
 
                 "min_batch":
-                    item.product.min_batch_qty,
+                    item.product.min_batch_qty if item.product else 1,
 
                 "remark":
                     item.remark,
@@ -348,6 +364,51 @@ def get_plan_details(user_id, user_role):
                 "is_production_complete":
                     mfg_link.is_production_complete
                     if mfg_link else False,
+
+                "has_bom":
+                    item.sku_id in skus_with_bom,
+                    
+                "is_sfg": False,
+                "already_worker_assigned": 0 # Provide default so frontend doesn't crash
+            })
+
+        # =====================================================
+        # SFG ITEMS
+        # =====================================================
+        
+        sfg_links = (
+            db.session.query(ManufacturingTicketLink)
+            .options(joinedload(ManufacturingTicketLink.product))
+            .filter(
+                ManufacturingTicketLink.plan_id == plan.id,
+                ~ManufacturingTicketLink.sku_id.in_(sku_ids) if sku_ids else True
+            )
+            .all()
+        )
+
+        for sfg_link in sfg_links:
+            already_batched = batched_map.get(sfg_link.sku_id, 0.0)
+            items_data.append({
+                "id": f"sfg_{sfg_link.id}",
+                "mfg_link_id": sfg_link.id,
+                "sku_id": sfg_link.sku_id,
+                "sku_code": sfg_link.product.sku if sfg_link.product else None,
+                "image_url": sfg_link.product.image_url if sfg_link.product else None,
+                "product_name": sfg_link.product.name if sfg_link.product else None,
+                "raw_qty": 0,
+                "adjusted_qty": sfg_link.qty,
+                "already_batched": already_batched,
+                "available_stock": sfg_link.product.available_stock if sfg_link.product else 0,
+                "remaining_qty": max(0, sfg_link.qty - already_batched),
+                "is_fully_assigned": max(0, sfg_link.qty - already_batched) <= 0,
+                "is_active_daily": already_batched > 0,
+                "min_batch": 1,
+                "remark": "",
+                "completed_qty": sfg_link.completed_qty,
+                "is_production_complete": sfg_link.is_production_complete,
+                "has_bom": False,
+                "is_sfg": True,
+                "already_worker_assigned": 0
             })
 
         # =====================================================
@@ -356,12 +417,17 @@ def get_plan_details(user_id, user_role):
 
         qc_rework_items = []
 
+        # Eager load component and product to prevent N+1
         qc_lines = (
             ProductionQcLine.query
             .join(
                 ProductionQc,
                 ProductionQc.id ==
                 ProductionQcLine.qc_id
+            )
+            .options(
+                joinedload(ProductionQcLine.component),
+                joinedload(ProductionQcLine.product)
             )
             .filter(
                 ProductionQc.plan_id == plan.id,
@@ -373,6 +439,35 @@ def get_plan_details(user_id, user_role):
             .all()
         )
 
+        qc_sku_ids = []
+        for line in qc_lines:
+            if line.failure_type == "component" and line.component_id:
+                qc_sku_ids.append(line.component_id)
+            elif line.failure_type == "finished_good" and line.product_id:
+                qc_sku_ids.append(line.product_id)
+
+        task_agg_map = {}
+        if qc_sku_ids:
+            task_aggregates = (
+                db.session.query(
+                    ProductionTask.sku_id,
+                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0).label("total_assigned"),
+                    db.func.coalesce(db.func.sum(ProductionTask.completed_qty), 0).label("total_completed")
+                )
+                .filter(
+                    ProductionTask.sku_id.in_(qc_sku_ids),
+                    ProductionTask.work_type == 'qc_rework'
+                )
+                .group_by(ProductionTask.sku_id)
+                .all()
+            )
+            task_agg_map = {
+                row.sku_id: {
+                    "assigned": float(row.total_assigned),
+                    "completed": float(row.total_completed)
+                } for row in task_aggregates
+            }
+
         for line in qc_lines:
 
             # COMPONENT FAILURE
@@ -381,19 +476,9 @@ def get_plan_details(user_id, user_role):
                 and line.component
             ):
 
-                already_assigned = db.session.query(
-                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
-                ).filter(
-                    ProductionTask.sku_id == line.component.id,
-                    ProductionTask.work_type == 'qc_rework'
-                ).scalar() or 0
-
-                completed_qty = db.session.query(
-                    db.func.coalesce(db.func.sum(ProductionTask.completed_qty), 0)
-                ).filter(
-                    ProductionTask.sku_id == line.component.id,
-                    ProductionTask.work_type == 'qc_rework'
-                ).scalar() or 0
+                agg = task_agg_map.get(line.component.id, {"assigned": 0.0, "completed": 0.0})
+                already_assigned = agg["assigned"]
+                completed_qty = agg["completed"]
 
                 qc_rework_items.append({
 
@@ -443,19 +528,9 @@ def get_plan_details(user_id, user_role):
                 and line.product
             ):
 
-                already_assigned = db.session.query(
-                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
-                ).filter(
-                    ProductionTask.sku_id == line.product.id,
-                    ProductionTask.work_type == 'qc_rework'
-                ).scalar() or 0
-
-                completed_qty = db.session.query(
-                    db.func.coalesce(db.func.sum(ProductionTask.completed_qty), 0)
-                ).filter(
-                    ProductionTask.sku_id == line.product.id,
-                    ProductionTask.work_type == 'qc_rework'
-                ).scalar() or 0
+                agg = task_agg_map.get(line.product.id, {"assigned": 0.0, "completed": 0.0})
+                already_assigned = agg["assigned"]
+                completed_qty = agg["completed"]
 
                 qc_rework_items.append({
 
@@ -534,11 +609,115 @@ def get_plan_details(user_id, user_role):
         }, 200)
 
     except Exception as e:
-
+        import traceback
+        traceback.print_exc()
         return HDCoError.server_error(
             rollback_db=False,
             error=str(e)
         )
+
+
+@Manufacturing_Plan_Routes.route("/get-bom-status", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_bom_status(user_id, user_role):
+    plan_id = request.args.get("plan_id")
+    sku_id = request.args.get("sku_id")
+
+    if not plan_id or not sku_id:
+        return APIResponse.respond({"error": "plan_id and sku_id are required"}, 400)
+
+    try:
+        from core.models.product.BOMMaterial import BOMMaterial
+        
+        print(f"[DEBUG get_bom_status] Received plan_id: {plan_id}, sku_id: {sku_id}")
+        
+        # Get all BOM components for this parent SKU
+        bom_items = BOMMaterial.query.options(joinedload(BOMMaterial.component)).filter_by(parent_id=sku_id).all()
+        print(f"[DEBUG get_bom_status] Found {len(bom_items)} bom items for sku_id {sku_id}")
+        
+        if not bom_items:
+            print(f"[DEBUG get_bom_status] Returning empty list because no BOM items found.")
+            return APIResponse.respond([], 200)
+
+        # 1. Fetch Material Issue Lines for the PARENT SKU's batches in this plan
+        # This tells us if the component was "issued" to the parent batch, and if "extra" was issued
+        issue_lines = (
+            db.session.query(
+                MaterialIssueLine.component_id,
+                db.func.sum(MaterialIssueLine.issued_qty).label('total_issued'),
+                db.func.sum(MaterialIssueLine.extra_issued_qty).label('total_extra')
+            )
+            .join(DispatchManifest, DispatchManifest.id == MaterialIssueLine.manifest_id)
+            .join(ProductionDispatch, ProductionDispatch.id == DispatchManifest.dispatch_id)
+            .filter(
+                ProductionDispatch.plan_id == plan_id,
+                DispatchManifest.product_id == sku_id
+            )
+            .group_by(MaterialIssueLine.component_id)
+            .all()
+        )
+        
+        issue_map = {row.component_id: {"issued": float(row.total_issued or 0), "extra": float(row.total_extra or 0)} for row in issue_lines}
+
+        # 2. Fetch Production Progress for SFG components (batches created for the component itself)
+        # We look for batches in THIS plan where the product_id is the component.
+        component_ids = [b.component_id for b in bom_items]
+        prod_progress = (
+            db.session.query(
+                DispatchManifest.product_id,
+                db.func.sum(DispatchManifest.planned_qty).label('planned'),
+                db.func.sum(DispatchManifest.produced_qty).label('produced')
+            )
+            .join(ProductionDispatch, ProductionDispatch.id == DispatchManifest.dispatch_id)
+            .filter(
+                ProductionDispatch.plan_id == plan_id,
+                DispatchManifest.product_id.in_(component_ids)
+            )
+            .group_by(DispatchManifest.product_id)
+            .all()
+        )
+        
+        prod_map = {row.product_id: {"planned": float(row.planned or 0), "produced": float(row.produced or 0)} for row in prod_progress}
+
+        result = []
+        for bom in bom_items:
+            c_id = bom.component_id
+            c_sku = bom.component.sku if bom.component else "Unknown"
+            c_name = bom.component.name if bom.component else "Unknown"
+            
+            issued_data = issue_map.get(c_id, {"issued": 0.0, "extra": 0.0})
+            prod_data = prod_map.get(c_id, {"planned": 0.0, "produced": 0.0})
+            
+            # Is Production Completed? 
+            # If prod_data["planned"] > 0, it means it's an SFG being produced in this plan.
+            is_produced = False
+            prod_status_text = "N/A (Raw Material)"
+            if prod_data["planned"] > 0:
+                is_produced = prod_data["produced"] >= prod_data["planned"]
+                prod_status_text = f"{prod_data['produced']} / {prod_data['planned']} Produced"
+                if is_produced:
+                    prod_status_text += " (Completed)"
+
+            result.append({
+                "component_id": c_id,
+                "sku_code": c_sku,
+                "product_name": c_name,
+                "qty_per_unit": bom.qty_per_unit,
+                "raw_material_issued": issued_data["issued"] > 0,
+                "issued_qty": issued_data["issued"],
+                "is_extra_material_submitted": issued_data["extra"] > 0,
+                "extra_issued_qty": issued_data["extra"],
+                "production_completed": is_produced,
+                "production_status_text": prod_status_text
+            })
+
+        print(f"[DEBUG get_bom_status] Returning result length: {len(result)}")
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
 
 
 
@@ -933,10 +1112,13 @@ def create_production_dispatch(user_id, user_role):
         # Check if any SKU being dispatched is linked to a "Repair-Maintenance" ticket
         from core.models.Project.Ticket import Ticket
         is_repair_maintenance = False
+        has_sfg = False
         for item in items_to_process:
             sku_id = item.get("sku_id")
             if not sku_id:
                 continue
+            
+            # Check for repair maintenance
             has_repair_link = db.session.query(ManufacturingTicketLink).join(
                 Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id
             ).filter(
@@ -946,7 +1128,26 @@ def create_production_dispatch(user_id, user_role):
             ).first()
             if has_repair_link:
                 is_repair_maintenance = True
-                break
+            
+            # Check if it's an SFG
+            monthly_item = ManufacturingPlanItem.query.filter_by(plan_id=plan_id, sku_id=sku_id).first()
+            if not monthly_item:
+                from core.models.product.BOMMaterial import BOMMaterial
+                sfg_check = db.session.query(BOMMaterial).join(
+                    ManufacturingPlanItem, ManufacturingPlanItem.sku_id == BOMMaterial.parent_id
+                ).filter(
+                    ManufacturingPlanItem.plan_id == plan_id,
+                    BOMMaterial.component_id == sku_id
+                ).first()
+                if sfg_check:
+                    has_sfg = True
+
+        # 1. Determine Batch Type based on payload or name
+        batch_type_str = "normal"
+        if custom_plan_name.lower().startswith("r&m"):
+            batch_type_str = "repair & maintance"
+        elif any(i.get('is_sfg', False) for i in items_to_process) or custom_plan_name.lower().startswith("sfg"):
+            batch_type_str = "SFG"
 
         # 2. Create the Daily Plan (Level 1)
         new_dispatch = ProductionDispatch(
@@ -954,7 +1155,7 @@ def create_production_dispatch(user_id, user_role):
             dispatch_no=dispatch_no,
             daily_plan_name=custom_plan_name, 
             status='Open',
-            batch_type="repair & maintance" if is_repair_maintenance else "normal",
+            batch_type=batch_type_str,
             created_by=user_id
         )
         db.session.add(new_dispatch)
@@ -974,8 +1175,27 @@ def create_production_dispatch(user_id, user_role):
                 plan_id=plan_id, sku_id=sku_id
             ).first()
 
+            is_sfg_item = False
+            parent_ticket_id_for_sfg = None
             if not monthly_item:
-                continue
+                # 🚀 NEW: Allow SFGs (components of parent FGs in this plan) to be batched
+                from core.models.product.BOMMaterial import BOMMaterial
+                sfg_data = db.session.query(BOMMaterial, ManufacturingTicketLink).join(
+                    ManufacturingPlanItem, ManufacturingPlanItem.sku_id == BOMMaterial.parent_id
+                ).join(
+                    ManufacturingTicketLink, db.and_(
+                        ManufacturingTicketLink.plan_id == plan_id,
+                        ManufacturingTicketLink.sku_id == BOMMaterial.parent_id
+                    )
+                ).filter(
+                    ManufacturingPlanItem.plan_id == plan_id,
+                    BOMMaterial.component_id == sku_id
+                ).first()
+                
+                if not sfg_data:
+                    continue
+                is_sfg_item = True
+                parent_ticket_id_for_sfg = sfg_data[1].ticket_id if sfg_data[1] else None
 
             # Create the Manifest Item
             manifest_item = DispatchManifest(
@@ -1050,25 +1270,45 @@ def create_production_dispatch(user_id, user_role):
 
             # If there's still remaining_qty left (meaning batch_qty was larger than unassigned monthly plan qty)
             if remaining_qty > 0:
-                any_link = ManufacturingTicketLink.query.filter_by(
-                    plan_id=plan_id,
-                    sku_id=sku_id
-                ).first()
-                if any_link:
-                    new_link = ManufacturingTicketLink(
-                        plan_id=any_link.plan_id,
-                        ticket_id=any_link.ticket_id,
-                        sku_id=any_link.sku_id,
+                if is_sfg_item:
+                    # 🚀 NEW: For SFGs, explicitly create a new ticket link under the parent's ticket
+                    sfg_link = ManufacturingTicketLink(
+                        plan_id=plan_id,
+                        ticket_id=parent_ticket_id_for_sfg,
+                        sku_id=sku_id,
                         qty=remaining_qty,
-                        Adjusted_batch_qty=any_link.Adjusted_batch_qty, # Keep original ticket qty as is
-                        bom_updated_procure=any_link.bom_updated_procure,
-                        bom_updated_tally=any_link.bom_updated_tally,
-                        tally_entry_complete=any_link.tally_entry_complete,
-                        is_qc_complete=any_link.is_qc_complete,
-                        is_vinculum_updated=any_link.is_vinculum_updated,
-                        daily_plan_id=new_dispatch.id
+                        Adjusted_batch_qty=remaining_qty, # SFG qty target
+                        bom_updated_procure='Completed', # Auto-completed
+                        bom_updated_tally='Completed',
+                        tally_entry_complete=False,
+                        is_qc_complete=False,
+                        is_vinculum_updated=False,
+                        daily_plan_id=new_dispatch.id,
+                        is_material_issued=False,
+                        is_production_complete=False,
+                        is_extra_material_submitted=False
                     )
-                    db.session.add(new_link)
+                    db.session.add(sfg_link)
+                else:
+                    any_link = ManufacturingTicketLink.query.filter_by(
+                        plan_id=plan_id,
+                        sku_id=sku_id
+                    ).first()
+                    if any_link:
+                        new_link = ManufacturingTicketLink(
+                            plan_id=any_link.plan_id,
+                            ticket_id=any_link.ticket_id,
+                            sku_id=any_link.sku_id,
+                            qty=remaining_qty,
+                            Adjusted_batch_qty=any_link.Adjusted_batch_qty, # Keep original ticket qty as is
+                            bom_updated_procure=any_link.bom_updated_procure,
+                            bom_updated_tally=any_link.bom_updated_tally,
+                            tally_entry_complete=any_link.tally_entry_complete,
+                            is_qc_complete=any_link.is_qc_complete,
+                            is_vinculum_updated=any_link.is_vinculum_updated,
+                            daily_plan_id=new_dispatch.id
+                        )
+                        db.session.add(new_link)
 
             # 4. Create Material Issue Lines (Level 3)
             product = db.session.get(Product, sku_id)
@@ -1131,16 +1371,25 @@ def create_production_dispatch(user_id, user_role):
 @role_required([1, 2, 3, 4, 7])
 def list_production_dispatches(user_id, user_role):
     try:
-        # Fetching all dispatch folders
-        dispatches = ProductionDispatch.query.order_by(ProductionDispatch.created_at.desc()).all()
+        from sqlalchemy.orm import joinedload
+        
+        # Fetching all dispatch folders with eager loading to prevent N+1 queries
+        dispatches = (
+            ProductionDispatch.query
+            .options(
+                joinedload(ProductionDispatch.plan),
+                joinedload(ProductionDispatch.manifest_items).joinedload(DispatchManifest.product)
+            )
+            .order_by(ProductionDispatch.created_at.desc())
+            .all()
+        )
 
         results = []
         for d in dispatches:
             sku_count = len(d.manifest_items)
             preview_images = [m.product.image_url for m in d.manifest_items[:3] if m.product]
             
-            # ✅ NEW: Extract all SKUs and Names for global search filtering
-            # This allows the frontend to find this manifest when searching for a specific SKU
+            # Extract all SKUs and Names for global search filtering
             manifest_skus = [m.product.sku for m in d.manifest_items if m.product]
             manifest_sku_names = [m.product.name for m in d.manifest_items if m.product]
 
@@ -1424,10 +1673,15 @@ def get_batch_skus_for_allocation(user_id, user_role):
             grouped_data[sku_code]["total_planned"] += m.planned_qty
             grouped_data[sku_code]["total_completed"] += m.produced_qty or 0
             
+            batch_type = m.dispatch_header.batch_type if m.dispatch_header else 'normal'
+            if batch_type == 'SFG':
+                grouped_data[sku_code]["is_sfg"] = True
+
             grouped_data[sku_code]["batches"].append({
                 "manifest_id": m.id,
                 "dispatch_no": m.dispatch_header.dispatch_no,
                 "daily_plan_name": m.dispatch_header.daily_plan_name,
+                "batch_type": batch_type,
                 "created_at": m.dispatch_header.created_at.strftime("%d-%m-%Y") if m.dispatch_header.created_at else "N/A",
                 "planned_qty": m.planned_qty,
                 "completed_qty": m.produced_qty or 0,
@@ -1644,6 +1898,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 "is_vinculum_updated": link.is_vinculum_updated,
                 "issued_qty": link.issued_qty,
                 "completed_qty": link.completed_qty,
+                "batch_type": dispatch.batch_type if dispatch else "normal",
 
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,
@@ -1758,6 +2013,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 "is_vinculum_updated": link.is_vinculum_updated,
                 "issued_qty": link.issued_qty,
                 "completed_qty": link.completed_qty,
+                "batch_type": dispatch.batch_type if dispatch else "normal",
 
                 # main Product part
                 "is_Bom_Apporved_Procure": product.is_bom_approved,

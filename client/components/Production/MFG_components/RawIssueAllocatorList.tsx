@@ -47,6 +47,8 @@ export default function RmAllocatorPage() {
         matchesTab = isCompleted && bType === "normal";
       } else if (activeTab === "rework") {
         matchesTab = bType === "rework";
+      } else if (activeTab === "sfg") {
+        matchesTab = bType === "sfg" || bType === "SFG";
       } else if (activeTab === "repair") {
         matchesTab = bType === "repair & maintance";
       }
@@ -118,8 +120,8 @@ export default function RmAllocatorPage() {
   return (
     <div className="p-8 max-w-[1600px] mx-auto space-y-10 min-h-screen bg-slate-50/30">
       {/* 🏙️ HEADER SECTION */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 border-b pb-10">
-        <div className="space-y-3">
+      <div className="flex flex-col 2xl:flex-row 2xl:items-end justify-between gap-8 border-b pb-10">
+        <div className="space-y-3 shrink-0">
           <div className="flex items-center gap-2 text-indigo-600 font-bold text-xs uppercase tracking-[0.3em]">
             <Clock size={14} />
             <span>Inventory Command Center</span>
@@ -129,10 +131,10 @@ export default function RmAllocatorPage() {
           </h1>
         </div>
         
-        <div className="flex flex-col sm:flex-row items-center gap-6">
+        <div className="flex flex-col xl:flex-row items-start xl:items-center gap-6 w-full 2xl:w-auto overflow-hidden">
           {/* 📑 TAB SEPARATION */}
-          <Tabs defaultValue="active" onValueChange={setActiveTab} className="bg-slate-200/50 p-1.5 rounded-2xl">
-            <TabsList className="bg-transparent gap-1">
+          <Tabs defaultValue="active" onValueChange={setActiveTab} className="bg-slate-200/50 p-1.5 rounded-2xl max-w-full overflow-x-auto custom-scrollbar">
+            <TabsList className="bg-transparent gap-1 w-max">
               <TabsTrigger value="active" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
                 Active
               </TabsTrigger>
@@ -142,29 +144,34 @@ export default function RmAllocatorPage() {
               <TabsTrigger value="rework" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
                 QC Rework
               </TabsTrigger>
+              <TabsTrigger value="sfg" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
+                SFG Process
+              </TabsTrigger>
               <TabsTrigger value="repair" className="rounded-xl font-black uppercase text-[10px] px-6 data-[state=active]:bg-white data-[state=active]:text-indigo-600 shadow-none h-10">
                 Repair & Maint.
               </TabsTrigger>
             </TabsList>
           </Tabs>
 
-          <div className="relative w-full sm:w-96">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
-              <Input 
-                  placeholder="Search SKU or Plan Name..." 
-                  className="pl-12 h-14 rounded-2xl border-none shadow-sm bg-white font-bold"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-              />
+          <div className="flex flex-col sm:flex-row items-center gap-4 w-full xl:w-auto shrink-0">
+            <div className="relative w-full sm:w-96">
+                <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" size={18} />
+                <Input 
+                    placeholder="Search SKU or Plan Name..." 
+                    className="pl-12 h-14 rounded-2xl border-none shadow-sm bg-white font-bold w-full"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                />
+            </div>
+            <Button 
+                onClick={() => refetch()} 
+                disabled={isRefetching}
+                className="rounded-2xl h-14 px-8 bg-slate-900 hover:bg-indigo-600 text-white font-black transition-all shadow-lg active:scale-95 w-full sm:w-auto shrink-0"
+            >
+                <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
+                {isRefetching ? "Syncing..." : "Sync DB"}
+            </Button>
           </div>
-          <Button 
-              onClick={() => refetch()} 
-              disabled={isRefetching}
-              className="rounded-2xl h-14 px-8 bg-slate-900 hover:bg-indigo-600 text-white font-black transition-all shadow-lg active:scale-95"
-          >
-              <RefreshCcw className={`mr-2 h-4 w-4 ${isRefetching ? 'animate-spin' : ''}`} />
-              {isRefetching ? "Syncing..." : "Sync DB"}
-          </Button>
         </div>
       </div>
 
