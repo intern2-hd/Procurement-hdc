@@ -91,6 +91,9 @@ import {
   ChevronRight,
   Gem,
   Star,
+  Circle,
+  Package,
+  PackageOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getDaysInMonth, getDate } from "date-fns";
@@ -1131,7 +1134,10 @@ export default function HeroTargetsTab() {
   const router = useRouter();
   const validationToken = useStore((s) => s.validationToken);
   const searchTerm = useSearchStore((state) => state.searchTerm);
-  const [priorityFilter, setPriorityFilter] = useState<"ALL" | "DIAMOND" | "HERO">(
+  const [priorityFilter, setPriorityFilter] = useState<
+    "ALL" | "DIAMOND" | "HERO" | "NORMAL"
+  >("ALL");
+  const [typeFilter, setTypeFilter] = useState<"ALL" | "BUNDLE" | "NON_BUNDLE">(
     "ALL",
   );
 
@@ -1576,38 +1582,72 @@ export default function HeroTargetsTab() {
   const isPastMonth = selectedMonth < CURRENT_MONTH;
   const isLockedView = isPastMonth || isMonthLocked;
 
-  // 1. Base filter: search term and priority
-  const { searchedRows, diamondCount, heroCount } = useMemo(() => {
+  const searchedRows = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
-    let result = rows;
-    if (q) {
-      result = result.filter(
-        (r) =>
-          r.sku.toLowerCase().includes(q) ||
-          (r.name || "").toLowerCase().includes(q),
-      );
-    }
+    if (!q) return rows;
+    return rows.filter(
+      (r) =>
+        r.sku.toLowerCase().includes(q) || (r.name || "").toLowerCase().includes(q),
+    );
+  }, [rows, searchTerm]);
 
-    let d = 0;
-    let h = 0;
-    result.forEach((r) => {
-      let hasDiamond = false;
-      let hasHero = false;
-      HERO_CHANNELS.forEach((ch) => {
-        const p = isLockedView
-          ? r.channels[ch]?.priority
-          : edits[r.sku]?.[ch]?.priority;
-        if (p === "DIAMOND") hasDiamond = true;
-        if (p === "HERO") hasHero = true;
+  const { diamondCount, heroCount, normalCount, bundleCount, nonBundleCount } =
+    useMemo(() => {
+      let d = 0;
+      let h = 0;
+      let n = 0;
+      let bCount = 0;
+      let nbCount = 0;
+
+      searchedRows.forEach((r) => {
+        let hasDiamond = false;
+        let hasHero = false;
+        HERO_CHANNELS.forEach((ch) => {
+          const p = isLockedView
+            ? r.channels[ch]?.priority
+            : edits[r.sku]?.[ch]?.priority;
+          if (p === "DIAMOND") hasDiamond = true;
+          if (p === "HERO") hasHero = true;
+        });
+        const overall = hasDiamond ? "DIAMOND" : hasHero ? "HERO" : "NORMAL";
+        const isBundle = bundleDetails[r.sku]?.is_bundle;
+
+        const passesTypeFilter =
+          typeFilter === "ALL" ||
+          (typeFilter === "BUNDLE" && isBundle) ||
+          (typeFilter === "NON_BUNDLE" && !isBundle);
+
+        if (passesTypeFilter) {
+          if (overall === "DIAMOND") d++;
+          else if (overall === "HERO") h++;
+          else n++;
+        }
+
+        const passesPriorityFilter =
+          priorityFilter === "ALL" || overall === priorityFilter;
+
+        if (passesPriorityFilter) {
+          if (isBundle) bCount++;
+          else nbCount++;
+        }
       });
-      if (hasDiamond) d++;
-      else if (hasHero) h++;
-    });
-    return { searchedRows: result, diamondCount: d, heroCount: h };
-  }, [rows, searchTerm, edits, isLockedView]);
+      return {
+        diamondCount: d,
+        heroCount: h,
+        normalCount: n,
+        bundleCount: bCount,
+        nonBundleCount: nbCount,
+      };
+    }, [
+      searchedRows,
+      typeFilter,
+      priorityFilter,
+      edits,
+      isLockedView,
+      bundleDetails,
+    ]);
 
   const baseFilteredRows = useMemo(() => {
-    if (priorityFilter === "ALL") return searchedRows;
     return searchedRows.filter((r) => {
       let hasDiamond = false;
       let hasHero = false;
@@ -1619,9 +1659,25 @@ export default function HeroTargetsTab() {
         if (p === "HERO") hasHero = true;
       });
       const overall = hasDiamond ? "DIAMOND" : hasHero ? "HERO" : "NORMAL";
-      return overall === priorityFilter;
+
+      const priorityMatch = priorityFilter === "ALL" || overall === priorityFilter;
+
+      const isBundle = bundleDetails[r.sku]?.is_bundle;
+      const typeMatch =
+        typeFilter === "ALL" ||
+        (typeFilter === "BUNDLE" && isBundle) ||
+        (typeFilter === "NON_BUNDLE" && !isBundle);
+
+      return priorityMatch && typeMatch;
     });
-  }, [searchedRows, priorityFilter, edits, isLockedView]);
+  }, [
+    searchedRows,
+    priorityFilter,
+    typeFilter,
+    edits,
+    isLockedView,
+    bundleDetails,
+  ]);
 
   // 2. Sort base rows (deferred sorting)
   const sortedFilteredRows = useMemo(() => {
@@ -2198,51 +2254,117 @@ export default function HeroTargetsTab() {
       {/* ── Summary Cards ── */}
       {rows.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-lg border bg-card px-4 py-3 flex justify-between items-center relative overflow-hidden">
-            <div>
-              <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
-                Hero SKUs
-              </p>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-bold">{searchedRows.length}</span>
-                <span className="text-xs text-muted-foreground">Total</span>
+          <div className="rounded-lg border bg-card px-4 py-3 flex flex-col justify-between items-start relative overflow-hidden">
+            <div className="flex w-full justify-between items-start">
+              <div>
+                <p className="text-[11px] text-muted-foreground uppercase tracking-wide">
+                  Hero SKUs
+                </p>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-2xl font-bold">
+                    {baseFilteredRows.length}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    / {searchedRows.length} Total
+                  </span>
+                </div>
+              </div>
+              <div className="flex gap-1.5 flex-wrap justify-end">
+                <div
+                  className={cn(
+                    "flex flex-col items-center justify-center p-1.5 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                    priorityFilter === "DIAMOND"
+                      ? "bg-primary/5 border-primary/30"
+                      : "bg-card",
+                  )}
+                  onClick={() =>
+                    setPriorityFilter((prev) =>
+                      prev === "DIAMOND" ? "ALL" : "DIAMOND",
+                    )
+                  }
+                  title="Filter by Diamond SKUs"
+                >
+                  <div className="flex items-center gap-1">
+                    <Gem className="h-3.5 w-3.5 text-blue-500 fill-blue-500" />
+                    <span className="text-xs font-bold">{diamondCount}</span>
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "flex flex-col items-center justify-center p-1.5 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                    priorityFilter === "HERO"
+                      ? "bg-primary/5 border-primary/30"
+                      : "bg-card",
+                  )}
+                  onClick={() =>
+                    setPriorityFilter((prev) => (prev === "HERO" ? "ALL" : "HERO"))
+                  }
+                  title="Filter by Hero SKUs"
+                >
+                  <div className="flex items-center gap-1">
+                    <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
+                    <span className="text-xs font-bold">{heroCount}</span>
+                  </div>
+                </div>
+                <div
+                  className={cn(
+                    "flex flex-col items-center justify-center p-1.5 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                    priorityFilter === "NORMAL"
+                      ? "bg-primary/5 border-primary/30"
+                      : "bg-card",
+                  )}
+                  onClick={() =>
+                    setPriorityFilter((prev) =>
+                      prev === "NORMAL" ? "ALL" : "NORMAL",
+                    )
+                  }
+                  title="Filter by Normal SKUs"
+                >
+                  <div className="flex items-center gap-1">
+                    <Circle className="h-3.5 w-3.5 text-slate-500" />
+                    <span className="text-xs font-bold">{normalCount}</span>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="flex gap-2">
+
+            <div className="flex gap-2 mt-3 w-full pt-2 border-t">
               <div
                 className={cn(
-                  "flex flex-col items-center justify-center p-2 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
-                  priorityFilter === "DIAMOND"
+                  "flex-1 flex flex-col items-center justify-center p-1.5 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                  typeFilter === "BUNDLE"
                     ? "bg-primary/5 border-primary/30"
                     : "bg-card",
                 )}
                 onClick={() =>
-                  setPriorityFilter((prev) =>
-                    prev === "DIAMOND" ? "ALL" : "DIAMOND",
-                  )
+                  setTypeFilter((prev) => (prev === "BUNDLE" ? "ALL" : "BUNDLE"))
                 }
-                title="Filter by Diamond SKUs"
+                title="Filter by Bundles"
               >
                 <div className="flex items-center gap-1">
-                  <Gem className="h-3.5 w-3.5 text-blue-500 fill-blue-500" />
-                  <span className="text-sm font-bold">{diamondCount}</span>
+                  <Package className="h-3.5 w-3.5 text-indigo-500" />
+                  <span className="text-xs font-bold">{bundleCount} Bundles</span>
                 </div>
               </div>
               <div
                 className={cn(
-                  "flex flex-col items-center justify-center p-2 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
-                  priorityFilter === "HERO"
+                  "flex-1 flex flex-col items-center justify-center p-1.5 rounded-md border cursor-pointer hover:bg-muted/50 transition-colors",
+                  typeFilter === "NON_BUNDLE"
                     ? "bg-primary/5 border-primary/30"
                     : "bg-card",
                 )}
                 onClick={() =>
-                  setPriorityFilter((prev) => (prev === "HERO" ? "ALL" : "HERO"))
+                  setTypeFilter((prev) =>
+                    prev === "NON_BUNDLE" ? "ALL" : "NON_BUNDLE",
+                  )
                 }
-                title="Filter by Hero SKUs"
+                title="Filter by Non-Bundles"
               >
                 <div className="flex items-center gap-1">
-                  <Star className="h-3.5 w-3.5 text-amber-500 fill-amber-500" />
-                  <span className="text-sm font-bold">{heroCount}</span>
+                  <PackageOpen className="h-3.5 w-3.5 text-teal-500" />
+                  <span className="text-xs font-bold">
+                    {nonBundleCount} Non-Bundles
+                  </span>
                 </div>
               </div>
             </div>
