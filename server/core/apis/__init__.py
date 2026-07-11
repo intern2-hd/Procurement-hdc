@@ -84,6 +84,7 @@ from core.apis.planner.beauty_planner import planner_bp
 from core.apis.planner.hero_planner import hero_planner_bp
 from core.apis.project.Swiggy_file_processing import Swiggy_file_processing_resources
 from core.apis.project.NPD_ticket import npd_ticket_resources
+from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -150,4 +151,5 @@ ALL_API_ROUTES = [
     (hero_planner_bp, "/hero"),
     (Swiggy_file_processing_resources, "/project/swiggy"),
     (npd_ticket_resources, "/project/npd-ticket"),
+    (deadline_dashboard_bp, "/project/ticket"),
 ]
