@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import useSearchStore from "@/stores/searchStore";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { TicketBifurcation } from "@/middleware/models/project-house/ticketBifurcation";
 import { PrintLabelService } from "@/middleware/services/product-master/PrintLabelService";
 import { User } from "@/middleware/models/User";
@@ -123,6 +124,17 @@ export default function TicketPreview({
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
+
+  const searchParams = useSearchParams();
+  const initialTab = (searchParams.get("tab") as any) || "bulk";
+  const searchId = searchParams.get("id");
+  const setSearchTerm = useSearchStore((state) => state.setSearchTerm);
+
+  useEffect(() => {
+    if (searchId) {
+      setSearchTerm(searchId);
+    }
+  }, [searchId, setSearchTerm]);
 
   // ✅ New state for "View All SKUs" modal
   const [skuViewDialogOpen, setSkuViewDialogOpen] = useState(false);
@@ -251,7 +263,7 @@ const handleSkuSync = async () => {
     | "marketing"
     | "customer-query"
     | "repair-maintenance"
-  >("bulk");
+  >(initialTab);
 
   const openStatuses = ["Accepted", "Raised"];
   const closedStatuses = ["Completed", "Cancelled"];
