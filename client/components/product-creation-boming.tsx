@@ -60,19 +60,10 @@ export default function BOMForm({
   // Build options for MultiSelect
   const multiOptions = useMemo(
     () =>
-      (bomingSkus ?? [])
-        .filter((item) => {
-          if (isBundle) {
-            // If it's a bundle, allow both Finished Goods and Packaging components
-            return item.type === "finished_goods" || item.type === "packaging";
-          }
-          // Otherwise (if it's a regular BOM), allow all types (raw_material, etc.)
-          return true;
-        })
-        .map((item) => ({
-          value: item.sku,
-          label: item.sku,
-        })),
+      (bomingSkus ?? []).map((item) => ({
+        value: item.sku,
+        label: item.sku,
+      })),
     [bomingSkus, isBundle],
   );
 
@@ -156,11 +147,11 @@ export default function BOMForm({
           const selectedSkuData = bomingSkus.find((b) => b.sku === sku);
           newBombingData.push({
             // id intentionally undefined for new rows
-             sku,
-  unit_of_measure: selectedSkuData?.unit_of_measure ?? null,
-  quantity: "",
-  level: 1,
-  image_url: selectedSkuData?.image_url ?? null,
+            sku,
+            unit_of_measure: selectedSkuData?.unit_of_measure ?? null,
+            quantity: "",
+            level: 1,
+            image_url: selectedSkuData?.image_url ?? null,
           });
         }
       });
@@ -194,40 +185,29 @@ export default function BOMForm({
   };
 
   // Input change (typed number)
- const handleQuantityChange = (
-  sku: string,
-  value: string
-) => {
+  const handleQuantityChange = (sku: string, value: string) => {
+    // allow empty input
+    if (value === "") {
+      const updated = bombingData.map((row) =>
+        row.sku === sku
+          ? {
+              ...row,
+              quantity: "",
+            }
+          : row,
+      );
 
-  // allow empty input
-  if (value === "") {
+      handleBombingFormChange("bombingData", updated);
 
-    const updated = bombingData.map((row) =>
-      row.sku === sku
-        ? {
-            ...row,
-            quantity: "",
-          }
-        : row
-    );
+      return;
+    }
 
-    handleBombingFormChange(
-      "bombingData",
-      updated
-    );
+    const num = parseFloat(value);
 
-    return;
-  }
+    if (isNaN(num)) return;
 
-  const num = parseFloat(value);
-
-  if (isNaN(num)) return;
-
-  updateQuantityForSku(
-    sku,
-    Math.max(0, num)
-  );
-};
+    updateQuantityForSku(sku, Math.max(0, num));
+  };
 
   // Utility: friendly safe image url for <img>
   const safeImg = (url?: string | null) =>
@@ -286,9 +266,7 @@ export default function BOMForm({
                     <TableHead className="w-[160px] text-center">
                       Quantity
                     </TableHead>
-                    <TableHead className="w-[120px] text-center">
-  Level
-</TableHead>
+                    <TableHead className="w-[120px] text-center">Level</TableHead>
                     <TableHead className="w-[100px]">Images</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -337,16 +315,16 @@ export default function BOMForm({
                           </button>
 
                           <Input
-  type="number"
-  step="0.001"
-  value={item.quantity ?? ""}
-  onChange={(e) =>
-    handleQuantityChange(item.sku, e.target.value)
-  }
-  className="w-20 mx-2 text-center p-1"
-  min="0"
-  placeholder="Qty"
-/>
+                            type="number"
+                            step="0.001"
+                            value={item.quantity ?? ""}
+                            onChange={(e) =>
+                              handleQuantityChange(item.sku, e.target.value)
+                            }
+                            className="w-20 mx-2 text-center p-1"
+                            min="0"
+                            placeholder="Qty"
+                          />
 
                           <button
                             type="button"
@@ -360,31 +338,28 @@ export default function BOMForm({
                       </TableCell>
 
                       <TableCell className="text-center">
-  <select
-    value={item.level ?? 1}
-    onChange={(e) => {
-      const updated = bombingData.map((row) =>
-        row.sku === item.sku
-          ? {
-              ...row,
-              level: Number(e.target.value),
-            }
-          : row
-      );
+                        <select
+                          value={item.level ?? 1}
+                          onChange={(e) => {
+                            const updated = bombingData.map((row) =>
+                              row.sku === item.sku
+                                ? {
+                                    ...row,
+                                    level: Number(e.target.value),
+                                  }
+                                : row,
+                            );
 
-      handleBombingFormChange(
-        "bombingData",
-        updated
-      );
-    }}
-    className="border rounded-md px-2 py-1 bg-background"
-  >
-    <option value={1}>Level 1</option>
-    <option value={2}>Level 2</option>
-    <option value={3}>Level 3</option>
-    <option value={4}>Level 4</option>
-  </select>
-</TableCell>
+                            handleBombingFormChange("bombingData", updated);
+                          }}
+                          className="border rounded-md px-2 py-1 bg-background"
+                        >
+                          <option value={1}>Level 1</option>
+                          <option value={2}>Level 2</option>
+                          <option value={3}>Level 3</option>
+                          <option value={4}>Level 4</option>
+                        </select>
+                      </TableCell>
 
                       <TableCell>
                         {item.image_url ? (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { format } from "date-fns";
 import { HeroPlannerService } from "@/middleware/services/planner/heroPlannerService";
 import { PRService } from "@/middleware/services/procurement/PRService";
@@ -57,7 +57,7 @@ import {
 } from "@/components/ui/select";
 import Link from "next/link";
 
-const RowInput = ({
+const RowInput = React.memo(function RowInput({
   value,
   onChange,
   disabled,
@@ -65,7 +65,7 @@ const RowInput = ({
   value: number;
   onChange: (val: number) => void;
   disabled?: boolean;
-}) => {
+}) {
   const [localValue, setLocalValue] = useState<string>(value.toString());
 
   useEffect(() => {
@@ -91,7 +91,7 @@ const RowInput = ({
       disabled={disabled}
     />
   );
-};
+});
 
 const PriorityIcon = ({ priority }: { priority?: string }) => {
   if (priority === "DIAMOND") {
@@ -293,6 +293,18 @@ export default function HeroPlanningTab() {
   const [procuredEdits, setProcuredEdits] = useState<Record<string, number>>({});
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
+  // Raw-material demand contributed directly by bundle components (sku -> qty),
+  // fixed by target/months selection. Must be resent on every recalculation so
+  // the backend doesn't drop it from the totals.
+  const [bundleRmTargets, setBundleRmTargets] = useState<Record<string, number>>(
+    {},
+  );
+  const [isRecalculatingRawMaterials, setIsRecalculatingRawMaterials] =
+    useState(false);
+  const rawMaterialsRequestIdRef = useRef(0);
+  // Tracks the last auto-calculated net_required we synced into rawEdits per SKU,
+  // so we can tell a manual override apart from our own previous auto-sync.
+  const rawEditsAutoSyncRef = useRef<Record<string, number>>({});
 
   const [activePlan, setActivePlan] = useState<any | null>(null);
   const [isLockedView, setIsLockedView] = useState(false);
@@ -300,22 +312,11 @@ export default function HeroPlanningTab() {
   const calculatedRawMaterials = useMemo(() => {
     if (isLockedView && activePlan?.status !== "DRAFT") return lockedRawMaterials;
 
-    const rawReqs: Record<string, number> = {};
-    inhouseItems.forEach((item) => {
-      const qty = inhouseEdits[item.sku] ?? item.net_required;
-      if (qty > 0 && item.rm_multipliers) {
-        Object.entries(item.rm_multipliers).forEach(([rmSku, mult]) => {
-          rawReqs[rmSku] = (rawReqs[rmSku] || 0) + qty * mult;
-        });
-      }
-    });
-
     const list: any[] = [];
-    Object.entries(rawReqs).forEach(([rmSku, totalReq]) => {
-      const cat = rawMaterialsCatalog[rmSku];
-      if (!cat) return;
+    Object.entries(rawMaterialsCatalog).forEach(([rmSku, cat]) => {
       const pipelineStock =
         (cat.available_stock || 0) + (cat.purchase_list_requested_qty || 0);
+      const totalReq = cat.total_required || 0;
       const netReq = Math.max(0, Number((totalReq - pipelineStock).toFixed(2)));
       list.push({
         ...cat,
@@ -330,23 +331,64 @@ export default function HeroPlanningTab() {
       if (orderA !== orderB) return orderA - orderB;
       return a.sku.localeCompare(b.sku);
     });
-  }, [
-    inhouseItems,
-    inhouseEdits,
-    rawMaterialsCatalog,
-    isLockedView,
-    activePlan,
-    lockedRawMaterials,
-  ]);
+  }, [rawMaterialsCatalog, isLockedView, activePlan, lockedRawMaterials]);
+
+  useEffect(() => {
+    if (isLockedView) return;
+
+    const handler = setTimeout(() => {
+      const skusWithNetRequired: Record<string, number> = {};
+      let hasRequirements = false;
+
+      inhouseItems.forEach((item) => {
+        const qty = inhouseEdits[item.sku] ?? item.net_required;
+        if (qty > 0) {
+          skusWithNetRequired[item.sku] = qty;
+          hasRequirements = true;
+        }
+      });
+
+      const hasBundleRm = Object.keys(bundleRmTargets).length > 0;
+      if (!hasRequirements && !hasBundleRm) {
+        rawMaterialsRequestIdRef.current += 1;
+        setIsRecalculatingRawMaterials(false);
+        setRawMaterialsCatalog({});
+        return;
+      }
+
+      const requestId = ++rawMaterialsRequestIdRef.current;
+      setIsRecalculatingRawMaterials(true);
+
+      HeroPlannerService.calculateRawMaterials(skusWithNetRequired, bundleRmTargets)
+        .then((catalog) => {
+          if (requestId !== rawMaterialsRequestIdRef.current) return;
+          setRawMaterialsCatalog(catalog);
+        })
+        .catch((err) => console.error("Error recalculating raw materials:", err))
+        .finally(() => {
+          if (requestId !== rawMaterialsRequestIdRef.current) return;
+          setIsRecalculatingRawMaterials(false);
+        });
+    }, 500);
+
+    return () => clearTimeout(handler);
+  }, [inhouseEdits, inhouseItems, isLockedView, bundleRmTargets]);
 
   // Sync rawEdits automatically when calculated net_required changes,
-  // but ONLY if we are in draft mode.
+  // but ONLY if we are in draft mode, and ONLY for SKUs the user hasn't
+  // manually overridden since the last auto-sync (otherwise a background
+  // recalculation would silently revert a manual Raw Materials edit).
   useEffect(() => {
     if (isLockedView) return;
     setRawEdits((prev) => {
       const next = { ...prev };
       calculatedRawMaterials.forEach((rm) => {
-        next[rm.sku] = rm.net_required;
+        const lastAutoSynced = rawEditsAutoSyncRef.current[rm.sku];
+        const current = prev[rm.sku];
+        if (current === undefined || current === lastAutoSynced) {
+          next[rm.sku] = rm.net_required;
+        }
+        rawEditsAutoSyncRef.current[rm.sku] = rm.net_required;
       });
       return next;
     });
@@ -477,6 +519,7 @@ export default function HeroPlanningTab() {
 
     setIsFetching(true);
     setIsLockedView(false);
+    rawEditsAutoSyncRef.current = {};
     try {
       const monthsStr = selectedMonths.join(",");
       const res = await HeroPlannerService.getPlanningData(monthsStr);
@@ -499,6 +542,7 @@ export default function HeroPlanningTab() {
       setInhouseEdits(iEdits);
 
       setRawMaterialsCatalog(res.raw_materials_catalog || {});
+      setBundleRmTargets(res.bundle_rm_targets || {});
 
       // Raw materials are now dynamically calculated via useMemo
 
@@ -611,6 +655,7 @@ export default function HeroPlanningTab() {
   const loadLockedViewForPlan = async (plan: any) => {
     setIsFetching(true);
     setSelectedMonths(plan.months || []);
+    rawEditsAutoSyncRef.current = {};
     try {
       setActivePlan(plan);
       const dataResRaw = await HeroPlannerService.getLockedPlanningData(plan.id);
@@ -619,6 +664,9 @@ export default function HeroPlanningTab() {
       setProcuredItems(dataRes.procured || []);
       setInhouseItems(dataRes.inhouse || []);
       setLockedRawMaterials(dataRes.raw_materials || []);
+      // Locked/draft-loaded views never recalculate (recalculation effects are
+      // skipped while isLockedView is true), so there's nothing to resend.
+      setBundleRmTargets({});
 
       const catalog: Record<string, any> = {};
       (dataRes.raw_materials || []).forEach((rm: any) => {
@@ -870,12 +918,18 @@ export default function HeroPlanningTab() {
     (m) => m.status === "available",
   ).length;
 
-  const prEligibleCount = procuredItems.filter(
-    (i) => (procuredEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
-  const ticketEligibleCount = inhouseItems.filter(
-    (i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
+  const prEligibleCount = useMemo(
+    () =>
+      procuredItems.filter((i) => (procuredEdits[i.sku] ?? i.planned_qty ?? 0) > 0)
+        .length,
+    [procuredItems, procuredEdits],
+  );
+  const ticketEligibleCount = useMemo(
+    () =>
+      inhouseItems.filter((i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0)
+        .length,
+    [inhouseItems, inhouseEdits],
+  );
 
   const hasProcuredPlannedPipeline = useMemo(
     () => filteredProcuredItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
@@ -885,9 +939,13 @@ export default function HeroPlanningTab() {
     () => filteredInhouseItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
     [filteredInhouseItems],
   );
-  const plEligibleCount = calculatedRawMaterials.filter(
-    (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
+  const plEligibleCount = useMemo(
+    () =>
+      calculatedRawMaterials.filter(
+        (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
+      ).length,
+    [calculatedRawMaterials, rawEdits],
+  );
 
   const isPrRaised = activePlan?.documents?.some((d: any) => d.type === "PR");
   const isTicketRaised = activePlan?.documents?.some(
@@ -1376,10 +1434,14 @@ export default function HeroPlanningTab() {
                   </TabsTrigger>
                   <TabsTrigger value="rm">
                     Raw Materials
-                    {calculatedRawMaterials.length > 0 && (
-                      <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                        {calculatedRawMaterials.length}
-                      </span>
+                    {isRecalculatingRawMaterials ? (
+                      <Loader2 className="ml-1.5 h-3 w-3 animate-spin text-muted-foreground" />
+                    ) : (
+                      calculatedRawMaterials.length > 0 && (
+                        <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
+                          {calculatedRawMaterials.length}
+                        </span>
+                      )
                     )}
                   </TabsTrigger>
                 </TabsList>
@@ -2111,35 +2173,47 @@ export default function HeroPlanningTab() {
                                           </TableCell>
                                         </TableRow>
                                       ) : (
-                                        bomCache[item.sku].map((node, i) => (
-                                          <TableRow key={`${node.sku}-${i}`}>
-                                            <TableCell className="py-1.5">
-                                              <div className="flex items-center gap-2">
-                                                <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
-                                                  {node.level}
-                                                </span>
-                                                <ProductImageHover
-                                                  sku={node.sku}
-                                                  name={node.name}
-                                                  imageUrl={node.image_url}
-                                                  priority={node.priority}
-                                                />
-                                              </div>
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.qty_per_unit} {node.uom}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.total_required}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.available_stock}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
-                                              {node.net_required}
-                                            </TableCell>
-                                          </TableRow>
-                                        ))
+                                        bomCache[item.sku].map((node, i) => {
+                                          const lvl =
+                                            parseInt(
+                                              String(node.level).replace("L-", ""),
+                                            ) || 1;
+                                          const indent = (lvl - 1) * 24;
+                                          return (
+                                            <TableRow key={`${node.sku}-${i}`}>
+                                              <TableCell
+                                                className="py-1.5"
+                                                style={{
+                                                  paddingLeft: `${indent + 8}px`,
+                                                }}
+                                              >
+                                                <div className="flex items-center gap-2">
+                                                  <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
+                                                    {node.level}
+                                                  </span>
+                                                  <ProductImageHover
+                                                    sku={node.sku}
+                                                    name={node.name}
+                                                    imageUrl={node.image_url}
+                                                    priority={node.priority}
+                                                  />
+                                                </div>
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.qty_per_unit} {node.uom}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.total_required}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.available_stock}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
+                                                {node.net_required}
+                                              </TableCell>
+                                            </TableRow>
+                                          );
+                                        })
                                       )}
                                     </TableBody>
                                   </Table>
