@@ -390,42 +390,17 @@ def edit_bombing(user_id, user_role):
         # =========================================
         # BUNDLE VALIDATION
         # =========================================
-
+        # Previously we restricted bundle components to Finished Goods and Packaging.
+        # This has been removed to allow bundles to contain Raw Materials & Semi-Finished Goods.
         if parent_product.is_bundle:
-
             incoming_skus = {
                 item.get("sku") for item in incoming_boming_list if item.get("sku")
             }
-
             sku_types = Product.get_type_by_skus(list(incoming_skus))
-
-            allowed_types = [
-                TypeEnum.finished_goods.value,
-                TypeEnum.packaging.value,
-            ]
-
             for sku in incoming_skus:
-
-                component_type = sku_types.get(sku)
-
-                if not component_type:
-
+                if not sku_types.get(sku):
                     return APIResponse.respond(
                         {"message": f"SKU '{sku}' not found"},
-                        400,
-                    )
-
-                if component_type.value not in allowed_types:
-
-                    return APIResponse.respond(
-                        {
-                            "message": (
-                                f"Bundle component "
-                                f"'{sku}' must be "
-                                f"Finished Goods "
-                                f"or Packaging"
-                            )
-                        },
                         400,
                     )
 

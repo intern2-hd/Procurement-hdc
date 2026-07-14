@@ -172,6 +172,116 @@ const formatCurrency = (value: number) => {
   return `₹${trim(value, 0)}`;
 };
 
+const getPriorityScore = (p?: string) => {
+  if (p === "DIAMOND") return 3;
+  if (p === "HERO") return 2;
+  return 1;
+};
+
+// ── Time-weighted pacing math ────────────────────────────────────────────
+// NOTE: mirrors the formulas inside ConcentricProgressCircles's allocMetrics/
+// salesMetrics useMemo below. Kept as standalone functions so the sort
+// comparator can rank rows by the exact same percentage the rings display —
+// keep both in sync if the pacing formula ever changes.
+function computeProgressDay(selectedMonth: string, progressDate?: string) {
+  const [y, mo] = selectedMonth.split("-").map(Number);
+  const totalDays = getDaysInMonth(new Date(y, mo - 1));
+  const dateToUse = progressDate ? new Date(progressDate) : new Date();
+  const isCurrentMonth =
+    dateToUse.getFullYear() === y && dateToUse.getMonth() + 1 === mo;
+  const progressDay = isCurrentMonth ? getDate(dateToUse) : totalDays;
+  return { y, mo, totalDays, progressDay };
+}
+
+function computeTimeWeightedSalesPercent(
+  target: number,
+  actual: number,
+  selectedMonth: string,
+  progressDate?: string,
+): number {
+  if (!target || target <= 0) return actual > 0 ? 100 : 0;
+  const { totalDays, progressDay } = computeProgressDay(
+    selectedMonth,
+    progressDate,
+  );
+  const idealPace = (target / totalDays) * progressDay;
+  return idealPace > 0 ? (actual / idealPace) * 100 : 0;
+}
+
+function computeTimeWeightedAllocPercent(
+  target: number,
+  logs: { qty: number; timestamp: string | null }[] | undefined,
+  actualFallback: number,
+  selectedMonth: string,
+  progressDate?: string,
+): number {
+  const hasLogs = !!logs && logs.length > 0;
+  if (!target || target <= 0) {
+    const hasActualAlloc =
+      actualFallback > 0 ||
+      (hasLogs && logs!.some((l) => (Number(l.qty) || 0) > 0));
+    return hasActualAlloc ? 100 : 0;
+  }
+  const { y, mo, progressDay } = computeProgressDay(selectedMonth, progressDate);
+  const idealSum = target * progressDay;
+  if (idealSum <= 0) return 0;
+
+  let weightedSum = 0;
+  if (hasLogs) {
+    for (const log of logs!) {
+      const logQty = Number(log.qty) || 0;
+      if (logQty <= 0 || !log.timestamp) continue;
+      const logDate = new Date(log.timestamp);
+      const logDay =
+        logDate.getFullYear() === y && logDate.getMonth() + 1 === mo
+          ? logDate.getDate()
+          : logDate < new Date(y, mo - 1, 1)
+            ? 1
+            : progressDay;
+      const daysAvailable = Math.max(1, progressDay - logDay + 1);
+      weightedSum += logQty * daysAvailable;
+    }
+  } else if (actualFallback > 0) {
+    weightedSum = actualFallback * (progressDay / 2);
+  }
+  return (weightedSum / idealSum) * 100;
+}
+
+// ── Multi-column sort ────────────────────────────────────────────────────
+interface SortCriterion {
+  key: string;
+  direction: "asc" | "desc";
+}
+
+const MAX_SORT_LEVELS = 3;
+
+// Which "group" a sort key belongs to. Keys in the same group (a channel, or
+// the Total row) can be combined as primary/secondary/tertiary sort levels.
+// Keys from two DIFFERENT channel/total groups can't be meaningfully compared
+// against each other, so combining across them resets to a fresh single sort.
+// "global" keys (SKU/ASP/Stock) aren't tied to any channel and combine freely.
+const SORT_GROUPS: Record<string, string> = {
+  sku: "global",
+  asp: "global",
+  stock: "global",
+  total_inv: "total",
+  total_inv_alloc: "total",
+  total_inv_perc: "total",
+  total_sales: "total",
+  total_mtd: "total",
+  total_sales_perc: "total",
+  total_priority: "total",
+};
+HERO_CHANNELS.forEach((ch) => {
+  SORT_GROUPS[`${ch}_inv`] = ch;
+  SORT_GROUPS[`${ch}_inv_alloc`] = ch;
+  SORT_GROUPS[`${ch}_inv_perc`] = ch;
+  SORT_GROUPS[`${ch}_sales_target`] = ch;
+  SORT_GROUPS[`${ch}_mtd`] = ch;
+  SORT_GROUPS[`${ch}_sales_perc`] = ch;
+  SORT_GROUPS[`${ch}_priority`] = ch;
+});
+
 // ── ProgressCircle (adapted from MTD Sales Dashboard) ──────────────────────
 const ProgressCircle = React.memo(
   ({
@@ -625,20 +735,31 @@ const ConcentricProgressCircles = React.memo(
 ConcentricProgressCircles.displayName = "ConcentricProgressCircles";
 
 // ── Sort icon ───────────────────────────────────────────────────────────────
+const RANK_BADGE = ["①", "②", "③"];
+
 const SortIcon = ({
   active,
   direction,
+  rank,
 }: {
   active: boolean;
   direction?: "asc" | "desc";
+  rank?: number; // 1-based position among active sort levels (multi-sort)
 }) => (
-  <span className="inline-flex items-center justify-center h-full ml-0.5">
+  <span className="inline-flex items-center justify-center h-full ml-0.5 gap-[1px]">
     {!active ? (
       <span className="opacity-30 text-[9px]">↕</span>
     ) : (
-      <span className="text-primary text-[9px]">
-        {direction === "asc" ? "↑" : "↓"}
-      </span>
+      <>
+        <span className="text-primary text-[9px]">
+          {direction === "asc" ? "↑" : "↓"}
+        </span>
+        {rank && rank > 1 && (
+          <span className="text-primary/70 text-[8px] leading-none">
+            {RANK_BADGE[rank - 1] || rank}
+          </span>
+        )}
+      </>
     )}
   </span>
 );
@@ -670,7 +791,7 @@ interface MemoizedRowProps {
   isLockedView: boolean;
   selectedMonth: string;
   progressDate: string | null;
-  sortConfig: { key: string | null; direction: "asc" | "desc" };
+  sortCriteria: SortCriterion[];
   setActiveLogs: (val: any) => void;
   setLogsModalOpen: (val: boolean) => void;
   handleEditPriority: (sku: string, ch: string, val: string) => void;
@@ -693,7 +814,7 @@ const MemoizedRow = React.memo(
     isLockedView,
     selectedMonth,
     progressDate,
-    sortConfig,
+    sortCriteria,
     setActiveLogs,
     setLogsModalOpen,
     handleEditPriority,
@@ -736,6 +857,10 @@ const MemoizedRow = React.memo(
     if (hasDiamond) overallPriority = "DIAMOND";
     else if (hasHero) overallPriority = "HERO";
 
+    const isSorted = (key: string) => sortCriteria.some((c) => c.key === key);
+    const isSortedByPrefix = (prefix: string) =>
+      sortCriteria.some((c) => c.key.startsWith(prefix));
+
     return (
       <tbody
         ref={measureRef}
@@ -747,7 +872,7 @@ const MemoizedRow = React.memo(
           <TableCell
             className={cn(
               "sticky left-0 z-10 bg-background border-r py-2 px-3",
-              sortConfig.key === "sku" && "bg-primary/5",
+              isSorted("sku") && "bg-primary/5",
             )}
           >
             <div className="flex items-center gap-1.5">
@@ -778,7 +903,7 @@ const MemoizedRow = React.memo(
           <TableCell
             className={cn(
               "text-right border-r py-2 text-sm text-muted-foreground",
-              sortConfig.key === "asp" && "bg-primary/5 text-primary font-medium",
+              isSorted("asp") && "bg-primary/5 text-primary font-medium",
             )}
           >
             {row.asp > 0
@@ -792,7 +917,7 @@ const MemoizedRow = React.memo(
           <TableCell
             className={cn(
               "text-right border-r py-2 text-sm text-muted-foreground font-medium",
-              sortConfig.key === "stock" && "bg-primary/5 text-primary",
+              isSorted("stock") && "bg-primary/5 text-primary",
             )}
           >
             {bundleDetails[row.sku]?.available_qty ?? "—"}
@@ -802,9 +927,7 @@ const MemoizedRow = React.memo(
           <TableCell
             className={cn(
               "text-center border-r py-1.5 px-2 relative",
-              sortConfig.key?.startsWith("total_")
-                ? "bg-primary/10"
-                : "bg-primary/5",
+              isSortedByPrefix("total_") ? "bg-primary/10" : "bg-primary/5",
             )}
           >
             {isLockedView ? (
@@ -835,7 +958,7 @@ const MemoizedRow = React.memo(
                   allocTarget={rowInvQty}
                   salesRevenue={rowRevenue}
                   salesSubtext={
-                    sortConfig.key === "total_sales"
+                    isSorted("total_sales")
                       ? rowSalesQty.toLocaleString("en-IN")
                       : undefined
                   }
@@ -873,7 +996,7 @@ const MemoizedRow = React.memo(
             const numS = Number(valS);
             const revenue =
               valS !== "" && !isNaN(numS) && row.asp > 0 ? numS * row.asp : null;
-            const isChannelActive = sortConfig.key?.startsWith(`${ch}_`);
+            const isChannelActive = isSortedByPrefix(`${ch}_`);
             return (
               <TableCell
                 key={ch}
@@ -910,7 +1033,7 @@ const MemoizedRow = React.memo(
                             allocTarget={numI}
                             salesRevenue={revenue || undefined}
                             salesSubtext={
-                              sortConfig.key === `${ch}_sales_target`
+                              isSorted(`${ch}_sales_target`)
                                 ? numS.toLocaleString("en-IN")
                                 : undefined
                             }
@@ -1119,7 +1242,7 @@ const MemoizedRow = React.memo(
     if (prev.progressDate !== next.progressDate) return false;
     if (prev.expandedRows.has(prev.row.sku) !== next.expandedRows.has(next.row.sku))
       return false;
-    if (prev.sortConfig !== next.sortConfig) return false;
+    if (prev.sortCriteria !== next.sortCriteria) return false;
     if (prev.edits[prev.row.sku] !== next.edits[next.row.sku]) return false;
     if (prev.allocations[prev.row.sku] !== next.allocations[next.row.sku])
       return false;
@@ -1151,11 +1274,73 @@ export default function HeroTargetsTab() {
   const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
-  // Sort state
-  const [sortConfig, setSortConfig] = useState<{
-    key: string;
-    direction: "asc" | "desc";
-  }>({ key: "", direction: "desc" });
+  // Sort state — ordered list of active sort levels (primary, secondary, tertiary)
+  const [sortCriteria, setSortCriteria] = useState<SortCriterion[]>([]);
+
+  // Plain click -> fresh single-column sort (toggling direction if it was already
+  // the sole active sort). Shift+click -> add/cycle/remove as an additional level,
+  // but only within the same channel/Total group as the levels already active
+  // (comparing e.g. Shopify's Allocation % against Blinkit's Achievement % isn't
+  // meaningful) — crossing groups falls back to a fresh single-column sort too.
+  const handleSortClick = useCallback(
+    (key: string, event: { shiftKey: boolean }) => {
+      setSortCriteria((prev) => {
+        if (!event.shiftKey) {
+          const wasSolePrimary = prev.length === 1 && prev[0].key === key;
+          const direction =
+            wasSolePrimary && prev[0].direction === "desc" ? "asc" : "desc";
+          return [{ key, direction }];
+        }
+
+        const existingIdx = prev.findIndex((c) => c.key === key);
+        if (existingIdx !== -1) {
+          const current = prev[existingIdx];
+          if (current.direction === "desc") {
+            const next = [...prev];
+            next[existingIdx] = { key, direction: "asc" };
+            return next;
+          }
+          return prev.filter((c) => c.key !== key);
+        }
+
+        const newGroup = SORT_GROUPS[key];
+        const hasConflictingGroup = prev.some((c) => {
+          const g = SORT_GROUPS[c.key];
+          return g !== "global" && newGroup !== "global" && g !== newGroup;
+        });
+        if (hasConflictingGroup) return [{ key, direction: "desc" }];
+        if (prev.length >= MAX_SORT_LEVELS) return prev;
+        return [...prev, { key, direction: "desc" }];
+      });
+    },
+    [],
+  );
+
+  // Header helpers: is `key` (or any key in a group like "Inv" -> Target/Alloc/%)
+  // currently part of the active sort, and at what priority (1/2/3)?
+  const sortRankOf = useCallback(
+    (key: string) => {
+      const idx = sortCriteria.findIndex((c) => c.key === key);
+      return idx === -1 ? 0 : idx + 1;
+    },
+    [sortCriteria],
+  );
+  const sortGroupState = useCallback(
+    (keys: string[]) => {
+      for (const key of keys) {
+        const idx = sortCriteria.findIndex((c) => c.key === key);
+        if (idx !== -1)
+          return { rank: idx + 1, direction: sortCriteria[idx].direction };
+      }
+      return null;
+    },
+    [sortCriteria],
+  );
+  const isSortedByPrefixGlobal = useCallback(
+    (prefix: string) => sortCriteria.some((c) => c.key.startsWith(prefix)),
+    [sortCriteria],
+  );
+
   const [progressDate, setProgressDate] = useState<string | undefined>();
   // local edit state: rowIndex → channelIndex → { sales, inventory }
   const [edits, setEdits] = useState<
@@ -1679,212 +1864,229 @@ export default function HeroTargetsTab() {
     bundleDetails,
   ]);
 
-  // 2. Sort base rows (deferred sorting)
+  // Resolves a sort key to the numeric value for one row. `total_inv_perc` /
+  // `total_sales_perc` / `<channel>_inv_perc` / `<channel>_sales_perc` use the
+  // SAME time-weighted formula as the rings (ConcentricProgressCircles) so the
+  // sort order always matches what's displayed.
+  const getSortValue = useCallback(
+    (key: string, row: HeroSKURow): number => {
+      if (key === "asp") return row.asp || 0;
+      if (key === "stock") return bundleDetails[row.sku]?.available_qty || 0;
+
+      if (key === "total_inv") {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.inventory || 0),
+          0,
+        );
+      }
+      if (key === "total_sales") {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.sales || 0),
+          0,
+        );
+      }
+      if (key === "total_mtd") {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + (row.channels[ch]?.mtd_qty || 0),
+          0,
+        );
+      }
+      if (key === "total_inv_alloc") {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + (allocations[row.sku]?.[ch]?.total_allocated || 0),
+          0,
+        );
+      }
+      if (key === "total_priority") {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + getPriorityScore(edits[row.sku]?.[ch]?.priority),
+          0,
+        );
+      }
+      if (key === "total_inv_perc") {
+        const target = HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.inventory || 0),
+          0,
+        );
+        const actual = HERO_CHANNELS.reduce(
+          (s, ch) => s + (allocations[row.sku]?.[ch]?.total_allocated || 0),
+          0,
+        );
+        const logs = HERO_CHANNELS.flatMap(
+          (ch) => allocations[row.sku]?.[ch]?.logs || [],
+        );
+        return computeTimeWeightedAllocPercent(
+          target,
+          logs,
+          actual,
+          selectedMonth,
+          progressDate,
+        );
+      }
+      if (key === "total_sales_perc") {
+        const target = HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.sales || 0),
+          0,
+        );
+        const actual = HERO_CHANNELS.reduce(
+          (s, ch) => s + (row.channels[ch]?.mtd_qty || 0),
+          0,
+        );
+        return computeTimeWeightedSalesPercent(
+          target,
+          actual,
+          selectedMonth,
+          progressDate,
+        );
+      }
+      if (key.endsWith("_inv_perc")) {
+        const ch = key.replace("_inv_perc", "");
+        const target = Number(edits[row.sku]?.[ch]?.inventory || 0);
+        const actual = allocations[row.sku]?.[ch]?.total_allocated || 0;
+        const logs = allocations[row.sku]?.[ch]?.logs || [];
+        return computeTimeWeightedAllocPercent(
+          target,
+          logs,
+          actual,
+          selectedMonth,
+          progressDate,
+        );
+      }
+      if (key.endsWith("_sales_perc")) {
+        const ch = key.replace("_sales_perc", "");
+        const target = Number(edits[row.sku]?.[ch]?.sales || 0);
+        const actual = row.channels[ch]?.mtd_qty || 0;
+        return computeTimeWeightedSalesPercent(
+          target,
+          actual,
+          selectedMonth,
+          progressDate,
+        );
+      }
+      if (key.endsWith("_inv_alloc")) {
+        const ch = key.replace("_inv_alloc", "");
+        return allocations[row.sku]?.[ch]?.total_allocated || 0;
+      }
+      if (key.endsWith("_inv")) {
+        const ch = key.replace("_inv", "");
+        return Number(edits[row.sku]?.[ch]?.inventory || 0);
+      }
+      if (key.endsWith("_sales_target")) {
+        const ch = key.replace("_sales_target", "");
+        return Number(edits[row.sku]?.[ch]?.sales || 0);
+      }
+      if (key.endsWith("_mtd")) {
+        const ch = key.replace("_mtd", "");
+        return row.channels[ch]?.mtd_qty || 0;
+      }
+      if (key.endsWith("_priority")) {
+        const ch = key.replace("_priority", "");
+        return getPriorityScore(edits[row.sku]?.[ch]?.priority);
+      }
+      return 0;
+    },
+    [edits, allocations, bundleDetails, selectedMonth, progressDate],
+  );
+
+  // The inventory/sales TARGET a given key's metric is measured against, or
+  // null if the key has no target concept at all (sku/asp/stock/priority).
+  // Used only to decide whether a row has "no data" for the tie-break below —
+  // NOT used as the sort value itself (that's still getSortValue's job).
+  const getTargetForKey = useCallback(
+    (key: string, row: HeroSKURow): number | null => {
+      if (
+        key === "total_inv" ||
+        key === "total_inv_alloc" ||
+        key === "total_inv_perc"
+      ) {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.inventory || 0),
+          0,
+        );
+      }
+      if (
+        key === "total_sales" ||
+        key === "total_mtd" ||
+        key === "total_sales_perc"
+      ) {
+        return HERO_CHANNELS.reduce(
+          (s, ch) => s + Number(edits[row.sku]?.[ch]?.sales || 0),
+          0,
+        );
+      }
+      if (
+        key.endsWith("_inv") ||
+        key.endsWith("_inv_alloc") ||
+        key.endsWith("_inv_perc")
+      ) {
+        const ch = key
+          .replace("_inv_alloc", "")
+          .replace("_inv_perc", "")
+          .replace("_inv", "");
+        return Number(edits[row.sku]?.[ch]?.inventory || 0);
+      }
+      if (
+        key.endsWith("_sales_target") ||
+        key.endsWith("_mtd") ||
+        key.endsWith("_sales_perc")
+      ) {
+        const ch = key
+          .replace("_sales_target", "")
+          .replace("_sales_perc", "")
+          .replace("_mtd", "");
+        return Number(edits[row.sku]?.[ch]?.sales || 0);
+      }
+      return null;
+    },
+    [edits],
+  );
+
+  // Comparator for a single sort level. Ascending sorts push a row to the
+  // bottom only when it has NEITHER a target set NOR any actual value for that
+  // metric (e.g. a channel that was never targeted this month AND never sold/
+  // allocated anything) — a SKU with no target but a real achieved qty/%
+  // still sorts by that real value, it isn't forced to the bottom.
+  const compareByKey = useCallback(
+    (
+      a: HeroSKURow,
+      b: HeroSKURow,
+      key: string,
+      direction: "asc" | "desc",
+    ): number => {
+      if (key === "sku") {
+        const cmp = a.sku.localeCompare(b.sku);
+        return direction === "asc" ? cmp : -cmp;
+      }
+      const aVal = getSortValue(key, a);
+      const bVal = getSortValue(key, b);
+
+      if (direction === "asc") {
+        const targetA = getTargetForKey(key, a);
+        if (targetA !== null) {
+          const targetB = getTargetForKey(key, b)!;
+          const aHasData = targetA > 0 || aVal > 0;
+          const bHasData = targetB > 0 || bVal > 0;
+          if (aHasData !== bHasData) return aHasData ? -1 : 1;
+        }
+      }
+
+      return direction === "asc" ? aVal - bVal : bVal - aVal;
+    },
+    [getSortValue, getTargetForKey],
+  );
+
+  // 2. Sort base rows — walks sortCriteria in priority order, falling through
+  // to the next level only when the current one is a tie.
   const sortedFilteredRows = useMemo(() => {
-    let result = baseFilteredRows;
-    // Apply sorting
-    if (sortConfig.key) {
-      const getPriorityScore = (p?: string) => {
-        if (p === "DIAMOND") return 3;
-        if (p === "HERO") return 2;
-        return 1;
-      };
-
-      result = [...result].sort((a, b) => {
-        let aVal = 0,
-          bVal = 0;
-        const key = sortConfig.key;
-
-        if (key === "sku") {
-          return sortConfig.direction === "asc"
-            ? a.sku.localeCompare(b.sku)
-            : b.sku.localeCompare(a.sku);
-        }
-        if (key === "asp") {
-          aVal = a.asp || 0;
-          bVal = b.asp || 0;
-        } else if (key === "stock") {
-          aVal = bundleDetails[a.sku]?.available_qty || 0;
-          bVal = bundleDetails[b.sku]?.available_qty || 0;
-        } else if (key === "total_inv") {
-          aVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[a.sku]?.[ch]?.inventory || 0),
-            0,
-          );
-          bVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[b.sku]?.[ch]?.inventory || 0),
-            0,
-          );
-        } else if (key === "total_sales") {
-          aVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[a.sku]?.[ch]?.sales || 0),
-            0,
-          );
-          bVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[b.sku]?.[ch]?.sales || 0),
-            0,
-          );
-        } else if (key === "total_mtd") {
-          aVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + (a.channels[ch]?.mtd_qty || 0),
-            0,
-          );
-          bVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + (b.channels[ch]?.mtd_qty || 0),
-            0,
-          );
-        } else if (key === "total_sales_perc") {
-          const targetA = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[a.sku]?.[ch]?.sales || 0),
-            0,
-          );
-          const targetB = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[b.sku]?.[ch]?.sales || 0),
-            0,
-          );
-          const mtdA = HERO_CHANNELS.reduce(
-            (s, ch) => s + (a.channels[ch]?.mtd_qty || 0),
-            0,
-          );
-          const mtdB = HERO_CHANNELS.reduce(
-            (s, ch) => s + (b.channels[ch]?.mtd_qty || 0),
-            0,
-          );
-          aVal = targetA > 0 ? mtdA / targetA : 0;
-          bVal = targetB > 0 ? mtdB / targetB : 0;
-        } else if (key === "total_inv_alloc") {
-          aVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + (allocations[a.sku]?.[ch]?.total_allocated || 0),
-            0,
-          );
-          bVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + (allocations[b.sku]?.[ch]?.total_allocated || 0),
-            0,
-          );
-        } else if (key === "total_inv_perc") {
-          const targetA = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[a.sku]?.[ch]?.inventory || 0),
-            0,
-          );
-          const targetB = HERO_CHANNELS.reduce(
-            (s, ch) => s + Number(edits[b.sku]?.[ch]?.inventory || 0),
-            0,
-          );
-          const allocA = HERO_CHANNELS.reduce(
-            (s, ch) => s + (allocations[a.sku]?.[ch]?.total_allocated || 0),
-            0,
-          );
-          const allocB = HERO_CHANNELS.reduce(
-            (s, ch) => s + (allocations[b.sku]?.[ch]?.total_allocated || 0),
-            0,
-          );
-          aVal = targetA > 0 ? allocA / targetA : 0;
-          bVal = targetB > 0 ? allocB / targetB : 0;
-        } else if (key === "total_priority") {
-          aVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + getPriorityScore(edits[a.sku]?.[ch]?.priority),
-            0,
-          );
-          bVal = HERO_CHANNELS.reduce(
-            (s, ch) => s + getPriorityScore(edits[b.sku]?.[ch]?.priority),
-            0,
-          );
-        } else if (key.endsWith("_inv")) {
-          const ch = key.replace("_inv", "");
-          aVal = Number(edits[a.sku]?.[ch]?.inventory || 0);
-          bVal = Number(edits[b.sku]?.[ch]?.inventory || 0);
-        } else if (key.endsWith("_sales_target")) {
-          const ch = key.replace("_sales_target", "");
-          aVal = Number(edits[a.sku]?.[ch]?.sales || 0);
-          bVal = Number(edits[b.sku]?.[ch]?.sales || 0);
-        } else if (key.endsWith("_mtd")) {
-          const ch = key.replace("_mtd", "");
-          aVal = a.channels[ch]?.mtd_qty || 0;
-          bVal = b.channels[ch]?.mtd_qty || 0;
-        } else if (key.endsWith("_sales_perc")) {
-          const ch = key.replace("_sales_perc", "");
-          const targetA = Number(edits[a.sku]?.[ch]?.sales || 0);
-          const targetB = Number(edits[b.sku]?.[ch]?.sales || 0);
-          aVal = targetA > 0 ? (a.channels[ch]?.mtd_qty || 0) / targetA : 0;
-          bVal = targetB > 0 ? (b.channels[ch]?.mtd_qty || 0) / targetB : 0;
-        } else if (key.endsWith("_inv_alloc")) {
-          const ch = key.replace("_inv_alloc", "");
-          aVal = allocations[a.sku]?.[ch]?.total_allocated || 0;
-          bVal = allocations[b.sku]?.[ch]?.total_allocated || 0;
-        } else if (key.endsWith("_inv_perc")) {
-          const ch = key.replace("_inv_perc", "");
-          const targetA = Number(edits[a.sku]?.[ch]?.inventory || 0);
-          const targetB = Number(edits[b.sku]?.[ch]?.inventory || 0);
-          const allocA = allocations[a.sku]?.[ch]?.total_allocated || 0;
-          const allocB = allocations[b.sku]?.[ch]?.total_allocated || 0;
-          aVal = targetA > 0 ? allocA / targetA : 0;
-          bVal = targetB > 0 ? allocB / targetB : 0;
-        } else if (key.endsWith("_priority")) {
-          const ch = key.replace("_priority", "");
-          aVal = getPriorityScore(edits[a.sku]?.[ch]?.priority);
-          bVal = getPriorityScore(edits[b.sku]?.[ch]?.priority);
-        }
-        let aTarget = 0,
-          bTarget = 0;
-        let hasTargetConcept = false;
-
-        if (
-          key.includes("_sales") ||
-          key.includes("_mtd") ||
-          key === "total_sales" ||
-          key === "total_mtd"
-        ) {
-          hasTargetConcept = true;
-          if (key.startsWith("total_")) {
-            aTarget = HERO_CHANNELS.reduce(
-              (s, ch) => s + Number(edits[a.sku]?.[ch]?.sales || 0),
-              0,
-            );
-            bTarget = HERO_CHANNELS.reduce(
-              (s, ch) => s + Number(edits[b.sku]?.[ch]?.sales || 0),
-              0,
-            );
-          } else {
-            const ch = key
-              .replace("_sales_target", "")
-              .replace("_sales_perc", "")
-              .replace("_mtd", "");
-            aTarget = Number(edits[a.sku]?.[ch]?.sales || 0);
-            bTarget = Number(edits[b.sku]?.[ch]?.sales || 0);
-          }
-        } else if (key.includes("_inv") || key === "total_inv") {
-          hasTargetConcept = true;
-          if (key.startsWith("total_")) {
-            aTarget = HERO_CHANNELS.reduce(
-              (s, ch) => s + Number(edits[a.sku]?.[ch]?.inventory || 0),
-              0,
-            );
-            bTarget = HERO_CHANNELS.reduce(
-              (s, ch) => s + Number(edits[b.sku]?.[ch]?.inventory || 0),
-              0,
-            );
-          } else {
-            const ch = key
-              .replace("_inv_alloc", "")
-              .replace("_inv_perc", "")
-              .replace("_inv", "");
-            aTarget = Number(edits[a.sku]?.[ch]?.inventory || 0);
-            bTarget = Number(edits[b.sku]?.[ch]?.inventory || 0);
-          }
-        }
-
-        if (hasTargetConcept && sortConfig.direction === "asc") {
-          const aHasTarget = aTarget > 0;
-          const bHasTarget = bTarget > 0;
-          if (aHasTarget && !bHasTarget) return -1;
-          if (!aHasTarget && bHasTarget) return 1;
-        }
-
-        return sortConfig.direction === "asc" ? aVal - bVal : bVal - aVal;
-      });
-    }
-    return result;
-  }, [baseFilteredRows, sortConfig, edits, allocations, bundleDetails]);
+    if (sortCriteria.length === 0) return baseFilteredRows;
+    return [...baseFilteredRows].sort((a, b) => {
+      for (const { key, direction } of sortCriteria) {
+        const cmp = compareByKey(a, b, key, direction);
+        if (cmp !== 0) return cmp;
+      }
+      return 0;
+    });
+  }, [baseFilteredRows, sortCriteria, compareByKey]);
 
   // Make filteredRows point to the sorted output for backward compatibility in the component
   const filteredRows = sortedFilteredRows;
@@ -2455,76 +2657,64 @@ export default function HeroTargetsTab() {
                 <TableHead
                   className={cn(
                     "sticky left-0 z-40 bg-muted min-w-[160px] font-semibold border-r cursor-pointer hover:bg-muted/80",
-                    sortConfig.key === "sku" && "bg-primary/10 text-primary",
+                    sortRankOf("sku") > 0 && "bg-primary/10 text-primary",
                   )}
-                  onClick={() =>
-                    setSortConfig((prev) => ({
-                      key: "sku",
-                      direction:
-                        prev.key === "sku" && prev.direction === "desc"
-                          ? "asc"
-                          : "desc",
-                    }))
-                  }
+                  title="Click to sort. Shift+click to add as a secondary/tertiary sort."
+                  onClick={(e) => handleSortClick("sku", e)}
                 >
                   <div className="flex items-center gap-1">
                     SKU{" "}
                     <SortIcon
-                      active={sortConfig.key === "sku"}
-                      direction={sortConfig.direction}
+                      active={sortRankOf("sku") > 0}
+                      direction={
+                        sortCriteria.find((c) => c.key === "sku")?.direction
+                      }
+                      rank={sortRankOf("sku")}
                     />
                   </div>
                 </TableHead>
                 <TableHead
                   className={cn(
                     "text-right border-r min-w-[70px] font-semibold cursor-pointer hover:bg-muted/80",
-                    sortConfig.key === "asp" && "bg-primary/10 text-primary",
+                    sortRankOf("asp") > 0 && "bg-primary/10 text-primary",
                   )}
-                  onClick={() =>
-                    setSortConfig((prev) => ({
-                      key: "asp",
-                      direction:
-                        prev.key === "asp" && prev.direction === "desc"
-                          ? "asc"
-                          : "desc",
-                    }))
-                  }
+                  title="Click to sort. Shift+click to add as a secondary/tertiary sort."
+                  onClick={(e) => handleSortClick("asp", e)}
                 >
                   <div className="flex items-center justify-end gap-1">
                     ASP (₹){" "}
                     <SortIcon
-                      active={sortConfig.key === "asp"}
-                      direction={sortConfig.direction}
+                      active={sortRankOf("asp") > 0}
+                      direction={
+                        sortCriteria.find((c) => c.key === "asp")?.direction
+                      }
+                      rank={sortRankOf("asp")}
                     />
                   </div>
                 </TableHead>
                 <TableHead
                   className={cn(
                     "text-right border-r min-w-[80px] font-semibold cursor-pointer hover:bg-muted/80",
-                    sortConfig.key === "stock" && "bg-primary/10 text-primary",
+                    sortRankOf("stock") > 0 && "bg-primary/10 text-primary",
                   )}
-                  onClick={() =>
-                    setSortConfig((prev) => ({
-                      key: "stock",
-                      direction:
-                        prev.key === "stock" && prev.direction === "desc"
-                          ? "asc"
-                          : "desc",
-                    }))
-                  }
+                  title="Click to sort. Shift+click to add as a secondary/tertiary sort."
+                  onClick={(e) => handleSortClick("stock", e)}
                 >
                   <div className="flex items-center justify-end gap-1">
                     Avail. Stock{" "}
                     <SortIcon
-                      active={sortConfig.key === "stock"}
-                      direction={sortConfig.direction}
+                      active={sortRankOf("stock") > 0}
+                      direction={
+                        sortCriteria.find((c) => c.key === "stock")?.direction
+                      }
+                      rank={sortRankOf("stock")}
                     />
                   </div>
                 </TableHead>
                 <TableHead
                   className={cn(
                     "text-center min-w-[140px] font-semibold border-r whitespace-nowrap px-1 pb-1 pt-2",
-                    sortConfig.key?.startsWith("total_")
+                    isSortedByPrefixGlobal("total_")
                       ? "bg-primary/10"
                       : "bg-primary/5",
                   )}
@@ -2537,21 +2727,37 @@ export default function HeroTargetsTab() {
                           <span
                             className={cn(
                               "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                              (sortConfig.key === "total_inv" ||
-                                sortConfig.key === "total_inv_alloc" ||
-                                sortConfig.key === "total_inv_perc") &&
-                                "bg-primary/10 text-primary",
+                              sortGroupState([
+                                "total_inv",
+                                "total_inv_alloc",
+                                "total_inv_perc",
+                              ]) && "bg-primary/10 text-primary",
                             )}
                             title="Sort Inventory"
                           >
                             Inv{" "}
                             <SortIcon
                               active={
-                                sortConfig.key === "total_inv" ||
-                                sortConfig.key === "total_inv_alloc" ||
-                                sortConfig.key === "total_inv_perc"
+                                !!sortGroupState([
+                                  "total_inv",
+                                  "total_inv_alloc",
+                                  "total_inv_perc",
+                                ])
                               }
-                              direction={sortConfig.direction}
+                              direction={
+                                sortGroupState([
+                                  "total_inv",
+                                  "total_inv_alloc",
+                                  "total_inv_perc",
+                                ])?.direction
+                              }
+                              rank={
+                                sortGroupState([
+                                  "total_inv",
+                                  "total_inv_alloc",
+                                  "total_inv_perc",
+                                ])?.rank
+                              }
                             />
                           </span>
                         </PopoverTrigger>
@@ -2563,16 +2769,7 @@ export default function HeroTargetsTab() {
                             variant="ghost"
                             size="sm"
                             className="justify-start h-7 text-xs"
-                            onClick={() =>
-                              setSortConfig({
-                                key: "total_inv",
-                                direction:
-                                  sortConfig.key === "total_inv" &&
-                                  sortConfig.direction === "desc"
-                                    ? "asc"
-                                    : "desc",
-                              })
-                            }
+                            onClick={(e) => handleSortClick("total_inv", e)}
                           >
                             Target Qty
                           </Button>
@@ -2582,15 +2779,8 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: "total_inv_alloc",
-                                    direction:
-                                      sortConfig.key === "total_inv_alloc" &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
+                                onClick={(e) =>
+                                  handleSortClick("total_inv_alloc", e)
                                 }
                               >
                                 Allocated Qty
@@ -2599,15 +2789,8 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: "total_inv_perc",
-                                    direction:
-                                      sortConfig.key === "total_inv_perc" &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
+                                onClick={(e) =>
+                                  handleSortClick("total_inv_perc", e)
                                 }
                               >
                                 Allocation %
@@ -2622,22 +2805,41 @@ export default function HeroTargetsTab() {
                           <span
                             className={cn(
                               "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                              (sortConfig.key === "total_sales" ||
-                                sortConfig.key === "total_mtd" ||
-                                sortConfig.key === "total_sales_perc") &&
-                                "bg-primary/10 text-primary",
+                              sortGroupState([
+                                "total_sales",
+                                "total_mtd",
+                                "total_sales_perc",
+                                "total_priority",
+                              ]) && "bg-primary/10 text-primary",
                             )}
                             title="Sort Sales"
                           >
                             Sales{" "}
                             <SortIcon
                               active={
-                                sortConfig.key === "total_sales" ||
-                                sortConfig.key === "total_mtd" ||
-                                sortConfig.key === "total_sales_perc" ||
-                                sortConfig.key === "total_priority"
+                                !!sortGroupState([
+                                  "total_sales",
+                                  "total_mtd",
+                                  "total_sales_perc",
+                                  "total_priority",
+                                ])
                               }
-                              direction={sortConfig.direction}
+                              direction={
+                                sortGroupState([
+                                  "total_sales",
+                                  "total_mtd",
+                                  "total_sales_perc",
+                                  "total_priority",
+                                ])?.direction
+                              }
+                              rank={
+                                sortGroupState([
+                                  "total_sales",
+                                  "total_mtd",
+                                  "total_sales_perc",
+                                  "total_priority",
+                                ])?.rank
+                              }
                             />
                           </span>
                         </PopoverTrigger>
@@ -2649,16 +2851,7 @@ export default function HeroTargetsTab() {
                             variant="ghost"
                             size="sm"
                             className="justify-start h-7 text-xs"
-                            onClick={() =>
-                              setSortConfig({
-                                key: "total_sales",
-                                direction:
-                                  sortConfig.key === "total_sales" &&
-                                  sortConfig.direction === "desc"
-                                    ? "asc"
-                                    : "desc",
-                              })
-                            }
+                            onClick={(e) => handleSortClick("total_sales", e)}
                           >
                             Target Qty
                           </Button>
@@ -2668,16 +2861,7 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: "total_mtd",
-                                    direction:
-                                      sortConfig.key === "total_mtd" &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
-                                }
+                                onClick={(e) => handleSortClick("total_mtd", e)}
                               >
                                 MTD Sales Qty
                               </Button>
@@ -2685,15 +2869,8 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: "total_sales_perc",
-                                    direction:
-                                      sortConfig.key === "total_sales_perc" &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
+                                onClick={(e) =>
+                                  handleSortClick("total_sales_perc", e)
                                 }
                               >
                                 Achievement %
@@ -2704,16 +2881,7 @@ export default function HeroTargetsTab() {
                             variant="ghost"
                             size="sm"
                             className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
-                            onClick={() =>
-                              setSortConfig({
-                                key: "total_priority",
-                                direction:
-                                  sortConfig.key === "total_priority" &&
-                                  sortConfig.direction === "desc"
-                                    ? "asc"
-                                    : "desc",
-                              })
-                            }
+                            onClick={(e) => handleSortClick("total_priority", e)}
                           >
                             Priority Points
                           </Button>
@@ -2723,7 +2891,20 @@ export default function HeroTargetsTab() {
                   </div>
                 </TableHead>
                 {HERO_CHANNELS.map((ch) => {
-                  const isChannelActive = sortConfig.key?.startsWith(`${ch}_`);
+                  const isChannelActive = isSortedByPrefixGlobal(`${ch}_`);
+                  const invGroup = [
+                    `${ch}_inv`,
+                    `${ch}_inv_alloc`,
+                    `${ch}_inv_perc`,
+                  ];
+                  const salesGroup = [
+                    `${ch}_sales_target`,
+                    `${ch}_mtd`,
+                    `${ch}_sales_perc`,
+                    `${ch}_priority`,
+                  ];
+                  const invState = sortGroupState(invGroup);
+                  const salesState = sortGroupState(salesGroup);
                   return (
                     <TableHead
                       key={ch}
@@ -2740,21 +2921,15 @@ export default function HeroTargetsTab() {
                               <span
                                 className={cn(
                                   "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                  (sortConfig.key === `${ch}_inv` ||
-                                    sortConfig.key === `${ch}_inv_alloc` ||
-                                    sortConfig.key === `${ch}_inv_perc`) &&
-                                    "bg-primary/10 text-primary",
+                                  invState && "bg-primary/10 text-primary",
                                 )}
                                 title="Sort Inventory"
                               >
                                 Inv{" "}
                                 <SortIcon
-                                  active={
-                                    sortConfig.key === `${ch}_inv` ||
-                                    sortConfig.key === `${ch}_inv_alloc` ||
-                                    sortConfig.key === `${ch}_inv_perc`
-                                  }
-                                  direction={sortConfig.direction}
+                                  active={!!invState}
+                                  direction={invState?.direction}
+                                  rank={invState?.rank}
                                 />
                               </span>
                             </PopoverTrigger>
@@ -2766,16 +2941,7 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: `${ch}_inv`,
-                                    direction:
-                                      sortConfig.key === `${ch}_inv` &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
-                                }
+                                onClick={(e) => handleSortClick(`${ch}_inv`, e)}
                               >
                                 Target Qty
                               </Button>
@@ -2785,15 +2951,8 @@ export default function HeroTargetsTab() {
                                     variant="ghost"
                                     size="sm"
                                     className="justify-start h-7 text-xs"
-                                    onClick={() =>
-                                      setSortConfig({
-                                        key: `${ch}_inv_alloc`,
-                                        direction:
-                                          sortConfig.key === `${ch}_inv_alloc` &&
-                                          sortConfig.direction === "desc"
-                                            ? "asc"
-                                            : "desc",
-                                      })
+                                    onClick={(e) =>
+                                      handleSortClick(`${ch}_inv_alloc`, e)
                                     }
                                   >
                                     Allocated Qty
@@ -2802,15 +2961,8 @@ export default function HeroTargetsTab() {
                                     variant="ghost"
                                     size="sm"
                                     className="justify-start h-7 text-xs"
-                                    onClick={() =>
-                                      setSortConfig({
-                                        key: `${ch}_inv_perc`,
-                                        direction:
-                                          sortConfig.key === `${ch}_inv_perc` &&
-                                          sortConfig.direction === "desc"
-                                            ? "asc"
-                                            : "desc",
-                                      })
+                                    onClick={(e) =>
+                                      handleSortClick(`${ch}_inv_perc`, e)
                                     }
                                   >
                                     Allocation %
@@ -2825,23 +2977,15 @@ export default function HeroTargetsTab() {
                               <span
                                 className={cn(
                                   "flex-1 py-0.5 text-center cursor-pointer hover:bg-muted/50 flex items-center justify-center gap-0.5",
-                                  (sortConfig.key === `${ch}_sales_target` ||
-                                    sortConfig.key === `${ch}_mtd` ||
-                                    sortConfig.key === `${ch}_sales_perc` ||
-                                    sortConfig.key === `${ch}_priority`) &&
-                                    "bg-primary/10 text-primary",
+                                  salesState && "bg-primary/10 text-primary",
                                 )}
                                 title="Sort Sales"
                               >
                                 Sales{" "}
                                 <SortIcon
-                                  active={
-                                    sortConfig.key === `${ch}_sales_target` ||
-                                    sortConfig.key === `${ch}_mtd` ||
-                                    sortConfig.key === `${ch}_sales_perc` ||
-                                    sortConfig.key === `${ch}_priority`
-                                  }
-                                  direction={sortConfig.direction}
+                                  active={!!salesState}
+                                  direction={salesState?.direction}
+                                  rank={salesState?.rank}
                                 />
                               </span>
                             </PopoverTrigger>
@@ -2853,15 +2997,8 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: `${ch}_sales_target`,
-                                    direction:
-                                      sortConfig.key === `${ch}_sales_target` &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
+                                onClick={(e) =>
+                                  handleSortClick(`${ch}_sales_target`, e)
                                 }
                               >
                                 Target Qty
@@ -2872,16 +3009,7 @@ export default function HeroTargetsTab() {
                                     variant="ghost"
                                     size="sm"
                                     className="justify-start h-7 text-xs"
-                                    onClick={() =>
-                                      setSortConfig({
-                                        key: `${ch}_mtd`,
-                                        direction:
-                                          sortConfig.key === `${ch}_mtd` &&
-                                          sortConfig.direction === "desc"
-                                            ? "asc"
-                                            : "desc",
-                                      })
-                                    }
+                                    onClick={(e) => handleSortClick(`${ch}_mtd`, e)}
                                   >
                                     MTD Sales Qty
                                   </Button>
@@ -2889,15 +3017,8 @@ export default function HeroTargetsTab() {
                                     variant="ghost"
                                     size="sm"
                                     className="justify-start h-7 text-xs"
-                                    onClick={() =>
-                                      setSortConfig({
-                                        key: `${ch}_sales_perc`,
-                                        direction:
-                                          sortConfig.key === `${ch}_sales_perc` &&
-                                          sortConfig.direction === "desc"
-                                            ? "asc"
-                                            : "desc",
-                                      })
+                                    onClick={(e) =>
+                                      handleSortClick(`${ch}_sales_perc`, e)
                                     }
                                   >
                                     Achievement %
@@ -2908,15 +3029,8 @@ export default function HeroTargetsTab() {
                                 variant="ghost"
                                 size="sm"
                                 className="justify-start h-7 text-xs mt-1 border-t rounded-none pt-2"
-                                onClick={() =>
-                                  setSortConfig({
-                                    key: `${ch}_priority`,
-                                    direction:
-                                      sortConfig.key === `${ch}_priority` &&
-                                      sortConfig.direction === "desc"
-                                        ? "asc"
-                                        : "desc",
-                                  })
+                                onClick={(e) =>
+                                  handleSortClick(`${ch}_priority`, e)
                                 }
                               >
                                 Priority Level
@@ -3092,7 +3206,7 @@ export default function HeroTargetsTab() {
                   isLockedView={isLockedView}
                   selectedMonth={selectedMonth}
                   progressDate={progressDate}
-                  sortConfig={sortConfig}
+                  sortCriteria={sortCriteria}
                   setActiveLogs={setActiveLogs}
                   setLogsModalOpen={setLogsModalOpen}
                   handleEditPriority={handleEditPriority}
