@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import TransferBuilder from "@/components/project/TransferBuilder";
 import TransferReceiving from "@/components/project/TransferReceiving";
+import { Skeleton } from "@/components/ui/skeleton";
 import useStore from "@/stores/authStore";
 
 export default function TransfersPage() {
@@ -77,7 +78,32 @@ export default function TransfersPage() {
       </div>
 
       {loading ? (
-        <p>Loading...</p>
+        <div className="bg-white dark:bg-gray-800 rounded-lg shadow border border-gray-200 dark:border-gray-700">
+          <table className="w-full text-left text-sm text-gray-500 dark:text-gray-400">
+            <thead className="bg-gray-50 dark:bg-gray-700/50">
+              <tr>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-12" /></th>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-16" /></th>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-32" /></th>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-24" /></th>
+                <th className="px-4 py-3"><Skeleton className="h-4 w-24" /></th>
+                <th className="px-4 py-3 text-right"><Skeleton className="h-4 w-20 ml-auto" /></th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...Array(5)].map((_, i) => (
+                <tr key={i} className="border-t border-gray-200 dark:border-gray-700">
+                  <td className="px-4 py-3"><Skeleton className="h-4 w-10" /></td>
+                  <td className="px-4 py-3"><Skeleton className="h-6 w-16 rounded-full" /></td>
+                  <td className="px-4 py-3"><Skeleton className="h-4 w-40" /></td>
+                  <td className="px-4 py-3"><Skeleton className="h-4 w-20" /></td>
+                  <td className="px-4 py-3"><Skeleton className="h-4 w-24" /></td>
+                  <td className="px-4 py-3 text-right"><Skeleton className="h-8 w-24 ml-auto" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <div className="bg-white dark:bg-gray-800 rounded-lg shadow border border-gray-200 dark:border-gray-700">
           <table className="w-full text-left text-sm text-gray-500 dark:text-gray-400">

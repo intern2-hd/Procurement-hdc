@@ -4119,7 +4119,7 @@ def send_transfer_receive_email_combined(app_context, transfer_id, mail_items, i
     )
     
     # We will point the action url to a new transfer endpoint using host_url
-    action_url = f"{host_url.rstrip('/')}/project/transfer/direct-update-status?token={token}"
+    action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/transfer/direct-update-status?token={token}"
     ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
     
     button_text = "Mark as Completed" if is_final else "Unlock Tickets"
