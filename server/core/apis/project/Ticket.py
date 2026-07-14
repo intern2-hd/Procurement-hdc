@@ -2370,17 +2370,16 @@ def unlock_ticket(user_id, user_role, ticket_id):
             )
 
         ticket.is_locked = False
+        ticket.is_final = False
+
+        if ticket.status == "Completed":
+            ticket.status = "In Progress"
+            ticket.completion_date = None
+            ticket.status_remarks = "Reverted to In Progress upon unlock"
 
         updater_email = get_user_email_by_id(user_id)
 
-        if ticket.is_final:
-            ticket.status = "Completed"
-            if not ticket.completion_date:
-                ticket.completion_date = helpers.get_ist_now()
-            ticket.status_remarks = "Completed upon unlock"
-            ticket.add_log("Ticket unlocked and marked Completed (is_final is true)", updater_email)
-        else:
-            ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
+        ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
 
         (
             db.session.query(TicketSku)

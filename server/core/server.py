@@ -9,6 +9,7 @@ from core.models.user.user import User
 from core.models.product.product import Product
 from core.models.Project.Ticket import Ticket, TicketAttachment
 from core.models.Project.Ticket_sku import TicketSku
+from core.models.Project.Transfer import Transfer, TransferTicket
 from core.models.Project.SubProject import SubProject
 from core.models.app_settings import AppSettings
 

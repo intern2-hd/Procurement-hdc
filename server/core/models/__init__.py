@@ -3,6 +3,7 @@ from .product import *
 from .user import *
 from .sales.sales_data import SalesData
 from .app_settings import AppSettings
+from .Project.Transfer import Transfer, TransferTicket
 from .Project import *
 from .warehouse.packing import PackingOrder, PackingOrderItem
 from .purchase_list.purchase_list import *
