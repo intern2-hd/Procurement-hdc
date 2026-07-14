@@ -1849,7 +1849,8 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
     if not skus_with_net_required:
         return APIResponse.respond({}, 200)
 
-    # Prefetch BOM data
+    # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
+    _prefetch_all_products()
     _prefetch_all_bom_data()
     raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
 

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { format } from "date-fns";
 import { HeroPlannerService } from "@/middleware/services/planner/heroPlannerService";
 import { PRService } from "@/middleware/services/procurement/PRService";
@@ -57,7 +57,7 @@ import {
 } from "@/components/ui/select";
 import Link from "next/link";
 
-const RowInput = ({
+const RowInput = React.memo(function RowInput({
   value,
   onChange,
   disabled,
@@ -65,7 +65,7 @@ const RowInput = ({
   value: number;
   onChange: (val: number) => void;
   disabled?: boolean;
-}) => {
+}) {
   const [localValue, setLocalValue] = useState<string>(value.toString());
 
   useEffect(() => {
@@ -91,7 +91,7 @@ const RowInput = ({
       disabled={disabled}
     />
   );
-};
+});
 
 const PriorityIcon = ({ priority }: { priority?: string }) => {
   if (priority === "DIAMOND") {
@@ -293,6 +293,12 @@ export default function HeroPlanningTab() {
   const [procuredEdits, setProcuredEdits] = useState<Record<string, number>>({});
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
+  const [isRecalculatingRawMaterials, setIsRecalculatingRawMaterials] =
+    useState(false);
+  const rawMaterialsRequestIdRef = useRef(0);
+  // Tracks the last auto-calculated net_required we synced into rawEdits per SKU,
+  // so we can tell a manual override apart from our own previous auto-sync.
+  const rawEditsAutoSyncRef = useRef<Record<string, number>>({});
 
   const [activePlan, setActivePlan] = useState<any | null>(null);
   const [isLockedView, setIsLockedView] = useState(false);
@@ -337,28 +343,45 @@ export default function HeroPlanningTab() {
       });
 
       if (!hasRequirements) {
+        rawMaterialsRequestIdRef.current += 1;
+        setIsRecalculatingRawMaterials(false);
         setRawMaterialsCatalog({});
         return;
       }
 
+      const requestId = ++rawMaterialsRequestIdRef.current;
+      setIsRecalculatingRawMaterials(true);
+
       HeroPlannerService.calculateRawMaterials(skusWithNetRequired)
         .then((catalog) => {
+          if (requestId !== rawMaterialsRequestIdRef.current) return;
           setRawMaterialsCatalog(catalog);
         })
-        .catch((err) => console.error("Error recalculating raw materials:", err));
+        .catch((err) => console.error("Error recalculating raw materials:", err))
+        .finally(() => {
+          if (requestId !== rawMaterialsRequestIdRef.current) return;
+          setIsRecalculatingRawMaterials(false);
+        });
     }, 500);
 
     return () => clearTimeout(handler);
   }, [inhouseEdits, inhouseItems, isLockedView]);
 
   // Sync rawEdits automatically when calculated net_required changes,
-  // but ONLY if we are in draft mode.
+  // but ONLY if we are in draft mode, and ONLY for SKUs the user hasn't
+  // manually overridden since the last auto-sync (otherwise a background
+  // recalculation would silently revert a manual Raw Materials edit).
   useEffect(() => {
     if (isLockedView) return;
     setRawEdits((prev) => {
       const next = { ...prev };
       calculatedRawMaterials.forEach((rm) => {
-        next[rm.sku] = rm.net_required;
+        const lastAutoSynced = rawEditsAutoSyncRef.current[rm.sku];
+        const current = prev[rm.sku];
+        if (current === undefined || current === lastAutoSynced) {
+          next[rm.sku] = rm.net_required;
+        }
+        rawEditsAutoSyncRef.current[rm.sku] = rm.net_required;
       });
       return next;
     });
@@ -489,6 +512,7 @@ export default function HeroPlanningTab() {
 
     setIsFetching(true);
     setIsLockedView(false);
+    rawEditsAutoSyncRef.current = {};
     try {
       const monthsStr = selectedMonths.join(",");
       const res = await HeroPlannerService.getPlanningData(monthsStr);
@@ -623,6 +647,7 @@ export default function HeroPlanningTab() {
   const loadLockedViewForPlan = async (plan: any) => {
     setIsFetching(true);
     setSelectedMonths(plan.months || []);
+    rawEditsAutoSyncRef.current = {};
     try {
       setActivePlan(plan);
       const dataResRaw = await HeroPlannerService.getLockedPlanningData(plan.id);
@@ -882,12 +907,18 @@ export default function HeroPlanningTab() {
     (m) => m.status === "available",
   ).length;
 
-  const prEligibleCount = procuredItems.filter(
-    (i) => (procuredEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
-  const ticketEligibleCount = inhouseItems.filter(
-    (i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
+  const prEligibleCount = useMemo(
+    () =>
+      procuredItems.filter((i) => (procuredEdits[i.sku] ?? i.planned_qty ?? 0) > 0)
+        .length,
+    [procuredItems, procuredEdits],
+  );
+  const ticketEligibleCount = useMemo(
+    () =>
+      inhouseItems.filter((i) => (inhouseEdits[i.sku] ?? i.planned_qty ?? 0) > 0)
+        .length,
+    [inhouseItems, inhouseEdits],
+  );
 
   const hasProcuredPlannedPipeline = useMemo(
     () => filteredProcuredItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
@@ -897,9 +928,13 @@ export default function HeroPlanningTab() {
     () => filteredInhouseItems.some((i) => (i.planned_pipeline_qty || 0) > 0),
     [filteredInhouseItems],
   );
-  const plEligibleCount = calculatedRawMaterials.filter(
-    (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
-  ).length;
+  const plEligibleCount = useMemo(
+    () =>
+      calculatedRawMaterials.filter(
+        (i) => (rawEdits[i.sku] ?? i.planned_qty ?? 0) > 0,
+      ).length,
+    [calculatedRawMaterials, rawEdits],
+  );
 
   const isPrRaised = activePlan?.documents?.some((d: any) => d.type === "PR");
   const isTicketRaised = activePlan?.documents?.some(
@@ -1388,10 +1423,14 @@ export default function HeroPlanningTab() {
                   </TabsTrigger>
                   <TabsTrigger value="rm">
                     Raw Materials
-                    {calculatedRawMaterials.length > 0 && (
-                      <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
-                        {calculatedRawMaterials.length}
-                      </span>
+                    {isRecalculatingRawMaterials ? (
+                      <Loader2 className="ml-1.5 h-3 w-3 animate-spin text-muted-foreground" />
+                    ) : (
+                      calculatedRawMaterials.length > 0 && (
+                        <span className="ml-1.5 rounded-full bg-primary/10 text-primary text-[10px] px-1.5 py-0.5 font-bold">
+                          {calculatedRawMaterials.length}
+                        </span>
+                      )
                     )}
                   </TabsTrigger>
                 </TabsList>
