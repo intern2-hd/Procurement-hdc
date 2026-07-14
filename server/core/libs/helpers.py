@@ -514,6 +514,10 @@ def generate_email_action_token(ticket_id, action, email):
         salt="ticket-email-action",
     )
 
+def verify_email_action_token(token, salt="ticket-email-action", max_age=86400):
+    serializer = URLSafeTimedSerializer(current_app.secret_key)
+    return serializer.loads(token, salt=salt, max_age=max_age)
+
 
 def send_inventory_update_email(
     main_recipient,
@@ -597,7 +601,7 @@ def send_inventory_update_email(
 
         # ---- HTML BODY ----
         html_body = f"""
-        <p>Hi Drashti,</p>
+        <p>Hi Drashty,</p>
 
         <p>
 Production has submitted the following quantities for
@@ -4067,3 +4071,130 @@ def social_ticket_update_email(
 
     </html>
     """
+
+def send_transfer_sent_email_combined(app_context, transfer_id, mail_items, updater_email):
+    html_content = f'''
+    <html>
+      <body style="font-family: Arial, sans-serif; color: #333;">
+        <h2>Transfer #{transfer_id} Dispatched</h2>
+        <p>The following items have been sent via Transfer #{transfer_id} by {updater_email}:</p>
+        <table border="1" cellpadding="5" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+          <tr style="background-color: #f2f2f2;">
+            <th>Ticket ID</th>
+            <th>SKU</th>
+            <th>Sent Qty</th>
+            <th>Final Dispatch?</th>
+          </tr>
+    '''
+    for tkt_id, sku, qty, is_final in mail_items:
+        html_content += f'''
+          <tr>
+            <td>{tkt_id}</td>
+            <td>{sku}</td>
+            <td>{qty}</td>
+            <td>{'Yes' if is_final else 'No'}</td>
+          </tr>
+        '''
+    html_content += '''
+        </table>
+      </body>
+    </html>
+    '''
+    
+    recipients = ["utsav@hairdramacompany.com", "modiutsav2003@gmail.com"]
+    
+    with app_context.app_context():
+        send_warehouse_email(
+            subject=f"Transfer #{transfer_id} Dispatched from Production",
+            recipients=recipients,
+            html=html_content
+        )
+
+def send_transfer_receive_email_combined(app_context, transfer_id, mail_items, is_final, updater_email, host_url):
+    from core.libs.helpers import generate_email_action_token
+    token = generate_email_action_token(
+        ticket_id=transfer_id,
+        action="transfer_unlock",
+        email="utsav@hairdramacompany.com",
+    )
+    
+    # We will point the action url to a new transfer endpoint using host_url
+    action_url = f"{host_url.rstrip('/')}/project/transfer/direct-update-status?token={token}"
+    ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
+    
+    button_text = "Mark as Completed" if is_final else "Unlock Tickets"
+    button_color = "#28a745" if is_final else "#f59e0b"
+    action_text = "mark these tickets as completed" if is_final else "unlock these tickets for further production updates"
+
+    table_rows = "".join(
+        [
+            f"""
+            <tr>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">Inventory Increase</td>
+                <td style="padding:8px; border:1px solid #ddd;">{item.get('sku', '-')}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{item.get('bin', '-')}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;"></td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{item.get('qty', '-')}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">Misc</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">Increase Inventory</td>
+            </tr>
+            """
+            for item in mail_items
+        ]
+    )
+
+    html_content = f"""
+    <div style="font-family: Arial, sans-serif; color: #333; max-width: 800px; margin: auto;">
+        <p>Hi Drashty,</p>
+        <p>Production has submitted the following quantities for <b>Transfer #{transfer_id}</b>.</p>
+        <p>Please update the received quantities and BIN locations in <b>Vinculum</b>.</p>
+        <p>Once verified, you may <b>{action_text}</b> using the button below.</p>
+        
+        <p>
+            <a href="{action_url}"
+               style="display:inline-block; padding:12px 20px; font-weight:bold;
+                      background-color:{button_color}; color:white;
+                      text-decoration:none; border-radius:4px;">
+                {button_text}
+            </a>
+        </p>
+        
+        <p style="color:#666; font-size:12px; margin-top:20px;">Or manage manually via the portal:</p>
+        <p>
+            <a href="{ticket_url}"
+               style="display:inline-block; padding:10px 18px;
+                      background-color:#007bff; color:white;
+                      text-decoration:none; border-radius:4px;">
+                Open Tickets Portal
+            </a>
+        </p>
+
+        <br>
+        <table style="width:100%; border-collapse:collapse; font-family:sans-serif;">
+            <tr style="background-color:#f2f2f2;">
+                <th style="padding:8px; border:1px solid #ddd;">Stock adj Mode</th>
+                <th style="padding:8px; border:1px solid #ddd;">SKU</th>
+                <th style="padding:8px; border:1px solid #ddd;">Adjusted Bin</th>
+                <th style="padding:8px; border:1px solid #ddd;">ID</th>
+                <th style="padding:8px; border:1px solid #ddd;">Qty</th>
+                <th style="padding:8px; border:1px solid #ddd;">Reason</th>
+                <th style="padding:8px; border:1px solid #ddd;">Remarks</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Thanks,<br>
+            <b>Tech Team – HDC</b>
+        </p>
+    </div>
+    """
+    
+    recipients = ["utsav@hairdramacompany.com", "modiutsav2003@gmail.com"]
+    
+    with app_context.app_context():
+        send_warehouse_email(
+            subject=f"Action Required: Transfer #{transfer_id} Production Submission",
+            recipients=recipients,
+            html=html_content
+        )
