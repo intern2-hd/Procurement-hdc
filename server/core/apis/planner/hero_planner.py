@@ -1529,21 +1529,7 @@ def get_hero_planning(user_id, user_role):
             item["ticket_completion_qty"] = ticket_data["completion_qty"]
             item["ticket_ids"] = ticket_data["ids"]
 
-            rm_multipliers = {}
-            if has_bom:
-                rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
-                for rm_id, qty in rm_multipliers_by_id.items():
-                    rm_prod = _get_product_by_id(rm_id)
-                    if rm_prod:
-                        # Ensure we don't accidentally add the parent itself if BOM resolving loops
-                        if rm_prod.sku == sku:
-                            continue
-                        rm_multipliers[rm_prod.sku] = round(qty, 4)
-                        all_rm_skus.add(rm_prod.sku)
-                        rm_priorities[rm_prod.sku] = _max_priority(
-                            rm_priorities.get(rm_prod.sku, "NORMAL"), item["priority"]
-                        )
-            item["rm_multipliers"] = rm_multipliers
+            # Remove rm_multipliers as it is now computed securely via the bulk raw materials logic
 
             inhouse_list.append(item)
         else:
@@ -1553,15 +1539,29 @@ def get_hero_planning(user_id, user_role):
             procured_list.append(item)
 
     raw_materials_catalog = {}
-    if all_rm_skus:
-        from core.models.purchase_list.purchase_list import (
-            PurchaseList,
-            PurchaseListItem,
-            PurchaseListStatusEnum,
-        )
+    if inhouse_list:
+        skus_with_net_required = {
+            item["sku"]: item["net_required"]
+            for item in inhouse_list
+            if item.get("net_required", 0) > 0
+        }
+        raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
 
-        rm_products = Product.query.filter(Product.sku.in_(all_rm_skus)).all()
-        rm_ids = [p.id for p in rm_products]
+        if raw_reqs:
+            from core.models.purchase_list.purchase_list import (
+                PurchaseList,
+                PurchaseListItem,
+                PurchaseListStatusEnum,
+            )
+
+            rm_ids = list(raw_reqs.keys())
+            rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+
+            # Repopulate all_rm_skus and priorities for metadata fallback
+            for rp in rm_products:
+                all_rm_skus.add(rp.sku)
+                # Just use normal priority or inherit if needed
+                rm_priorities[rp.sku] = "NORMAL"
 
         open_pl_query = (
             db.session.query(
@@ -1597,6 +1597,7 @@ def get_hero_planning(user_id, user_role):
                 "uom": rm_prod.unit_of_measure,
                 "moq": rm_prod.moq or 0,
                 "available_stock": rm_prod.available_stock or 0,
+                "total_required": round(raw_reqs.get(rm_prod.id, 0.0), 2),
                 "open_purchase_list_ids": pl_data["list_ids"],
                 "purchase_list_requested_qty": pl_data["requested_qty"],
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
@@ -1705,7 +1706,12 @@ def _get_direct_components_optimized(parent_id, parent_sku):
     return components
 
 
-def _build_bom_tree_optimized(parent_id, net_required, level, path, results_list):
+def _build_bom_tree_optimized(
+    parent_id, net_required, level, path, results_list, wip_stock_tracker=None
+):
+    if wip_stock_tracker is None:
+        wip_stock_tracker = {}
+
     parent_prod = _get_product_by_id(parent_id)
     if not parent_prod:
         return
@@ -1721,6 +1727,18 @@ def _build_bom_tree_optimized(parent_id, net_required, level, path, results_list
         if not comp_prod:
             continue
 
+        if comp_id not in wip_stock_tracker:
+            wip_stock_tracker[comp_id] = float(comp_prod.available_stock or 0)
+
+        available_wip = wip_stock_tracker[comp_id]
+
+        if available_wip >= total_req:
+            wip_stock_tracker[comp_id] -= total_req
+            comp_net_required = 0.0
+        else:
+            comp_net_required = total_req - available_wip
+            wip_stock_tracker[comp_id] = 0.0
+
         current_path = f"{path}{idx:03d}-"
 
         results_list.append(
@@ -1734,15 +1752,18 @@ def _build_bom_tree_optimized(parent_id, net_required, level, path, results_list
                 "qty_per_unit": round(qty_per_unit, 4),
                 "total_required": round(total_req, 2),
                 "available_stock": comp_prod.available_stock or 0,
-                "net_required": max(
-                    0.0, round(total_req - (comp_prod.available_stock or 0), 2)
-                ),
+                "net_required": round(comp_net_required, 2),
             }
         )
 
-        # Recurse
+        # Recurse with comp_net_required instead of total_req
         _build_bom_tree_optimized(
-            comp_id, total_req, level + 1, current_path, results_list
+            comp_id,
+            comp_net_required,
+            level + 1,
+            current_path,
+            results_list,
+            wip_stock_tracker,
         )
 
 
@@ -1752,23 +1773,45 @@ def _resolve_raw_materials_optimized(skus_with_net_required):
     Returns aggregated raw materials.
     """
     raw_reqs = {}  # component_id -> total_required
+    wip_stock_tracker = {}  # component_id -> remaining_stock
 
-    def _traverse(prod_id, prod_sku, req_qty):
+    def _traverse(prod_id, prod_sku, req_qty, is_root=False):
         components = _get_direct_components_optimized(prod_id, prod_sku)
         if not components:
-            # It's a leaf node (raw material)
-            raw_reqs[prod_id] = raw_reqs.get(prod_id, 0.0) + req_qty
+            if not is_root:
+                # It's a leaf node (raw material)
+                raw_reqs[prod_id] = raw_reqs.get(prod_id, 0.0) + req_qty
         else:
             for comp in components:
                 c_qty = comp["qty_per_unit"] or 0
-                _traverse(comp["component_id"], "", req_qty * c_qty)
+                comp_id = comp["component_id"]
+                comp_req_qty = req_qty * c_qty
+
+                comp_prod = _get_product_by_id(comp_id)
+
+                if comp_id not in wip_stock_tracker:
+                    wip_stock_tracker[comp_id] = (
+                        float(comp_prod.available_stock or 0) if comp_prod else 0.0
+                    )
+
+                available_wip = wip_stock_tracker[comp_id]
+
+                if available_wip >= comp_req_qty:
+                    wip_stock_tracker[comp_id] -= comp_req_qty
+                    wip_needed = 0.0
+                else:
+                    wip_needed = comp_req_qty - available_wip
+                    wip_stock_tracker[comp_id] = 0.0
+
+                if wip_needed > 0:
+                    _traverse(comp_id, comp_prod.sku if comp_prod else "", wip_needed)
 
     for sku, net_req in skus_with_net_required.items():
         if net_req <= 0:
             continue
         prod = _get_product_by_sku(sku)
         if prod:
-            _traverse(prod.id, prod.sku, net_req)
+            _traverse(prod.id, prod.sku, net_req, is_root=True)
 
     return raw_reqs
 
@@ -1794,6 +1837,75 @@ def get_hero_planning_bom_tree(user_id, user_role, sku):
         item.pop("path", None)
 
     return APIResponse.respond(results_list, 200)
+
+
+# ── POST /hero/planning/calculate-raw-materials ─────────────────────────────
+@hero_planner_bp.route("/planning/calculate-raw-materials", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def calculate_hero_planning_raw_materials(user_id, user_role):
+    data = request.json or {}
+    skus_with_net_required = data.get("skus_with_net_required", {})
+    if not skus_with_net_required:
+        return APIResponse.respond({}, 200)
+
+    # Prefetch BOM data
+    _prefetch_all_bom_data()
+    raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
+
+    raw_materials_catalog = {}
+    if raw_reqs:
+        from core.models.purchase_list.purchase_list import (
+            PurchaseList,
+            PurchaseListItem,
+            PurchaseListStatusEnum,
+        )
+
+        rm_ids = list(raw_reqs.keys())
+        rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+
+        open_pl_query = (
+            db.session.query(
+                PurchaseListItem.product_id,
+                func.array_agg(PurchaseList.id).label("list_ids"),
+                func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
+                func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
+            )
+            .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
+            .filter(PurchaseListItem.product_id.in_(rm_ids))
+            .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
+            .group_by(PurchaseListItem.product_id)
+            .all()
+        )
+        pl_map = {}
+        for r in open_pl_query:
+            pl_map[r.product_id] = {
+                "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
+                "requested_qty": float(r.requested_qty or 0),
+                "purchased_qty": float(r.purchased_qty or 0),
+            }
+
+        for rm_prod in rm_products:
+            pl_data = pl_map.get(
+                rm_prod.id,
+                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
+            )
+            raw_materials_catalog[rm_prod.sku] = {
+                "product_id": rm_prod.id,
+                "sku": rm_prod.sku,
+                "name": rm_prod.name,
+                "image_url": rm_prod.image_url,
+                "uom": rm_prod.unit_of_measure,
+                "moq": rm_prod.moq or 0,
+                "available_stock": rm_prod.available_stock or 0,
+                "total_required": round(raw_reqs.get(rm_prod.id, 0.0), 2),
+                "open_purchase_list_ids": pl_data["list_ids"],
+                "purchase_list_requested_qty": pl_data["requested_qty"],
+                "purchase_list_purchased_qty": pl_data["purchased_qty"],
+                "priority": "NORMAL",
+            }
+
+    return APIResponse.respond(raw_materials_catalog, 200)
 
 
 # ── GET /hero/planning/raw-materials ───────────────────────────────────────
@@ -2669,16 +2781,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         }
 
         if is_inhouse:
-            rm_multipliers = {}
-            if has_bom:
-                rm_multipliers_by_id = _resolve_raw_materials_optimized({sku: 1.0})
-                for rm_id, qty in rm_multipliers_by_id.items():
-                    rm_prod = _get_product_by_id(rm_id)
-                    if rm_prod:
-                        if rm_prod.sku == sku:
-                            continue
-                        rm_multipliers[rm_prod.sku] = round(qty, 4)
-            item_data["rm_multipliers"] = rm_multipliers
+            # Removed rm_multipliers computation here as well
             inhouse_list.append(item_data)
         else:
             procured_list.append(item_data)

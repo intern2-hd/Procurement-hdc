@@ -286,6 +286,16 @@ export class HeroPlannerService {
     });
   }
 
+  public static calculateRawMaterials(
+    skusWithNetRequired: Record<string, number>,
+  ): CancelablePromise<Record<string, any>> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/calculate-raw-materials",
+      body: { skus_with_net_required: skusWithNetRequired },
+    });
+  }
+
   public static lockPlanning(
     months: string[],
     plans: any[],

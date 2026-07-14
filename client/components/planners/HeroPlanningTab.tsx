@@ -300,22 +300,11 @@ export default function HeroPlanningTab() {
   const calculatedRawMaterials = useMemo(() => {
     if (isLockedView && activePlan?.status !== "DRAFT") return lockedRawMaterials;
 
-    const rawReqs: Record<string, number> = {};
-    inhouseItems.forEach((item) => {
-      const qty = inhouseEdits[item.sku] ?? item.net_required;
-      if (qty > 0 && item.rm_multipliers) {
-        Object.entries(item.rm_multipliers).forEach(([rmSku, mult]) => {
-          rawReqs[rmSku] = (rawReqs[rmSku] || 0) + qty * mult;
-        });
-      }
-    });
-
     const list: any[] = [];
-    Object.entries(rawReqs).forEach(([rmSku, totalReq]) => {
-      const cat = rawMaterialsCatalog[rmSku];
-      if (!cat) return;
+    Object.entries(rawMaterialsCatalog).forEach(([rmSku, cat]) => {
       const pipelineStock =
         (cat.available_stock || 0) + (cat.purchase_list_requested_qty || 0);
+      const totalReq = cat.total_required || 0;
       const netReq = Math.max(0, Number((totalReq - pipelineStock).toFixed(2)));
       list.push({
         ...cat,
@@ -330,14 +319,37 @@ export default function HeroPlanningTab() {
       if (orderA !== orderB) return orderA - orderB;
       return a.sku.localeCompare(b.sku);
     });
-  }, [
-    inhouseItems,
-    inhouseEdits,
-    rawMaterialsCatalog,
-    isLockedView,
-    activePlan,
-    lockedRawMaterials,
-  ]);
+  }, [rawMaterialsCatalog, isLockedView, activePlan, lockedRawMaterials]);
+
+  useEffect(() => {
+    if (isLockedView) return;
+
+    const handler = setTimeout(() => {
+      const skusWithNetRequired: Record<string, number> = {};
+      let hasRequirements = false;
+
+      inhouseItems.forEach((item) => {
+        const qty = inhouseEdits[item.sku] ?? item.net_required;
+        if (qty > 0) {
+          skusWithNetRequired[item.sku] = qty;
+          hasRequirements = true;
+        }
+      });
+
+      if (!hasRequirements) {
+        setRawMaterialsCatalog({});
+        return;
+      }
+
+      HeroPlannerService.calculateRawMaterials(skusWithNetRequired)
+        .then((catalog) => {
+          setRawMaterialsCatalog(catalog);
+        })
+        .catch((err) => console.error("Error recalculating raw materials:", err));
+    }, 500);
+
+    return () => clearTimeout(handler);
+  }, [inhouseEdits, inhouseItems, isLockedView]);
 
   // Sync rawEdits automatically when calculated net_required changes,
   // but ONLY if we are in draft mode.
@@ -2111,35 +2123,47 @@ export default function HeroPlanningTab() {
                                           </TableCell>
                                         </TableRow>
                                       ) : (
-                                        bomCache[item.sku].map((node, i) => (
-                                          <TableRow key={`${node.sku}-${i}`}>
-                                            <TableCell className="py-1.5">
-                                              <div className="flex items-center gap-2">
-                                                <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
-                                                  {node.level}
-                                                </span>
-                                                <ProductImageHover
-                                                  sku={node.sku}
-                                                  name={node.name}
-                                                  imageUrl={node.image_url}
-                                                  priority={node.priority}
-                                                />
-                                              </div>
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.qty_per_unit} {node.uom}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.total_required}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs">
-                                              {node.available_stock}
-                                            </TableCell>
-                                            <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
-                                              {node.net_required}
-                                            </TableCell>
-                                          </TableRow>
-                                        ))
+                                        bomCache[item.sku].map((node, i) => {
+                                          const lvl =
+                                            parseInt(
+                                              String(node.level).replace("L-", ""),
+                                            ) || 1;
+                                          const indent = (lvl - 1) * 24;
+                                          return (
+                                            <TableRow key={`${node.sku}-${i}`}>
+                                              <TableCell
+                                                className="py-1.5"
+                                                style={{
+                                                  paddingLeft: `${indent + 8}px`,
+                                                }}
+                                              >
+                                                <div className="flex items-center gap-2">
+                                                  <span className="text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-medium">
+                                                    {node.level}
+                                                  </span>
+                                                  <ProductImageHover
+                                                    sku={node.sku}
+                                                    name={node.name}
+                                                    imageUrl={node.image_url}
+                                                    priority={node.priority}
+                                                  />
+                                                </div>
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.qty_per_unit} {node.uom}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.total_required}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs">
+                                                {node.available_stock}
+                                              </TableCell>
+                                              <TableCell className="py-1.5 text-right text-xs font-bold text-rose-600">
+                                                {node.net_required}
+                                              </TableCell>
+                                            </TableRow>
+                                          );
+                                        })
                                       )}
                                     </TableBody>
                                   </Table>
