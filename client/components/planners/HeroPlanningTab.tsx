@@ -293,6 +293,12 @@ export default function HeroPlanningTab() {
   const [procuredEdits, setProcuredEdits] = useState<Record<string, number>>({});
   const [inhouseEdits, setInhouseEdits] = useState<Record<string, number>>({});
   const [rawEdits, setRawEdits] = useState<Record<string, number>>({});
+  // Raw-material demand contributed directly by bundle components (sku -> qty),
+  // fixed by target/months selection. Must be resent on every recalculation so
+  // the backend doesn't drop it from the totals.
+  const [bundleRmTargets, setBundleRmTargets] = useState<Record<string, number>>(
+    {},
+  );
   const [isRecalculatingRawMaterials, setIsRecalculatingRawMaterials] =
     useState(false);
   const rawMaterialsRequestIdRef = useRef(0);
@@ -342,7 +348,8 @@ export default function HeroPlanningTab() {
         }
       });
 
-      if (!hasRequirements) {
+      const hasBundleRm = Object.keys(bundleRmTargets).length > 0;
+      if (!hasRequirements && !hasBundleRm) {
         rawMaterialsRequestIdRef.current += 1;
         setIsRecalculatingRawMaterials(false);
         setRawMaterialsCatalog({});
@@ -352,7 +359,7 @@ export default function HeroPlanningTab() {
       const requestId = ++rawMaterialsRequestIdRef.current;
       setIsRecalculatingRawMaterials(true);
 
-      HeroPlannerService.calculateRawMaterials(skusWithNetRequired)
+      HeroPlannerService.calculateRawMaterials(skusWithNetRequired, bundleRmTargets)
         .then((catalog) => {
           if (requestId !== rawMaterialsRequestIdRef.current) return;
           setRawMaterialsCatalog(catalog);
@@ -365,7 +372,7 @@ export default function HeroPlanningTab() {
     }, 500);
 
     return () => clearTimeout(handler);
-  }, [inhouseEdits, inhouseItems, isLockedView]);
+  }, [inhouseEdits, inhouseItems, isLockedView, bundleRmTargets]);
 
   // Sync rawEdits automatically when calculated net_required changes,
   // but ONLY if we are in draft mode, and ONLY for SKUs the user hasn't
@@ -535,6 +542,7 @@ export default function HeroPlanningTab() {
       setInhouseEdits(iEdits);
 
       setRawMaterialsCatalog(res.raw_materials_catalog || {});
+      setBundleRmTargets(res.bundle_rm_targets || {});
 
       // Raw materials are now dynamically calculated via useMemo
 
@@ -656,6 +664,9 @@ export default function HeroPlanningTab() {
       setProcuredItems(dataRes.procured || []);
       setInhouseItems(dataRes.inhouse || []);
       setLockedRawMaterials(dataRes.raw_materials || []);
+      // Locked/draft-loaded views never recalculate (recalculation effects are
+      // skipped while isLockedView is true), so there's nothing to resend.
+      setBundleRmTargets({});
 
       const catalog: Record<string, any> = {};
       (dataRes.raw_materials || []).forEach((rm: any) => {

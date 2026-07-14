@@ -36,6 +36,7 @@ LightProduct = namedtuple(
         "available_stock",
         "unit_of_measure",
         "is_bundle",
+        "type",
     ],
 )
 
@@ -67,6 +68,7 @@ def _get_product_by_id(prod_id: int):
             Product.available_stock,
             Product.unit_of_measure,
             Product.is_bundle,
+            Product.type,
         )
         .filter(Product.id == prod_id)
         .first()
@@ -101,6 +103,7 @@ def _get_product_by_sku(sku: str):
             Product.available_stock,
             Product.unit_of_measure,
             Product.is_bundle,
+            Product.type,
         )
         .filter(Product.sku == sku)
         .first()
@@ -167,6 +170,7 @@ def _prefetch_all_products():
             Product.available_stock,
             Product.unit_of_measure,
             Product.is_bundle,
+            Product.type,
         )
 
         conds = []
@@ -1250,6 +1254,13 @@ def get_hero_planning(user_id, user_role):
                     }
                 )
 
+    # Raw-material demand contributed directly by bundle components (bundles can
+    # include raw materials directly, not just finished/semi-finished goods).
+    # Keyed by product_id for merging into raw_reqs; sku map kept for the response
+    # so the frontend can resend it on every recalculation.
+    bundle_rm_demand = {}
+    bundle_rm_sku_by_id = {}
+
     for sku, target_qty in raw_targets.items():
         if target_qty <= 0:
             continue
@@ -1261,10 +1272,18 @@ def get_hero_planning(user_id, user_role):
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
-                if c_prod:
-                    resolved_targets[c_prod.sku] = resolved_targets.get(
-                        c_prod.sku, 0.0
-                    ) + (target_qty * (comp["qty_per_unit"] or 1))
+                if not c_prod:
+                    continue
+                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                if c_prod.type == TypeEnum.raw_material:
+                    bundle_rm_demand[c_prod.id] = (
+                        bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
+                    )
+                    bundle_rm_sku_by_id[c_prod.id] = c_prod.sku
+                else:
+                    resolved_targets[c_prod.sku] = (
+                        resolved_targets.get(c_prod.sku, 0.0) + comp_qty
+                    )
                     resolved_priorities[c_prod.sku] = _max_priority(
                         resolved_priorities.get(c_prod.sku, "NORMAL"),
                         raw_priorities.get(sku, "NORMAL"),
@@ -1277,8 +1296,17 @@ def get_hero_planning(user_id, user_role):
             )
 
     skus = list(resolved_targets.keys())
-    if not skus:
-        return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
+    if not skus and not bundle_rm_demand:
+        return APIResponse.respond(
+            {
+                "procured": [],
+                "inhouse": [],
+                "raw_materials_catalog": [],
+                "bundle_rm_targets": {},
+                "warnings": [],
+            },
+            200,
+        )
 
     # 1.5 Fetch CONFIRMED but PLANNED (unraised) quantities
     from core.models.planner.hero_sku_targets import (
@@ -1539,6 +1567,7 @@ def get_hero_planning(user_id, user_role):
             procured_list.append(item)
 
     raw_materials_catalog = {}
+    raw_reqs = {}
     if inhouse_list:
         skus_with_net_required = {
             item["sku"]: item["net_required"]
@@ -1547,21 +1576,27 @@ def get_hero_planning(user_id, user_role):
         }
         raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
 
-        if raw_reqs:
-            from core.models.purchase_list.purchase_list import (
-                PurchaseList,
-                PurchaseListItem,
-                PurchaseListStatusEnum,
-            )
+    # Merge in raw-material demand contributed directly by bundle components
+    # (bundles can include raw materials directly, not just finished/semi-finished
+    # goods that need further BOM explosion).
+    for rm_id, qty in bundle_rm_demand.items():
+        raw_reqs[rm_id] = raw_reqs.get(rm_id, 0.0) + qty
 
-            rm_ids = list(raw_reqs.keys())
-            rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+    if raw_reqs:
+        from core.models.purchase_list.purchase_list import (
+            PurchaseList,
+            PurchaseListItem,
+            PurchaseListStatusEnum,
+        )
 
-            # Repopulate all_rm_skus and priorities for metadata fallback
-            for rp in rm_products:
-                all_rm_skus.add(rp.sku)
-                # Just use normal priority or inherit if needed
-                rm_priorities[rp.sku] = "NORMAL"
+        rm_ids = list(raw_reqs.keys())
+        rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
+
+        # Repopulate all_rm_skus and priorities for metadata fallback
+        for rp in rm_products:
+            all_rm_skus.add(rp.sku)
+            # Just use normal priority or inherit if needed
+            rm_priorities[rp.sku] = "NORMAL"
 
         open_pl_query = (
             db.session.query(
@@ -1636,6 +1671,12 @@ def get_hero_planning(user_id, user_role):
             "procured": procured_list,
             "inhouse": inhouse_list,
             "raw_materials_catalog": raw_materials_catalog,
+            # Raw-material demand contributed directly by bundle components, fixed by
+            # target/months selection (not by any in-house edit). The frontend must
+            # resend this on every calculate-raw-materials call so it isn't dropped.
+            "bundle_rm_targets": {
+                bundle_rm_sku_by_id[pid]: qty for pid, qty in bundle_rm_demand.items()
+            },
             "warnings": [],
         },
         200,
@@ -1846,13 +1887,26 @@ def get_hero_planning_bom_tree(user_id, user_role, sku):
 def calculate_hero_planning_raw_materials(user_id, user_role):
     data = request.json or {}
     skus_with_net_required = data.get("skus_with_net_required", {})
-    if not skus_with_net_required:
+    # Raw-material demand contributed directly by bundle components (sku -> qty),
+    # fixed by target/months selection — computed once at Generate time and resent
+    # by the frontend on every recalculation so it isn't dropped from the totals.
+    bundle_rm_targets = data.get("bundle_rm_targets", {})
+    if not skus_with_net_required and not bundle_rm_targets:
         return APIResponse.respond({}, 200)
 
     # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
     _prefetch_all_products()
     _prefetch_all_bom_data()
-    raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
+    raw_reqs = (
+        _resolve_raw_materials_optimized(skus_with_net_required)
+        if skus_with_net_required
+        else {}
+    )
+
+    for sku, qty in bundle_rm_targets.items():
+        bp = _get_product_by_sku(sku)
+        if bp:
+            raw_reqs[bp.id] = raw_reqs.get(bp.id, 0.0) + float(qty or 0)
 
     raw_materials_catalog = {}
     if raw_reqs:
@@ -1907,281 +1961,6 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
             }
 
     return APIResponse.respond(raw_materials_catalog, 200)
-
-
-# ── GET /hero/planning/raw-materials ───────────────────────────────────────
-
-import json
-from core.models.purchase_list.purchase_list import (
-    PurchaseList,
-    PurchaseListItem,
-    PurchaseListStatusEnum,
-)
-
-
-@hero_planner_bp.route("/planning/raw-materials", methods=["GET"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def get_hero_planning_raw_materials(user_id, user_role):
-    """
-    Expects a JSON body or query param with SKUs and their net_required,
-    OR re-calculates everything based on `months` param.
-    Re-calculating is safer. Let's re-calculate.
-    """
-    months_param = request.args.get("months")
-    if not months_param:
-        return APIResponse.respond({"error": "months param required"}, 400)
-
-    selected_months = [m.strip() for m in months_param.split(",") if m.strip()]
-    if not selected_months:
-        return APIResponse.respond({"error": "months param cannot be empty"}, 400)
-
-    earliest_selected = min(selected_months)
-
-    selected_targets_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
-        )
-        .filter(HeroSKUTarget.month.in_(selected_months))
-        .group_by(HeroSKUTarget.sku)
-        .all()
-    )
-
-    # Explode Bundles into their components for calculating RM
-    raw_targets = {r.sku: float(r.total_target or 0) for r in selected_targets_query}
-    resolved_targets = {}
-
-    # Pre-populate request cache with target products to avoid N+1 queries
-    target_skus = list(raw_targets.keys())
-    if target_skus:
-        prefetched_prods = Product.query.filter(Product.sku.in_(target_skus)).all()
-        if has_request_context():
-            if not hasattr(g, "product_cache_by_sku"):
-                g.product_cache_by_sku = {}
-            if not hasattr(g, "product_cache_by_id"):
-                g.product_cache_by_id = {}
-            for p in prefetched_prods:
-                g.product_cache_by_sku[p.sku] = p
-                g.product_cache_by_id[p.id] = p
-
-    for sku, target_qty in raw_targets.items():
-        if target_qty <= 0:
-            continue
-        prod = _get_product_by_sku(sku)
-        if not prod:
-            continue
-
-        if prod.is_bundle:
-            comps = _get_direct_components_optimized(prod.id, prod.sku)
-            for comp in comps:
-                c_prod = _get_product_by_id(comp["component_id"])
-                if c_prod:
-                    resolved_targets[c_prod.sku] = resolved_targets.get(
-                        c_prod.sku, 0.0
-                    ) + (target_qty * (comp["qty_per_unit"] or 1))
-        else:
-            resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
-
-    skus = list(resolved_targets.keys())
-    if not skus:
-        return APIResponse.respond([], 200)
-
-    current_month_str = _current_month()
-    prior_targets_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            HeroSKUTarget.month,
-            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
-        )
-        .filter(HeroSKUTarget.month >= current_month_str)
-        .filter(HeroSKUTarget.month < earliest_selected)
-        .filter(HeroSKUTarget.sku.in_(skus))
-        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
-        .all()
-    )
-    prior_target_map = {}
-    for r in prior_targets_query:
-        sku = r.sku
-        month = r.month
-        target_qty = float(r.target_qty or 0)
-
-        deduction = 0.0
-        if month < current_month_str:
-            deduction = 0.0
-        elif month == current_month_str:
-            import calendar
-            from datetime import datetime
-            import pytz
-            import math
-
-            now = datetime.now(pytz.timezone("Asia/Kolkata"))
-            _, total_days = calendar.monthrange(now.year, now.month)
-            elapsed_days = now.day - 1
-            remaining_days = total_days - elapsed_days
-            per_day_target = target_qty / total_days if total_days > 0 else 0
-            deduction = math.ceil(per_day_target * remaining_days)
-        else:
-            deduction = target_qty
-
-        prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
-
-    products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
-    product_map = {p.sku: p for p in products}
-    product_id_to_sku = {p.id: p.sku for p in products}
-
-    open_po_query = (
-        db.session.query(
-            OpenPurchaseOrder.item_name,
-            func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
-        )
-        .filter(OpenPurchaseOrder.item_name.in_(skus))
-        .filter(OpenPurchaseOrder.is_open == True)
-        .group_by(OpenPurchaseOrder.item_name)
-        .all()
-    )
-    open_po_map = {r.item_name: float(r.open_po_qty or 0) for r in open_po_query}
-
-    product_ids = list(product_id_to_sku.keys())
-    pr_pending_query = (
-        db.session.query(
-            SkuPRBifurcation.skuid,
-            func.sum(SkuPRBifurcation.qty).label("pr_pending_qty"),
-        )
-        .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
-        .join(PR, SkuPRBifurcation.prid == PR.id)
-        .filter(SkuPRBifurcation.skuid.in_(product_ids))
-        .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
-        .filter(PR.is_new == True)
-        .group_by(SkuPRBifurcation.skuid)
-        .all()
-    )
-    pr_pending_map = {
-        product_id_to_sku[r.skuid]: float(r.pr_pending_qty or 0)
-        for r in pr_pending_query
-    }
-
-    proc_types = (
-        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
-        .join(
-            ProcurementType,
-            ProductProcurementType.procurement_type_id == ProcurementType.id,
-        )
-        .filter(ProductProcurementType.product_id.in_(product_ids))
-        .all()
-    )
-    sku_proc_types = {}
-    for pt in proc_types:
-        sku = product_id_to_sku[pt.product_id]
-        if sku not in sku_proc_types:
-            sku_proc_types[sku] = []
-        sku_proc_types[sku].append(pt.name)
-    from core.models.planner.hero_sku_targets import HeroSKUPlan, HeroSKUPlanItem
-
-    all_plans = HeroSKUPlan.query.all()
-    matching_plan_ids = []
-    for p in all_plans:
-        p_months = (
-            p.months if isinstance(p.months, list) else json.loads(p.months or "[]")
-        )
-        if set(p_months) == set(selected_months):
-            matching_plan_ids.append(p.id)
-
-    already_planned_map = {}
-    if matching_plan_ids:
-        already_planned_query = (
-            db.session.query(
-                HeroSKUPlanItem.sku,
-                func.sum(HeroSKUPlanItem.planned_qty).label("total_planned"),
-            )
-            .filter(HeroSKUPlanItem.plan_id.in_(matching_plan_ids))
-            .group_by(HeroSKUPlanItem.sku)
-            .all()
-        )
-        already_planned_map = {
-            r.sku: float(r.total_planned or 0) for r in already_planned_query
-        }
-
-    skus_with_net_required = {}
-    for sku, total_target in resolved_targets.items():
-        if total_target <= 0:
-            continue
-
-        p = product_map.get(sku)
-        if not p:
-            continue
-
-        p_types = sku_proc_types.get(sku, [])
-        is_inhouse = any(t.lower() == "in-house" for t in p_types)
-        if not is_inhouse:
-            continue
-
-        live_stock = float(p.available_stock or 0)
-        open_po_qty = open_po_map.get(sku, 0.0)
-        pr_pending_qty = pr_pending_map.get(sku, 0.0)
-        prior_target = prior_target_map.get(sku, 0.0)
-
-        effective_pipeline = max(
-            0.0, live_stock + open_po_qty + pr_pending_qty - prior_target
-        )
-        net_required = max(0.0, total_target - effective_pipeline)
-
-        if net_required > 0:
-            skus_with_net_required[sku] = net_required
-
-    raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
-
-    # Fetch Open Purchase Lists for these RM components
-    comp_ids = list(raw_reqs.keys())
-    open_pl_query = (
-        db.session.query(
-            PurchaseListItem.product_id,
-            func.array_agg(PurchaseList.id).label("list_ids"),
-            func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
-            func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
-        )
-        .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
-        .filter(PurchaseListItem.product_id.in_(comp_ids))
-        .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
-        .group_by(PurchaseListItem.product_id)
-        .all()
-    )
-    pl_map = {}
-    for r in open_pl_query:
-        pl_map[r.product_id] = {
-            "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
-            "requested_qty": float(r.requested_qty or 0),
-            "purchased_qty": float(r.purchased_qty or 0),
-        }
-
-    results = []
-    for comp_id, total_req in raw_reqs.items():
-        comp_prod = _get_product_by_id(comp_id)
-        if comp_prod:
-            pl_data = pl_map.get(
-                comp_prod.id,
-                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
-            )
-            results.append(
-                {
-                    "product_id": comp_prod.id,
-                    "sku": comp_prod.sku,
-                    "name": comp_prod.name,
-                    "image_url": comp_prod.image_url,
-                    "uom": comp_prod.unit_of_measure,
-                    "moq": comp_prod.moq or 0,
-                    "total_required": round(total_req, 2),
-                    "available_stock": comp_prod.available_stock or 0,
-                    "net_required": max(
-                        0.0, round(total_req - (comp_prod.available_stock or 0), 2)
-                    ),
-                    "open_purchase_list_ids": pl_data["list_ids"],
-                    "purchase_list_requested_qty": pl_data["requested_qty"],
-                    "purchase_list_purchased_qty": pl_data["purchased_qty"],
-                }
-            )
-
-    return APIResponse.respond(results, 200)
 
 
 # ── POST /hero/planning/lock ───────────────────────────────────────
@@ -2568,6 +2347,9 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     }
     resolved_targets = {}
     resolved_priorities = {}
+    # Raw-material demand contributed directly by bundle components, mirroring
+    # get_hero_planning's handling (keyed by product_id for merging into raw_reqs).
+    bundle_rm_demand = {}
     for sku, target_qty in raw_targets.items():
         if target_qty <= 0:
             continue
@@ -2578,10 +2360,17 @@ def get_locked_planning_data(user_id, user_role, plan_id):
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
-                if c_prod:
-                    resolved_targets[c_prod.sku] = resolved_targets.get(
-                        c_prod.sku, 0.0
-                    ) + (target_qty * (comp["qty_per_unit"] or 1))
+                if not c_prod:
+                    continue
+                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                if c_prod.type == TypeEnum.raw_material:
+                    bundle_rm_demand[c_prod.id] = (
+                        bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
+                    )
+                else:
+                    resolved_targets[c_prod.sku] = (
+                        resolved_targets.get(c_prod.sku, 0.0) + comp_qty
+                    )
                     resolved_priorities[c_prod.sku] = _max_priority(
                         resolved_priorities.get(c_prod.sku, "NORMAL"),
                         raw_priorities.get(sku, "NORMAL"),
@@ -2811,6 +2600,10 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                         )
 
     raw_reqs = _resolve_raw_materials_optimized(inhouse_planned)
+
+    # Merge in raw-material demand contributed directly by bundle components.
+    for rm_id, qty in bundle_rm_demand.items():
+        raw_reqs[rm_id] = raw_reqs.get(rm_id, 0.0) + qty
 
     comp_ids = list(raw_reqs.keys())
     pl_map = {}
