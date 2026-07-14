@@ -348,7 +348,6 @@ def _send_new_sku_creation_email_sync(product):
     mail = setup_mail()
     cc_list = [
         "vivek.pawar@hairdramacompany.com",
-        "priyanka@hairdramacompany.com",
         "shiva@hairdramacompany.com",
         "utsav@hairdramacompany.com",
     ]
@@ -474,7 +473,6 @@ def send_combined_sla_overdue_mail(product, pending_dict, stage, overdue_days):
 
     cc_list = [
         "vivek.pawar@hairdramacompany.com",
-        "priyanka@hairdramacompany.com",
         "shiva@hairdramacompany.com",
     ]
 
@@ -821,7 +819,6 @@ def send_daily_approval_reminder():
 
         cc_list = [
             "vivek.pawar@hairdramacompany.com",
-            "priyanka@hairdramacompany.com",
             "shiva@hairdramacompany.com",
         ]
         recipients = list(all_overdue_recipients)
@@ -1081,7 +1078,7 @@ def send_product_approval_notification(product_id):
                 else:
                     cc_list = [
                         "vivek.pawar@hairdramacompany.com",
-                        "priyanka@hairdramacompany.com",
+                        "shiva@hairdramacompany.com",
                     ]
 
                 # Format creation / approval times

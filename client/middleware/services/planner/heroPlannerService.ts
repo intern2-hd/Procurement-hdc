@@ -82,21 +82,6 @@ export interface HeroPlanningItem {
   priority?: string;
 }
 
-export interface HeroPlanningRMItem {
-  product_id: number;
-  sku: string;
-  name: string;
-  image_url: string | null;
-  uom: string | null;
-  total_required: number;
-  available_stock: number;
-  net_required: number;
-  open_purchase_list_ids: number[];
-  purchase_list_requested_qty: number;
-  purchase_list_purchased_qty: number;
-  priority?: string;
-}
-
 export interface HeroBOMNode {
   sku: string;
   name: string;
@@ -234,6 +219,10 @@ export class HeroPlannerService {
     procured: HeroPlanningItem[];
     inhouse: HeroPlanningItem[];
     raw_materials_catalog?: Record<string, any>;
+    // Raw-material demand contributed directly by bundle components (sku -> qty),
+    // fixed by target/months selection. Must be resent on every
+    // calculateRawMaterials call so it isn't dropped from the totals.
+    bundle_rm_targets?: Record<string, number>;
     warnings: { sku: string; reason: string }[];
   }> {
     return __request(OpenAPI, {
@@ -251,16 +240,6 @@ export class HeroPlannerService {
     return __request(OpenAPI, {
       method: "GET",
       url: `/hero/planning/locked-data/${plan_id}`,
-    });
-  }
-
-  public static getPlanningRawMaterials(
-    months: string,
-  ): CancelablePromise<HeroPlanningRMItem[]> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/hero/planning/raw-materials",
-      query: { months },
     });
   }
 
@@ -283,6 +262,20 @@ export class HeroPlannerService {
       method: "GET",
       url: `/hero/planning/bom-tree/${encodeURIComponent(sku)}`,
       query: { net_required },
+    });
+  }
+
+  public static calculateRawMaterials(
+    skusWithNetRequired: Record<string, number>,
+    bundleRmTargets?: Record<string, number>,
+  ): CancelablePromise<Record<string, any>> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/planning/calculate-raw-materials",
+      body: {
+        skus_with_net_required: skusWithNetRequired,
+        bundle_rm_targets: bundleRmTargets || {},
+      },
     });
   }
 

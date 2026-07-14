@@ -371,28 +371,8 @@ def edit(user_id, user_role):
                     400,
                 )
 
-            # Check 2: Finished Goods Type (All components must be Finished Goods)
-            bom_materials = BOMMaterial.query.filter_by(parent_id=product.id).all()
-            component_skus = [
-                row.component.sku for row in bom_materials if row.component
-            ]
-
-            # Assuming Product.get_type_by_skus(skus) is implemented in Product model
-            sku_types = Product.get_type_by_skus(component_skus)
-
-            for sku, product_type in sku_types.items():
-                allowed_types = [
-                    TypeEnum.finished_goods.value,
-                    TypeEnum.packaging.value,
-                ]
-                if product_type.value not in allowed_types:
-                    db.session.rollback()
-                    return APIResponse.respond(
-                        {
-                            "message": f"Component SKU '{sku}' is a '{product_type.value}' product. Bundles can only contain Finished Goods or Packaging."
-                        },
-                        400,
-                    )
+            # Bundles can now contain any component type including Raw Materials and Semi-Finished Goods.
+            pass
 
         # --- Step 3: Handle relationships separately ---
         new_links = []
