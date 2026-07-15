@@ -32,6 +32,7 @@ export default function TransfersPage() {
     try {
       setLoading(true);
       const res = await TransferServices.listTransfers();
+      console.log(res);
       setTransfers(res);
     } catch (e: any) {
       toast.error("Failed to fetch transfers");

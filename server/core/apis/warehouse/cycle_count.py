@@ -441,6 +441,34 @@ def create_batch(user_id, user_role):
                 "message": "No valid product SKUs were detected in the uploaded files for the selected batch date. Please ensure the Excel contains a transaction matching the batch date."
             }, 400)
 
+        # 7-day restriction rule
+        from datetime import timedelta
+        seven_days_ago = batch_date - timedelta(days=7)
+        recently_counted_items = CycleCountBatchItem.query.join(CycleCountBatch).filter(
+            CycleCountBatch.batch_date >= seven_days_ago,
+            CycleCountBatch.batch_date < batch_date
+        ).with_entities(CycleCountBatchItem.sku).all()
+        recently_counted_skus = {item.sku.strip().upper() for item in recently_counted_items}
+
+        excluded_skus_list = []
+        filtered_detected_skus = set()
+        for sku in detected_skus:
+            if sku in recently_counted_skus:
+                excluded_skus_list.append(sku)
+            else:
+                filtered_detected_skus.add(sku)
+
+        print(f"[DEBUG] /create-batch: Out of {len(detected_skus)} detected SKUs, excluded {len(excluded_skus_list)} SKUs counted in the last 7 days (since {seven_days_ago})")
+        detected_skus = filtered_detected_skus
+
+        if not detected_skus:
+            print("[DEBUG] /create-batch: No SKUs remaining after applying 7-day constraint filtering")
+            return APIResponse.respond({
+                "message": "All detected SKUs were already counted in another batch in the last 7 days. No new items need to be verified.",
+                "unmatched_skus": list(unmatched_skus),
+                "excluded_skus": excluded_skus_list
+            }, 200)
+
         # Batch transaction management
         t_batch_start = time.time()
         if batch:
@@ -530,7 +558,8 @@ def create_batch(user_id, user_role):
             "batch_id": batch.id,
             "batch_name": batch.batch_name,
             "items_count": items_created,
-            "unmatched_skus": list(unmatched_skus)
+            "unmatched_skus": list(unmatched_skus),
+            "excluded_skus": excluded_skus_list
         }, 200)
 
     except Exception as e:

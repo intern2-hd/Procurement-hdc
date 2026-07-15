@@ -20,6 +20,7 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
   const [details, setDetails] = useState<TransferDetails | null>(null);
   const [skus, setSkus] = useState<TransferSkuDetails[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
     if (open) fetchDetails();
@@ -29,10 +30,10 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
     try {
       const data = await TransferServices.getTransferDetails(transferId);
       setDetails(data);
-      // Pre-fill received_qty with sent_qty by default if it's not completed
+      // Default received_qty to 0 if not already received
       setSkus(data.skus.map((s: any) => ({
         ...s,
-        received_qty: data.status === "Sent" ? (s.sent_qty || 0) : (s.received_qty || 0)
+        received_qty: s.received_qty || 0
       })));
     } catch (e) {
       toast.error("Failed to load transfer details");
@@ -73,28 +74,53 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
 
   const isCompleted = details.status === "Completed";
   
+  // Filter SKUs
+  const filteredSkus = skus.filter(
+    (s) =>
+      (s.sku || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (s.product_name || "").toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
   // Group SKUs by Ticket
-  const groupedSkus = skus.reduce((acc, curr) => {
+  const groupedSkus = filteredSkus.reduce((acc, curr) => {
     if (!acc[curr.ticket_id]) acc[curr.ticket_id] = [];
     acc[curr.ticket_id].push(curr);
     return acc;
   }, {} as Record<number, TransferSkuDetails[]>);
 
+  // Sort each ticket's SKUs by bin alphabetically
+  Object.keys(groupedSkus).forEach((key) => {
+    groupedSkus[Number(key)].sort((a, b) => {
+      const binA = a.bin || "";
+      const binB = b.bin || "";
+      return binA.localeCompare(binB);
+    });
+  });
+
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-[900px] bg-white dark:bg-gray-900 border border-gray-700 shadow-2xl rounded-2xl p-6">
-        <DialogTitle className="text-2xl font-semibold mb-4 text-purple-600">
-          Receive Transfer #{transferId} 
-          <span className="ml-3 text-sm px-2 py-1 bg-purple-100 text-purple-800 rounded-md">
-            {details.status}
-          </span>
-        </DialogTitle>
+        <div className="flex justify-between items-center mb-4">
+          <DialogTitle className="text-2xl font-semibold text-purple-600">
+            Receive Transfer #{transferId} 
+            <span className="ml-3 text-sm px-2 py-1 bg-purple-100 text-purple-800 rounded-md">
+              {details.status}
+            </span>
+          </DialogTitle>
+          <Input 
+            placeholder="Search SKUs..." 
+            value={searchTerm} 
+            onChange={(e) => setSearchTerm(e.target.value)} 
+            className="max-w-[250px]"
+          />
+        </div>
 
-        <div className="grid grid-cols-12 gap-4 text-sm font-semibold text-gray-500 border-b pb-3 mb-2">
-          <div className="col-span-4">SKU / UOM</div>
-          <div className="col-span-2 text-center">Sent Qty</div>
+        <div className="grid grid-cols-12 gap-4 text-xs font-bold text-gray-500 uppercase tracking-wider border-b pb-3 mb-2 px-2">
+          <div className="col-span-3">SKU / UOM</div>
+          <div className="col-span-1 text-center">Assigned</div>
           <div className="col-span-2 text-center">Qty Completed</div>
-          <div className="col-span-2 text-center">Received Qty</div>
+          <div className="col-span-2 text-center">Qty Sent</div>
+          <div className="col-span-2 text-center">Qty Received</div>
           <div className="col-span-2 text-center">BIN</div>
         </div>
 
@@ -106,24 +132,42 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
               </div>
               <div className="p-2">
                 {ticketSkus.map((item) => (
-                  <div key={`${item.transfer_ticket_id}-${item.sku_id}`} className="grid grid-cols-12 gap-4 items-center mb-3 border-b pb-2 last:border-0 last:mb-0 last:pb-0">
-                    <div className="col-span-4 flex items-center gap-2">
+                  <div key={`${item.transfer_ticket_id}-${item.sku_id}`} className="grid grid-cols-12 gap-4 items-center mb-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg p-2 shadow-sm">
+                    {/* SKU Info */}
+                    <div className="col-span-3 flex items-center gap-3">
                       {item.image_url ? (
                         <img src={item.image_url} alt="sku" className="h-10 w-10 rounded object-cover border" />
                       ) : (
-                        <div className="h-10 w-10 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">No Img</div>
+                        <div className="h-10 w-10 rounded bg-gray-100 flex items-center justify-center text-xs text-gray-400">Img</div>
                       )}
                       <div>
-                        <p className="text-xs font-medium">{item.sku}</p>
-                        <p className="text-[10px] text-gray-500 truncate w-24">{item.product_name}</p>
+                        <p className="text-sm font-bold text-gray-800 dark:text-gray-200">{item.sku}</p>
+                        <p className="text-xs font-medium text-gray-500 dark:text-gray-400 truncate w-32">({item.uom})</p>
                       </div>
                     </div>
-                    <div className="col-span-2 text-center font-bold text-gray-700">
-                      {item.sent_qty} {item.uom}
+                    
+                    {/* Assigned */}
+                    <div className="col-span-1 flex justify-center">
+                      <div className="bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 font-semibold px-2 py-1.5 rounded w-full text-center text-sm">
+                        {(item as any).assigned_qty || 0}
+                      </div>
                     </div>
-                    <div className="col-span-2 text-center text-green-600 font-semibold">
-                      {item.completion_qty || 0}
+
+                    {/* Qty Completed */}
+                    <div className="col-span-2 flex justify-center">
+                      <div className="bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-500 dark:text-gray-400 font-medium px-2 py-1.5 rounded w-full text-center text-sm">
+                        {item.completion_qty || 0}
+                      </div>
                     </div>
+
+                    {/* Qty Sent */}
+                    <div className="col-span-2 flex justify-center">
+                      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-800 dark:text-gray-200 font-medium px-2 py-1.5 rounded w-full text-center text-sm">
+                        {item.sent_qty || 0}
+                      </div>
+                    </div>
+
+                    {/* Qty Received */}
                     <div className="col-span-2">
                       <Input
                         type="number"
@@ -131,9 +175,11 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
                         disabled={isCompleted || loading}
                         value={item.received_qty || 0}
                         onChange={(e) => handleChange(item.transfer_ticket_id, item.sku_id, "received_qty", e.target.value)}
-                        className="text-center font-semibold border-purple-200 focus-visible:ring-purple-500"
+                        className="text-center font-bold text-gray-800 dark:text-gray-200 bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700 shadow-sm focus-visible:ring-indigo-500"
                       />
                     </div>
+
+                    {/* BIN */}
                     <div className="col-span-2">
                       <Input
                         disabled={isCompleted || loading}
@@ -141,8 +187,10 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
                         placeholder={item.received_qty > 0 ? "BIN Required" : "BIN"}
                         onChange={(e) => handleChange(item.transfer_ticket_id, item.sku_id, "bin", e.target.value.toUpperCase())}
                         className={cn(
-                          "text-center uppercase text-sm",
-                          item.received_qty > 0 && !item.bin && !isCompleted && "border-red-400 bg-red-50"
+                          "text-center uppercase text-sm font-medium",
+                          item.received_qty > 0 && !item.bin && !isCompleted 
+                            ? "border-red-400 bg-red-50 text-red-900 focus-visible:ring-red-500" 
+                            : "bg-white dark:bg-gray-900 border-gray-300 dark:border-gray-700"
                         )}
                       />
                     </div>
