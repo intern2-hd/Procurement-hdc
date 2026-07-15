@@ -1441,7 +1441,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             "EUR": "\u20ac",  # €
             "USD": "$",
             "GBP": "\u00a3",
-            "INR": "\u20b9",
+            "INR": "\₹",
         }
         currency = (file_record.currency or "USD").upper().strip()
         currency_sym = currency_symbol_map.get(currency, currency)
