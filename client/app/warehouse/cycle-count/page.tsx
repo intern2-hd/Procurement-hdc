@@ -130,8 +130,13 @@ export default function CycleCountDashboardPage() {
       if (res.batch_id) {
         handleSelectBatch(res.batch_id);
       }
-      if (res.unmatched_skus && res.unmatched_skus.length > 0) {
-        return { unmatched_skus: res.unmatched_skus };
+      const hasUnmatched = res.unmatched_skus && res.unmatched_skus.length > 0;
+      const hasExcluded = res.excluded_skus && res.excluded_skus.length > 0;
+      if (hasUnmatched || hasExcluded) {
+        return {
+          unmatched_skus: res.unmatched_skus || [],
+          excluded_skus: res.excluded_skus || []
+        };
       }
       return undefined;
     } catch (err: any) {
