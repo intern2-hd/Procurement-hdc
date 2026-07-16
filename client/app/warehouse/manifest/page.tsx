@@ -13,6 +13,7 @@ import {
   Check,
   Loader2,
   Truck,
+  PackageCheck,
 } from "lucide-react";
 import { withAuth } from "@/components/auth/withAuth";
 import { PackingService } from "@/middleware/services/warehouse/PackingService";
@@ -26,6 +27,22 @@ import {
 import { cn } from "@/lib/utils";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Link from "next/link";
+import {
+  Pagination,
+  PaginationContent,
+  PaginationEllipsis,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from "@/components/ui/pagination";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type UploadType = "picklist" | "manifest" | "transporter";
 
@@ -44,9 +61,123 @@ function WarehouseUploadPage() {
   const [mailLoading, setMailLoading] = useState<string | null>(null);
   const [closeLoading, setCloseLoading] = useState<string | null>(null);
   const [picklistLoading, setPicklistLoading] = useState<number | null>(null);
+  const [markAllPackedDate, setMarkAllPackedDate] = useState<string>("");
+  const [markAllPackedLoading, setMarkAllPackedLoading] = useState(false);
+  const [markAllPickedDate, setMarkAllPickedDate] = useState<string>("");
+  const [markAllPickedLoading, setMarkAllPickedLoading] = useState(false);
+  const [markAllPicklistDate, setMarkAllPicklistDate] = useState<string>("");
+  const [markAllPicklistLoading, setMarkAllPicklistLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [transporters, setTransporters] = useState<any[]>([]);
   const [transporterLoading, setTransporterLoading] = useState<string | null>(null);
+  const [pageSize, setPageSize] = useState<number | "All">(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPicklists, setTotalPicklists] = useState(0);
+  const [totalManifests, setTotalManifests] = useState(0);
+  const [totalTransporters, setTotalTransporters] = useState(0);
+
+  // Derive total for the active tab
+  const activeTotal =
+    uploadType === "picklist"
+      ? totalPicklists
+      : uploadType === "manifest"
+        ? totalManifests
+        : totalTransporters;
+  const totalPages =
+    pageSize === "All" ? 1 : Math.ceil(activeTotal / (pageSize as number));
+
+  const renderPageSizeDropdown = () => (
+    <div className="flex items-center gap-2">
+      <span className="text-sm text-muted-foreground font-medium">Rows per page:</span>
+      <Select
+        value={pageSize.toString()}
+        onValueChange={(val) => setPageSize(val === "All" ? "All" : Number(val))}
+      >
+        <SelectTrigger className="w-[70px] h-8 bg-card border-primary/20">
+          <SelectValue placeholder="10" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="10">10</SelectItem>
+          <SelectItem value="25">25</SelectItem>
+          <SelectItem value="50">50</SelectItem>
+          <SelectItem value="100">100</SelectItem>
+          <SelectItem value="All">All</SelectItem>
+        </SelectContent>
+      </Select>
+    </div>
+  );
+
+  const renderPaginationFooter = (totalItems: number, totalPgs: number) => {
+    if (totalItems === 0) return null;
+
+    const startItem = pageSize === "All" ? 1 : (currentPage - 1) * (pageSize as number) + 1;
+    const endItem =
+      pageSize === "All"
+        ? totalItems
+        : Math.min(currentPage * (pageSize as number), totalItems);
+
+    const getPageNumbers = () => {
+      if (totalPgs <= 7) return Array.from({ length: totalPgs }, (_, i) => i + 1);
+      if (currentPage <= 4) return [1, 2, 3, 4, 5, "...", totalPgs];
+      if (currentPage >= totalPgs - 3)
+        return [1, "...", totalPgs - 4, totalPgs - 3, totalPgs - 2, totalPgs - 1, totalPgs];
+      return [1, "...", currentPage - 1, currentPage, currentPage + 1, "...", totalPgs];
+    };
+
+    return (
+      <div className="flex flex-col sm:flex-row items-center justify-between px-6 py-4 border-t bg-muted/10 gap-4">
+        <div className="text-sm text-muted-foreground font-medium">
+          Showing {startItem}-{endItem} of {totalItems} entries
+        </div>
+
+        <Pagination className="w-auto mx-0">
+          <PaginationContent>
+            <PaginationItem>
+              <PaginationPrevious
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className={cn(
+                  "cursor-pointer bg-card",
+                  currentPage === 1 && "pointer-events-none opacity-50",
+                )}
+              />
+            </PaginationItem>
+
+            {getPageNumbers().map((pageNum, idx) => (
+              <PaginationItem key={idx}>
+                {pageNum === "..." ? (
+                  <PaginationEllipsis />
+                ) : (
+                  <PaginationLink
+                    onClick={() => setCurrentPage(pageNum as number)}
+                    isActive={currentPage === pageNum}
+                    className={cn(
+                      "cursor-pointer",
+                      currentPage === pageNum
+                        ? "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground"
+                        : "bg-card",
+                    )}
+                  >
+                    {pageNum}
+                  </PaginationLink>
+                )}
+              </PaginationItem>
+            ))}
+
+            <PaginationItem>
+              <PaginationNext
+                onClick={() => setCurrentPage((p) => Math.min(totalPgs, p + 1))}
+                className={cn(
+                  "cursor-pointer bg-card",
+                  currentPage === totalPgs && "pointer-events-none opacity-50",
+                )}
+              />
+            </PaginationItem>
+          </PaginationContent>
+        </Pagination>
+      </div>
+    );
+  };
+
 
   useEffect(() => {
     const preventDefault = (e: DragEvent) => {
@@ -62,16 +193,16 @@ function WarehouseUploadPage() {
     };
   }, []);
 
-  const loadPicklists = async () => {
+  const loadPicklists = async (page = currentPage, limit = pageSize) => {
     setFetchingList(true);
     try {
-      const [plData, skus, cats] = await Promise.all([
-        PackingService.getPicklists(),
+      const [plRes, skus, cats] = await Promise.all([
+        PackingService.getPicklists(page, limit),
         ProductsService.getAllProducts(),
         ProductCategoriesService.getProductCategories(),
       ]);
-
-      setPicklists(plData);
+      setPicklists(plRes.data);
+      setTotalPicklists(plRes.total);
       setAllSkus(skus);
       setAllCategories(cats || []);
     } catch (err) {
@@ -80,11 +211,12 @@ function WarehouseUploadPage() {
       setFetchingList(false);
     }
   };
-  const loadManifests = async () => {
+  const loadManifests = async (page = currentPage, limit = pageSize) => {
     setFetchingList(true);
     try {
-      const data = await PackingService.getManifests();
-      setManifests(data);
+      const res = await PackingService.getManifests(page, limit);
+      setManifests(res.data);
+      setTotalManifests(res.total);
     } catch (err) {
       toast.error("Failed to refresh manifests");
     } finally {
@@ -92,11 +224,12 @@ function WarehouseUploadPage() {
     }
   };
 
-  const loadTransporters = async () => {
+  const loadTransporters = async (page = currentPage, limit = pageSize) => {
     setFetchingList(true);
     try {
-      const data = await PackingService.getTransporters();
-      setTransporters(data);
+      const res = await PackingService.getTransporters(page, limit);
+      setTransporters(res.data);
+      setTotalTransporters(res.total);
     } catch (err) {
       toast.error("Failed to refresh transporters");
     } finally {
@@ -132,15 +265,44 @@ function WarehouseUploadPage() {
     }
   };
 
+  // Re-fetch when tab changes (reset page first)
+  useEffect(() => {
+    setCurrentPage(1);
+    if (uploadType === "picklist") {
+      loadPicklists(1, pageSize);
+    } else if (uploadType === "manifest") {
+      loadManifests(1, pageSize);
+    } else {
+      loadTransporters(1, pageSize);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uploadType]);
+
+  // Re-fetch when page number changes (same tab)
   useEffect(() => {
     if (uploadType === "picklist") {
-      loadPicklists();
+      loadPicklists(currentPage, pageSize);
     } else if (uploadType === "manifest") {
-      loadManifests();
+      loadManifests(currentPage, pageSize);
     } else {
-      loadTransporters();
+      loadTransporters(currentPage, pageSize);
     }
-  }, [uploadType]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage]);
+
+  // When pageSize changes, reset to page 1 and re-fetch
+  useEffect(() => {
+    setCurrentPage(1);
+    if (uploadType === "picklist") {
+      loadPicklists(1, pageSize);
+    } else if (uploadType === "manifest") {
+      loadManifests(1, pageSize);
+    } else {
+      loadTransporters(1, pageSize);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageSize]);
+
   useEffect(() => {
     if (uploadType !== "manifest") {
       setSelectedManifest(null);
@@ -269,6 +431,62 @@ function WarehouseUploadPage() {
     }
   };
 
+  const handleMarkAllPacked = async () => {
+    if (!markAllPackedDate) {
+      toast.error("Please select a date first");
+      return;
+    }
+    if (markAllPackedLoading) return;
+    setMarkAllPackedLoading(true);
+    try {
+      const res = await PackingService.markAllPackedByDate(markAllPackedDate);
+      toast.success(res?.message || "Orders marked as packed");
+      loadManifests();
+    } catch {
+      toast.error("Failed to mark orders as packed");
+    } finally {
+      setMarkAllPackedLoading(false);
+    }
+  };
+
+  const handleMarkAllTransporterPicked = async () => {
+    if (!markAllPickedDate) {
+      toast.error("Please select a date first");
+      return;
+    }
+    if (markAllPickedLoading) return;
+    setMarkAllPickedLoading(true);
+    try {
+      const res =
+        await PackingService.markAllTransporterPickedByDate(markAllPickedDate);
+      toast.success(res?.message || "Orders marked as transporter picked");
+      loadTransporters();
+    } catch {
+      toast.error("Failed to mark orders as transporter picked");
+    } finally {
+      setMarkAllPickedLoading(false);
+    }
+  };
+
+  const handleMarkAllPicklistsPicked = async () => {
+    if (!markAllPicklistDate) {
+      toast.error("Please select a date first");
+      return;
+    }
+    if (markAllPicklistLoading) return;
+    setMarkAllPicklistLoading(true);
+    try {
+      const res =
+        await PackingService.markAllPicklistsPickedByDate(markAllPicklistDate);
+      toast.success(res?.message || "Picklists marked as picked");
+      loadPicklists();
+    } catch {
+      toast.error("Failed to mark picklists as picked");
+    } finally {
+      setMarkAllPicklistLoading(false);
+    }
+  };
+
   const uploadFile = async (file: File) => {
     if (!file || loading) return;
 
@@ -382,12 +600,45 @@ function WarehouseUploadPage() {
 
       {uploadType === "picklist" ? (
         <div className="space-y-6">
-          {/* Heading with Brand Styling */}
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-8 bg-primary rounded-full" />
-            <h2 className="text-2xl font-black uppercase italic tracking-tighter">
-              Active Picklists
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-8 bg-primary rounded-full" />
+              <h2 className="text-2xl font-black uppercase italic tracking-tighter">
+                Active Picklists
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 ml-auto">
+              {/* Mark All as Picked bulk action */}
+              <div className="flex items-center gap-2 bg-card border border-primary/20 rounded-xl px-3 py-2 shadow-sm">
+                <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground whitespace-nowrap">
+                  Picked up to
+                </label>
+                <input
+                  type="date"
+                  value={markAllPicklistDate}
+                  onChange={(e) => setMarkAllPicklistDate(e.target.value)}
+                  className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"
+                />
+                <button
+                  disabled={!markAllPicklistDate || markAllPicklistLoading}
+                  onClick={handleMarkAllPicklistsPicked}
+                  className={cn(
+                    "flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white font-black text-[10px] uppercase tracking-wider transition-all shadow-md",
+                    !markAllPicklistDate || markAllPicklistLoading
+                      ? "bg-emerald-300 cursor-not-allowed"
+                      : "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/25",
+                  )}
+                >
+                  {markAllPicklistLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-3 h-3" />
+                  )}
+                  Mark All Picked
+                </button>
+              </div>
+              {renderPageSizeDropdown()}
+            </div>
           </div>
 
           {fetchingList ? (
@@ -412,7 +663,7 @@ function WarehouseUploadPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-muted/10 font-medium">
-                  {picklists.map((pl) => {
+                  {picklists.map((pl: any) => {
                     const is100Percent = pl.percent === 100;
                     const hasLabelIssues = pl.label_issues > 0;
                     const isFinished = pl.status === "picked";
@@ -526,16 +777,51 @@ function WarehouseUploadPage() {
                   })}
                 </tbody>
               </table>
+              {renderPaginationFooter(totalPicklists, totalPages)}
             </div>
           )}
         </div>
       ) : uploadType === "manifest" ? (
         <div className="space-y-6">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-8 bg-primary rounded-full" />
-            <h2 className="text-2xl font-black uppercase italic tracking-tighter">
-              Active Manifests
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-8 bg-primary rounded-full" />
+              <h2 className="text-2xl font-black uppercase italic tracking-tighter">
+                Active Manifests
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 ml-auto">
+              {/* Mark All as Packed bulk action */}
+              <div className="flex items-center gap-2 bg-card border border-primary/20 rounded-xl px-3 py-2 shadow-sm">
+                <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground whitespace-nowrap">
+                  Packed up to
+                </label>
+                <input
+                  type="date"
+                  value={markAllPackedDate}
+                  onChange={(e) => setMarkAllPackedDate(e.target.value)}
+                  className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"
+                />
+                <button
+                  disabled={!markAllPackedDate || markAllPackedLoading}
+                  onClick={handleMarkAllPacked}
+                  className={cn(
+                    "flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white font-black text-[10px] uppercase tracking-wider transition-all shadow-md",
+                    !markAllPackedDate || markAllPackedLoading
+                      ? "bg-emerald-300 cursor-not-allowed"
+                      : "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/25",
+                  )}
+                >
+                  {markAllPackedLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-3 h-3" />
+                  )}
+                  Mark All Packed
+                </button>
+              </div>
+              {renderPageSizeDropdown()}
+            </div>
           </div>
 
           {fetchingList ? (
@@ -562,7 +848,7 @@ function WarehouseUploadPage() {
                 </thead>
 
                 <tbody className="divide-y divide-muted/10 font-medium">
-                  {manifests.map((m) => {
+                  {manifests.map((m: any) => {
                     const isComplete = m.percent === 100;
                     const hasIssues = m.image_issues > 0;
 
@@ -693,6 +979,7 @@ function WarehouseUploadPage() {
                   })}
                 </tbody>
               </table>
+              {renderPaginationFooter(totalManifests, totalPages)}
             </div>
           )}
           {selectedManifest && (
@@ -749,11 +1036,45 @@ function WarehouseUploadPage() {
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-center gap-2">
-            <div className="w-2 h-8 bg-primary rounded-full" />
-            <h2 className="text-2xl font-black uppercase italic tracking-tighter">
-              Active Transporters
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <div className="w-2 h-8 bg-primary rounded-full" />
+              <h2 className="text-2xl font-black uppercase italic tracking-tighter">
+                Active Transporters
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-3 ml-auto">
+              {/* Mark All as Picked bulk action */}
+              <div className="flex items-center gap-2 bg-card border border-primary/20 rounded-xl px-3 py-2 shadow-sm">
+                <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground whitespace-nowrap">
+                  Picked up to
+                </label>
+                <input
+                  type="date"
+                  value={markAllPickedDate}
+                  onChange={(e) => setMarkAllPickedDate(e.target.value)}
+                  className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"
+                />
+                <button
+                  disabled={!markAllPickedDate || markAllPickedLoading}
+                  onClick={handleMarkAllTransporterPicked}
+                  className={cn(
+                    "flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-white font-black text-[10px] uppercase tracking-wider transition-all shadow-md",
+                    !markAllPickedDate || markAllPickedLoading
+                      ? "bg-emerald-300 cursor-not-allowed"
+                      : "bg-emerald-500 hover:bg-emerald-600 shadow-emerald-500/25",
+                  )}
+                >
+                  {markAllPickedLoading ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <PackageCheck className="w-3 h-3" />
+                  )}
+                  Mark All Picked
+                </button>
+              </div>
+              {renderPageSizeDropdown()}
+            </div>
           </div>
 
           {fetchingList ? (
@@ -775,7 +1096,7 @@ function WarehouseUploadPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-muted/10 font-medium">
-                  {transporters.map((t) => {
+                  {transporters.map((t: any) => {
                     const isComplete = t.percent === 100;
                     const key = `${t.transporter}-${t.raw_date}`;
 
@@ -839,6 +1160,7 @@ function WarehouseUploadPage() {
                   })}
                 </tbody>
               </table>
+              {renderPaginationFooter(totalTransporters, totalPages)}
             </div>
           )}
         </div>
