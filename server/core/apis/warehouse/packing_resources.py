@@ -755,7 +755,10 @@ def email_report(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_picklist_summary(user_id, user_role):
     try:
-        results = (
+        page = request.args.get("page", 1, type=int)
+        limit = request.args.get("limit", 10, type=int)
+
+        base_query = (
             db.session.query(
                 PackingPicklist.id,
                 PackingPicklist.picklist_no,
@@ -763,35 +766,59 @@ def get_picklist_summary(user_id, user_role):
                 PackingPicklist.status,
                 db.func.sum(PackingPicklistItem.total_qty).label("total"),
                 db.func.sum(PackingPicklistItem.picked_qty).label("picked"),
-                db.func.sum(PackingPicklistItem.label_missing_qty).label(
-                    "label_issues"
-                ),  # Added this
+                db.func.sum(PackingPicklistItem.label_missing_qty).label("label_issues"),
             )
             .join(PackingPicklistItem)
             .filter(PackingPicklist.status == "pending")
             .group_by(PackingPicklist.id)
             .order_by(PackingPicklist.created_at.desc())
-            .all()
         )
 
-        logs = WarehouseActivityLog.query.filter_by(
-            activity_type=ActivityTypeEnum.picklist
+        # Count total matching records (before pagination)
+        total = db.session.query(db.func.count(PackingPicklist.id)).filter(
+            PackingPicklist.status == "pending"
+        ).scalar() or 0
+
+        # Apply pagination (limit=-1 means fetch all)
+        if limit == -1:
+            results = base_query.all()
+        else:
+            offset = (page - 1) * limit
+            results = base_query.offset(offset).limit(limit).all()
+
+        # Collect IDs on this page to batch-fetch logs and issue items
+        result_ids = [r.id for r in results]
+
+        # Batch-fetch activity logs for all picklists on this page
+        logs = WarehouseActivityLog.query.filter(
+            WarehouseActivityLog.activity_type == ActivityTypeEnum.picklist,
+            WarehouseActivityLog.reference_id.in_([str(i) for i in result_ids]),
         ).all()
         log_map = {str(l.reference_id): l for l in logs}
 
-        picklists = []
-        for r in results:
-            issue_items = (
-                db.session.query(Product.sku, PackingPicklistItem.label_missing_qty)
-                .join(Product, PackingPicklistItem.product_id == Product.id)
-                .filter(PackingPicklistItem.picklist_id == r.id)
-                .filter(PackingPicklistItem.label_missing_qty > 0)
-                .all()
+        # Batch-fetch issue items for all picklists on this page
+        issue_rows = (
+            db.session.query(
+                PackingPicklistItem.picklist_id,
+                Product.sku,
+                PackingPicklistItem.label_missing_qty,
+            )
+            .join(Product, PackingPicklistItem.product_id == Product.id)
+            .filter(
+                PackingPicklistItem.picklist_id.in_(result_ids),
+                PackingPicklistItem.label_missing_qty > 0,
+            )
+            .all()
+        )
+        issues_by_picklist: dict = {}
+        for row in issue_rows:
+            issues_by_picklist.setdefault(row.picklist_id, []).append(
+                {"sku": row.sku, "qty": row.label_missing_qty}
             )
 
-            issue_list = [
-                {"sku": i.sku, "qty": i.label_missing_qty} for i in issue_items
-            ]
+        picklists = []
+        for r in results:
+            issue_list = issues_by_picklist.get(r.id, [])
 
             log = log_map.get(str(r.id))
             avg_time = "N/A"
@@ -807,7 +834,6 @@ def get_picklist_summary(user_id, user_role):
                 gross_secs = (end_naive - start_naive).total_seconds()
                 net_secs = max(0, gross_secs - log.break_duration)
 
-                # Calculate total net time formatted
                 hrs = int(net_secs // 3600)
                 mins = int((net_secs % 3600) // 60)
                 if hrs > 0:
@@ -835,14 +861,14 @@ def get_picklist_summary(user_id, user_role):
                     "status": r.status.value,
                     "progress": f"{int(r.picked)}/{int(r.total)}",
                     "label_issues": int(r.label_issues or 0),
-                    "issue_details": issue_list,  # 🌟 Send this list to the frontend
+                    "issue_details": issue_list,
                     "percent": (r.picked / r.total * 100) if r.total > 0 else 0,
                     "avg_time": avg_time,
                     "total_net_time": total_net_time,
                 }
             )
 
-        return APIResponse.respond(picklists, 200)
+        return APIResponse.respond({"data": picklists, "total": total}, 200)
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
 
@@ -944,6 +970,9 @@ def finalize_picklist(user_id, user_role, picklist_id):
 @role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_manifest_summary(user_id, user_role):
     try:
+        page = request.args.get("page", 1, type=int)
+        limit = request.args.get("limit", 10, type=int)
+
         # -------------------------------
         # ORDER LEVEL AGGREGATION
         # -------------------------------
@@ -958,7 +987,6 @@ def get_manifest_summary(user_id, user_role):
                 ),
                 db.func.sum(PackingOrder.total_qty).label("total_qty"),
             )
-            # 👇 Manifest lifecycle filter
             .filter(PackingOrder.status == "pending")
             .group_by(PackingOrder.manifest_no, PackingOrder.channel)
             .subquery()
@@ -981,9 +1009,9 @@ def get_manifest_summary(user_id, user_role):
         )
 
         # -------------------------------
-        # MERGE BOTH
+        # MERGED BASE QUERY
         # -------------------------------
-        final = (
+        merged_query = (
             db.session.query(
                 manifest_orders.c.manifest_no,
                 manifest_orders.c.channel,
@@ -991,28 +1019,36 @@ def get_manifest_summary(user_id, user_role):
                 manifest_orders.c.total_orders,
                 manifest_orders.c.packed_orders,
                 manifest_orders.c.total_qty,
-                db.func.coalesce(manifest_issues.c.image_issues, 0).label(
-                    "image_issues"
-                ),
+                db.func.coalesce(manifest_issues.c.image_issues, 0).label("image_issues"),
             )
             .outerjoin(
                 manifest_issues,
                 manifest_orders.c.manifest_no == manifest_issues.c.manifest_no,
             )
             .order_by(manifest_orders.c.uploaded_at.desc())
-            .all()
         )
 
-        # -------------------------------
-        # RESPONSE FORMAT
-        # -------------------------------
-        logs = WarehouseActivityLog.query.filter_by(
-            activity_type=ActivityTypeEnum.manifest_qc
+        # Count total distinct manifests (before pagination)
+        total = db.session.query(
+            db.func.count(db.distinct(PackingOrder.manifest_no))
+        ).filter(PackingOrder.status == "pending").scalar() or 0
+
+        # Apply pagination
+        if limit == -1:
+            final = merged_query.all()
+        else:
+            offset = (page - 1) * limit
+            final = merged_query.offset(offset).limit(limit).all()
+
+        # Batch-fetch activity logs only for manifest_nos on this page
+        page_manifest_nos = [str(r.manifest_no) for r in final]
+        logs = WarehouseActivityLog.query.filter(
+            WarehouseActivityLog.activity_type == ActivityTypeEnum.manifest_qc,
+            WarehouseActivityLog.reference_id.in_(page_manifest_nos),
         ).all()
         log_map = {str(l.reference_id): l for l in logs}
 
         manifests = []
-
         for r in final:
             log = log_map.get(str(r.manifest_no))
             avg_time = "N/A"
@@ -1028,7 +1064,6 @@ def get_manifest_summary(user_id, user_role):
                 gross_secs = (end_naive - start_naive).total_seconds()
                 net_secs = max(0, gross_secs - log.break_duration)
 
-                # Calculate total net time formatted
                 hrs = int(net_secs // 3600)
                 mins = int((net_secs % 3600) // 60)
                 if hrs > 0:
@@ -1067,7 +1102,7 @@ def get_manifest_summary(user_id, user_role):
                 }
             )
 
-        return APIResponse.respond(manifests, 200)
+        return APIResponse.respond({"data": manifests, "total": total}, 200)
 
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
@@ -1259,28 +1294,48 @@ def close_manifest(user_id, user_role, manifest_no):
 @role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def get_transporter_summary(user_id, user_role):
     try:
+        page = request.args.get("page", 1, type=int)
+        limit = request.args.get("limit", 10, type=int)
+
         # Cast created_at to date to group by day
         date_expr = db.func.date(PackingOrder.created_at)
+        transporter_expr = db.func.coalesce(PackingOrder.transporter_name, "UNASSIGNED")
 
-        # Get orders not yet picked up by the transporter
-        results = (
+        base_query = (
             db.session.query(
                 date_expr.label("upload_date"),
-                db.func.coalesce(PackingOrder.transporter_name, "UNASSIGNED").label(
-                    "transporter_name"
-                ),
+                transporter_expr.label("transporter_name"),
                 db.func.count(PackingOrder.id).label("total_orders"),
                 db.func.count(db.case((PackingOrder.packed_at.isnot(None), 1))).label(
                     "qc_done"
                 ),
             )
-            .filter(PackingOrder.is_transporter_picked == False)
-            .group_by(
-                date_expr, db.func.coalesce(PackingOrder.transporter_name, "UNASSIGNED")
-            )
+            .filter(PackingOrder.is_transporter_picked == False)  # noqa: E712
+            .group_by(date_expr, transporter_expr)
             .order_by(date_expr.desc())
-            .all()
         )
+
+        # Count distinct (date, transporter) groups
+        total = (
+            db.session.query(db.func.count())
+            .select_from(
+                db.session.query(
+                    date_expr.label("d"),
+                    transporter_expr.label("t"),
+                )
+                .filter(PackingOrder.is_transporter_picked == False)  # noqa: E712
+                .group_by(date_expr, transporter_expr)
+                .subquery()
+            )
+            .scalar()
+        ) or 0
+
+        # Apply pagination
+        if limit == -1:
+            results = base_query.all()
+        else:
+            offset = (page - 1) * limit
+            results = base_query.offset(offset).limit(limit).all()
 
         transporters = []
         for r in results:
@@ -1303,7 +1358,7 @@ def get_transporter_summary(user_id, user_role):
                 }
             )
 
-        return APIResponse.respond(transporters, 200)
+        return APIResponse.respond({"data": transporters, "total": total}, 200)
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
 
@@ -1341,6 +1396,163 @@ def mark_transporter_picked(user_id, user_role):
 
         return APIResponse.respond(
             {"message": "Successfully marked transporter orders as true."}, 200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route(
+    "/mark-all-packed", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def mark_all_packed_by_date(user_id, user_role):
+    """
+    Bulk-mark all pending packing_orders as 'packed'
+    where created_at is on or before the given date.
+
+    Body: { "date": "YYYY-MM-DD" }
+    """
+    try:
+        from datetime import datetime, timezone
+
+        data = request.get_json()
+        date_str = data.get("date") if data else None
+
+        if not date_str:
+            return APIResponse.respond({"error": "Missing 'date' parameter"}, 400)
+
+        try:
+            # Parse the date and build the upper bound as end-of-day (23:59:59 UTC)
+            cutoff_date = datetime.strptime(date_str, "%Y-%m-%d").replace(
+                hour=23, minute=59, second=59, tzinfo=timezone.utc
+            )
+        except ValueError:
+            return APIResponse.respond(
+                {"error": "Invalid date format. Use YYYY-MM-DD"}, 400
+            )
+
+        updated = (
+            db.session.query(PackingOrder)
+            .filter(
+                PackingOrder.status == "pending",
+                PackingOrder.created_at <= cutoff_date,
+            )
+            .update({"status": "packed"}, synchronize_session=False)
+        )
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": f"{updated} order(s) marked as packed up to {date_str}"},
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route(
+    "/transporter/mark-all-picked", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def mark_all_transporter_picked_by_date(user_id, user_role):
+    """
+    Bulk-mark is_transporter_picked = True for all packing_orders
+    where is_transporter_picked is False and created_at <= end-of-day on given date.
+
+    Body: { "date": "YYYY-MM-DD" }
+    """
+    try:
+        from datetime import datetime, timezone
+
+        data = request.get_json()
+        date_str = data.get("date") if data else None
+
+        if not date_str:
+            return APIResponse.respond({"error": "Missing 'date' parameter"}, 400)
+
+        try:
+            cutoff_date = datetime.strptime(date_str, "%Y-%m-%d").replace(
+                hour=23, minute=59, second=59, tzinfo=timezone.utc
+            )
+        except ValueError:
+            return APIResponse.respond(
+                {"error": "Invalid date format. Use YYYY-MM-DD"}, 400
+            )
+
+        updated = (
+            db.session.query(PackingOrder)
+            .filter(
+                PackingOrder.is_transporter_picked == False,  # noqa: E712
+                PackingOrder.created_at <= cutoff_date,
+            )
+            .update({"is_transporter_picked": True}, synchronize_session=False)
+        )
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"{updated} order(s) marked as transporter picked up to {date_str}"
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=True)
+
+
+@packing_resources.route(
+    "/picklist/mark-all-picked", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
+def mark_all_picklists_picked_by_date(user_id, user_role):
+    """
+    Bulk-mark status = 'picked' for all packing_picklists
+    where status == 'pending' and created_at <= end-of-day on the given date.
+
+    Body: { "date": "YYYY-MM-DD" }
+    """
+    try:
+        from datetime import datetime, timezone
+
+        data = request.get_json()
+        date_str = data.get("date") if data else None
+
+        if not date_str:
+            return APIResponse.respond({"error": "Missing 'date' parameter"}, 400)
+
+        try:
+            cutoff_date = datetime.strptime(date_str, "%Y-%m-%d").replace(
+                hour=23, minute=59, second=59, tzinfo=timezone.utc
+            )
+        except ValueError:
+            return APIResponse.respond(
+                {"error": "Invalid date format. Use YYYY-MM-DD"}, 400
+            )
+
+        updated = (
+            db.session.query(PackingPicklist)
+            .filter(
+                PackingPicklist.status == PicklistStatusEnum.pending,
+                PackingPicklist.created_at <= cutoff_date,
+            )
+            .update(
+                {"status": PicklistStatusEnum.picked}, synchronize_session=False
+            )
+        )
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"{updated} picklist(s) marked as picked up to {date_str}"
+            },
+            200,
         )
 
     except Exception as e:
