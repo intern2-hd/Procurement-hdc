@@ -4101,7 +4101,12 @@ def send_transfer_sent_email_combined(app_context, transfer_id, mail_items, upda
     </html>
     '''
     
-    recipients = ["utsav@hairdramacompany.com", "modiutsav2003@gmail.com"]
+    recipients = [
+        "nagji@hairdramacompany.com",
+        "sabina.shaikh@hairdramacompany.com",
+        "utsav@hairdramacompany.com",
+        "Preksha@hairdramacompany.com",
+    ]
     
     with app_context.app_context():
         send_warehouse_email(
@@ -4111,12 +4116,13 @@ def send_transfer_sent_email_combined(app_context, transfer_id, mail_items, upda
         )
 
 def send_transfer_receive_email_combined(app_context, transfer_id, mail_items, is_final, updater_email, host_url):
-    from core.libs.helpers import generate_email_action_token
-    token = generate_email_action_token(
-        ticket_id=transfer_id,
-        action="transfer_unlock",
-        email="utsav@hairdramacompany.com",
-    )
+    with app_context.app_context():
+        from core.libs.helpers import generate_email_action_token
+        token = generate_email_action_token(
+            ticket_id=transfer_id,
+            action="transfer_unlock",
+            email="utsav@hairdramacompany.com",
+        )
     
     # We will point the action url to a new transfer endpoint using host_url
     action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/transfer/direct-update-status?token={token}"
@@ -4190,10 +4196,14 @@ def send_transfer_receive_email_combined(app_context, transfer_id, mail_items, i
     </div>
     """
     
-    recipients = ["utsav@hairdramacompany.com", "modiutsav2003@gmail.com"]
+    recipients = [
+        "nagji@hairdramacompany.com",
+        "sabina.shaikh@hairdramacompany.com",
+        "utsav@hairdramacompany.com",
+        "Preksha@hairdramacompany.com",
+    ]
     
-    with app_context.app_context():
-        send_warehouse_email(
+    send_warehouse_email(
             subject=f"Action Required: Transfer #{transfer_id} Production Submission",
             recipients=recipients,
             html=html_content

@@ -327,6 +327,7 @@ def send_transfer(user_id, user_role, transfer_id):
                         mail_items.append((tt.ticket_id, product.sku if product else f"ID:{sku_id}", sent_qty, is_final_for_ticket))
 
             tt.skus_payload = payload
+            flag_modified(tt, "skus_payload")
             
             # Lock the Ticket and set final status
             ticket.is_locked = True
@@ -432,6 +433,7 @@ def receive_transfer(user_id, user_role, transfer_id):
                             "updated_by_email": updater_email,
                         })
                         ticket_sku.completion_history = list(history)
+                        flag_modified(ticket_sku, "completion_history")
                         
                         # Set Vinculum complete if qty matches
                         if ticket_sku.completion_qty >= ticket_sku.qty:
@@ -536,7 +538,7 @@ def list_transfers(user_id, user_role):
                 "id": t.id,
                 "status": t.status,
                 "created_at": t.created_at.isoformat() if t.created_at else None,
-                "created_by_name": creator.name if creator else "Unknown",
+                "created_by_name": creator.email if creator else "Unknown",
                 "ticket_ids": ticket_ids,
                 "ticket_count": len(ticket_ids)
             })

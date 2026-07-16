@@ -24,6 +24,7 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
   const [availableTickets, setAvailableTickets] = useState<{id: number, project_name: string}[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<string>("");
   const [loading, setLoading] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
 
   useEffect(() => {
     if (open) {
@@ -130,13 +131,20 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
 
   const isSent = details.status !== "Draft";
   
+  // Filter SKUs
+  const filteredSkus = skus.filter(
+    (s) =>
+      (s.sku || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (s.product_name || "").toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
   // Group SKUs by Ticket
   const groupedSkus = (details?.ticket_ids || []).reduce((acc, ticketId) => {
     acc[ticketId] = [];
     return acc;
   }, {} as Record<number, TransferSkuDetails[]>);
 
-  skus.forEach((curr) => {
+  filteredSkus.forEach((curr) => {
     if (groupedSkus[curr.ticket_id]) {
       groupedSkus[curr.ticket_id].push(curr);
     } else {
@@ -147,12 +155,20 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
   return (
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-[900px] bg-white dark:bg-gray-900 border border-gray-700 shadow-2xl rounded-2xl p-6">
-        <DialogTitle className="text-2xl font-semibold mb-4">
-          Transfer Builder #{transferId} 
-          <span className="ml-3 text-sm px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded-md">
-            {details.status}
-          </span>
-        </DialogTitle>
+        <div className="flex justify-between items-center mb-4">
+          <DialogTitle className="text-2xl font-semibold">
+            Transfer Builder #{transferId} 
+            <span className="ml-3 text-sm px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded-md">
+              {details.status}
+            </span>
+          </DialogTitle>
+          <Input 
+            placeholder="Search SKUs..." 
+            value={searchTerm} 
+            onChange={(e) => setSearchTerm(e.target.value)} 
+            className="max-w-[250px]"
+          />
+        </div>
 
         {!isSent && (
           <div className="flex items-center gap-3 mb-6 bg-gray-50 dark:bg-gray-800 p-4 rounded-xl border border-gray-200 dark:border-gray-700">
