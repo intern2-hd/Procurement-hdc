@@ -446,7 +446,8 @@ def create_batch(user_id, user_role):
         seven_days_ago = batch_date - timedelta(days=7)
         recently_counted_items = CycleCountBatchItem.query.join(CycleCountBatch).filter(
             CycleCountBatch.batch_date >= seven_days_ago,
-            CycleCountBatch.batch_date < batch_date
+            CycleCountBatch.batch_date < batch_date,
+            CycleCountBatchItem.physical_qty.isnot(None)
         ).with_entities(CycleCountBatchItem.sku).all()
         recently_counted_skus = {item.sku.strip().upper() for item in recently_counted_items}
 
