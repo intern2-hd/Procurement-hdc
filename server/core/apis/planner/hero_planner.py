@@ -1269,12 +1269,19 @@ def get_hero_planning(user_id, user_role):
             continue
 
         if prod.is_bundle:
+            # Net the bundle's own available_stock before exploding into components —
+            # pre-assembled bundle stock directly fulfills target without needing any
+            # more of its components/raw materials.
+            bundle_available = float(prod.available_stock or 0)
+            effective_target_qty = max(0.0, target_qty - bundle_available)
+            if effective_target_qty <= 0:
+                continue
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
                 if not c_prod:
                     continue
-                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
                 if c_prod.type == TypeEnum.raw_material:
                     bundle_rm_demand[c_prod.id] = (
                         bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
@@ -2357,12 +2364,18 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         if not prod:
             continue
         if prod.is_bundle:
+            # Net the bundle's own available_stock before exploding into components,
+            # mirroring get_hero_planning.
+            bundle_available = float(prod.available_stock or 0)
+            effective_target_qty = max(0.0, target_qty - bundle_available)
+            if effective_target_qty <= 0:
+                continue
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
                 if not c_prod:
                     continue
-                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
                 if c_prod.type == TypeEnum.raw_material:
                     bundle_rm_demand[c_prod.id] = (
                         bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
@@ -3863,7 +3876,11 @@ def _get_targeted_component_skus(min_month_str=None):
         for prod in bundle_prods:
             for c in bundle_comps.get(prod.id, []):
                 c_prod = comp_by_id.get(c["component_id"])
-                if c_prod:
+                # Raw-material direct components are handled via the Raw Materials
+                # tab's own demand aggregation, not stock-snapshotting/allocation
+                # tracking (which is only meaningful for finished/semi-finished
+                # component SKUs that get produced/procured and inwarded directly).
+                if c_prod and c_prod.type != TypeEnum.raw_material:
                     trackable_skus.add(c_prod.sku)
 
     if has_request_context():

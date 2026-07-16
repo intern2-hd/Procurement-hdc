@@ -536,19 +536,24 @@ def ticket_creation(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
 def list_all(user_id, user_role):
     try:
-        ticket_type = request.args.get('type', 'active')
+        ticket_type = request.args.get("type", "active")
 
         query = (
             db.select(Ticket)
             .options(selectinload(Ticket.skus).selectinload(TicketSku.sku))
             .filter(Ticket.parent_id == None)
         )
-        
-        if ticket_type == 'closed':
-            query = query.filter(Ticket.status.in_(['Completed', 'Cancelled']))
+
+        if ticket_type == "closed":
+            query = query.filter(Ticket.status.in_(["Completed", "Cancelled"]))
         else:
-            query = query.filter(or_(Ticket.status.notin_(['Completed', 'Cancelled']), Ticket.status == None))
-            
+            query = query.filter(
+                or_(
+                    Ticket.status.notin_(["Completed", "Cancelled"]),
+                    Ticket.status == None,
+                )
+            )
+
         query = query.order_by(Ticket.created_at.desc())
 
         root_tickets = db.session.execute(query).scalars().all()
@@ -563,15 +568,31 @@ def list_all(user_id, user_role):
             .all()
         )
 
-        myntra_ticket_ids = [t.project_id for t in root_tickets if t.channel == 'Myntra-Sjit']
+        myntra_ticket_ids = [
+            t.project_id for t in root_tickets if t.channel == "Myntra-Sjit"
+        ]
         myntra_status_map = {}
         if myntra_ticket_ids:
-            from core.models.Project.MyntraSjit_file import MyntraSjitFile, MyntraSjitCartonLabel
-            myntra_files = db.session.query(MyntraSjitFile).filter(MyntraSjitFile.ticket_id.in_(myntra_ticket_ids)).all()
-            
+            from core.models.Project.MyntraSjit_file import (
+                MyntraSjitFile,
+                MyntraSjitCartonLabel,
+            )
+
+            myntra_files = (
+                db.session.query(MyntraSjitFile)
+                .filter(MyntraSjitFile.ticket_id.in_(myntra_ticket_ids))
+                .all()
+            )
+
             # Bulk query to find which files have new carton labels (O(1) query)
             file_ids = [mf.id for mf in myntra_files]
-            carton_labels = db.session.query(MyntraSjitCartonLabel.file_id).filter(MyntraSjitCartonLabel.file_id.in_(file_ids)).all() if file_ids else []
+            carton_labels = (
+                db.session.query(MyntraSjitCartonLabel.file_id)
+                .filter(MyntraSjitCartonLabel.file_id.in_(file_ids))
+                .all()
+                if file_ids
+                else []
+            )
             files_with_new_labels = {cl[0] for cl in carton_labels}
 
             for mf in myntra_files:
@@ -579,7 +600,7 @@ def list_all(user_id, user_role):
                 has_legacy = bool(mf.cartoon_label_path)
                 has_packing = bool(mf.packing_list_path)
                 has_po = bool(mf.external_order_number)
-                
+
                 if has_new or has_legacy:
                     myntra_status_map[mf.ticket_id] = "carton_uploaded"
                 elif has_packing:
@@ -615,7 +636,11 @@ def list_all(user_id, user_role):
                 "tally_voucher_no": t.tally_voucher_number,
                 "activity_log": t.activity_log,
                 "location": t.location,
-                "myntra_status": myntra_status_map.get(t.project_id) if t.channel == 'Myntra-Sjit' else None,
+                "myntra_status": (
+                    myntra_status_map.get(t.project_id)
+                    if t.channel == "Myntra-Sjit"
+                    else None
+                ),
                 "parent_id": t.parent_id,  # Must include for recursion logic
                 # 🌟 NEW: Check if this ticket has any children
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
@@ -1049,11 +1074,14 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
     try:
         from sqlalchemy.orm import selectinload, load_only
         from core.models.product.product import Product
+
         # 1️⃣ Fetch Ticket + SKUs + SKU Product in ONE joined eager query
         ticket = (
             db.session.query(Ticket)
             .options(
-                selectinload(Ticket.skus).selectinload(TicketSku.sku).load_only(Product.sku, Product.bin)  # Load only required columns
+                selectinload(Ticket.skus)
+                .selectinload(TicketSku.sku)
+                .load_only(Product.sku, Product.bin)  # Load only required columns
             )
             .filter(Ticket.project_id == ticket_id)
             .first()
@@ -1144,22 +1172,32 @@ def get_all_sub_tickets(user_id, user_role):
     Fetches ALL sub-tickets (parent_id IS NOT NULL) with their SKUs — optimized to avoid N+1 queries.
     """
     try:
-        ticket_type = request.args.get('type', 'active')
-        
+        ticket_type = request.args.get("type", "active")
+
         from sqlalchemy.orm import selectinload, load_only
         from core.models.product.product import Product
+
         # 1️⃣ Fetch all sub-tickets in one query + eager load SKUs + SKU details
         query = (
             db.session.query(Ticket)
-            .options(selectinload(Ticket.skus).selectinload(TicketSku.sku).load_only(Product.sku, Product.bin))
+            .options(
+                selectinload(Ticket.skus)
+                .selectinload(TicketSku.sku)
+                .load_only(Product.sku, Product.bin)
+            )
             .filter(Ticket.parent_id.isnot(None))
         )
-        
-        if ticket_type == 'closed':
-            query = query.filter(Ticket.status.in_(['Completed', 'Cancelled']))
+
+        if ticket_type == "closed":
+            query = query.filter(Ticket.status.in_(["Completed", "Cancelled"]))
         else:
-            query = query.filter(or_(Ticket.status.notin_(['Completed', 'Cancelled']), Ticket.status == None))
-            
+            query = query.filter(
+                or_(
+                    Ticket.status.notin_(["Completed", "Cancelled"]),
+                    Ticket.status == None,
+                )
+            )
+
         query = query.order_by(Ticket.created_at.desc())
 
         sub_tickets = query.all()
@@ -1750,9 +1788,9 @@ def direct_update_status():
     try:
         if action == "unlock":
             ticket.is_locked = False
-            db.session.query(TicketSku).filter(
-                TicketSku.ticket_id == ticket_id
-            ).update({TicketSku.sent_qty: 0}, synchronize_session=False)
+            db.session.query(TicketSku).filter(TicketSku.ticket_id == ticket_id).update(
+                {TicketSku.sent_qty: 0}, synchronize_session=False
+            )
             ticket.add_log(
                 "Ticket unlocked via email action",
                 user.email,
@@ -1761,9 +1799,7 @@ def direct_update_status():
             ticket.status = "Completed"
             ticket.is_locked = True
             ticket.updated_by = user.id
-            ticket.status_remarks = (
-                "Completed via email action"
-            )
+            ticket.status_remarks = "Completed via email action"
             if not ticket.completion_date:
                 ticket.completion_date = helpers.get_ist_now()
             ticket.add_log(
@@ -1856,7 +1892,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             return APIResponse.respond(
                 {"message": f"Ticket {ticket_id} not found"}, 404
             )
-            
+
         ticket.is_final = is_final
 
         ticket_skus = (
@@ -1976,18 +2012,23 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     product = db.session.get(Product, sku_id)
 
                     if product:
-                        try:
-                            from core.apis.planner.hero_planner import (
-                                push_to_hero_allocation_bucket,
-                            )
+                        # Only push to hero bucket for Inventory/Pendency tickets from Production
+                        if (
+                            ticket.ticket_type in ["Inventory", "Pendency"]
+                            and ticket.assigned_department == "Production"
+                        ):
+                            try:
+                                from core.apis.planner.hero_planner import (
+                                    push_to_hero_allocation_bucket,
+                                )
 
-                            push_to_hero_allocation_bucket(
-                                product.sku, received_qty, "TICKET", ticket_id
-                            )
-                        except Exception as e:
-                            print(
-                                f"Failed to push ticket allocation to hero bucket: {e}"
-                            )
+                                push_to_hero_allocation_bucket(
+                                    product.sku, received_qty, "TICKET", ticket_id
+                                )
+                            except Exception as e:
+                                print(
+                                    f"Failed to push ticket allocation to hero bucket: {e}"
+                                )
 
                     # ---------- PACKAGING JOURNAL FLOW ----------
                     if is_packaging_ticket:
@@ -2378,9 +2419,13 @@ def unlock_ticket(user_id, user_role, ticket_id):
             if not ticket.completion_date:
                 ticket.completion_date = helpers.get_ist_now()
             ticket.status_remarks = "Completed upon unlock"
-            ticket.add_log("Ticket unlocked and marked Completed (is_final is true)", updater_email)
+            ticket.add_log(
+                "Ticket unlocked and marked Completed (is_final is true)", updater_email
+            )
         else:
-            ticket.add_log("Ticket unlocked — sent quantities reset to 0", updater_email)
+            ticket.add_log(
+                "Ticket unlocked — sent quantities reset to 0", updater_email
+            )
 
         (
             db.session.query(TicketSku)
@@ -2587,6 +2632,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
 
         from sqlalchemy.orm import selectinload, load_only
         from core.models.product.product import Product
+
         # 3) Load all TicketSku rows for those ticket ids in one query, include sku details
         ticket_skus = (
             db.session.query(TicketSku)
@@ -2912,11 +2958,11 @@ def get_sku_global_capacity_with_details(user_id, user_role):
         for det in all_commitments_query:
             qty = int(det.qty) if det.qty else 0
             completion_qty = int(det.completion_qty) if det.completion_qty else 0
-            
+
             total_requested_map[det.sku_id] += qty
             total_completed_map[det.sku_id] += completion_qty
             active_sku_ids.add(det.sku_id)
-            
+
             details_map[det.sku_id].append(
                 {
                     "ticket_id": det.project_id,
@@ -2936,14 +2982,24 @@ def get_sku_global_capacity_with_details(user_id, user_role):
 
         # 3. Fetch Products (Only those with stock > 0 OR that have active commitments)
         from sqlalchemy import or_
+
         if active_sku_ids:
-            products = db.session.query(Product.id, Product.sku, Product.available_stock).filter(
-                or_(Product.available_stock > 0, Product.id.in_(list(active_sku_ids)))
-            ).all()
+            products = (
+                db.session.query(Product.id, Product.sku, Product.available_stock)
+                .filter(
+                    or_(
+                        Product.available_stock > 0,
+                        Product.id.in_(list(active_sku_ids)),
+                    )
+                )
+                .all()
+            )
         else:
-            products = db.session.query(Product.id, Product.sku, Product.available_stock).filter(
-                Product.available_stock > 0
-            ).all()
+            products = (
+                db.session.query(Product.id, Product.sku, Product.available_stock)
+                .filter(Product.available_stock > 0)
+                .all()
+            )
 
         # 4. Build Final Response
         final_capacity_data = []
@@ -2952,7 +3008,7 @@ def get_sku_global_capacity_with_details(user_id, user_role):
             available_stock = p.available_stock or 0
             total_req = total_requested_map.get(sku_id, 0)
             total_comp = total_completed_map.get(sku_id, 0)
-            
+
             net_commitment = total_req - total_comp
 
             final_capacity_data.append(
@@ -4073,6 +4129,7 @@ def mark_ticket_dispatched(
             error=e,
         )
 
+
 @ticket_resources.route("/my-overdue-tickets", methods=["GET"], strict_slashes=False)
 @check_jwt
 def get_my_overdue_tickets(user_id, user_role):
@@ -4082,8 +4139,9 @@ def get_my_overdue_tickets(user_id, user_role):
     """
     try:
         from datetime import date
+
         today = date.today()
-        
+
         # Check deadline_date and revised_deadline
         query = db.session.query(
             Ticket.project_id,
@@ -4091,32 +4149,37 @@ def get_my_overdue_tickets(user_id, user_role):
             Ticket.deadline_date,
             Ticket.revised_deadline,
             Ticket.status,
-            Ticket.ticket_type
+            Ticket.ticket_type,
         ).filter(
             Ticket.requester_id == user_id,
-            Ticket.status.notin_(["Completed", "Cancelled", "Closed", "completed", "cancelled", "closed"]),
+            Ticket.status.notin_(
+                ["Completed", "Cancelled", "Closed", "completed", "cancelled", "closed"]
+            ),
             or_(
                 Ticket.revised_deadline < today,
-                db.and_(Ticket.revised_deadline == None, Ticket.deadline_date < today)
-            )
+                db.and_(Ticket.revised_deadline == None, Ticket.deadline_date < today),
+            ),
         )
-        
+
         overdue_tickets = query.all()
-        
+
         results = []
         for t in overdue_tickets:
-            results.append({
-                "project_id": t.project_id,
-                "project_name": t.project_name,
-                "deadline_date": str(t.deadline_date) if t.deadline_date else None,
-                "revised_deadline": str(t.revised_deadline) if t.revised_deadline else None,
-                "status": t.status,
-                "ticket_type": t.ticket_type
-            })
-            
-        return APIResponse.respond({
-            "is_bypassed": user_role == 7,
-            "overdue_tickets": results
-        }, 200)
+            results.append(
+                {
+                    "project_id": t.project_id,
+                    "project_name": t.project_name,
+                    "deadline_date": str(t.deadline_date) if t.deadline_date else None,
+                    "revised_deadline": (
+                        str(t.revised_deadline) if t.revised_deadline else None
+                    ),
+                    "status": t.status,
+                    "ticket_type": t.ticket_type,
+                }
+            )
+
+        return APIResponse.respond(
+            {"is_bypassed": user_role == 7, "overdue_tickets": results}, 200
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
