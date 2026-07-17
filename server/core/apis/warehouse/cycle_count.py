@@ -30,6 +30,8 @@ def get_column_mapping(df):
     bin_options = ['bin', 'location', 'bin name', 'bin_name']
     bucket_options = ['inv bucket', 'inv_bucket', 'bucket', 'inventory bucket', 'inventory_bucket']
     qty_options = ['total qty', 'total_qty', 'qty', 'quantity', 'total quantity']
+    available_options = ['available qty', 'available_qty', 'available', 'available quantity', 'avail qty']
+    committed_options = ['committed qty', 'committed_qty', 'committed', 'committed quantity', 'comm qty']
     
     for orig_col in df.columns:
         c = orig_col.lower().strip()
@@ -53,6 +55,10 @@ def get_column_mapping(df):
             mapping['inv_bucket'] = orig_col
         elif c in qty_options:
             mapping['total_qty'] = orig_col
+        elif c in available_options:
+            mapping['available_qty'] = orig_col
+        elif c in committed_options:
+            mapping['committed_qty'] = orig_col
     return mapping
 
 
@@ -113,7 +119,7 @@ def upload_main_stock(user_id, user_role):
         mapping = get_column_mapping(df)
 
         # Validate required columns
-        required = ['sku', 'bin', 'inv_bucket', 'total_qty']
+        required = ['sku', 'bin', 'inv_bucket']
         missing = [r for r in required if r not in mapping]
         if missing:
             print(f"[DEBUG] /upload-main-stock: Missing required columns {missing}")
@@ -121,16 +127,37 @@ def upload_main_stock(user_id, user_role):
                 "message": f"Missing required columns in spreadsheet. Identified mappings: {mapping}. Missing: {missing}"
             }, 400)
 
+        # Quantity validation: check for 'total_qty' OR both 'available_qty' and 'committed_qty'
+        has_single_qty = 'total_qty' in mapping
+        has_split_qty = 'available_qty' in mapping and 'committed_qty' in mapping
+        
+        if not (has_single_qty or has_split_qty):
+            print(f"[DEBUG] /upload-main-stock: Missing quantity columns. Mappings: {mapping}")
+            return APIResponse.respond({
+                "message": "Missing quantity column in spreadsheet. We need either a 'Total Qty' column OR both 'Available Qty' and 'Committed Qty' columns."
+            }, 400)
+
         # Standardize columns
         sku_col = mapping['sku']
         bin_col = mapping['bin']
         bucket_col = mapping['inv_bucket']
-        qty_col = mapping['total_qty']
 
         df['clean_sku'] = df[sku_col].astype(str).str.strip()
         df['clean_bin'] = df[bin_col].astype(str).str.strip()
         df['clean_bucket'] = df[bucket_col].astype(str).str.strip()
-        df['clean_qty'] = pd.to_numeric(df[qty_col], errors='coerce').fillna(0).astype(int)
+
+        if has_split_qty:
+            avail_col = mapping['available_qty']
+            comm_col = mapping['committed_qty']
+            print(f"[DEBUG] /upload-main-stock: Calculating total quantity as Available Qty ('{avail_col}') + Committed Qty ('{comm_col}')")
+            df['clean_qty'] = (
+                pd.to_numeric(df[avail_col], errors='coerce').fillna(0).astype(int) +
+                pd.to_numeric(df[comm_col], errors='coerce').fillna(0).astype(int)
+            )
+        else:
+            qty_col = mapping['total_qty']
+            print(f"[DEBUG] /upload-main-stock: Using single Qty column ('{qty_col}') for stock quantity")
+            df['clean_qty'] = pd.to_numeric(df[qty_col], errors='coerce').fillna(0).astype(int)
 
         # Group and aggregate to handle duplicate rows in Excel
         groupby_cols = ['clean_sku', 'clean_bin', 'clean_bucket']
@@ -153,18 +180,11 @@ def upload_main_stock(user_id, user_role):
         t_prod_end = time.time()
         print(f"[DEBUG] /upload-main-stock: Bulk fetched {len(products)} products in {t_prod_end - t_prod_start:.4f}s")
 
-        # Bulk fetch existing ProductBinStock records to avoid N+1 queries in the loop
-        product_ids = list(product_map.values())
-        existing_stocks = []
-        chunk_size = 1000
+        # Fetch all existing ProductBinStock records to compare and sync obsolete records
         t_stock_start = time.time()
-        for i in range(0, len(product_ids), chunk_size):
-            chunk = product_ids[i:i+chunk_size]
-            existing_stocks.extend(
-                ProductBinStock.query.filter(ProductBinStock.product_id.in_(chunk)).all()
-            )
+        existing_stocks = ProductBinStock.query.all()
         t_stock_end = time.time()
-        print(f"[DEBUG] /upload-main-stock: Bulk fetched {len(existing_stocks)} existing stocks in {t_stock_end - t_stock_start:.4f}s")
+        print(f"[DEBUG] /upload-main-stock: Fetched all {len(existing_stocks)} existing stocks in {t_stock_end - t_stock_start:.4f}s")
 
         # Build in-memory lookup map: {(product_id, bin_val, bucket_val): record}
         existing_stock_map = {
@@ -252,6 +272,30 @@ def upload_main_stock(user_id, user_role):
             db.session.bulk_save_objects(new_stocks_to_insert)
             t_bulk_end = time.time()
             print(f"[DEBUG] /upload-main-stock: Bulk saved new insert objects in {t_bulk_end - t_bulk_start:.4f}s")
+
+        # Identify and delete obsolete stock bin allocations
+        spreadsheet_keys = set()
+        for _, row in grouped.iterrows():
+            sku_val = str(row['clean_sku']).strip()
+            bin_val = str(row['clean_bin']).strip()
+            bucket_val = str(row['clean_bucket']).strip()
+            prod_id = product_map.get(sku_val.upper())
+            if prod_id:
+                spreadsheet_keys.add((prod_id, bin_val, bucket_val))
+
+        obsolete_ids = []
+        for s in existing_stocks:
+            key = (s.product_id, s.bin.strip(), s.inv_bucket.strip())
+            if key not in spreadsheet_keys:
+                obsolete_ids.append(s.id)
+
+        if obsolete_ids:
+            t_del_start = time.time()
+            chunk_size = 1000
+            for i in range(0, len(obsolete_ids), chunk_size):
+                chunk = obsolete_ids[i:i+chunk_size]
+                ProductBinStock.query.filter(ProductBinStock.id.in_(chunk)).delete(synchronize_session=False)
+            print(f"[DEBUG] /upload-main-stock: Deleted {len(obsolete_ids)} obsolete stock bin records in {time.time() - t_del_start:.4f}s")
 
         t_commit_start = time.time()
         db.session.commit()
@@ -604,7 +648,12 @@ def get_batch_details(user_id, user_role, batch_id):
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
-        items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
+        from sqlalchemy.orm import joinedload
+        items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).options(
+            joinedload(CycleCountBatchItem.product),
+            joinedload(CycleCountBatchItem.counter_user),
+            joinedload(CycleCountBatchItem.rectified_user)
+        ).all()
         
         # Group items by SKU
         sku_groups = {}
