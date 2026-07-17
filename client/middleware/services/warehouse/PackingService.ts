@@ -93,10 +93,17 @@ export class PackingService {
       },
     });
   }
-  public static getPicklists(): CancelablePromise<any[]> {
+  public static getPicklists(
+    page: number,
+    limit: number | string,
+  ): CancelablePromise<{ data: any[]; total: number }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/warehouse/packing/picklists",
+      query: {
+        page,
+        limit: limit === "All" ? -1 : limit,
+      },
     });
   }
 
@@ -129,10 +136,17 @@ export class PackingService {
       url: `/warehouse/packing/finalize-picklist/${id}`,
     });
   }
-  public static getManifests(): CancelablePromise<any[]> {
+  public static getManifests(
+    page: number,
+    limit: number | string,
+  ): CancelablePromise<{ data: any[]; total: number }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/warehouse/packing/manifests",
+      query: {
+        page,
+        limit: limit === "All" ? -1 : limit,
+      },
     });
   }
   public static getPendingManifestOrders(
@@ -156,10 +170,17 @@ export class PackingService {
     });
   }
 
-  public static getTransporters(): CancelablePromise<any[]> {
+  public static getTransporters(
+    page: number,
+    limit: number | string,
+  ): CancelablePromise<{ data: any[]; total: number }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/warehouse/packing/transporters",
+      query: {
+        page,
+        limit: limit === "All" ? -1 : limit,
+      },
     });
   }
 
@@ -171,6 +192,61 @@ export class PackingService {
       method: "POST",
       url: "/warehouse/packing/transporter/mark-picked",
       body: body,
+    });
+  }
+
+  /**
+   * Bulk-mark all pending packing_orders as 'packed'
+   * where packed_at <= the given date.
+   * @param date ISO date string e.g. "2024-07-15"
+   */
+  public static markAllPackedByDate(date: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/packing/mark-all-packed",
+      body: { date },
+      errors: {
+        400: "Missing or invalid date parameter",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Bulk-mark is_transporter_picked = True for all packing_orders
+   * where created_at <= the given date and is_transporter_picked is False.
+   * @param date ISO date string e.g. "2024-07-15"
+   */
+  public static markAllTransporterPickedByDate(
+    date: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/packing/transporter/mark-all-picked",
+      body: { date },
+      errors: {
+        400: "Missing or invalid date parameter",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Bulk-mark status = 'picked' for all packing_picklists
+   * where created_at <= the given date and status is 'pending'.
+   * @param date ISO date string e.g. "2024-07-15"
+   */
+  public static markAllPicklistsPickedByDate(
+    date: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/packing/picklist/mark-all-picked",
+      body: { date },
+      errors: {
+        400: "Missing or invalid date parameter",
+        500: "Internal Server Error",
+      },
     });
   }
 }
