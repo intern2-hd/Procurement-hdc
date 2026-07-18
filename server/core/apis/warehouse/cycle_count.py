@@ -596,6 +596,135 @@ def list_batches(user_id, user_role):
         return HDCoError.server_error(error=str(e))
 
 
+def _get_batch_data_by_status(batch, statuses):
+    from sqlalchemy.orm import aliased
+    from core.models.user.user import User
+    
+    User_counter = aliased(User)
+    User_rectifier = aliased(User)
+    
+    query = db.session.query(
+        CycleCountBatchItem.id,
+        CycleCountBatchItem.sku,
+        CycleCountBatchItem.product_id,
+        Product.name.label("product_name"),
+        Product.image_url.label("image_url"),
+        CycleCountBatchItem.bin,
+        CycleCountBatchItem.inv_bucket,
+        CycleCountBatchItem.system_qty,
+        CycleCountBatchItem.physical_qty,
+        CycleCountBatchItem.status,
+        CycleCountBatchItem.counted_at,
+        User_counter.email.label("counter_email"),
+        CycleCountBatchItem.rectified_physical_qty,
+        CycleCountBatchItem.remarks,
+        CycleCountBatchItem.rectification_reason,
+        User_rectifier.email.label("rectifier_email"),
+        CycleCountBatchItem.rectified_at
+    ).outerjoin(
+        Product, CycleCountBatchItem.product_id == Product.id
+    ).outerjoin(
+        User_counter, CycleCountBatchItem.counted_by == User_counter.id
+    ).outerjoin(
+        User_rectifier, CycleCountBatchItem.rectified_by == User_rectifier.id
+    ).filter(
+        CycleCountBatchItem.batch_id == batch.id
+    )
+    
+    if statuses:
+        query = query.filter(CycleCountBatchItem.status.in_(statuses))
+        
+    query = query.order_by(CycleCountBatchItem.bin.asc(), CycleCountBatchItem.sku.asc())
+    items = query.all()
+    
+    # Group items by SKU
+    sku_groups = {}
+    for row in items:
+        sku = row.sku
+        if sku not in sku_groups:
+            sku_groups[sku] = {
+                "sku": sku,
+                "product_id": row.product_id,
+                "product_name": row.product_name if row.product_name else "Unknown SKU",
+                "image_url": row.image_url if row.image_url else None,
+                "items": []
+            }
+        
+        sku_groups[sku]["items"].append({
+            "id": row.id,
+            "bin": row.bin,
+            "inv_bucket": row.inv_bucket,
+            "system_qty": row.system_qty,
+            "physical_qty": row.physical_qty,
+            "status": row.status,
+            "counted_at": row.counted_at.isoformat() if row.counted_at else None,
+            "counted_by": row.counter_email if row.counter_email else None,
+            "rectified_physical_qty": row.rectified_physical_qty,
+            "remarks": row.remarks,
+            "rectification_reason": row.rectification_reason,
+            "rectified_by": row.rectifier_email if row.rectifier_email else None,
+            "rectified_at": row.rectified_at.isoformat() if row.rectified_at else None
+        })
+
+    for group in sku_groups.values():
+        statuses_list = []
+        for it in group["items"]:
+            status = it["status"]
+            if status == "Completed" and it["physical_qty"] == it["system_qty"]:
+                status = "Matched"
+                it["status"] = "Matched"
+            statuses_list.append(status)
+
+        if "Pending" in statuses_list:
+            group["status"] = "Pending"
+        elif "Completed" in statuses_list:
+            group["status"] = "Completed"
+        elif "Closed" in statuses_list:
+            group["status"] = "Closed"
+        else:
+            group["status"] = "Matched"
+
+    sku_list = list(sku_groups.values())
+    
+    from sqlalchemy import func, case
+    sku_statuses = db.session.query(
+        CycleCountBatchItem.sku,
+        func.max(case((CycleCountBatchItem.status == 'Pending', 1), else_=0)).label('has_pending'),
+        func.max(case(((CycleCountBatchItem.status == 'Completed') & (CycleCountBatchItem.physical_qty != CycleCountBatchItem.system_qty), 1), else_=0)).label('has_rectification'),
+        func.max(case((CycleCountBatchItem.status == 'Closed', 1), else_=0)).label('has_closed')
+    ).filter(
+        CycleCountBatchItem.batch_id == batch.id
+    ).group_by(CycleCountBatchItem.sku).all()
+
+    tab_counts = {
+        "PENDING": 0,
+        "RECTIFICATION": 0,
+        "COMPLETED": 0,
+        "CLOSED": 0
+    }
+
+    for row in sku_statuses:
+        if row.has_pending:
+            tab_counts["PENDING"] += 1
+        elif row.has_rectification:
+            tab_counts["RECTIFICATION"] += 1
+        elif row.has_closed:
+            tab_counts["CLOSED"] += 1
+        else:
+            tab_counts["COMPLETED"] += 1
+            
+    return {
+        "id": batch.id,
+        "batch_date": batch.batch_date.isoformat(),
+        "batch_name": batch.batch_name,
+        "status": batch.status,
+        "created_at": batch.created_at.isoformat(),
+        "completed_at": batch.completed_at.isoformat() if batch.completed_at else None,
+        "skus": sku_list,
+        "tab_counts": tab_counts
+    }
+
+
 @cycle_count_resources.route("/batch/<int:batch_id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 def get_batch_details(user_id, user_role, batch_id):
@@ -604,66 +733,38 @@ def get_batch_details(user_id, user_role, batch_id):
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
-        items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
-        
-        # Group items by SKU
-        sku_groups = {}
-        for item in items:
-            sku = item.sku
-            if sku not in sku_groups:
-                sku_groups[sku] = {
-                    "sku": sku,
-                    "product_id": item.product_id,
-                    "product_name": item.product.name if item.product else "Unknown SKU",
-                    "image_url": item.product.image_url if item.product else None,
-                    "items": []
-                }
-            
-            sku_groups[sku]["items"].append({
-                "id": item.id,
-                "bin": item.bin,
-                "inv_bucket": item.inv_bucket,
-                "system_qty": item.system_qty,
-                "physical_qty": item.physical_qty,
-                "status": item.status,
-                "counted_at": item.counted_at.isoformat() if item.counted_at else None,
-                "counted_by": item.counter_user.email if item.counter_user else None,
-                "rectified_physical_qty": item.rectified_physical_qty,
-                "remarks": item.remarks,
-                "rectification_reason": item.rectification_reason,
-                "rectified_by": item.rectified_user.email if item.rectified_user else None,
-                "rectified_at": item.rectified_at.isoformat() if item.rectified_at else None
-            })
+        # Pending and Rectification tabs need "Pending" and "Completed" statuses
+        data = _get_batch_data_by_status(batch, ["Pending", "Completed"])
+        return APIResponse.respond(data, 200)
 
-        for group in sku_groups.values():
-            statuses = []
-            for it in group["items"]:
-                status = it["status"]
-                if status == "Completed" and it["physical_qty"] == it["system_qty"]:
-                    status = "Matched"
-                    it["status"] = "Matched"
-                statuses.append(status)
+    except Exception as e:
+        return HDCoError.server_error(error=str(e))
 
-            if "Pending" in statuses:
-                group["status"] = "Pending"
-            elif "Completed" in statuses:
-                group["status"] = "Completed"
-            elif "Closed" in statuses:
-                group["status"] = "Closed"
-            else:
-                group["status"] = "Matched"
+@cycle_count_resources.route("/batch/<int:batch_id>/completed", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_batch_completed(user_id, user_role, batch_id):
+    try:
+        batch = CycleCountBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
 
-        sku_list = list(sku_groups.values())
-        
-        return APIResponse.respond({
-            "id": batch.id,
-            "batch_date": batch.batch_date.isoformat(),
-            "batch_name": batch.batch_name,
-            "status": batch.status,
-            "created_at": batch.created_at.isoformat(),
-            "completed_at": batch.completed_at.isoformat() if batch.completed_at else None,
-            "skus": sku_list
-        }, 200)
+        data = _get_batch_data_by_status(batch, ["Matched"])
+        return APIResponse.respond(data, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(error=str(e))
+
+
+@cycle_count_resources.route("/batch/<int:batch_id>/closed", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_batch_closed(user_id, user_role, batch_id):
+    try:
+        batch = CycleCountBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        data = _get_batch_data_by_status(batch, ["Closed"])
+        return APIResponse.respond(data, 200)
 
     except Exception as e:
         return HDCoError.server_error(error=str(e))

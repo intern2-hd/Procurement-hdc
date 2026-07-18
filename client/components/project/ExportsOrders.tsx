@@ -41,6 +41,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
   channel,
 }) => {
   const isExportsExclusive = channel?.toLowerCase() === "exports-exclusive";
+  const showCommercialInvoiceForm = channel?.toLowerCase() === "exports-exclusive" || channel?.toLowerCase() === "export-orders";
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadedFiles, setUploadedFiles] = useState<any[]>([]);
@@ -279,81 +280,81 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
       {!isExportsExclusive && (
         <div ref={uploadSectionRef}>
           <Card className="border-l-4 border-l-orange-500 shadow-md dark:bg-zinc-900">
-          <CardHeader>
-            <CardTitle className="text-xl flex items-center gap-2 text-orange-600 dark:text-orange-400">
-              <FileSpreadsheet className="h-6 w-6" />
-              Exports Order Management
-            </CardTitle>
-          </CardHeader>
+            <CardHeader>
+              <CardTitle className="text-xl flex items-center gap-2 text-orange-600 dark:text-orange-400">
+                <FileSpreadsheet className="h-6 w-6" />
+                Exports Order Management
+              </CardTitle>
+            </CardHeader>
 
-          <CardContent className="space-y-4">
-            {editingFileId && (
-              <div className="p-3 rounded-lg bg-yellow-50 border border-yellow-300 text-sm">
-                Updating File ID:{" "}
-                <strong>{editingFileId}</strong>
-              </div>
-            )}
+            <CardContent className="space-y-4">
+              {editingFileId && (
+                <div className="p-3 rounded-lg bg-yellow-50 border border-yellow-300 text-sm">
+                  Updating File ID:{" "}
+                  <strong>{editingFileId}</strong>
+                </div>
+              )}
 
-            <div className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
-              <input
-                type="file"
-                id="export-excel-upload"
-                className="hidden"
-                accept=".xlsx,.xls,.csv"
-                onChange={(e) =>
-                  setFile(
-                    e.target.files?.[0] || null
-                  )
-                }
-              />
+              <div className="flex flex-col items-center justify-center border-2 border-dashed border-zinc-300 dark:border-zinc-700 rounded-xl p-8 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/50">
+                <input
+                  type="file"
+                  id="export-excel-upload"
+                  className="hidden"
+                  accept=".xlsx,.xls,.csv"
+                  onChange={(e) =>
+                    setFile(
+                      e.target.files?.[0] || null
+                    )
+                  }
+                />
 
-              <label
-                htmlFor="export-excel-upload"
-                className="cursor-pointer flex flex-col items-center gap-2"
-              >
-                <Upload className="h-10 w-10 text-zinc-400" />
-                <span className="text-sm font-medium">
-                  {file
-                    ? file.name
-                    : "Click to select Export Excel File"}
-                </span>
-              </label>
-            </div>
-
-            {file && (
-              <div className="flex flex-col items-center gap-3">
-                <Button
-                  className="w-full bg-orange-600"
-                  onClick={handleUpload}
-                  disabled={isUploading}
+                <label
+                  htmlFor="export-excel-upload"
+                  className="cursor-pointer flex flex-col items-center gap-2"
                 >
-                  {isUploading ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : editingFileId ? (
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                  ) : (
-                    <CheckCircle className="mr-2 h-4 w-4" />
-                  )}
-
-                  {editingFileId
-                    ? "Update File"
-                    : "Process Upload"}
-                </Button>
-
-                {editingFileId && (
-                  <Button
-                    variant="outline"
-                    className="w-auto min-w-[160px]"
-                    onClick={cancelEditMode}
-                  >
-                    Cancel
-                  </Button>
-                )}
+                  <Upload className="h-10 w-10 text-zinc-400" />
+                  <span className="text-sm font-medium">
+                    {file
+                      ? file.name
+                      : "Click to select Export Excel File"}
+                  </span>
+                </label>
               </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
+
+              {file && (
+                <div className="flex flex-col items-center gap-3">
+                  <Button
+                    className="w-full bg-orange-600"
+                    onClick={handleUpload}
+                    disabled={isUploading}
+                  >
+                    {isUploading ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : editingFileId ? (
+                      <RefreshCw className="mr-2 h-4 w-4" />
+                    ) : (
+                      <CheckCircle className="mr-2 h-4 w-4" />
+                    )}
+
+                    {editingFileId
+                      ? "Update File"
+                      : "Process Upload"}
+                  </Button>
+
+                  {editingFileId && (
+                    <Button
+                      variant="outline"
+                      className="w-auto min-w-[160px]"
+                      onClick={cancelEditMode}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {/* Processed Files */}
@@ -408,7 +409,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
                     )}
                   </div>
 
-                  {isExportsExclusive && (
+                  {showCommercialInvoiceForm && (
                     <div className="bg-zinc-50 dark:bg-zinc-800/50 p-4 rounded-xl border dark:border-zinc-800 space-y-4">
                       <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider">
                         Commercial Invoice Details (FedEx Shipping Metadata)
@@ -585,7 +586,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
                   )}
 
                   <div className="flex flex-col items-center gap-3">
-                    {!isExportsExclusive && (
+                    {!showCommercialInvoiceForm && (
                       <Button
                         variant="outline"
                         size="sm"
@@ -641,7 +642,7 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
                     )}
 
                     {/* Generate Commercial Invoice PDF */}
-                    {isExportsExclusive && (
+                    {showCommercialInvoiceForm && (
                       f.commercial_invoice_number ? (
                         f.commercial_invoice_pdf_url ? (
                           <div className="flex flex-col gap-2 w-full items-center">
