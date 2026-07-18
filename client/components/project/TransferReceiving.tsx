@@ -88,9 +88,16 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
     return acc;
   }, {} as Record<number, TransferSkuDetails[]>);
 
-  // Sort each ticket's SKUs by bin alphabetically
+  // Sort each ticket's SKUs: sent_qty > 0 first, then by bin alphabetically
   Object.keys(groupedSkus).forEach((key) => {
     groupedSkus[Number(key)].sort((a, b) => {
+      const sentA = (a.sent_qty || 0) > 0 ? 1 : 0;
+      const sentB = (b.sent_qty || 0) > 0 ? 1 : 0;
+      
+      if (sentB !== sentA) {
+        return sentB - sentA;
+      }
+      
       const binA = a.bin || "";
       const binB = b.bin || "";
       return binA.localeCompare(binB);

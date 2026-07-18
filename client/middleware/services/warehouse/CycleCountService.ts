@@ -74,13 +74,45 @@ export class CycleCountService {
   }
 
   /**
-   * Get specific batch details (grouped by SKU)
+   * Get specific batch details (grouped by SKU) for Pending and Rectification tabs
    * @param batchId ID of the batch
    */
   public static getBatchDetails(batchId: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/warehouse/cycle-count/batch/${batchId}`,
+      errors: {
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get batch details for Completed tab
+   * @param batchId ID of the batch
+   */
+  public static getBatchCompleted(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/cycle-count/batch/${batchId}/completed`,
+      errors: {
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get batch details for Closed tab
+   * @param batchId ID of the batch
+   */
+  public static getBatchClosed(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/cycle-count/batch/${batchId}/closed`,
       errors: {
         404: "Batch not found",
         401: "Unauthorized",

@@ -354,23 +354,23 @@ export class TicketServices {
   }
 
   public static GetUnallocatedProductionSkus(
-  search?: string
-): CancelablePromise<any> {
+    search?: string
+  ): CancelablePromise<any> {
 
-  return __request(OpenAPI, {
-    method: "GET",
-    url: `/project/ticket/unallocated-production-skus`,
-    
-    query: {
-      search,
-    },
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/unallocated-production-skus`,
 
-    errors: {
-      500: `Internal server error`,
-    },
-  });
-}
-public static getPendingDispatchTickets(): CancelablePromise<any> {
+      query: {
+        search,
+      },
+
+      errors: {
+        500: `Internal server error`,
+      },
+    });
+  }
+  public static getPendingDispatchTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/pending-dispatch`,
@@ -384,21 +384,21 @@ public static getPendingDispatchTickets(): CancelablePromise<any> {
   }
 
   public static markTicketDispatched(
-  projectId: number
-): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "PUT",
+    projectId: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
 
-    url: `/project/ticket/${projectId}/mark-dispatched`,
+      url: `/project/ticket/${projectId}/mark-dispatched`,
 
-    errors: {
-      400: `Ticket already dispatched.`,
-      403: `Forbidden: Token missing or invalid.`,
-      404: `Ticket not found.`,
-      500: `Internal server error.`,
-    },
-  });
-}
+      errors: {
+        400: `Ticket already dispatched.`,
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
   public static getMyOverdueTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
