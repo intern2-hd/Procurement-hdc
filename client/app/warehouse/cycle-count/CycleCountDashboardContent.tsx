@@ -99,6 +99,8 @@ interface DashboardContentProps {
   setPhysicalInputs: React.Dispatch<React.SetStateAction<Record<number, string>>>;
   submittingInputs: Record<number, boolean>;
   verifyingSkus: Record<string, boolean>;
+  activeTab: "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED";
+  onTabChange: (tab: "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED") => void;
 }
 
 export default function CycleCountDashboardContent({
@@ -117,7 +119,9 @@ export default function CycleCountDashboardContent({
   physicalInputs,
   setPhysicalInputs,
   submittingInputs,
-  verifyingSkus
+  verifyingSkus,
+  activeTab,
+  onTabChange
 }: DashboardContentProps) {
   // Modal toggles
   const [showStockModal, setShowStockModal] = useState(false);
@@ -137,9 +141,8 @@ export default function CycleCountDashboardContent({
   const [batchWarnings, setBatchWarnings] = useState<string[]>([]);
   const [excludedSkus, setExcludedSkus] = useState<string[]>([]);
 
-  // Search & Status filters
+  // Search filters
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED">("ALL");
 
   // Rectification form states
   const [rectificationRemarks, setRectificationRemarks] = useState<Record<string, string>>({});
@@ -451,15 +454,14 @@ export default function CycleCountDashboardContent({
         (group.product_name || "").toLowerCase().includes(searchQuery.toLowerCase());
       
       const matchStatus =
-        statusFilter === "ALL" ||
-        (statusFilter === "PENDING" && group.status === "Pending") ||
-        (statusFilter === "RECTIFICATION" && group.status === "Completed") ||
-        (statusFilter === "COMPLETED" && group.status === "Matched") ||
-        (statusFilter === "CLOSED" && group.status === "Closed");
+        (activeTab === "PENDING" && group.status === "Pending") ||
+        (activeTab === "RECTIFICATION" && group.status === "Completed") ||
+        (activeTab === "COMPLETED" && group.status === "Matched") ||
+        (activeTab === "CLOSED" && group.status === "Closed");
 
       return matchSearch && matchStatus;
     });
-  }, [selectedBatch, searchQuery, statusFilter]);
+  }, [selectedBatch, searchQuery, activeTab]);
 
   // Overall metric counts
   const activeBatchesCount = useMemo(() => {
@@ -694,17 +696,17 @@ export default function CycleCountDashboardContent({
                 </div>
 
                 <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto overflow-x-auto">
-                  {(["ALL", "PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => (
+                  {(["PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => (
                     <button
                       key={tab}
-                      onClick={() => setStatusFilter(tab)}
+                      onClick={() => onTabChange(tab)}
                       className={`flex-1 md:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider ${
-                        statusFilter === tab
+                        activeTab === tab
                           ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
                           : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                       }`}
                     >
-                      {tab}
+                      {tab} {selectedBatch?.tab_counts ? selectedBatch.tab_counts[tab] || 0 : 0}
                     </button>
                   ))}
                 </div>
@@ -808,7 +810,7 @@ export default function CycleCountDashboardContent({
                           </div>
                         </div>
 
-                        {statusFilter === "CLOSED" ? (
+                        {activeTab === "CLOSED" ? (
                           <div className="p-4 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-x-auto">
                             <table className="w-full text-xs text-left border-collapse min-w-[650px]">
                               <thead>
@@ -855,7 +857,7 @@ export default function CycleCountDashboardContent({
                               </tbody>
                             </table>
                           </div>
-                        ) : statusFilter === "RECTIFICATION" ? (
+                        ) : activeTab === "RECTIFICATION" ? (
                           <div className="divide-y divide-slate-100 dark:divide-slate-855 bg-slate-50/50 dark:bg-slate-900/30 rounded-b-2xl overflow-hidden">
                             {group.items.map((item) => {
                               const isUnmatched = item.status === "Completed";
