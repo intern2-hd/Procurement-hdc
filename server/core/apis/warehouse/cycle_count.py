@@ -777,47 +777,9 @@ def get_batch_details(user_id, user_role, batch_id):
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
-<<<<<<< HEAD
         # Pending and Rectification tabs need "Pending" and "Completed" statuses
         data = _get_batch_data_by_status(batch, ["Pending", "Completed"])
         return APIResponse.respond(data, 200)
-=======
-        from sqlalchemy.orm import joinedload
-        items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).options(
-            joinedload(CycleCountBatchItem.product),
-            joinedload(CycleCountBatchItem.counter_user),
-            joinedload(CycleCountBatchItem.rectified_user)
-        ).all()
-        
-        # Group items by SKU
-        sku_groups = {}
-        for item in items:
-            sku = item.sku
-            if sku not in sku_groups:
-                sku_groups[sku] = {
-                    "sku": sku,
-                    "product_id": item.product_id,
-                    "product_name": item.product.name if item.product else "Unknown SKU",
-                    "image_url": item.product.image_url if item.product else None,
-                    "items": []
-                }
-            
-            sku_groups[sku]["items"].append({
-                "id": item.id,
-                "bin": item.bin,
-                "inv_bucket": item.inv_bucket,
-                "system_qty": item.system_qty,
-                "physical_qty": item.physical_qty,
-                "status": item.status,
-                "counted_at": item.counted_at.isoformat() if item.counted_at else None,
-                "counted_by": item.counter_user.email if item.counter_user else None,
-                "rectified_physical_qty": item.rectified_physical_qty,
-                "remarks": item.remarks,
-                "rectification_reason": item.rectification_reason,
-                "rectified_by": item.rectified_user.email if item.rectified_user else None,
-                "rectified_at": item.rectified_at.isoformat() if item.rectified_at else None
-            })
->>>>>>> main
 
     except Exception as e:
         return HDCoError.server_error(error=str(e))
