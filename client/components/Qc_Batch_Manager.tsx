@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { X, Image as ImageIcon } from "lucide-react";
+import { CachedImage } from "@/components/ui/cached-image";
 
 export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: any) {
   const [availableSkus, setAvailableSkus] = useState<any[]>([]);
@@ -558,7 +559,7 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
                     return (
                         <tr key={item.sku_id} className="bg-slate-50/50 dark:bg-slate-800/30 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group">
                         <td className="px-4 py-4 rounded-l-2xl border-l border-y border-slate-100 dark:border-slate-800 flex items-center gap-3">
-                            {item.image_url && <img src={item.image_url} className="w-9 h-9 rounded-lg object-cover bg-white" />}
+                            {item.image_url && <CachedImage src={item.image_url} className="w-9 h-9 rounded-lg object-cover bg-white" skeletonClassName="w-9 h-9 rounded-lg" />}
                             <div className="min-w-0">
                                 <p className="font-black text-blue-600 dark:text-blue-400 text-[10px] mb-1 leading-none uppercase">{item.sku_code}</p>
                                 <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 uppercase truncate max-w-[150px]">{item.product_name}</p>

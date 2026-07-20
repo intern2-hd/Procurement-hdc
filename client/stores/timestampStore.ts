@@ -31,20 +31,26 @@ const useTimestampStore = create<TimestampStore>()(
 
         if (force || isStale) {
           try {
+            let hasError = false;
+            
+            const wrap = <T>(promise: Promise<T>, fallback: T) => 
+              promise.catch((err) => {
+                hasError = true;
+                return fallback;
+              });
+
             const [inv, po, vinc, pend] = await Promise.all([
-              InventoryService.getLastUploadTime().catch(() => ({
-                last_upload_time: null,
-              })),
-              OpenPurchaseOrderService.getLastUploadTime().catch(() => ({
-                last_upload_time: null,
-              })),
-              OrderSkuService.getLastStockUploadTime().catch(() => ({
-                last_stock_upload_time: null,
-              })),
-              OrderSkuService.getLastUploadTime().catch(() => ({
-                last_upload_time: null,
-              })),
+              wrap(InventoryService.getLastUploadTime(), { last_upload_time: null }),
+              wrap(OpenPurchaseOrderService.getLastUploadTime(), { last_upload_time: null }),
+              wrap(OrderSkuService.getLastStockUploadTime(), { last_stock_upload_time: null }),
+              wrap(OrderSkuService.getLastUploadTime(), { last_upload_time: null }),
             ]);
+
+            // If the database returns forbidden (or any error), don't store it in cache.
+            // This ensures it retries upon login and the popup appears correctly.
+            if (hasError) {
+              return;
+            }
 
             set({
               inventoryTime: inv?.last_upload_time || null,

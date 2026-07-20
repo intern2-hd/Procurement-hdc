@@ -42,6 +42,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import { CachedImage } from "@/components/ui/cached-image";
 
 const ProductImageHover = ({
   sku,
@@ -66,14 +67,11 @@ const ProductImageHover = ({
     <HoverCardContent className="w-64 p-2 z-50">
       {imageUrl ? (
         <div className="space-y-2">
-          <img
+          <CachedImage
             src={imageUrl}
             alt={sku}
             className="h-60 w-60 object-cover rounded-md border"
-            onError={(e) => {
-              (e.target as HTMLImageElement).src =
-                "https://placehold.co/240x240/27272a/71717a?text=No+Image";
-            }}
+            skeletonClassName="h-60 w-60 rounded-md border"
           />
           {name && (
             <p className="text-[10px] text-center font-medium text-muted-foreground truncate">
