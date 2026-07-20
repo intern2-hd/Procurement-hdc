@@ -53,6 +53,22 @@ export class PurchaseListService {
     });
   }
 
+  public static getPaginatedLists(tab: string = 'pending', page: number = 1, limit: number = 10, review_filter: string = 'all'): CancelablePromise<{ lists: any[], pagination: any, tabCounts: any }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/paginated",
+      query: {
+        tab: tab,
+        page: page,
+        limit: limit,
+        review_filter: review_filter
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
   public static getListDetails(id: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
