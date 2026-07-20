@@ -12,7 +12,15 @@ import { Combobox } from "@/components/ui/combobox";
 import MobileTicketCard from "./Mobile-Add-ticket-form";
 
 import { Country, State, City } from "country-state-city";
-import { AlertCircle, CheckCircle2, Info, Mic, Plus, Upload, X } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  Info,
+  Mic,
+  Plus,
+  Upload,
+  X,
+} from "lucide-react";
 
 import * as XLSX from "xlsx";
 
@@ -52,7 +60,7 @@ const DepartmentsTypes = [
 
 const channelTypes = [
   { label: "Blinkit", value: "Blinkit" },
-  {label: "Swiggy", value: "Swiggy"},
+  { label: "Swiggy", value: "Swiggy" },
   { label: "Amazon-Fba", value: "Amazon-Fba" },
   { label: "Myntra-Sjit", value: "Myntra-Sjit" },
   { label: "Retails-Stores", value: "Retails-Stores" },
@@ -141,79 +149,87 @@ const HAMLEYS_STORES = [
 const ticketFormSchema = z.object({
   tickets: z
     .array(
-      z.object({
-        ticket_type: z.string().min(1, "Ticket Type is required"),
-        owner_id: z.coerce.number().min(1, "Owner is required"),
-        project_name: z.string().optional(),
+      z
+        .object({
+          ticket_type: z.string().min(1, "Ticket Type is required"),
+          owner_id: z.coerce.number().min(1, "Owner is required"),
+          project_name: z.string().optional(),
 
-        deadline_date: z.string().min(1,"deadline date is required"),
-        remarks: z.string().optional(),
-        Assigned_department: z.string().min(1,"Assigned department is required"),
-        location: z.string().optional(),
-        channel: z.string().optional(),
-        shipped_to_state_id: z.string().optional(),
-        shipped_to_city: z.string().optional(),
+          deadline_date: z.string().min(1, "deadline date is required"),
+          remarks: z.string().optional(),
+          Assigned_department: z.string().min(1, "Assigned department is required"),
+          location: z.string().optional(),
+          channel: z.string().optional(),
+          shipped_to_state_id: z.string().optional(),
+          shipped_to_city: z.string().optional(),
 
-        hamleys_store_id: z.string().optional(),
+          hamleys_store_id: z.string().optional(),
 
-        company_name: z.string().optional(),
-        customer_name: z.string().optional(),
-        customer_address: z.string().optional(),
-        customer_pincode: z.string().optional(),
-        customer_phone: z.string().optional(),
-        customer_email: z.string().optional(),
-        shipped_to_country: z.string().optional(),
-        shipped_to_state_name: z.string().optional(),
-        currency: z.string().optional(),
-        courier_charges: z.string().optional(),
-        export_items: z.array(z.object({
-          sku_id: z.coerce.number().min(1, "SKU is required"),
-          quantity: z.coerce.number().min(1, "Quantity must be at least 1"),
-          price: z.coerce.number().min(0, "Price must be >= 0"),
-        })).optional(),
+          company_name: z.string().optional(),
+          customer_name: z.string().optional(),
+          customer_address: z.string().optional(),
+          customer_pincode: z.string().optional(),
+          customer_phone: z.string().optional(),
+          customer_email: z.string().optional(),
+          shipped_to_country: z.string().optional(),
+          shipped_to_state_name: z.string().optional(),
+          currency: z.string().optional(),
+          courier_charges: z.string().optional(),
+          export_items: z
+            .array(
+              z.object({
+                sku_id: z.coerce.number().min(1, "SKU is required"),
+                quantity: z.coerce.number().min(1, "Quantity must be at least 1"),
+                price: z.coerce.number().min(0, "Price must be >= 0"),
+              }),
+            )
+            .optional(),
 
-        // Recipient (Ship To) fields
-        recipient_name: z.string().optional(),
-        recipient_company: z.string().optional(),
-        recipient_address: z.string().optional(),
-        recipient_pincode: z.string().optional(),
-        recipient_country: z.string().optional(),
-        recipient_state_id: z.string().optional(),
-        recipient_state_name: z.string().optional(),
-        recipient_city: z.string().optional(),
-        recipient_email: z.string().optional(),
-        recipient_phone: z.string().optional(),
+          // Recipient (Ship To) fields
+          recipient_name: z.string().optional(),
+          recipient_company: z.string().optional(),
+          recipient_address: z.string().optional(),
+          recipient_pincode: z.string().optional(),
+          recipient_country: z.string().optional(),
+          recipient_state_id: z.string().optional(),
+          recipient_state_name: z.string().optional(),
+          recipient_city: z.string().optional(),
+          recipient_email: z.string().optional(),
+          recipient_phone: z.string().optional(),
 
-        // Bill To fields
-        bill_name: z.string().optional(),
-        bill_company: z.string().optional(),
-        bill_address: z.string().optional(),
-        bill_pincode: z.string().optional(),
-        bill_country: z.string().optional(),
-        bill_state_id: z.string().optional(),
-        bill_state_name: z.string().optional(),
-        bill_city: z.string().optional(),
-        bill_email: z.string().optional(),
-        bill_phone: z.string().optional(),
-      })
-      .superRefine((data, ctx) => {
-        if (data.channel === "Export-orders") {
-          if (!data.customer_pincode || data.customer_pincode.trim().length === 0) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: "Pincode is required for export channels",
-              path: ["customer_pincode"],
-            });
+          // Bill To fields
+          bill_name: z.string().optional(),
+          bill_company: z.string().optional(),
+          bill_address: z.string().optional(),
+          bill_pincode: z.string().optional(),
+          bill_country: z.string().optional(),
+          bill_state_id: z.string().optional(),
+          bill_state_name: z.string().optional(),
+          bill_city: z.string().optional(),
+          bill_email: z.string().optional(),
+          bill_phone: z.string().optional(),
+        })
+        .superRefine((data, ctx) => {
+          if (data.channel === "Export-orders") {
+            if (
+              !data.customer_pincode ||
+              data.customer_pincode.trim().length === 0
+            ) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Pincode is required for export channels",
+                path: ["customer_pincode"],
+              });
+            }
+            if (!data.customer_phone || data.customer_phone.trim().length === 0) {
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                message: "Phone number is required for export channels",
+                path: ["customer_phone"],
+              });
+            }
           }
-          if (!data.customer_phone || data.customer_phone.trim().length === 0) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              message: "Phone number is required for export channels",
-              path: ["customer_phone"],
-            });
-          }
-        }
-      }),
+        }),
     )
     .min(1, "At least one ticket is required"),
 });
@@ -221,9 +237,10 @@ const ticketFormSchema = z.object({
 type TicketFormType = z.infer<typeof ticketFormSchema>;
 
 export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
-  const skuOptions = useMemo(() =>
-    allProducts.map(p => ({ label: p.sku, value: String(p.id) })),
-    [allProducts]);
+  const skuOptions = useMemo(
+    () => allProducts.map((p) => ({ label: p.sku, value: String(p.id) })),
+    [allProducts],
+  );
 
   const form = useForm<TicketFormType>({
     resolver: zodResolver(ticketFormSchema),
@@ -311,7 +328,9 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
   };
 
   const startRecording = (index: number) => {
-    toast.info("Voice recording is not configured yet. Please upload an audio file instead.");
+    toast.info(
+      "Voice recording is not configured yet. Please upload an audio file instead.",
+    );
   };
 
   const [excelErrors, setExcelErrors] = useState<Record<number, string[]>>({});
@@ -415,97 +434,108 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
   // Submit form
   const handleFormSubmit = async (data: TicketFormType) => {
     setIsSubmitting(true);
-  const formData = new FormData();
+    const formData = new FormData();
 
-  // Currency mapping helper
-  const currencyMap: Record<string, string> = {
-    "€": "Eur",
-    "$": "Usd",
-    "£": "Gbp",
-    "₹": "Inr"
-  };
+    // Currency mapping helper
+    const currencyMap: Record<string, string> = {
+      "€": "Eur",
+      $: "Usd",
+      "£": "Gbp",
+      "₹": "Inr",
+    };
 
-  try {
-    const mappedTickets = data.tickets.map((t, index) => {
-      const newT = { ...t };
-      
-      // 1. Get Country Name instead of ISO Code
-      const countryCode = newT.shipped_to_country || "IN";
-      const countryObj = Country.getCountryByCode(countryCode);
-      // Send "FRANCE" instead of "FR"
-      newT.shipped_to_country = countryObj ? countryObj.name : countryCode;
+    try {
+      const mappedTickets = data.tickets.map((t, index) => {
+        const newT = { ...t };
 
-      // 2. Map Currency Symbol to Code (e.g., € -> EUR)
-      if (newT.currency && currencyMap[newT.currency]) {
-        newT.currency = currencyMap[newT.currency];
-      }
+        // 1. Get Country Name instead of ISO Code
+        const countryCode = newT.shipped_to_country || "IN";
+        const countryObj = Country.getCountryByCode(countryCode);
+        // Send "FRANCE" instead of "FR"
+        newT.shipped_to_country = countryObj ? countryObj.name : countryCode;
 
-      // 3. Keep your existing State Logic
-      if (countryCode === "IN" && newT.shipped_to_state_id) {
-        const foundId = Object.keys(STATE_ID_TO_ISO).find(
-          key => STATE_ID_TO_ISO[key] === newT.shipped_to_state_id
-        );
-        if (foundId) newT.shipped_to_state_id = foundId;
-      } else if (countryCode !== "IN") {
-        newT.shipped_to_state_id = "";
-      }
-
-      // 4. Map recipient and bill countries
-      if (newT.recipient_country) {
-        const rCountryObj = Country.getCountryByCode(newT.recipient_country);
-        if (rCountryObj) newT.recipient_country = rCountryObj.name;
-      }
-      if (newT.bill_country) {
-        const bCountryObj = Country.getCountryByCode(newT.bill_country);
-        if (bCountryObj) newT.bill_country = bCountryObj.name;
-      }
-
-      // 5. Map recipient and bill states
-      if (newT.recipient_country === "India" || newT.recipient_country === "IN" || (newT.recipient_country === "" && (!newT.recipient_country || newT.recipient_country === "IN"))) {
-        if (newT.recipient_state_id) {
-          const foundId = Object.keys(STATE_ID_TO_ISO).find(
-            key => STATE_ID_TO_ISO[key] === newT.recipient_state_id
-          );
-          if (foundId) newT.recipient_state_id = foundId;
+        // 2. Map Currency Symbol to Code (e.g., € -> EUR)
+        if (newT.currency && currencyMap[newT.currency]) {
+          newT.currency = currencyMap[newT.currency];
         }
-      } else {
-        newT.recipient_state_id = "";
-      }
 
-      if (newT.bill_country === "India" || newT.bill_country === "IN" || (newT.bill_country === "" && (!newT.bill_country || newT.bill_country === "IN"))) {
-        if (newT.bill_state_id) {
+        // 3. Keep your existing State Logic
+        if (countryCode === "IN" && newT.shipped_to_state_id) {
           const foundId = Object.keys(STATE_ID_TO_ISO).find(
-            key => STATE_ID_TO_ISO[key] === newT.bill_state_id
+            (key) => STATE_ID_TO_ISO[key] === newT.shipped_to_state_id,
           );
-          if (foundId) newT.bill_state_id = foundId;
+          if (foundId) newT.shipped_to_state_id = foundId;
+        } else if (countryCode !== "IN") {
+          newT.shipped_to_state_id = "";
         }
-      } else {
-        newT.bill_state_id = "";
-      }
 
-      return newT;
-    });
+        // 4. Map recipient and bill countries
+        if (newT.recipient_country) {
+          const rCountryObj = Country.getCountryByCode(newT.recipient_country);
+          if (rCountryObj) newT.recipient_country = rCountryObj.name;
+        }
+        if (newT.bill_country) {
+          const bCountryObj = Country.getCountryByCode(newT.bill_country);
+          if (bCountryObj) newT.bill_country = bCountryObj.name;
+        }
 
-    console.log("🚀 Mapped Tickets (Pre-Submission):", mappedTickets);
+        // 5. Map recipient and bill states
+        if (
+          newT.recipient_country === "India" ||
+          newT.recipient_country === "IN" ||
+          (newT.recipient_country === "" &&
+            (!newT.recipient_country || newT.recipient_country === "IN"))
+        ) {
+          if (newT.recipient_state_id) {
+            const foundId = Object.keys(STATE_ID_TO_ISO).find(
+              (key) => STATE_ID_TO_ISO[key] === newT.recipient_state_id,
+            );
+            if (foundId) newT.recipient_state_id = foundId;
+          }
+        } else {
+          newT.recipient_state_id = "";
+        }
 
-    formData.append("tickets_data", JSON.stringify(mappedTickets));
-    
+        if (
+          newT.bill_country === "India" ||
+          newT.bill_country === "IN" ||
+          (newT.bill_country === "" &&
+            (!newT.bill_country || newT.bill_country === "IN"))
+        ) {
+          if (newT.bill_state_id) {
+            const foundId = Object.keys(STATE_ID_TO_ISO).find(
+              (key) => STATE_ID_TO_ISO[key] === newT.bill_state_id,
+            );
+            if (foundId) newT.bill_state_id = foundId;
+          }
+        } else {
+          newT.bill_state_id = "";
+        }
 
-    // ... (rest of your file attachment logic remains the same)
-    data.tickets.forEach((_, index) => {
-       const rowFiles = ticketFiles[index];
-       if (rowFiles) {
-         if (rowFiles.images) {
-           rowFiles.images.forEach((file) => formData.append(`images_${index}`, file));
-         }
-         if (rowFiles.voice) {
-           formData.append(`voice_${index}`, rowFiles.voice);
-         }
-       }
-    });
+        return newT;
+      });
 
-    await TicketServices.createTicket(formData);
-    toast.success("✅ Tickets and attachments created successfully!");
+      console.log("🚀 Mapped Tickets (Pre-Submission):", mappedTickets);
+
+      formData.append("tickets_data", JSON.stringify(mappedTickets));
+
+      // ... (rest of your file attachment logic remains the same)
+      data.tickets.forEach((_, index) => {
+        const rowFiles = ticketFiles[index];
+        if (rowFiles) {
+          if (rowFiles.images) {
+            rowFiles.images.forEach((file) =>
+              formData.append(`images_${index}`, file),
+            );
+          }
+          if (rowFiles.voice) {
+            formData.append(`voice_${index}`, rowFiles.voice);
+          }
+        }
+      });
+
+      await TicketServices.createTicket(formData);
+      toast.success("✅ Tickets and attachments created successfully!");
 
       setTimeout(() => {
         window.location.href = "/project-house/Tickets";
@@ -518,14 +548,17 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
     }
   };
 
-const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: number) => {
+  const handleExcelUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    ticketIndex: number,
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
     reader.onload = (event) => {
       const data = new Uint8Array(event.target?.result as ArrayBuffer);
-      const workbook = XLSX.read(data, { type: 'array' });
+      const workbook = XLSX.read(data, { type: "array" });
       const sheetName = workbook.SheetNames[0];
       const worksheet = workbook.Sheets[sheetName];
 
@@ -535,36 +568,41 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
       const missingSkus: string[] = [];
 
       jsonData.forEach((row: any) => {
-  // Debug: See what the row looks like in the console
-  console.log("Processing Row:", row);
+        // Debug: See what the row looks like in the console
+        console.log("Processing Row:", row);
 
-  // Match keys regardless of case (sku vs SKU, qty vs Qty)
-  const skuInput = String(row.sku || row.SKU || "").trim();
-  const quantityInput = row.qty || row.QTY || row.Quantity || row.Qty || 1;
-  const priceInput = row.rate || row.RATE || row.Price || row.Rate || 0;
+        // Match keys regardless of case (sku vs SKU, qty vs Qty)
+        const skuInput = String(row.sku || row.SKU || "").trim();
+        const quantityInput = row.qty || row.QTY || row.Quantity || row.Qty || 1;
+        const priceInput = row.rate || row.RATE || row.Price || row.Rate || 0;
 
-  // Find matching SKU in your existing skuOptions
-  const foundSku = skuOptions.find(
-    opt => opt.label.toLowerCase() === skuInput.toLowerCase() || 
-           String(opt.value).toLowerCase() === skuInput.toLowerCase()
-  );
+        // Find matching SKU in your existing skuOptions
+        const foundSku = skuOptions.find(
+          (opt) =>
+            opt.label.toLowerCase() === skuInput.toLowerCase() ||
+            String(opt.value).toLowerCase() === skuInput.toLowerCase(),
+        );
 
-  if (foundSku) {
-    newItems.push({
-      sku_id: Number(foundSku.value),
-      quantity: Number(quantityInput),
-      price: Number(priceInput)
-    });
-  } else if (skuInput) {
-    missingSkus.push(skuInput);
-  }
-});
+        if (foundSku) {
+          newItems.push({
+            sku_id: Number(foundSku.value),
+            quantity: Number(quantityInput),
+            price: Number(priceInput),
+          });
+        } else if (skuInput) {
+          missingSkus.push(skuInput);
+        }
+      });
 
       // ✅ FIX: Use 'ticketIndex' here instead of 'index'
-      const currentItems = form.getValues(`tickets.${ticketIndex}.export_items`) || [];
-      form.setValue(`tickets.${ticketIndex}.export_items`, [...currentItems, ...newItems]);
+      const currentItems =
+        form.getValues(`tickets.${ticketIndex}.export_items`) || [];
+      form.setValue(`tickets.${ticketIndex}.export_items`, [
+        ...currentItems,
+        ...newItems,
+      ]);
 
-      setExcelErrors(prev => ({ ...prev, [ticketIndex]: missingSkus }));
+      setExcelErrors((prev) => ({ ...prev, [ticketIndex]: missingSkus }));
 
       if (missingSkus.length > 0) {
         toast.error(`⚠️ Missing SKUs: ${missingSkus.join(", ")}`);
@@ -591,25 +629,55 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
 
           const currentChannelType = form.watch(`tickets.${index}.channel`);
           const isBulk = currentTicketType === "Bulk";
+          const isAssembling = currentTicketType === "Assembling";
 
           const currentCountry = form.watch(`tickets.${index}.shipped_to_country`);
-          const currentStateIso = form.watch(`tickets.${index}.shipped_to_state_id`);
-          const rowCountryOptions = Country.getAllCountries().map(c => ({ label: c.name, value: c.isoCode }));
+          const currentStateIso = form.watch(
+            `tickets.${index}.shipped_to_state_id`,
+          );
+          const rowCountryOptions = Country.getAllCountries().map((c) => ({
+            label: c.name,
+            value: c.isoCode,
+          }));
           const activeCountry = currentCountry || "IN";
-          const rowStateOptions = State.getStatesOfCountry(activeCountry).map(s => ({ label: s.name, value: s.isoCode }));
-          const rowCityOptions = currentStateIso ? City.getCitiesOfState(activeCountry, currentStateIso).map(c => ({ label: c.name, value: c.name })) : [];
+          const rowStateOptions = State.getStatesOfCountry(activeCountry).map(
+            (s) => ({ label: s.name, value: s.isoCode }),
+          );
+          const rowCityOptions = currentStateIso
+            ? City.getCitiesOfState(activeCountry, currentStateIso).map((c) => ({
+                label: c.name,
+                value: c.name,
+              }))
+            : [];
 
           // Recipient Country, State, City options
-          const currentRecipientCountry = form.watch(`tickets.${index}.recipient_country`) || "IN";
-          const currentRecipientStateIso = form.watch(`tickets.${index}.recipient_state_id`);
-          const recipientStateOptions = State.getStatesOfCountry(currentRecipientCountry).map(s => ({ label: s.name, value: s.isoCode }));
-          const recipientCityOptions = currentRecipientStateIso ? City.getCitiesOfState(currentRecipientCountry, currentRecipientStateIso).map(c => ({ label: c.name, value: c.name })) : [];
+          const currentRecipientCountry =
+            form.watch(`tickets.${index}.recipient_country`) || "IN";
+          const currentRecipientStateIso = form.watch(
+            `tickets.${index}.recipient_state_id`,
+          );
+          const recipientStateOptions = State.getStatesOfCountry(
+            currentRecipientCountry,
+          ).map((s) => ({ label: s.name, value: s.isoCode }));
+          const recipientCityOptions = currentRecipientStateIso
+            ? City.getCitiesOfState(
+                currentRecipientCountry,
+                currentRecipientStateIso,
+              ).map((c) => ({ label: c.name, value: c.name }))
+            : [];
 
           // Bill To Country, State, City options
-          const currentBillCountry = form.watch(`tickets.${index}.bill_country`) || "IN";
+          const currentBillCountry =
+            form.watch(`tickets.${index}.bill_country`) || "IN";
           const currentBillStateIso = form.watch(`tickets.${index}.bill_state_id`);
-          const billStateOptions = State.getStatesOfCountry(currentBillCountry).map(s => ({ label: s.name, value: s.isoCode }));
-          const billCityOptions = currentBillStateIso ? City.getCitiesOfState(currentBillCountry, currentBillStateIso).map(c => ({ label: c.name, value: c.name })) : [];
+          const billStateOptions = State.getStatesOfCountry(currentBillCountry).map(
+            (s) => ({ label: s.name, value: s.isoCode }),
+          );
+          const billCityOptions = currentBillStateIso
+            ? City.getCitiesOfState(currentBillCountry, currentBillStateIso).map(
+                (c) => ({ label: c.name, value: c.name }),
+              )
+            : [];
 
           return (
             <div key={field.id}>
@@ -681,12 +749,22 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                   "collection",
                                   { shouldDirty: true },
                                 );
+                              } else if (val === "Assembling") {
+                                // force WH-Packaging
+                                form.setValue(
+                                  `tickets.${index}.Assigned_department`,
+                                  "WH-Packaging",
+                                  { shouldDirty: true },
+                                );
                               } else {
                                 // clear only if it was auto-set
                                 const dept = form.getValues(
                                   `tickets.${index}.Assigned_department`,
                                 );
-                                if (dept === "collection") {
+                                if (
+                                  dept === "collection" ||
+                                  dept === "WH-Packaging"
+                                ) {
                                   form.setValue(
                                     `tickets.${index}.Assigned_department`,
                                     "",
@@ -764,22 +842,22 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                             onChange={field.onChange}
                             placeholder="Select Department"
                             className="w-full"
-                            disabled={isBulk}
+                            disabled={isBulk || isAssembling}
                           />
                         )}
                       />
 
                       {form.formState.errors.tickets?.[index]
                         ?.Assigned_department && (
-                          <p className="text-red-500 text-xs mt-1">
-                            {
-                              form.formState.errors.tickets[index].Assigned_department
-                                ?.message
-                            }
-                          </p>
-                        )}
+                        <p className="text-red-500 text-xs mt-1">
+                          {
+                            form.formState.errors.tickets[index].Assigned_department
+                              ?.message
+                          }
+                        </p>
+                      )}
                     </div>
-                    
+
                     {/* Location */}
                     <div>
                       <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -806,7 +884,7 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                         </p>
                       )}
                     </div>
-                    
+
                     {/* Remarks */}
                     <div className="col-span-1 md:col-span-2">
                       <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -828,77 +906,81 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                     </div>
 
                     {/* Channel (Visible only for Bulk) */}
-                    {["Bulk", "Customization"].includes(
-                      currentTicketType,
-                    ) && (
+                    {["Bulk", "Customization"].includes(currentTicketType) && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                          Channel *
+                        </label>
+
+                        <Controller
+                          name={`tickets.${index}.channel`}
+                          control={form.control}
+                          render={({ field }) => (
+                            <Combobox
+                              options={channelTypes}
+                              value={field.value || ""}
+                              onChange={field.onChange}
+                              placeholder="Select Channel"
+                              className="w-full"
+                            />
+                          )}
+                        />
+
+                        {form.formState.errors.tickets?.[index]?.channel && (
+                          <p className="text-red-500 text-xs mt-1">
+                            {form.formState.errors.tickets[index].channel?.message}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* State Dropdown (ONLY when Bulk) */}
+                    {[
+                      "Blinkit",
+                      "Amazon-Fba",
+                      "Hamleys-Stores",
+                      "Swiggy",
+                      "Myntra-Sjit",
+                    ].includes(currentChannelType) && (
+                      <>
                         <div>
                           <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                            Channel *
+                            Shipped To State *
                           </label>
 
                           <Controller
-                            name={`tickets.${index}.channel`}
+                            name={`tickets.${index}.shipped_to_state_id`}
                             control={form.control}
                             render={({ field }) => (
                               <Combobox
-                                options={channelTypes}
+                                options={stateOptions}
                                 value={field.value || ""}
-                                onChange={field.onChange}
-                                placeholder="Select Channel"
+                                onChange={(value) => {
+                                  field.onChange(value);
+                                  handleStateChange(value);
+                                }}
+                                placeholder="Select State"
                                 className="w-full"
                               />
                             )}
                           />
 
-                          {form.formState.errors.tickets?.[index]?.channel && (
+                          {form.formState.errors.tickets?.[index]
+                            ?.shipped_to_state_id && (
                             <p className="text-red-500 text-xs mt-1">
-                              {form.formState.errors.tickets[index].channel?.message}
+                              {
+                                form.formState.errors.tickets[index]
+                                  .shipped_to_state_id?.message
+                              }
                             </p>
                           )}
                         </div>
-                      )}
+                      </>
+                    )}
 
-                    {/* State Dropdown (ONLY when Bulk) */}
-                    {["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy", "Myntra-Sjit"].includes(
+                    {["Amazon-Fba", "Hamleys-Stores", "Myntra-Sjit"].includes(
                       currentChannelType,
                     ) && (
-                        <>
-                          <div>
-                            <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                              Shipped To State *
-                            </label>
-
-                            <Controller
-                              name={`tickets.${index}.shipped_to_state_id`}
-                              control={form.control}
-                              render={({ field }) => (
-                                <Combobox
-                                  options={stateOptions}
-                                  value={field.value || ""}
-                                  onChange={(value) => {
-                                    field.onChange(value);
-                                    handleStateChange(value);
-                                  }}
-                                  placeholder="Select State"
-                                  className="w-full"
-                                />
-                              )}
-                            />
-
-                            {form.formState.errors.tickets?.[index]
-                              ?.shipped_to_state_id && (
-                                <p className="text-red-500 text-xs mt-1">
-                                  {
-                                    form.formState.errors.tickets[index]
-                                      .shipped_to_state_id?.message
-                                  }
-                                </p>
-                              )}
-                          </div>
-                        </>
-                      )}
-
-                    {["Amazon-Fba", "Hamleys-Stores", "Myntra-Sjit"].includes(currentChannelType) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
                           Shipped To City *
@@ -943,18 +1025,20 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                         />
                         {form.formState.errors.tickets?.[index]
                           ?.hamleys_store_id && (
-                            <p className="text-red-500 text-xs mt-1">
-                              {
-                                form.formState.errors.tickets[index].hamleys_store_id
-                                  ?.message
-                              }
-                            </p>
-                          )}
+                          <p className="text-red-500 text-xs mt-1">
+                            {
+                              form.formState.errors.tickets[index].hamleys_store_id
+                                ?.message
+                            }
+                          </p>
+                        )}
                       </div>
                     )}
 
                     {/* Export Orders Specific Fields */}
-                    {["Export-orders", "Amazon-Exports"].includes(currentChannelType || "") && (
+                    {["Export-orders", "Amazon-Exports"].includes(
+                      currentChannelType || "",
+                    ) && (
                       <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
                         <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
                           <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
@@ -1009,9 +1093,13 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Phone"
                             />
-                            {form.formState.errors.tickets?.[index]?.customer_phone && (
+                            {form.formState.errors.tickets?.[index]
+                              ?.customer_phone && (
                               <p className="text-xs text-red-500 mt-1 font-bold">
-                                {form.formState.errors.tickets[index].customer_phone?.message}
+                                {
+                                  form.formState.errors.tickets[index]
+                                    .customer_phone?.message
+                                }
                               </p>
                             )}
                           </div>
@@ -1021,13 +1109,19 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               Pincode
                             </label>
                             <input
-                              {...form.register(`tickets.${index}.customer_pincode`)}
+                              {...form.register(
+                                `tickets.${index}.customer_pincode`,
+                              )}
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Pincode"
                             />
-                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
+                            {form.formState.errors.tickets?.[index]
+                              ?.customer_pincode && (
                               <p className="text-xs text-red-500 mt-1 font-bold">
-                                {form.formState.errors.tickets[index].customer_pincode?.message}
+                                {
+                                  form.formState.errors.tickets[index]
+                                    .customer_pincode?.message
+                                }
                               </p>
                             )}
                           </div>
@@ -1037,7 +1131,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               Delivery Address
                             </label>
                             <textarea
-                              {...form.register(`tickets.${index}.customer_address`)}
+                              {...form.register(
+                                `tickets.${index}.customer_address`,
+                              )}
                               rows={2}
                               className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                               placeholder="Full Address"
@@ -1057,9 +1153,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                   value={field.value || ""}
                                   onChange={(val) => {
                                     field.onChange(val);
-                                    form.setValue(`tickets.${index}.shipped_to_state_id`, "");
-                                    form.setValue(`tickets.${index}.shipped_to_state_name`, "");
-                                    form.setValue(`tickets.${index}.shipped_to_city`, "");
+                                    form.setValue(
+                                      `tickets.${index}.shipped_to_state_id`,
+                                      "",
+                                    );
+                                    form.setValue(
+                                      `tickets.${index}.shipped_to_state_name`,
+                                      "",
+                                    );
+                                    form.setValue(
+                                      `tickets.${index}.shipped_to_city`,
+                                      "",
+                                    );
                                   }}
                                   placeholder="Select Country"
                                   className="w-full"
@@ -1081,9 +1186,17 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                   value={field.value || ""}
                                   onChange={(val) => {
                                     field.onChange(val);
-                                    const sName = rowStateOptions.find(s => s.value === val)?.label || "";
-                                    form.setValue(`tickets.${index}.shipped_to_state_name`, sName);
-                                    form.setValue(`tickets.${index}.shipped_to_city`, "");
+                                    const sName =
+                                      rowStateOptions.find((s) => s.value === val)
+                                        ?.label || "";
+                                    form.setValue(
+                                      `tickets.${index}.shipped_to_state_name`,
+                                      sName,
+                                    );
+                                    form.setValue(
+                                      `tickets.${index}.shipped_to_city`,
+                                      "",
+                                    );
                                   }}
                                   placeholder="Select State"
                                   className="w-full"
@@ -1117,7 +1230,6 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                     {/* Exports-Exclusive Specific Fields */}
                     {currentChannelType === "Exports-Exclusive" && (
                       <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6 animate-in fade-in slide-in-from-top-1">
-                        
                         {/* --- PART 1: RECIPIENT DETAILS --- */}
                         <div className="space-y-4">
                           <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
@@ -1135,7 +1247,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Recipient Name
                               </label>
                               <input
-                                {...form.register(`tickets.${index}.recipient_name`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_name`,
+                                )}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Name"
                               />
@@ -1146,7 +1260,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Company Name
                               </label>
                               <input
-                                {...form.register(`tickets.${index}.recipient_company`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_company`,
+                                )}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Company Name"
                               />
@@ -1157,7 +1273,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Email Address
                               </label>
                               <input
-                                {...form.register(`tickets.${index}.recipient_email`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_email`,
+                                )}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Email"
                               />
@@ -1168,7 +1286,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Phone No
                               </label>
                               <input
-                                {...form.register(`tickets.${index}.recipient_phone`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_phone`,
+                                )}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Phone"
                               />
@@ -1179,7 +1299,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Pincode
                               </label>
                               <input
-                                {...form.register(`tickets.${index}.recipient_pincode`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_pincode`,
+                                )}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Pincode"
                               />
@@ -1190,7 +1312,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                 Delivery Address
                               </label>
                               <textarea
-                                {...form.register(`tickets.${index}.recipient_address`)}
+                                {...form.register(
+                                  `tickets.${index}.recipient_address`,
+                                )}
                                 rows={2}
                                 className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
                                 placeholder="Full Address"
@@ -1210,9 +1334,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                     value={field.value || ""}
                                     onChange={(val) => {
                                       field.onChange(val);
-                                      form.setValue(`tickets.${index}.recipient_state_id`, "");
-                                      form.setValue(`tickets.${index}.recipient_state_name`, "");
-                                      form.setValue(`tickets.${index}.recipient_city`, "");
+                                      form.setValue(
+                                        `tickets.${index}.recipient_state_id`,
+                                        "",
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.recipient_state_name`,
+                                        "",
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.recipient_city`,
+                                        "",
+                                      );
                                     }}
                                     placeholder="Select Country"
                                     className="w-full"
@@ -1234,9 +1367,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                     value={field.value || ""}
                                     onChange={(val) => {
                                       field.onChange(val);
-                                      const sName = recipientStateOptions.find(s => s.value === val)?.label || "";
-                                      form.setValue(`tickets.${index}.recipient_state_name`, sName);
-                                      form.setValue(`tickets.${index}.recipient_city`, "");
+                                      const sName =
+                                        recipientStateOptions.find(
+                                          (s) => s.value === val,
+                                        )?.label || "";
+                                      form.setValue(
+                                        `tickets.${index}.recipient_state_name`,
+                                        sName,
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.recipient_city`,
+                                        "",
+                                      );
                                     }}
                                     placeholder="Select State"
                                     className="w-full"
@@ -1358,9 +1500,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                     value={field.value || ""}
                                     onChange={(val) => {
                                       field.onChange(val);
-                                      form.setValue(`tickets.${index}.bill_state_id`, "");
-                                      form.setValue(`tickets.${index}.bill_state_name`, "");
-                                      form.setValue(`tickets.${index}.bill_city`, "");
+                                      form.setValue(
+                                        `tickets.${index}.bill_state_id`,
+                                        "",
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.bill_state_name`,
+                                        "",
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.bill_city`,
+                                        "",
+                                      );
                                     }}
                                     placeholder="Select Country"
                                     className="w-full"
@@ -1382,9 +1533,18 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                                     value={field.value || ""}
                                     onChange={(val) => {
                                       field.onChange(val);
-                                      const sName = billStateOptions.find(s => s.value === val)?.label || "";
-                                      form.setValue(`tickets.${index}.bill_state_name`, sName);
-                                      form.setValue(`tickets.${index}.bill_city`, "");
+                                      const sName =
+                                        billStateOptions.find(
+                                          (s) => s.value === val,
+                                        )?.label || "";
+                                      form.setValue(
+                                        `tickets.${index}.bill_state_name`,
+                                        sName,
+                                      );
+                                      form.setValue(
+                                        `tickets.${index}.bill_city`,
+                                        "",
+                                      );
                                     }}
                                     placeholder="Select State"
                                     className="w-full"
@@ -1413,206 +1573,241 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                             </div>
                           </div>
                         </div>
-
                       </div>
                     )}
 
                     {/* PMN Specific Fields */}
-                    {["PMN", "PMN-Customer-Query"].includes(currentTicketType) && !["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(currentChannelType || "") && (
-                      <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
-                        <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
-                          <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
-                            <Info className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                          </div>
-                          <h3 className="font-bold text-blue-900 dark:text-blue-100 uppercase tracking-tight">
-                            Customer Details (PMN)
-                          </h3>
-                        </div>
-
-                        {/* --- PART 1: CUSTOMER DETAILS --- */}
-                        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                          <div>
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              Customer Name
-                            </label>
-                            <input
-                              {...form.register(`tickets.${index}.customer_name`)}
-                              className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                              placeholder="Name"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              Phone No
-                            </label>
-                            <input
-                              {...form.register(`tickets.${index}.customer_phone`)}
-                              className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                              placeholder="Phone"
-                            />
-                            {form.formState.errors.tickets?.[index]?.customer_phone && (
-                              <p className="text-xs text-red-500 mt-1 font-bold">
-                                {form.formState.errors.tickets[index].customer_phone?.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              Pincode
-                            </label>
-                            <input
-                              {...form.register(`tickets.${index}.customer_pincode`)}
-                              className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                              placeholder="Pincode"
-                            />
-                            {form.formState.errors.tickets?.[index]?.customer_pincode && (
-                              <p className="text-xs text-red-500 mt-1 font-bold">
-                                {form.formState.errors.tickets[index].customer_pincode?.message}
-                              </p>
-                            )}
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              State
-                            </label>
-                            <Controller
-                              name={`tickets.${index}.shipped_to_state_id`}
-                              control={form.control}
-                              render={({ field }) => (
-                                <Combobox
-                                  options={stateOptions}
-                                  value={field.value || ""}
-                                  onChange={(value) => {
-                                    field.onChange(value);
-                                    handleStateChange(value);
-                                  }}
-                                  placeholder="Select State"
-                                  className="w-full"
-                                />
-                              )}
-                            />
-                          </div>
-
-                          <div className="md:col-span-3">
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              Full Address
-                            </label>
-                            <textarea
-                              {...form.register(`tickets.${index}.customer_address`)}
-                              rows={2}
-                              className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
-                              placeholder="Full Address"
-                            />
-                          </div>
-
-                          <div>
-                            <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
-                              City
-                            </label>
-                            <Controller
-                              name={`tickets.${index}.shipped_to_city`}
-                              control={form.control}
-                              render={({ field }) => (
-                                <Combobox
-                                  options={cityOptions}
-                                  value={field.value || ""}
-                                  onChange={field.onChange}
-                                  placeholder="Select City"
-                                  className="w-full"
-                                />
-                              )}
-                            />
-                          </div>
-                        </div>
-
-                        {/* --- PART 2: MEDIA ATTACHMENTS (ADDED FOR PMN) --- */}
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-blue-100 dark:border-blue-800">
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-center">
-                              <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
-                                Reference Images
-                              </label>
-                              <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
-                                Optional
-                              </span>
+                    {["PMN", "PMN-Customer-Query"].includes(currentTicketType) &&
+                      ![
+                        "Export-orders",
+                        "Amazon-Exports",
+                        "Exports-Exclusive",
+                      ].includes(currentChannelType || "") && (
+                        <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
+                          <div className="flex items-center gap-2 pb-2 border-b border-blue-100 dark:border-blue-800">
+                            <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
+                              <Info className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                             </div>
-                            <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-blue-300 rounded-xl cursor-pointer bg-white dark:bg-gray-900 hover:bg-blue-50 transition-all group">
-                              <Upload className="w-8 h-8 mb-2 text-blue-400 group-hover:scale-110 transition-transform" />
-                              <p className="text-xs text-gray-500 font-medium text-center px-4">
-                                Upload multiple reference photos
-                              </p>
+                            <h3 className="font-bold text-blue-900 dark:text-blue-100 uppercase tracking-tight">
+                              Customer Details (PMN)
+                            </h3>
+                          </div>
+
+                          {/* --- PART 1: CUSTOMER DETAILS --- */}
+                          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Customer Name
+                              </label>
                               <input
-                                type="file"
-                                multiple
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => handleFileChange(index, "images", e.target.files)}
+                                {...form.register(`tickets.${index}.customer_name`)}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Name"
                               />
-                            </label>
-
-                            {ticketFiles[index]?.images && ticketFiles[index].images!.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {ticketFiles[index].images?.map((file, fIdx) => (
-                                  <div
-                                    key={fIdx}
-                                    className="group relative text-[10px] bg-blue-100 dark:bg-blue-900 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 truncate max-w-[120px] text-blue-700 dark:text-blue-300"
-                                  >
-                                    {file.name}
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="space-y-2">
-                            <div className="flex justify-between items-center">
-                              <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
-                                Voice Instructions
-                              </label>
-                              <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
-                                Optional
-                              </span>
                             </div>
 
-                            <div className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900 relative">
-                              <div className="flex items-center gap-4">
-                                <button
-                                  type="button"
-                                  onClick={() => startRecording(index)}
-                                  className="p-4 bg-red-50 text-red-600 rounded-full hover:bg-red-100 active:scale-90 transition-all shadow-sm"
-                                >
-                                  <Mic className="w-6 h-6" />
-                                </button>
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Phone No
+                              </label>
+                              <input
+                                {...form.register(
+                                  `tickets.${index}.customer_phone`,
+                                )}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Phone"
+                              />
+                              {form.formState.errors.tickets?.[index]
+                                ?.customer_phone && (
+                                <p className="text-xs text-red-500 mt-1 font-bold">
+                                  {
+                                    form.formState.errors.tickets[index]
+                                      .customer_phone?.message
+                                  }
+                                </p>
+                              )}
+                            </div>
 
-                                <div className="text-[11px] leading-tight text-gray-500">
-                                  Record audio instructions <br />
-                                  <span className="text-gray-400">or</span>{" "}
-                                  <label
-                                    htmlFor={`voice-upload-pmn-${index}`}
-                                    className="text-blue-500 hover:underline cursor-pointer font-bold inline-block"
-                                  >
-                                    upload audio
-                                  </label>
-                                  <input
-                                    id={`voice-upload-pmn-${index}`}
-                                    type="file"
-                                    accept="audio/*"
-                                    className="hidden"
-                                    onChange={(e) => handleFileChange(index, "voice", e.target.files)}
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Pincode
+                              </label>
+                              <input
+                                {...form.register(
+                                  `tickets.${index}.customer_pincode`,
+                                )}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Pincode"
+                              />
+                              {form.formState.errors.tickets?.[index]
+                                ?.customer_pincode && (
+                                <p className="text-xs text-red-500 mt-1 font-bold">
+                                  {
+                                    form.formState.errors.tickets[index]
+                                      .customer_pincode?.message
+                                  }
+                                </p>
+                              )}
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                State
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.shipped_to_state_id`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={stateOptions}
+                                    value={field.value || ""}
+                                    onChange={(value) => {
+                                      field.onChange(value);
+                                      handleStateChange(value);
+                                    }}
+                                    placeholder="Select State"
+                                    className="w-full"
                                   />
+                                )}
+                              />
+                            </div>
+
+                            <div className="md:col-span-3">
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                Full Address
+                              </label>
+                              <textarea
+                                {...form.register(
+                                  `tickets.${index}.customer_address`,
+                                )}
+                                rows={2}
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 bg-white dark:bg-gray-800 focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                                placeholder="Full Address"
+                              />
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold text-blue-700 dark:text-blue-300 uppercase mb-1">
+                                City
+                              </label>
+                              <Controller
+                                name={`tickets.${index}.shipped_to_city`}
+                                control={form.control}
+                                render={({ field }) => (
+                                  <Combobox
+                                    options={cityOptions}
+                                    value={field.value || ""}
+                                    onChange={field.onChange}
+                                    placeholder="Select City"
+                                    className="w-full"
+                                  />
+                                )}
+                              />
+                            </div>
+                          </div>
+
+                          {/* --- PART 2: MEDIA ATTACHMENTS (ADDED FOR PMN) --- */}
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-blue-100 dark:border-blue-800">
+                            <div className="space-y-2">
+                              <div className="flex justify-between items-center">
+                                <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
+                                  Reference Images
+                                </label>
+                                <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
+                                  Optional
+                                </span>
+                              </div>
+                              <label className="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-blue-300 rounded-xl cursor-pointer bg-white dark:bg-gray-900 hover:bg-blue-50 transition-all group">
+                                <Upload className="w-8 h-8 mb-2 text-blue-400 group-hover:scale-110 transition-transform" />
+                                <p className="text-xs text-gray-500 font-medium text-center px-4">
+                                  Upload multiple reference photos
+                                </p>
+                                <input
+                                  type="file"
+                                  multiple
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={(e) =>
+                                    handleFileChange(
+                                      index,
+                                      "images",
+                                      e.target.files,
+                                    )
+                                  }
+                                />
+                              </label>
+
+                              {ticketFiles[index]?.images &&
+                                ticketFiles[index].images!.length > 0 && (
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    {ticketFiles[index].images?.map(
+                                      (file, fIdx) => (
+                                        <div
+                                          key={fIdx}
+                                          className="group relative text-[10px] bg-blue-100 dark:bg-blue-900 px-2 py-1 rounded border border-blue-200 dark:border-blue-800 truncate max-w-[120px] text-blue-700 dark:text-blue-300"
+                                        >
+                                          {file.name}
+                                        </div>
+                                      ),
+                                    )}
+                                  </div>
+                                )}
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex justify-between items-center">
+                                <label className="block text-sm font-bold text-gray-700 dark:text-gray-200">
+                                  Voice Instructions
+                                </label>
+                                <span className="text-[10px] bg-gray-200 dark:bg-gray-700 text-gray-500 dark:text-gray-400 px-2 py-0.5 rounded-full uppercase">
+                                  Optional
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col items-center justify-center h-32 border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-xl bg-white dark:bg-gray-900 relative">
+                                <div className="flex items-center gap-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => startRecording(index)}
+                                    className="p-4 bg-red-50 text-red-600 rounded-full hover:bg-red-100 active:scale-90 transition-all shadow-sm"
+                                  >
+                                    <Mic className="w-6 h-6" />
+                                  </button>
+
+                                  <div className="text-[11px] leading-tight text-gray-500">
+                                    Record audio instructions <br />
+                                    <span className="text-gray-400">or</span>{" "}
+                                    <label
+                                      htmlFor={`voice-upload-pmn-${index}`}
+                                      className="text-blue-500 hover:underline cursor-pointer font-bold inline-block"
+                                    >
+                                      upload audio
+                                    </label>
+                                    <input
+                                      id={`voice-upload-pmn-${index}`}
+                                      type="file"
+                                      accept="audio/*"
+                                      className="hidden"
+                                      onChange={(e) =>
+                                        handleFileChange(
+                                          index,
+                                          "voice",
+                                          e.target.files,
+                                        )
+                                      }
+                                    />
+                                  </div>
                                 </div>
                               </div>
                             </div>
                           </div>
                         </div>
-                      </div>
-                    )}
+                      )}
 
                     {/* Customization Specific Fields: Optional Images & Voice */}
-                    {["Customization", "Customization-Customer-Query"].includes(currentTicketType) && (
+                    {["Customization", "Customization-Customer-Query"].includes(
+                      currentTicketType,
+                    ) && (
                       <div className="col-span-4 mt-4 p-6 bg-purple-50/50 dark:bg-purple-900/10 rounded-2xl border border-purple-100 dark:border-purple-800 space-y-6">
                         <div className="flex items-center gap-2 pb-2 border-b border-purple-100 dark:border-purple-800">
                           <div className="p-2 bg-purple-100 dark:bg-purple-900 rounded-lg">
@@ -1835,7 +2030,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                   </div>
 
                   {/* ✅ NEW: Currency Dropdown (Visible only for Export-orders) */}
-                  {["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(currentChannelType || "") && (
+                  {[
+                    "Export-orders",
+                    "Amazon-Exports",
+                    "Exports-Exclusive",
+                  ].includes(currentChannelType || "") && (
                     <>
                       <div className="animate-in fade-in slide-in-from-top-1 mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
@@ -1856,7 +2055,8 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                             )}
                           />
                           <p className="text-[10px] text-zinc-500 mt-1 flex items-center gap-1">
-                            <Info className="w-3 h-3" /> This will be used for Excel generation.
+                            <Info className="w-3 h-3" /> This will be used for Excel
+                            generation.
                           </p>
                         </div>
 
@@ -1875,9 +2075,9 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               type="number"
                               min="0"
                               step="0.1"
-                              className="w-full pl-14 pr-4 py-3 border border-gray-300 rounded-xl bg-white text-gray-900 
-      dark:bg-gray-800 dark:border-gray-700 dark:text-white 
-      focus:ring-2 focus:ring-blue-500 focus:border-blue-500 
+                              className="w-full pl-14 pr-4 py-3 border border-gray-300 rounded-xl bg-white text-gray-900
+      dark:bg-gray-800 dark:border-gray-700 dark:text-white
+      focus:ring-2 focus:ring-blue-500 focus:border-blue-500
       text-sm"
                               placeholder="0.00"
                             />
@@ -1896,133 +2096,199 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
                               Add SKUs (Items)
                             </h3>
                           </div>
-                         <button
-    type="button"
-    onClick={() => {
-      const currentItems = form.getValues(`tickets.${index}.export_items`) || [];
-      form.setValue(`tickets.${index}.export_items`, [
-        ...currentItems,
-        { sku_id: 0, quantity: 1, price: 0 }
-      ]);
-    }}
-    className="bg-green-600 text-white px-3 py-1 rounded-md text-xs hover:bg-green-700 transition-colors"
-  >
-    + Add Item
-  </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const currentItems =
+                                form.getValues(`tickets.${index}.export_items`) ||
+                                [];
+                              form.setValue(`tickets.${index}.export_items`, [
+                                ...currentItems,
+                                { sku_id: 0, quantity: 1, price: 0 },
+                              ]);
+                            }}
+                            className="bg-green-600 text-white px-3 py-1 rounded-md text-xs hover:bg-green-700 transition-colors"
+                          >
+                            + Add Item
+                          </button>
 
-  {/* NEW: Import Excel Button */}
-  <label className="bg-white dark:bg-gray-800 border border-green-600 text-green-600 px-3 py-1 rounded-md text-xs hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors cursor-pointer flex items-center gap-1">
-    <Upload className="w-3 h-3" />
-    Import Excel
-    <input
-      type="file"
-      accept=".xlsx, .xls, .csv"
-      className="hidden"
-      onChange={(e) => handleExcelUpload(e, index)}
-    />
-  </label>
+                          {/* NEW: Import Excel Button */}
+                          <label className="bg-white dark:bg-gray-800 border border-green-600 text-green-600 px-3 py-1 rounded-md text-xs hover:bg-green-50 dark:hover:bg-green-900/20 transition-colors cursor-pointer flex items-center gap-1">
+                            <Upload className="w-3 h-3" />
+                            Import Excel
+                            <input
+                              type="file"
+                              accept=".xlsx, .xls, .csv"
+                              className="hidden"
+                              onChange={(e) => handleExcelUpload(e, index)}
+                            />
+                          </label>
 
-  {excelErrors[index]?.length > 0 && (
-  <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl mb-4">
-    <p className="text-xs font-bold text-red-600 flex items-center gap-1">
-      <AlertCircle className="w-3 h-3" /> 
-      The following SKUs from your Excel were not found in the system:
-    </p>
-    <p className="text-[10px] text-red-500 mt-1">
-      {excelErrors[index].join(", ")}
-    </p>
-  </div>
-)}
+                          {excelErrors[index]?.length > 0 && (
+                            <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl mb-4">
+                              <p className="text-xs font-bold text-red-600 flex items-center gap-1">
+                                <AlertCircle className="w-3 h-3" />
+                                The following SKUs from your Excel were not found in
+                                the system:
+                              </p>
+                              <p className="text-[10px] text-red-500 mt-1">
+                                {excelErrors[index].join(", ")}
+                              </p>
+                            </div>
+                          )}
                         </div>
 
                         <div className="space-y-3">
-                          {(form.watch(`tickets.${index}.export_items`) || []).map((item: any, itemIdx: number) => {
-                            const currencySymbol = form.watch(`tickets.${index}.currency`) || "$";
-                            const qty = form.watch(`tickets.${index}.export_items.${itemIdx}.quantity`) || 0;
-                            const price = form.watch(`tickets.${index}.export_items.${itemIdx}.price`) || 0;
-                            const rowTotal = (qty * price).toFixed(2);
+                          {(form.watch(`tickets.${index}.export_items`) || []).map(
+                            (item: any, itemIdx: number) => {
+                              const currencySymbol =
+                                form.watch(`tickets.${index}.currency`) || "$";
+                              const qty =
+                                form.watch(
+                                  `tickets.${index}.export_items.${itemIdx}.quantity`,
+                                ) || 0;
+                              const price =
+                                form.watch(
+                                  `tickets.${index}.export_items.${itemIdx}.price`,
+                                ) || 0;
+                              const rowTotal = (qty * price).toFixed(2);
 
-                            return (
-                              <div key={itemIdx} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm">
-                                <div className="md:col-span-5">
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">SKU *</label>
-                                  <Controller
-                                    name={`tickets.${index}.export_items.${itemIdx}.sku_id`}
-                                    control={form.control}
-                                    render={({ field }) => (
-                                      <Combobox
-                                        options={skuOptions}
-                                        value={String(field.value || "")}
-                                        onChange={(val) => field.onChange(Number(val))}
-                                        placeholder="Search SKU..."
-                                        className="w-full h-9 text-xs"
-                                      />
-                                    )}
-                                  />
-                                </div>
+                              return (
+                                <div
+                                  key={itemIdx}
+                                  className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end bg-white dark:bg-gray-800 p-3 rounded-xl border border-gray-100 dark:border-gray-700 shadow-sm"
+                                >
+                                  <div className="md:col-span-5">
+                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                      SKU *
+                                    </label>
+                                    <Controller
+                                      name={`tickets.${index}.export_items.${itemIdx}.sku_id`}
+                                      control={form.control}
+                                      render={({ field }) => (
+                                        <Combobox
+                                          options={skuOptions}
+                                          value={String(field.value || "")}
+                                          onChange={(val) =>
+                                            field.onChange(Number(val))
+                                          }
+                                          placeholder="Search SKU..."
+                                          className="w-full h-9 text-xs"
+                                        />
+                                      )}
+                                    />
+                                  </div>
 
-                                <div className="md:col-span-2">
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Qty *</label>
-                                  <input
-                                    {...form.register(`tickets.${index}.export_items.${itemIdx}.quantity`)}
-                                    type="number"
-                                    min="1"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-700 text-xs focus:ring-1 focus:ring-green-500 outline-none"
-                                  />
-                                </div>
+                                  <div className="md:col-span-2">
+                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                      Qty *
+                                    </label>
+                                    <input
+                                      {...form.register(
+                                        `tickets.${index}.export_items.${itemIdx}.quantity`,
+                                      )}
+                                      type="number"
+                                      min="1"
+                                      className="w-full border border-gray-300 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-700 text-xs focus:ring-1 focus:ring-green-500 outline-none"
+                                    />
+                                  </div>
 
-                                <div className="md:col-span-2">
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Price ({currencySymbol}) *</label>
-                                  <input
-                                    {...form.register(`tickets.${index}.export_items.${itemIdx}.price`)}
-                                    type="number"
-                                    step="0.01"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-700 text-xs focus:ring-1 focus:ring-green-500 outline-none"
-                                  />
-                                </div>
+                                  <div className="md:col-span-2">
+                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                      Price ({currencySymbol}) *
+                                    </label>
+                                    <input
+                                      {...form.register(
+                                        `tickets.${index}.export_items.${itemIdx}.price`,
+                                      )}
+                                      type="number"
+                                      step="0.01"
+                                      className="w-full border border-gray-300 rounded-lg px-3 py-1.5 bg-white dark:bg-gray-700 text-xs focus:ring-1 focus:ring-green-500 outline-none"
+                                    />
+                                  </div>
 
-                                <div className="md:col-span-2 text-right">
-                                  <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">Total</label>
-                                  <div className="text-sm font-bold text-gray-900 dark:text-white px-2 py-1.5">
-                                    {currencySymbol}{rowTotal}
+                                  <div className="md:col-span-2 text-right">
+                                    <label className="block text-[10px] font-bold text-gray-500 uppercase mb-1">
+                                      Total
+                                    </label>
+                                    <div className="text-sm font-bold text-gray-900 dark:text-white px-2 py-1.5">
+                                      {currencySymbol}
+                                      {rowTotal}
+                                    </div>
+                                  </div>
+
+                                  <div className="md:col-span-1 flex justify-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const currentItems =
+                                          form.getValues(
+                                            `tickets.${index}.export_items`,
+                                          ) || [];
+                                        const newItems = currentItems.filter(
+                                          (_: any, i: number) => i !== itemIdx,
+                                        );
+                                        form.setValue(
+                                          `tickets.${index}.export_items`,
+                                          newItems,
+                                        );
+                                      }}
+                                      className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
+                                    >
+                                      <X className="w-4 h-4" />
+                                    </button>
                                   </div>
                                 </div>
-
-                                <div className="md:col-span-1 flex justify-center">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const currentItems = form.getValues(`tickets.${index}.export_items`) || [];
-                                      const newItems = currentItems.filter((_: any, i: number) => i !== itemIdx);
-                                      form.setValue(`tickets.${index}.export_items`, newItems);
-                                    }}
-                                    className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-lg transition-colors"
-                                  >
-                                    <X className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
+                              );
+                            },
+                          )}
 
                           {/* Summary Section */}
                           <div className="mt-4 pt-4 border-t border-green-100 dark:border-green-800 flex justify-end">
                             <div className="bg-white dark:bg-gray-800 p-4 rounded-xl border border-green-200 dark:border-green-800 shadow-sm min-w-[250px]">
                               <div className="flex justify-between text-xs text-gray-500 mb-1">
                                 <span>Items Total:</span>
-                                <span>{(form.watch(`tickets.${index}.export_items`) || []).reduce((acc: number, item: any) => acc + (item.quantity * item.price), 0).toFixed(2)}</span>
+                                <span>
+                                  {(
+                                    form.watch(`tickets.${index}.export_items`) ||
+                                    []
+                                  )
+                                    .reduce(
+                                      (acc: number, item: any) =>
+                                        acc + item.quantity * item.price,
+                                      0,
+                                    )
+                                    .toFixed(2)}
+                                </span>
                               </div>
                               <div className="flex justify-between text-xs text-gray-500 mb-2">
                                 <span>Courier Charges:</span>
-                                <span>{parseFloat(form.watch(`tickets.${index}.courier_charges`) || "0").toFixed(2)}</span>
+                                <span>
+                                  {parseFloat(
+                                    form.watch(
+                                      `tickets.${index}.courier_charges`,
+                                    ) || "0",
+                                  ).toFixed(2)}
+                                </span>
                               </div>
                               <div className="flex justify-between text-sm font-black text-green-700 dark:text-green-400 border-t border-gray-100 dark:border-gray-700 pt-2">
                                 <span>GRAND TOTAL:</span>
                                 <span>
                                   {form.watch(`tickets.${index}.currency`) || "$"}
                                   {(
-                                    (form.watch(`tickets.${index}.export_items`) || []).reduce((acc: number, item: any) => acc + (item.quantity * item.price), 0) +
-                                    parseFloat(form.watch(`tickets.${index}.courier_charges`) || "0")
+                                    (
+                                      form.watch(`tickets.${index}.export_items`) ||
+                                      []
+                                    ).reduce(
+                                      (acc: number, item: any) =>
+                                        acc + item.quantity * item.price,
+                                      0,
+                                    ) +
+                                    parseFloat(
+                                      form.watch(
+                                        `tickets.${index}.courier_charges`,
+                                      ) || "0",
+                                    )
                                   ).toFixed(2)}
                                 </span>
                               </div>
@@ -2064,10 +2330,11 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
           <button
             type="submit"
             disabled={isSubmitting}
-            className={`font-semibold px-8 py-3 rounded-md transition-colors duration-200 flex items-center justify-center ${isSubmitting
-              ? "bg-blue-800 cursor-not-allowed text-gray-400"
-              : "bg-blue-600 text-white hover:bg-blue-700"
-              }`}
+            className={`font-semibold px-8 py-3 rounded-md transition-colors duration-200 flex items-center justify-center ${
+              isSubmitting
+                ? "bg-blue-800 cursor-not-allowed text-gray-400"
+                : "bg-blue-600 text-white hover:bg-blue-700"
+            }`}
           >
             {isSubmitting ? (
               <>
@@ -2099,8 +2366,6 @@ const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>, ticketIndex: 
             )}
           </button>
         </div>
-
-        
       </div>
     </form>
   );

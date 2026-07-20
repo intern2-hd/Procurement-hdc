@@ -499,11 +499,12 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-@cache.cached(timeout=1800, key_prefix="all_products_v2")
+@cache.cached(timeout=1800, key_prefix="all_products_v2", query_string=True)
 def list_all_products(user_id, user_role):
 
     try:
-        products = Product.get_all_sku_uom_fast()
+        assembling_only = request.args.get("assembling_only", "false").lower() == "true"
+        products = Product.get_all_sku_uom_fast(assembling_only=assembling_only)
 
         if not products:
             return APIResponse.respond({"message": "No Products in Database"}, 204)
