@@ -558,7 +558,6 @@ def send_inventory_update_email(
 
         action_url = f"https://hairdrama-internal-pbdh.onrender.com/project/ticket/direct-update-status?token={token}"
 
-
         ticket_url = "https://procure.hairdrama.in/project-house/Tickets"
 
         # ---- SKU Table Rows ----
@@ -812,6 +811,224 @@ def send_packaging_stock_journal_email(
 
     except Exception as e:
         print(f"❌ Packaging stock journal mail failed: {e}")
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Assembling (WH-Packaging) ticket flow — component deduction sheet emails.
+# Recipients are placeholders; update to real distribution lists.
+# ---------------------------------------------------------------------------
+
+ASSEMBLING_VINCULUM_TO = ["shiva@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_CC = ["shiva@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_TO = ["shiva@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_CC = ["shiva@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_TO = ["shiva@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_CC = ["shiva@hairdramacompany.com"]
+
+
+def send_assembling_vinculum_email(
+    main_recipients,
+    cc_recipients,
+    ticket_id,
+    project_name,
+    bundle_summary,
+    attachment_bytes,
+    attachment_filename,
+):
+    """Sends the Vinculum stock-reduction request with the exploded component sheet attached."""
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not bundle_summary:
+            return False
+
+        subject = (
+            f"Assembling Ticket #{ticket_id} — Vinculum Inventory Reduction Required"
+        )
+
+        bundle_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{b['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">{b['qty']}</td>
+            </tr>
+            """
+            for b in bundle_summary
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Please reduce the qty for the following bundles for
+            <strong>Ticket #{ticket_id}</strong> ({project_name or "N/A"}) with the
+            requested quantity below. The exploded component-level stock
+            adjustment sheet is attached — please process it in Vinculum.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">Bundle SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Requested Qty</th>
+            </tr>
+            {bundle_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+        msg.attach(
+            filename=attachment_filename,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            data=attachment_bytes,
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling Vinculum mail failed: {e}")
+        return False
+
+
+def send_assembling_packaging_email(
+    main_recipients, cc_recipients, ticket_id, packaging_list
+):
+    """Notifies the packaging team to record Tally consumption for assembling packaging materials."""
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not packaging_list:
+            return False
+
+        subject = f"Assembling Ticket #{ticket_id} — Packaging Material Consumption"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{item['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">{item['qty']}</td>
+            </tr>
+            """
+            for item in packaging_list
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Please add the consumption entry in <strong>Tally</strong> for the
+            below packaging materials used against <strong>Ticket #{ticket_id}</strong>,
+            and add the corresponding <strong>Voucher Number in Procure</strong>.
+        </p>
+
+        <p style="color:#b00020;"><strong>Note: Please do NOT close this ticket.</strong>
+        The voucher number here is only for our confirmation records.</p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">Packaging SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling Packaging mail failed: {e}")
+        return False
+
+
+def send_assembling_production_issue_email(
+    main_recipients, cc_recipients, ticket_id, production_list
+):
+    """Notifies the production team to issue raw material / semi-finished items to the assembly unit."""
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not production_list:
+            return False
+
+        subject = f"Assembling Ticket #{ticket_id} — Material Issue Required"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{item['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">{item['qty']}</td>
+            </tr>
+            """
+            for item in production_list
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Please issue the following raw material / semi-finished items to the
+            Assembly unit for <strong>Ticket #{ticket_id}</strong>.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling Production issue mail failed: {e}")
         return False
 
 

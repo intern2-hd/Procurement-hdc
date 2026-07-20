@@ -634,6 +634,10 @@ def list_all(user_id, user_role):
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
+                "is_component_sheet_downloaded": t.is_component_sheet_downloaded,
+                "component_sheet_downloaded_at": t.component_sheet_downloaded_at,
+                "is_production_issue_confirmed": t.is_production_issue_confirmed,
+                "production_issue_confirmed_at": t.production_issue_confirmed_at,
                 "activity_log": t.activity_log,
                 "location": t.location,
                 "myntra_status": (
@@ -1151,6 +1155,10 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "status_remarks": ticket.status_remarks,
             "assigned_department": ticket.assigned_department,
             "tally_voucher_no": ticket.tally_voucher_number,
+            "is_component_sheet_downloaded": ticket.is_component_sheet_downloaded,
+            "component_sheet_downloaded_at": ticket.component_sheet_downloaded_at,
+            "is_production_issue_confirmed": ticket.is_production_issue_confirmed,
+            "production_issue_confirmed_at": ticket.production_issue_confirmed_at,
             "start_date": ticket.start_date,
             "completion_date": ticket.completion_date,
             "activity_log": ticket.activity_log,
@@ -1232,6 +1240,10 @@ def get_all_sub_tickets(user_id, user_role):
                 "status_remarks": t.status_remarks,
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
+                "is_component_sheet_downloaded": t.is_component_sheet_downloaded,
+                "component_sheet_downloaded_at": t.component_sheet_downloaded_at,
+                "is_production_issue_confirmed": t.is_production_issue_confirmed,
+                "production_issue_confirmed_at": t.production_issue_confirmed_at,
                 "activity_log": t.activity_log,
                 "skus": [
                     {
@@ -2570,6 +2582,18 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                 ),
                 "assigned_department": t.assigned_department,
                 "tally_voucher_no": t.tally_voucher_number,
+                "is_component_sheet_downloaded": t.is_component_sheet_downloaded,
+                "component_sheet_downloaded_at": (
+                    t.component_sheet_downloaded_at.isoformat()
+                    if t.component_sheet_downloaded_at
+                    else None
+                ),
+                "is_production_issue_confirmed": t.is_production_issue_confirmed,
+                "production_issue_confirmed_at": (
+                    t.production_issue_confirmed_at.isoformat()
+                    if t.production_issue_confirmed_at
+                    else None
+                ),
                 "skus": [
                     {
                         "id": ts.id,
@@ -2689,6 +2713,10 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                 "status_remarks": root.status_remarks,
                 "assigned_department": root.assigned_department,
                 "tally_voucher_no": root.tally_voucher_number,
+                "is_component_sheet_downloaded": root.is_component_sheet_downloaded,
+                "component_sheet_downloaded_at": root.component_sheet_downloaded_at,
+                "is_production_issue_confirmed": root.is_production_issue_confirmed,
+                "production_issue_confirmed_at": root.production_issue_confirmed_at,
                 # skus for this root (may be empty)
                 "skus": skus_by_ticket.get(root.project_id, []),
                 # will populate direct sub-tickets (one level deep)
@@ -2720,6 +2748,10 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "status_remarks": sub.status_remarks,
                     "assigned_department": sub.assigned_department,
                     "tally_voucher_no": sub.tally_voucher_number,
+                    "is_component_sheet_downloaded": sub.is_component_sheet_downloaded,
+                    "component_sheet_downloaded_at": sub.component_sheet_downloaded_at,
+                    "is_production_issue_confirmed": sub.is_production_issue_confirmed,
+                    "production_issue_confirmed_at": sub.production_issue_confirmed_at,
                     # skus for this sub-ticket
                     "skus": skus_by_ticket.get(sub.project_id, []),
                 }

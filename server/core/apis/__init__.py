@@ -58,6 +58,7 @@ from core.apis.procurement.overview import procurement_dashboard_bp
 
 
 from core.apis.project.Ticket import ticket_resources
+from core.apis.project.Ticket_assembling import ticket_assembling_resources
 from core.apis.dashboard.sales import sales_resources
 
 from core.apis.project.SubProject import subProject_resources
@@ -66,7 +67,9 @@ from core.apis.project.pendency import pendency_resources
 from core.apis.procurement.gate_entry_point import gate_entry_resource
 from core.apis.procurement.payments import payment_status_resources
 from core.apis.project.Blinkit_file_processing import Blinkit_file_processing_resources
-from core.apis.project.MyntraSjit_file_processing import MyntraSjit_file_processing_resources
+from core.apis.project.MyntraSjit_file_processing import (
+    MyntraSjit_file_processing_resources,
+)
 from core.apis.project.Amazon_file_processing import Amazon_file_processing_resources
 from core.apis.project.Pmn_file import Pmn_file_processing_resources
 from core.apis.project.Hamleys_file_processing import Hamleys_file_processing_resources
@@ -123,6 +126,7 @@ ALL_API_ROUTES = [
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
     (ticket_resources, "/project/ticket"),
+    (ticket_assembling_resources, "/project/ticket"),
     (profitability_dashboard_bp, "/api/dashboard"),
     (reliability_dashboard_bp, "/api/dashboard"),
     (combined_dashboard_bp, "/api/dashboard"),

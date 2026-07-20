@@ -48,6 +48,8 @@ import { formatDateGlobal } from "../ui/GlobalDateFormat";
 
 import { OpenAPI } from "@/middleware/core/OpenAPI";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import AssemblingComponentPanel from "./AssemblingComponentPanel";
+import MissingBinDialog, { MissingBinSku } from "./MissingBinDialog";
 
 interface SkuQty {
   sku_id: number;
@@ -143,6 +145,16 @@ export default function TicketPreview({
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
   const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
+
+  // ✅ Assembling (WH-Packaging) component deduction sheet flow
+  const [assemblingDownloading, setAssemblingDownloading] = useState(false);
+  const [missingBinDialogOpen, setMissingBinDialogOpen] = useState(false);
+  const [missingBinSkus, setMissingBinSkus] = useState<MissingBinSku[]>([]);
+  const [missingBinValues, setMissingBinValues] = useState<Record<number, string>>(
+    {},
+  );
+  const [missingBinSubmitting, setMissingBinSubmitting] = useState(false);
+  const [confirmingProductionIssue, setConfirmingProductionIssue] = useState(false);
 
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
@@ -248,6 +260,135 @@ export default function TicketPreview({
       toast.error("Sync failed");
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Assembling (WH-Packaging) component deduction sheet flow
+  // ---------------------------------------------------------------------
+  const triggerBase64Download = (base64Data: string, filename: string) => {
+    const byteChars = atob(base64Data);
+    const byteNumbers = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNumbers[i] = byteChars.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  };
+
+  const applyAssemblingTicketPatch = (
+    ticketId: number,
+    patch: Partial<TicketBifurcation>,
+  ) => {
+    setStatusTickets((prev) =>
+      prev.map((t) => (t.project_id === ticketId ? { ...t, ...patch } : t)),
+    );
+    setPrintTicket((prev) =>
+      prev && prev.project_id === ticketId ? { ...prev, ...patch } : prev,
+    );
+  };
+
+  const handleDownloadDeductionSheet = async (
+    ticketId: number,
+    binOverrides?: Record<number, string>,
+  ) => {
+    if (assemblingDownloading || missingBinSubmitting) return;
+
+    if (binOverrides) setMissingBinSubmitting(true);
+    else setAssemblingDownloading(true);
+
+    try {
+      const res = await TicketServices.downloadAssemblingDeductionSheet(
+        ticketId,
+        binOverrides,
+      );
+      const payload = res;
+
+      triggerBase64Download(payload.file_base64, payload.filename);
+      toast.success("Component deduction sheet downloaded and notifications sent.");
+
+      applyAssemblingTicketPatch(ticketId, {
+        is_component_sheet_downloaded: payload.is_component_sheet_downloaded,
+        component_sheet_downloaded_at: payload.component_sheet_downloaded_at,
+        is_production_issue_confirmed: payload.is_production_issue_confirmed,
+        production_issue_confirmed_at: payload.production_issue_confirmed_at,
+      });
+
+      setMissingBinDialogOpen(false);
+      setMissingBinSkus([]);
+      setMissingBinValues({});
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      const missing = inner?.missing_bin_skus;
+
+      if (Array.isArray(missing) && missing.length > 0) {
+        setMissingBinSkus(missing);
+        setMissingBinValues((prev) => {
+          const next = { ...prev };
+          missing.forEach((m: MissingBinSku) => {
+            if (!(m.sku_id in next)) next[m.sku_id] = "";
+          });
+          return next;
+        });
+        setMissingBinDialogOpen(true);
+      } else {
+        toast.error(
+          inner?.message || "Failed to download the component deduction sheet",
+        );
+      }
+    } finally {
+      setAssemblingDownloading(false);
+      setMissingBinSubmitting(false);
+    }
+  };
+
+  const handleMissingBinSubmit = async () => {
+    if (!viewTicketId) return;
+
+    for (const s of missingBinSkus) {
+      if (!(missingBinValues[s.sku_id] || "").trim()) {
+        toast.error(`Please enter a bin for ${s.sku}`);
+        return;
+      }
+    }
+
+    const overrides: Record<number, string> = {};
+    missingBinSkus.forEach((s) => {
+      overrides[s.sku_id] = missingBinValues[s.sku_id].trim();
+    });
+
+    await handleDownloadDeductionSheet(viewTicketId, overrides);
+  };
+
+  const handleConfirmProductionIssue = async () => {
+    if (!viewTicketId || confirmingProductionIssue) return;
+    setConfirmingProductionIssue(true);
+    try {
+      const res =
+        await TicketServices.confirmAssemblingProductionIssue(viewTicketId);
+      const payload = res;
+      toast.success("Production issue confirmed.");
+      applyAssemblingTicketPatch(viewTicketId, {
+        is_production_issue_confirmed: payload.is_production_issue_confirmed,
+        production_issue_confirmed_at: payload.production_issue_confirmed_at,
+      });
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      toast.error(inner?.message || "Failed to confirm production issue");
+    } finally {
+      setConfirmingProductionIssue(false);
     }
   };
 
@@ -1674,13 +1815,16 @@ export default function TicketPreview({
                           </Button>
                         )}
 
-                        {/* ✏️ Edit SKUs */}
-                        <button
-                          onClick={() => handleEditSkus(ticket)}
-                          className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
-                        >
-                          <Pencil size={14} /> Add SKUs
-                        </button>
+                        {/* ✏️ Edit SKUs — locked once the Assembling component
+                            deduction sheet has been downloaded */}
+                        {!ticket.is_component_sheet_downloaded && (
+                          <button
+                            onClick={() => handleEditSkus(ticket)}
+                            className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
+                          >
+                            <Pencil size={14} /> Add SKUs
+                          </button>
+                        )}
                       </div>
                     </td>
 
@@ -1819,12 +1963,17 @@ export default function TicketPreview({
                               }
 
                               try {
-                                await TicketServices.updateTallyVoucher(
-                                  ticket.project_id,
-                                  {
-                                    tally_voucher_no: value,
-                                  },
-                                );
+                                if (ticket.ticket_type === "Assembling") {
+                                  await TicketServices.setAssemblingTallyVoucher(
+                                    ticket.project_id,
+                                    { tally_voucher_no: value },
+                                  );
+                                } else {
+                                  await TicketServices.updateTallyVoucher(
+                                    ticket.project_id,
+                                    { tally_voucher_no: value },
+                                  );
+                                }
 
                                 // 🔒 Lock it in UI
                                 setStatusTickets((prev) =>
@@ -1836,8 +1985,13 @@ export default function TicketPreview({
                                 );
 
                                 toast.success("Voucher saved");
-                              } catch {
-                                toast.error("Failed to save voucher");
+                              } catch (error: any) {
+                                const backendData =
+                                  error?.response?.data || error?.body || null;
+                                const inner = backendData?.data || backendData;
+                                toast.error(
+                                  inner?.message || "Failed to save voucher",
+                                );
                               }
                             }}
                           />
@@ -2117,6 +2271,27 @@ export default function TicketPreview({
               </div>
             )}
 
+            {isAssemblingViewTicket && viewTicketId && (
+              <AssemblingComponentPanel
+                isComponentSheetDownloaded={Boolean(
+                  printTicket?.is_component_sheet_downloaded,
+                )}
+                componentSheetDownloadedAt={
+                  printTicket?.component_sheet_downloaded_at
+                }
+                isProductionIssueConfirmed={Boolean(
+                  printTicket?.is_production_issue_confirmed,
+                )}
+                productionIssueConfirmedAt={
+                  printTicket?.production_issue_confirmed_at
+                }
+                isDownloading={assemblingDownloading}
+                onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
+                isConfirmingProduction={confirmingProductionIssue}
+                onConfirmProduction={handleConfirmProductionIssue}
+              />
+            )}
+
             {/* 🔘 FOOTER */}
             <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
               {canPrintSkus && (
@@ -2175,6 +2350,21 @@ export default function TicketPreview({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* ✳️ Missing Bin Dialog — stacked above the View SKU dialog */}
+        <MissingBinDialog
+          open={missingBinDialogOpen}
+          onClose={() => {
+            if (!missingBinSubmitting) setMissingBinDialogOpen(false);
+          }}
+          skus={missingBinSkus}
+          values={missingBinValues}
+          onChange={(skuId, value) =>
+            setMissingBinValues((prev) => ({ ...prev, [skuId]: value }))
+          }
+          isSubmitting={missingBinSubmitting}
+          onSubmit={handleMissingBinSubmit}
+        />
 
         {/* ✳️ Follow-on Remark Modal */}
         <Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
