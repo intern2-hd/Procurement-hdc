@@ -406,11 +406,23 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
         file_bytes = _build_vinculum_sheet(finished_goods_list)
         filename = f"ticket_{ticket_id}_component_deduction_sheet.xlsx"
 
+        # Fetch emails for CC lists (Owner, Requester, Action done by)
+        dynamic_cc = []
+        for uid in (ticket.owner_id, ticket.requester_id, user_id):
+            if uid:
+                email = get_user_email_by_id(uid)
+                if email and email not in dynamic_cc:
+                    dynamic_cc.append(email)
+
+        vinculum_cc = list(set(ASSEMBLING_VINCULUM_CC + dynamic_cc))
+        packaging_cc = list(set(ASSEMBLING_PACKAGING_CC + dynamic_cc))
+        production_cc = list(set(ASSEMBLING_PRODUCTION_CC + dynamic_cc))
+
         # --- Send all required mails. All-or-nothing: if any required mail
         # fails, roll back (discard bin overrides) and do not lock the ticket. ---
         vinculum_sent = send_assembling_vinculum_email(
             main_recipients=ASSEMBLING_VINCULUM_TO,
-            cc_recipients=ASSEMBLING_VINCULUM_CC,
+            cc_recipients=vinculum_cc,
             ticket_id=ticket_id,
             project_name=ticket.project_name,
             bundle_summary=bundle_summary,
@@ -429,7 +441,7 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
         if packaging_list:
             packaging_sent = send_assembling_packaging_email(
                 main_recipients=ASSEMBLING_PACKAGING_TO,
-                cc_recipients=ASSEMBLING_PACKAGING_CC,
+                cc_recipients=packaging_cc,
                 ticket_id=ticket_id,
                 packaging_list=[
                     {"sku": i["product"].sku, "qty": i["qty"]} for i in packaging_list
@@ -447,7 +459,7 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
         if production_list:
             production_sent = send_assembling_production_issue_email(
                 main_recipients=ASSEMBLING_PRODUCTION_TO,
-                cc_recipients=ASSEMBLING_PRODUCTION_CC,
+                cc_recipients=production_cc,
                 ticket_id=ticket_id,
                 production_list=[
                     {"sku": i["product"].sku, "qty": i["qty"]} for i in production_list
@@ -811,10 +823,21 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
             for row in rows
         ]
 
+        # Fetch emails for CC lists (Owner, Requester, Action done by)
+        dynamic_cc = []
+        for uid in (ticket.owner_id, ticket.requester_id, user_id):
+            if uid:
+                email = get_user_email_by_id(uid)
+                if email and email not in dynamic_cc:
+                    dynamic_cc.append(email)
+
+        vinculum_cc = list(set(ASSEMBLING_VINCULUM_CC + dynamic_cc))
+        packaging_cc = list(set(ASSEMBLING_PACKAGING_CC + dynamic_cc))
+
         # --- Send both required mails. All-or-nothing. ---
         vinculum_sent = send_assembling_bundle_inventory_increase_email(
             main_recipients=ASSEMBLING_VINCULUM_TO,
-            cc_recipients=ASSEMBLING_VINCULUM_CC,
+            cc_recipients=vinculum_cc,
             ticket_id=ticket_id,
             project_name=ticket.project_name,
             bundle_summary=bundle_summary,
@@ -832,7 +855,7 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
 
         production_entry_sent = send_assembling_bundle_production_entry_email(
             main_recipients=ASSEMBLING_PACKAGING_TO,
-            cc_recipients=ASSEMBLING_PACKAGING_CC,
+            cc_recipients=packaging_cc,
             ticket_id=ticket_id,
             bundle_summary=bundle_summary,
             is_final=is_final,

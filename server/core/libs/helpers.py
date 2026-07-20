@@ -819,12 +819,12 @@ def send_packaging_stock_journal_email(
 # Recipients are placeholders; update to real distribution lists.
 # ---------------------------------------------------------------------------
 
-ASSEMBLING_VINCULUM_TO = ["shiva@hairdramacompany.com"]
-ASSEMBLING_VINCULUM_CC = ["shiva@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_TO = ["shiva@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_CC = ["shiva@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_TO = ["shiva@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_CC = ["shiva@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
 
 
 def send_assembling_vinculum_email(
