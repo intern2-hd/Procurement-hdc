@@ -29,6 +29,7 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import { CachedImage } from "@/components/ui/cached-image";
 
 // Props for our new table
 interface PendencyTableProps {
@@ -278,14 +279,11 @@ export const columns: ColumnDef<OrderSku>[] = [
             </HoverCardTrigger>
             <HoverCardContent className="w-68 text-center">
               {imageUrl ? (
-                <img
+                <CachedImage
                   src={imageUrl}
                   alt={sku}
                   className="h-60 w-60 object-cover rounded-md mx-auto"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src =
-                      "https://placehold.co/160x160/27272a/71717a?text=No+Image";
-                  }}
+                  skeletonClassName="h-60 w-60 rounded-md mx-auto"
                 />
               ) : (
                 <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md mx-auto">
