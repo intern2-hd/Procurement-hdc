@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { CachedImage } from "@/components/ui/cached-image";
 
 // ── Node (identical to PRLifecycleDialog) ─────────────────────────────────────
 const Node = ({
@@ -724,20 +725,22 @@ function SkuCard({
                     className="relative w-10 h-10 border rounded-lg overflow-hidden cursor-zoom-in hover:border-indigo-500 transition-all bg-slate-50 dark:bg-slate-900 group flex-shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <img
+                    <CachedImage
                       src={item.image_url}
                       alt={item.product_name}
                       className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                      skeletonClassName="w-full h-full"
                     />
                   </div>
                 </PopoverTrigger>
                 <PopoverContent className="w-80 p-0 border-none bg-transparent shadow-none">
                   <div className="bg-white dark:bg-slate-900 p-1 rounded-xl border-4 border-indigo-500/20 shadow-2xl flex flex-col items-center">
                     <div className="w-full aspect-square bg-slate-50 dark:bg-slate-950 rounded-lg flex items-center justify-center overflow-hidden border border-slate-100 dark:border-slate-800">
-                      <img
+                      <CachedImage
                         src={item.image_url}
                         alt={item.product_name}
                         className="max-w-full max-h-full object-contain"
+                        skeletonClassName="w-full h-full"
                       />
                     </div>
                     <div className="mt-3 text-center text-[10px] text-muted-foreground font-bold pb-1 uppercase tracking-wider">

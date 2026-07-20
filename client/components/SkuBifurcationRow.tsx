@@ -30,6 +30,7 @@ import {
   CarouselPrevious,
 } from "./ui/carousel";
 import { rfqForm } from "./add-rfq-form";
+import { CachedImage } from "@/components/ui/cached-image";
 
 // --- Component Props Definition ---
 interface SkuBifurcationRowProps {
@@ -499,10 +500,11 @@ const SkuBifurcationRowComponent = ({
                         key={`${url}-${i}`}
                         className="flex justify-center overflow-hidden rounded-md"
                       >
-                        <img
+                        <CachedImage
                           src={url}
                           alt={`Product image ${i + 1}`}
                           className="w-full h-full max-h-36 object-contain"
+                          skeletonClassName="w-full max-h-36"
                         />
                       </CarouselItem>
                     ))}
