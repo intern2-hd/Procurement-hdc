@@ -31,6 +31,7 @@ import {
 import { mrForm, getFilteredSkuOptions, AddMRProps } from "./add-mr-form"; // Import necessary types and logic
 import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
+import { CachedImage } from "@/components/ui/cached-image";
 
 // --- Component Props Definition ---
 interface MrSkuBifurcationRowProps {
@@ -726,10 +727,11 @@ const MrSkuBifurcationRowComponent = ({
                         key={`${url}-${i}`}
                         className="flex justify-center overflow-hidden rounded-md"
                       >
-                        <img
+                        <CachedImage
                           src={url}
                           alt={`Product image ${i + 1}`}
                           className="w-full h-full max-h-36 object-contain"
+                          skeletonClassName="w-full max-h-36"
                         />
                       </CarouselItem>
                     ))}

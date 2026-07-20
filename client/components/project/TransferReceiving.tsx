@@ -9,6 +9,7 @@ import { TransferServices } from "@/middleware/services/project-house/transferSe
 import { TransferDetails, TransferSkuDetails } from "@/middleware/models/project-house/Transfer";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
+import { CachedImage } from "@/components/ui/cached-image";
 
 interface TransferReceivingProps {
   open: boolean;
@@ -136,7 +137,7 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
                     {/* SKU Info */}
                     <div className="col-span-3 flex items-center gap-3">
                       {item.image_url ? (
-                        <img src={item.image_url} alt="sku" className="h-10 w-10 rounded object-cover border" />
+                        <CachedImage src={item.image_url} alt="sku" className="h-10 w-10 rounded object-cover border" skeletonClassName="h-10 w-10 rounded" />
                       ) : (
                         <div className="h-10 w-10 rounded bg-gray-100 flex items-center justify-center text-xs text-gray-400">Img</div>
                       )}

@@ -3,6 +3,7 @@ import { useInView } from "react-intersection-observer";
 import { Product } from "@/middleware/models/product-master/Product";
 import { Badge } from "@/components/ui/badge";
 import { Check, X } from "lucide-react";
+import { CachedImage } from "@/components/ui/cached-image";
 
 interface ProductCardGridProps {
   products: Product[];
@@ -70,15 +71,17 @@ const LazyProductCard = ({
     >
       <div className="p-3 md:p-4">
         <div className="relative w-full aspect-[4/3] rounded-lg md:rounded-xl overflow-hidden bg-gray-100 flex items-center justify-center">
-          {product.image_url && inView ? (
-            <img
-              src={getImageUrl(product.image_url.split(",")[0])}
-              alt={product.name}
-              className="absolute inset-0 w-full h-full object-cover"
-              loading="lazy"
-            />
-          ) : product.image_url ? (
-            <div className="absolute inset-0 bg-gray-200 animate-pulse"></div>
+          {product.image_url ? (
+            inView ? (
+              <CachedImage
+                src={product.image_url.split(",")[0]}
+                alt={product.name}
+                className="absolute inset-0 w-full h-full object-cover"
+                skeletonClassName="absolute inset-0 bg-gray-200"
+              />
+            ) : (
+              <div className="absolute inset-0 bg-gray-200 animate-pulse" />
+            )
           ) : (
             <div className="text-gray-400 text-sm z-10">No Image</div>
           )}

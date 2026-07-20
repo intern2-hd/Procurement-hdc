@@ -24,6 +24,7 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import { Button } from "@/components/ui/button";
+import { CachedImage } from "@/components/ui/cached-image";
 
 interface SkuSummaryProps {
   onTicketClick: (sku: string, totalQty: number) => void;
@@ -400,14 +401,11 @@ export function SkuSummary({
                       </HoverCardTrigger>
                       <HoverCardContent className="w-68 text-center">
                         {row.image_url ? (
-                          <img
+                          <CachedImage
                             src={row.image_url}
                             alt={row.sku}
                             className="h-60 w-60 object-cover rounded-md"
-                            onError={(e) => {
-                              (e.target as HTMLImageElement).src =
-                                "https://placehold.co/160x160/27272a/71717a?text=No+Image";
-                            }}
+                            skeletonClassName="h-60 w-60 rounded-md"
                           />
                         ) : (
                           <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md">
