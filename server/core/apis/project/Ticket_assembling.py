@@ -855,6 +855,22 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
             ts.sent_qty_added_at = helpers.get_ist_now()
             db.session.add(ts)
 
+            # Push the assembled bundle quantity to the hero allocation bucket
+            product = ts.sku
+            if product and ts.sent_qty > 0:
+                try:
+                    from core.apis.planner.hero_planner import (
+                        push_to_hero_allocation_bucket,
+                    )
+
+                    push_to_hero_allocation_bucket(
+                        product.sku, ts.sent_qty, "TICKET_ASSEMBLING", ticket_id
+                    )
+                except Exception as e:
+                    print(
+                        f"Failed to push assembling ticket allocation to hero bucket: {e}"
+                    )
+
         ticket.is_locked = True
         ticket.is_final = is_final
 
