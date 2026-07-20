@@ -462,4 +462,41 @@ export class TicketServices {
       },
     });
   }
+
+  public static saveAssemblingBundleReceivedQty(
+    ticketId: number,
+    payload: {
+      is_final: boolean;
+      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      bin_overrides?: Record<number, string>;
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/assembling/${ticketId}/save-bundle-received-qty`,
+      body: payload,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        409: ``, // missing bin locations — backend message + missing_bin_skus passed through
+        500: `Internal server error`,
+      },
+    });
+  }
+
+  public static unlockAssemblingBundleQty(
+    ticketId: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/assembling/${ticketId}/unlock-bundle-qty`,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
+    });
+  }
 }

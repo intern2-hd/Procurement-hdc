@@ -1032,6 +1032,202 @@ def send_assembling_production_issue_email(
         return False
 
 
+def send_assembling_bundle_inventory_increase_email(
+    main_recipients,
+    cc_recipients,
+    ticket_id,
+    project_name,
+    bundle_summary,
+    attachment_bytes,
+    attachment_filename,
+):
+    """Sends the Vinculum stock-increase request for received/assembled bundle
+    quantities, with the exploded bundle-level stock adjustment sheet attached."""
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not bundle_summary:
+            return False
+
+        subject = (
+            f"Assembling Ticket #{ticket_id} — Vinculum Inventory Increase Required"
+        )
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{b['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">{b['qty']}</td>
+            </tr>
+            """
+            for b in bundle_summary
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Please do an inventory <strong>increase</strong> for the following
+            bundles for <strong>Ticket #{ticket_id}</strong> ({project_name or "N/A"})
+            with the received quantity below. The stock adjustment sheet is attached.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">Bundle SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Received Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+        msg.attach(
+            filename=attachment_filename,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            data=attachment_bytes,
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling bundle inventory-increase mail failed: {e}")
+        return False
+
+
+def send_assembling_bundle_production_entry_email(
+    main_recipients, cc_recipients, ticket_id, bundle_summary, is_final
+):
+    """Notifies Tally to make the production entry for received bundle quantities,
+    then either unlock the ticket (more rounds coming) or close it (final round)."""
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not bundle_summary:
+            return False
+
+        subject = f"Assembling Ticket #{ticket_id} — Production Entry Required"
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;">{b['sku']}</td>
+                <td style="padding:8px;border:1px solid #ddd;text-align:center;">{b['qty']}</td>
+            </tr>
+            """
+            for b in bundle_summary
+        )
+
+        action_text = (
+            "then <strong>Close the ticket</strong> — this is the final round."
+            if is_final
+            else "then <strong>Unlock the ticket</strong> so the next received qty round can be added."
+        )
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Please make the production entry in <strong>Tally</strong> for the
+            below bundle SKUs received against <strong>Ticket #{ticket_id}</strong>,
+            and {action_text}
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:10px;">
+            <tr style="background:#f2f2f2;">
+                <th style="padding:8px;border:1px solid #ddd;">Bundle SKU</th>
+                <th style="padding:8px;border:1px solid #ddd;">Received Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling bundle production-entry mail failed: {e}")
+        return False
+
+
+def send_assembling_unlock_notification_email(
+    to_recipients, cc_recipients, ticket_id, is_final
+):
+    """Notifies the owner (To) and requester + actor (CC) that an Assembling
+    ticket's bundle-qty round was unlocked, or that the ticket was closed."""
+    try:
+        mail = setup_mail()
+
+        if not to_recipients:
+            return False
+
+        if is_final:
+            subject = f"Assembling Ticket #{ticket_id} — Closed"
+            action_text = "has been <strong>closed</strong> after the final production entry confirmation."
+        else:
+            subject = f"Assembling Ticket #{ticket_id} — Unlocked"
+            action_text = "has been <strong>unlocked</strong> and is ready for the next received qty round."
+
+        html_body = f"""
+        <p>Hello,</p>
+
+        <p>
+            Ticket <strong>#{ticket_id}</strong> {action_text}
+        </p>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=to_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling unlock notification mail failed: {e}")
+        return False
+
+
 def send_status_update_email(
     recipients, ticket_id, old_status, new_status, project_name, remarks=None
 ):

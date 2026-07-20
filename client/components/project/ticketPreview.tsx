@@ -156,6 +156,22 @@ export default function TicketPreview({
   const [missingBinSubmitting, setMissingBinSubmitting] = useState(false);
   const [confirmingProductionIssue, setConfirmingProductionIssue] = useState(false);
 
+  // ✅ Assembling bundle received-qty (Vinculum-up) flow
+  const [bundleQtyMissingBinDialogOpen, setBundleQtyMissingBinDialogOpen] =
+    useState(false);
+  const [bundleQtyMissingBinSkus, setBundleQtyMissingBinSkus] = useState<
+    MissingBinSku[]
+  >([]);
+  const [bundleQtyMissingBinValues, setBundleQtyMissingBinValues] = useState<
+    Record<number, string>
+  >({});
+  const [bundleQtyMissingBinSubmitting, setBundleQtyMissingBinSubmitting] =
+    useState(false);
+  const [pendingBundleQtyPayload, setPendingBundleQtyPayload] = useState<{
+    is_final: boolean;
+    completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+  } | null>(null);
+
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
 
@@ -659,10 +675,147 @@ export default function TicketPreview({
     }
   };
 
+  // ---------------------------------------------------------------------
+  // Assembling — bundle received qty (Vinculum-up sheet) flow
+  // ---------------------------------------------------------------------
+  const saveBundleReceivedQty = async (
+    payload: {
+      is_final: boolean;
+      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+    },
+    binOverrides?: Record<number, string>,
+  ) => {
+    if (!selectedCompletionTicketId) return false;
+
+    try {
+      const res = await TicketServices.saveAssemblingBundleReceivedQty(
+        selectedCompletionTicketId,
+        { ...payload, bin_overrides: binOverrides },
+      );
+      const data = res;
+
+      triggerBase64Download(data.file_base64, data.filename);
+      toast.success("Bundle inventory-increase sheet sent and ticket locked.");
+
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? {
+                ...t,
+                is_locked: data.is_locked,
+                skus: t.skus.map((sku) => {
+                  const updated = (data.skus || []).find(
+                    (s: any) => s.sku_id === sku.sku_id,
+                  );
+                  return updated
+                    ? {
+                        ...sku,
+                        completion_qty: updated.completion_qty,
+                        sent_qty: updated.sent_qty,
+                      }
+                    : sku;
+                }),
+              }
+            : t,
+        ),
+      );
+
+      setBundleQtyMissingBinDialogOpen(false);
+      setBundleQtyMissingBinSkus([]);
+      setBundleQtyMissingBinValues({});
+      setPendingBundleQtyPayload(null);
+      setCompletionDialogOpen(false);
+      return true;
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      const missing = inner?.missing_bin_skus;
+
+      if (Array.isArray(missing) && missing.length > 0) {
+        setBundleQtyMissingBinSkus(missing);
+        setBundleQtyMissingBinValues((prev) => {
+          const next = { ...prev };
+          missing.forEach((m: MissingBinSku) => {
+            if (!(m.sku_id in next)) next[m.sku_id] = "";
+          });
+          return next;
+        });
+        setPendingBundleQtyPayload(payload);
+        setBundleQtyMissingBinDialogOpen(true);
+      } else {
+        toast.error(inner?.message || "Failed to save received qty");
+      }
+      return false;
+    }
+  };
+
+  const handleBundleQtyMissingBinSubmit = async () => {
+    if (!pendingBundleQtyPayload) return;
+
+    for (const s of bundleQtyMissingBinSkus) {
+      if (!(bundleQtyMissingBinValues[s.sku_id] || "").trim()) {
+        toast.error(`Please enter a bin for ${s.sku}`);
+        return;
+      }
+    }
+
+    const overrides: Record<number, string> = {};
+    bundleQtyMissingBinSkus.forEach((s) => {
+      overrides[s.sku_id] = bundleQtyMissingBinValues[s.sku_id].trim();
+    });
+
+    setBundleQtyMissingBinSubmitting(true);
+    try {
+      await saveBundleReceivedQty(pendingBundleQtyPayload, overrides);
+    } finally {
+      setBundleQtyMissingBinSubmitting(false);
+    }
+  };
+
+  const handleUnlockBundleQty = async () => {
+    if (!selectedCompletionTicketId || isUnlocking) return;
+    try {
+      setIsUnlocking(true);
+      await TicketServices.unlockAssemblingBundleQty(selectedCompletionTicketId);
+
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? { ...t, is_locked: false }
+            : t,
+        ),
+      );
+
+      toast.success(`🔓 Ticket #${selectedCompletionTicketId} unlocked`);
+      setCompletionDialogOpen(false);
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      toast.error(inner?.message || "Failed to unlock ticket");
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
   const handleSaveCompletionSkus = async (payload: {
     is_final: boolean;
     completion_skus: SkuCompletionQty[];
   }) => {
+    const assemblingTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+
+    if (assemblingTicket?.ticket_type === "Assembling") {
+      return saveBundleReceivedQty({
+        is_final: Boolean(payload.is_final),
+        completion_skus: payload.completion_skus.map((s) => ({
+          sku_id: s.sku_id,
+          qty: s.qty,
+          received_qty: s.received_qty ?? 0,
+        })),
+      });
+    }
+
     if (!selectedCompletionTicketId) return false;
 
     try {
@@ -804,6 +957,14 @@ export default function TicketPreview({
   const handleUnlockCompletionTicket = async () => {
     if (!selectedCompletionTicketId) return;
     if (isUnlocking) return;
+
+    const assemblingTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+    if (assemblingTicket?.ticket_type === "Assembling") {
+      return handleUnlockBundleQty();
+    }
+
     try {
       setIsUnlocking(true);
       await TicketServices.unlockTicket(selectedCompletionTicketId);
@@ -2366,6 +2527,25 @@ export default function TicketPreview({
           onSubmit={handleMissingBinSubmit}
         />
 
+        {/* ✳️ Missing Bin Dialog — bundle received-qty flow, stacked above
+            the Add Completion Qty dialog */}
+        <MissingBinDialog
+          open={bundleQtyMissingBinDialogOpen}
+          onClose={() => {
+            if (!bundleQtyMissingBinSubmitting) {
+              setBundleQtyMissingBinDialogOpen(false);
+              setPendingBundleQtyPayload(null);
+            }
+          }}
+          skus={bundleQtyMissingBinSkus}
+          values={bundleQtyMissingBinValues}
+          onChange={(skuId, value) =>
+            setBundleQtyMissingBinValues((prev) => ({ ...prev, [skuId]: value }))
+          }
+          isSubmitting={bundleQtyMissingBinSubmitting}
+          onSubmit={handleBundleQtyMissingBinSubmit}
+        />
+
         {/* ✳️ Follow-on Remark Modal */}
         <Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
           <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-md">
@@ -2593,6 +2773,13 @@ export default function TicketPreview({
               onSaveSent={handleSaveSentSkus}
               ticketType={selectedTicket?.ticket_type}
               isLocked={isLocked}
+              isComponentSheetDownloaded={Boolean(
+                selectedTicket?.is_component_sheet_downloaded,
+              )}
+              isProductionIssueConfirmed={Boolean(
+                selectedTicket?.is_production_issue_confirmed,
+              )}
+              tallyVoucherNo={selectedTicket?.tally_voucher_no}
             />
           );
         })()}
