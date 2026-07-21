@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { X, Image as ImageIcon } from "lucide-react";
+import { CachedImage } from "@/components/ui/cached-image";
 
 export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: any) {
   const [availableSkus, setAvailableSkus] = useState<any[]>([]);

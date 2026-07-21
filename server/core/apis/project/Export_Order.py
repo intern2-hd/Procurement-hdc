@@ -1441,7 +1441,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             "EUR": "\u20ac",  # €
             "USD": "$",
             "GBP": "\u00a3",
-            "INR": "\u20b9",
+            "INR": "\₹",
         }
         currency = (file_record.currency or "USD").upper().strip()
         currency_sym = currency_symbol_map.get(currency, currency)
@@ -1546,18 +1546,33 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph("SHIPPER'S TAX NUMBER: GST24AAGCH4798B1ZK", normal),
         ]
 
-        recipient_name = "Carolyn Butler"
-        recipient_namee = "The Many Company"
-        recipient_content = [
-            Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
-            Paragraph(f"<b>{recipient_name}</b>", bold),
-            Paragraph(f"<b>{recipient_namee}</b>", bold),
-            Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
-            Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
-            Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
-            Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
-            Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
-        ]
+        if is_exports_exclusive:
+            recipient_name = "Carolyn Butler"
+            recipient_namee = "The Many Company"
+            recipient_content = [
+                Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
+                Paragraph(f"<b>{recipient_name}</b>", bold),
+                Paragraph(f"<b>{recipient_namee}</b>", bold),
+                Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
+                Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
+                Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
+                Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
+                Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
+            ]
+        else:
+            recipient_name = file_record.ship_name or ""
+            recipient_namee = file_record.buyer_name or ""
+            recipient_content = [
+                Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
+                Paragraph(f"<b>{recipient_name}</b>", bold),
+            ]
+            if recipient_namee:
+                recipient_content.append(Paragraph(f"<b>{recipient_namee}</b>", bold))
+            recipient_content.extend([
+                Paragraph(file_record.ship_address or file_record.bill_address or "", normal),
+                Paragraph(f"{file_record.ship_city or ''} {file_record.ship_state or ''} {file_record.ship_pincode or ''} {file_record.ship_country or ''}", normal),
+                Paragraph(f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}", normal),
+            ])
 
         shipper_recipient_data = [
             [shipper_content, recipient_content]
@@ -1574,15 +1589,31 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         story.append(shipper_recipient_table)
 
         # SECTION 2: Importer vs Exporter Mandatory Details
-        importer_content = [
-            Paragraph("<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label),
-            Paragraph("<b>PRIYANKA SANGHI</b>", bold),
-            Paragraph("<b>HAIR DRAMA FASHION FZCO</b>", bold),
-            Paragraph(file_record.bill_address or "", normal),
-            Paragraph(f"{file_record.bill_city or ''} {file_record.bill_state or ''} {file_record.bill_pincode or ''} {file_record.bill_country or ''}", normal),
-            Paragraph(f"Email: {file_record.bill_email or ''}", normal),
-            Paragraph(f"Tel: {file_record.bill_phone or ''}", normal),
-        ]
+        if is_exports_exclusive:
+            importer_content = [
+                Paragraph("<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label),
+                Paragraph("<b>PRIYANKA SANGHI</b>", bold),
+                Paragraph("<b>HAIR DRAMA FASHION FZCO</b>", bold),
+                Paragraph(file_record.bill_address or "", normal),
+                Paragraph(f"{file_record.bill_city or ''} {file_record.bill_state or ''} {file_record.bill_pincode or ''} {file_record.bill_country or ''}", normal),
+                Paragraph(f"Email: {file_record.bill_email or ''}", normal),
+                Paragraph(f"Tel: {file_record.bill_phone or ''}", normal),
+            ]
+        else:
+            importer_name = file_record.buyer_name or ""
+            importer_company = file_record.ship_name or ""
+            importer_content = [
+                Paragraph("<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label),
+                Paragraph(f"<b>{importer_name}</b>", bold),
+            ]
+            if importer_company:
+                importer_content.append(Paragraph(f"<b>{importer_company}</b>", bold))
+            importer_content.extend([
+                Paragraph(file_record.bill_address or "", normal),
+                Paragraph(f"{file_record.bill_city or ''} {file_record.bill_state or ''} {file_record.bill_pincode or ''} {file_record.bill_country or ''}", normal),
+                Paragraph(f"Email: {file_record.bill_email or ''}", normal),
+                Paragraph(f"Tel: {file_record.bill_phone or ''}", normal),
+            ])
 
         exporter_mandatory_data = [
             [Paragraph("<b>EXPORTER MANDATORY DETAILS</b>", header_label), ""],

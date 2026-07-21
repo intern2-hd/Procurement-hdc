@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/hover-card";
 import { ChevronRight, ChevronDown, Box, ShoppingCart } from "lucide-react";
 import { OrderSku } from "@/middleware/services/project-house/pendencyServices";
+import { CachedImage } from "@/components/ui/cached-image";
 
 type BucketKey =
   | "< 5 days"
@@ -244,14 +245,11 @@ export function OrderSummary({ data }: { data: OrderSku[] }) {
                                     </HoverCardTrigger>
                                     <HoverCardContent className="w-68 text-center">
                                       {sku.image_url ? (
-                                        <img
+                                        <CachedImage
                                           src={sku.image_url}
                                           alt={sku.sku}
                                           className="h-60 w-60 object-cover rounded-md mx-auto"
-                                          onError={(e) => {
-                                            (e.target as HTMLImageElement).src =
-                                              "https://placehold.co/160x160/27272a/71717a?text=No+Image";
-                                          }}
+                                          skeletonClassName="h-60 w-60 rounded-md mx-auto"
                                         />
                                       ) : (
                                         <div className="flex items-center justify-center h-40 w-40 bg-muted rounded-md mx-auto">

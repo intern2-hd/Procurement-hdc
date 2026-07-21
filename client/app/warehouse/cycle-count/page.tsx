@@ -45,6 +45,7 @@ interface BatchDetails {
   created_at: string;
   completed_at: string | null;
   skus: SkuGroup[];
+  tab_counts?: Record<string, number>;
 }
 
 export default function CycleCountDashboardPage() {
@@ -57,6 +58,14 @@ export default function CycleCountDashboardPage() {
   const [physicalInputs, setPhysicalInputs] = useState<Record<number, string>>({});
   const [submittingInputs, setSubmittingInputs] = useState<Record<number, boolean>>({});
   const [verifyingSkus, setVerifyingSkus] = useState<Record<string, boolean>>({});
+
+  const [activeTab, setActiveTab] = useState<"PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED">("PENDING");
+  const [tabCache, setTabCache] = useState<Record<string, BatchDetails>>({});
+
+  const getCacheKey = (tab: string) => {
+    if (tab === "PENDING" || tab === "RECTIFICATION") return "MAIN";
+    return tab;
+  };
 
   useEffect(() => {
     fetchBatches();
@@ -75,11 +84,36 @@ export default function CycleCountDashboardPage() {
     }
   };
 
-  const handleSelectBatch = async (batchId: number) => {
+  const fetchBatchDataForTab = async (batchId: number, tab: "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED", forceFetch = false) => {
+    const cacheKey = getCacheKey(tab);
+    
+    if (!forceFetch && tabCache[cacheKey]) {
+      const data = tabCache[cacheKey];
+      setSelectedBatch(data);
+      const inputs: Record<number, string> = {};
+      data.skus.forEach((sku: SkuGroup) => {
+        sku.items.forEach((item: BinItem) => {
+          inputs[item.id] = item.physical_qty !== null ? item.physical_qty.toString() : "";
+        });
+      });
+      setPhysicalInputs(inputs);
+      return;
+    }
+
     setLoadingDetails(true);
     try {
-      const data = await CycleCountService.getBatchDetails(batchId);
+      let data;
+      if (tab === "PENDING" || tab === "RECTIFICATION") {
+        data = await CycleCountService.getBatchDetails(batchId);
+      } else if (tab === "COMPLETED") {
+        data = await CycleCountService.getBatchCompleted(batchId);
+      } else if (tab === "CLOSED") {
+        data = await CycleCountService.getBatchClosed(batchId);
+      }
+      
       setSelectedBatch(data);
+      setTabCache(prev => ({ ...prev, [cacheKey]: data }));
+      
       const inputs: Record<number, string> = {};
       data.skus.forEach((sku: SkuGroup) => {
         sku.items.forEach((item: BinItem) => {
@@ -92,6 +126,20 @@ export default function CycleCountDashboardPage() {
       toast.error(err.message || "Failed to load batch details");
     } finally {
       setLoadingDetails(false);
+    }
+  };
+
+  const handleSelectBatch = async (batchId: number) => {
+    setTabCache({});
+    setActiveTab("PENDING");
+    await fetchBatchDataForTab(batchId, "PENDING", true);
+  };
+
+  const handleTabChange = async (tab: "PENDING" | "RECTIFICATION" | "COMPLETED" | "CLOSED") => {
+    if (activeTab === tab) return;
+    setActiveTab(tab);
+    if (selectedBatch) {
+      await fetchBatchDataForTab(selectedBatch.id, tab);
     }
   };
 
@@ -130,8 +178,13 @@ export default function CycleCountDashboardPage() {
       if (res.batch_id) {
         handleSelectBatch(res.batch_id);
       }
-      if (res.unmatched_skus && res.unmatched_skus.length > 0) {
-        return { unmatched_skus: res.unmatched_skus };
+      const hasUnmatched = res.unmatched_skus && res.unmatched_skus.length > 0;
+      const hasExcluded = res.excluded_skus && res.excluded_skus.length > 0;
+      if (hasUnmatched || hasExcluded) {
+        return {
+          unmatched_skus: res.unmatched_skus || [],
+          excluded_skus: res.excluded_skus || []
+        };
       }
       return undefined;
     } catch (err: any) {
@@ -180,11 +233,13 @@ export default function CycleCountDashboardPage() {
           };
         });
 
-        setSelectedBatch({
+        const newData = {
           ...selectedBatch,
           status: res.batch_status,
           skus: updatedSkus
-        });
+        };
+        setSelectedBatch(newData);
+        setTabCache(prev => ({ ...prev, [getCacheKey(activeTab)]: newData }));
       }
       fetchBatches();
     } catch (err: any) {
@@ -224,11 +279,13 @@ export default function CycleCountDashboardPage() {
         return group;
       });
 
-      setSelectedBatch({
+      const newData = {
         ...selectedBatch,
         status: res.batch_status,
         skus: updatedSkus
-      });
+      };
+      setSelectedBatch(newData);
+      setTabCache(prev => ({ ...prev, [getCacheKey(activeTab)]: newData }));
 
       const nextInputs = { ...physicalInputs };
       const targetSku = selectedBatch.skus.find((g) => g.sku === sku);
@@ -333,6 +390,8 @@ export default function CycleCountDashboardPage() {
         setPhysicalInputs={setPhysicalInputs}
         submittingInputs={submittingInputs}
         verifyingSkus={verifyingSkus}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
       />
     </div>
   );

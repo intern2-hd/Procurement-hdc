@@ -2423,6 +2423,12 @@ def unlock_ticket(user_id, user_role, ticket_id):
             )
 
         ticket.is_locked = False
+        ticket.is_final = False
+
+        if ticket.status == "Completed":
+            ticket.status = "In Progress"
+            ticket.completion_date = None
+            ticket.status_remarks = "Reverted to In Progress upon unlock"
 
         updater_email = get_user_email_by_id(user_id)
 

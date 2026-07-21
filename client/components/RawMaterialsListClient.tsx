@@ -32,6 +32,7 @@ import {
 import { toast } from "sonner";
 import { ImagePlus, Loader2, X, Printer, Download, FileUp } from "lucide-react";
 import { PrintLabelDialog } from "./printLabelRawMaterial";
+import { CachedImage } from "@/components/ui/cached-image";
 
 export default function RawMaterialsListPage() {
   const router = useRouter();
@@ -321,10 +322,11 @@ const filteredProducts = products.filter((p) => {
                     />
                   </TableCell>
                   <TableCell onClick={() => handleRowClick(p.id)}>
-                    <img 
+                    <CachedImage 
                       src={p.image_url?.split(",")[0]} 
                       alt={p.sku}
-                      className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800" 
+                      className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
+                      skeletonClassName="h-10 w-10 rounded-lg"
                     />
                   </TableCell>
                   <TableCell onClick={() => handleRowClick(p.id)}>
