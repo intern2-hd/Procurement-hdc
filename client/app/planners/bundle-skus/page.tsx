@@ -252,7 +252,7 @@ const BundlePlanCard = React.memo(
                       : "—"}
                   </div>
                   <div className="text-[10px] text-muted-foreground pb-1">
-                    Disp:{" "}
+                    Assemble:{" "}
                     {drop.dispatch_date
                       ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
                       : "—"}
@@ -360,7 +360,7 @@ const BundlePlanCard = React.memo(
                 colSpan={4}
                 className="text-right font-bold text-primary pr-4 sticky left-0 bg-primary/5 z-10"
               >
-                Dispatch Plan
+                Assemble Plan
               </TableCell>
               {sortedDrops.map((drop) => {
                 const maxP = calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
@@ -853,7 +853,7 @@ const BeautySkuPlanner = () => {
     if (busy) return;
     const drop = drops.find((d) => d.id === dropId);
     if (drop?.expected_date && date < parseISO(drop.expected_date)) {
-      toast.error("Dispatch date cannot be before the receive date");
+      toast.error("Assemble deadline cannot be before the receive date");
       return;
     }
     setBusy(true);
@@ -863,9 +863,9 @@ const BeautySkuPlanner = () => {
       });
       const res = await PlannerService.getDrops();
       setDrops(res.drops);
-      toast.success("Dispatch date updated");
+      toast.success("Assemble deadline updated");
     } catch {
-      toast.error("Dispatch date cannot be before the receive date");
+      toast.error("Assemble deadline cannot be before the receive date");
     } finally {
       setBusy(false);
     }
@@ -972,7 +972,7 @@ const BeautySkuPlanner = () => {
       {/* Header */}
       <div className="flex justify-between items-center flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Beauty SKU Planner</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Bundle SKU Planner</h1>
           <div className="flex items-center gap-x-6 text-[11px] italic text-muted-foreground mt-1">
             {lastTallySyncTime && (
               <span>
@@ -1163,10 +1163,10 @@ const BeautySkuPlanner = () => {
                       </PopoverContent>
                     </Popover>
                   </div>
-                  {/* Dispatch Date */}
+                  {/* Assemble Deadline Date */}
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-muted-foreground w-[55px]">
-                      Dispatch:
+                      Assemble:
                     </span>
                     <Popover>
                       <PopoverTrigger asChild>
@@ -1211,7 +1211,7 @@ const BeautySkuPlanner = () => {
 
       {/* ====== SECTION 1: Component Incoming Supply (like top of the Excel) ====== */}
       {uniqueComponents.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm overflow-x-auto">
+        <div className="rounded-xl border bg-card shadow-sm">
           <div className="bg-muted/50 p-4 border-b">
             <h2 className="text-base font-semibold">
               Expected Receiving at Warehouse
@@ -1220,105 +1220,112 @@ const BeautySkuPlanner = () => {
               Enter expected incoming quantities per component per drop
             </p>
           </div>
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/20">
-                <TableHead className="min-w-[140px] sticky left-0 bg-muted/20 z-10 p-0">
-                  <button
-                    onClick={() => handleCompSort("sku")}
-                    className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
-                  >
-                    SKU
-                    <span className="text-[10px] text-muted-foreground ml-auto">
-                      {compSortKey === "sku" ? (
-                        compSortDir === "asc" ? (
-                          "↑"
+          <div className="max-h-[480px] overflow-y-auto overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/20">
+                  <TableHead className="min-w-[140px] sticky left-0 top-0 bg-muted/20 z-20 p-0">
+                    <button
+                      onClick={() => handleCompSort("sku")}
+                      className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
+                    >
+                      SKU
+                      <span className="text-[10px] text-muted-foreground ml-auto">
+                        {compSortKey === "sku" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
                         ) : (
-                          "↓"
-                        )
-                      ) : (
-                        <span className="opacity-30">↕</span>
-                      )}
-                    </span>
-                  </button>
-                </TableHead>
-                <TableHead className="min-w-[200px]">Name</TableHead>
-                <TableHead className="text-center min-w-[90px] p-0">
-                  <button
-                    onClick={() => handleCompSort("live_stock")}
-                    className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
-                  >
-                    Live Stock
-                    <span className="text-[10px] text-muted-foreground">
-                      {compSortKey === "live_stock" ? (
-                        compSortDir === "asc" ? (
-                          "↑"
-                        ) : (
-                          "↓"
-                        )
-                      ) : (
-                        <span className="opacity-30">↕</span>
-                      )}
-                    </span>
-                  </button>
-                </TableHead>
-                {sortedDrops.map((drop) => (
-                  <TableHead key={drop.id} className="text-center min-w-[120px]">
-                    <div className="font-bold">Drop {drop.drop_number}</div>
-                    <div className="text-[10px] font-normal text-muted-foreground">
-                      {drop.expected_date
-                        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                        : "—"}
-                    </div>
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
                   </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sortedUniqueComponents.map((comp) => (
-                <TableRow key={comp.component_sku} className="hover:bg-muted/20">
-                  <TableCell className="sticky left-0 bg-card z-10">
-                    <SkuHoverImage
-                      sku={comp.component_sku}
-                      imageUrl={comp.image_url}
-                    />
-                  </TableCell>
-                  <TableCell className="text-sm">{comp.component_name}</TableCell>
-                  <TableCell className="text-center font-semibold text-primary">
-                    {comp.available_qty}
-                  </TableCell>
+                  <TableHead className="min-w-[200px] sticky top-0 bg-muted/20 z-10">
+                    Name
+                  </TableHead>
+                  <TableHead className="text-center min-w-[90px] sticky top-0 bg-muted/20 z-10 p-0">
+                    <button
+                      onClick={() => handleCompSort("live_stock")}
+                      className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
+                    >
+                      Live Stock
+                      <span className="text-[10px] text-muted-foreground">
+                        {compSortKey === "live_stock" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
+                        ) : (
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
+                  </TableHead>
                   {sortedDrops.map((drop) => (
-                    <TableCell key={drop.id} className="p-1">
-                      <Input
-                        type="number"
-                        className="h-8 text-center w-[90px] mx-auto"
-                        value={receipts[comp.component_sku]?.[drop.id] || ""}
-                        disabled={busy || !canEdit}
-                        onChange={(e) => {
-                          const qty = parseInt(e.target.value) || 0;
-                          setReceipts((prev) => ({
-                            ...prev,
-                            [comp.component_sku]: {
-                              ...(prev[comp.component_sku] || {}),
-                              [drop.id]: qty,
-                            },
-                          }));
-                        }}
-                        onBlur={() =>
-                          handleSaveReceipt(comp.component_sku, drop.id)
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                      />
-                    </TableCell>
+                    <TableHead
+                      key={drop.id}
+                      className="text-center min-w-[120px] sticky top-0 bg-muted/20 z-10"
+                    >
+                      <div className="font-bold">Drop {drop.drop_number}</div>
+                      <div className="text-[10px] font-normal text-muted-foreground">
+                        {drop.expected_date
+                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                          : "—"}
+                      </div>
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {sortedUniqueComponents.map((comp) => (
+                  <TableRow key={comp.component_sku} className="hover:bg-muted/20">
+                    <TableCell className="sticky left-0 bg-card z-10">
+                      <SkuHoverImage
+                        sku={comp.component_sku}
+                        imageUrl={comp.image_url}
+                      />
+                    </TableCell>
+                    <TableCell className="text-sm">{comp.component_name}</TableCell>
+                    <TableCell className="text-center font-semibold text-primary">
+                      {comp.available_qty}
+                    </TableCell>
+                    {sortedDrops.map((drop) => (
+                      <TableCell key={drop.id} className="p-1">
+                        <Input
+                          type="number"
+                          className="h-8 text-center w-[90px] mx-auto"
+                          value={receipts[comp.component_sku]?.[drop.id] || ""}
+                          disabled={busy || !canEdit}
+                          onChange={(e) => {
+                            const qty = parseInt(e.target.value) || 0;
+                            setReceipts((prev) => ({
+                              ...prev,
+                              [comp.component_sku]: {
+                                ...(prev[comp.component_sku] || {}),
+                                [drop.id]: qty,
+                              },
+                            }));
+                          }}
+                          onBlur={() =>
+                            handleSaveReceipt(comp.component_sku, drop.id)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                        />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </div>
       )}
 
