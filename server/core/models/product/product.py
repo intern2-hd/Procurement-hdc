@@ -245,7 +245,9 @@ class Product(db.Model):
 
     swiggy_item_code = db.Column(db.String(100), nullable=True, unique=True, index=True)
 
-    myntra_sjit_style_id = db.Column(db.String(100), nullable=True, unique=True, index=True)
+    myntra_sjit_style_id = db.Column(
+        db.String(100), nullable=True, unique=True, index=True
+    )
 
     myntra_style_id = db.Column(db.String(50), unique=True, nullable=True)
     nykaa_style_id = db.Column(db.String(50), unique=True, nullable=True)
@@ -416,12 +418,16 @@ class Product(db.Model):
         return db_query.filter(*criterion)
 
     @classmethod
-    def get_all_sku_uom_fast(cls):
+    def get_all_sku_uom_fast(cls, assembling_only=False):
         """
         Fastest product fetch:
         - Column-only select
         - Core execution
         - Dict output (API ready)
+
+        assembling_only=True restricts the result to SKUs eligible for the
+        Assembling (WH-Packaging) ticket flow: finished goods, bundles, with
+        an approved BOM, and currently active.
         """
         stmt = select(
             cls.id,
@@ -442,10 +448,22 @@ class Product(db.Model):
             cls.mrp,
             cls.bin,
             cls.min_batch_qty,
+            cls.type,
+            cls.is_bundle,
+            cls.has_bom,
+            cls.status,
         ).where(
             (cls.is_product_approved == True)
             & ((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
         )
+
+        if assembling_only:
+            stmt = stmt.where(
+                cls.type == TypeEnum.finished_goods,
+                cls.is_bundle == True,
+                cls.has_bom == True,
+                cls.status == ProductStatusEnum.active,
+            )
 
         # Fixed typo: changed 'excute' to 'execute'
         rows = db.session.execute(stmt).all()
@@ -470,6 +488,10 @@ class Product(db.Model):
                 "mrp": float(r.mrp or 0),
                 "name": r.name,
                 "min_batch_qty": r.min_batch_qty,
+                "type": r.type.value if r.type else None,
+                "is_bundle": r.is_bundle,
+                "has_bom": r.has_bom,
+                "status": r.status.value if r.status else None,
             }
             for r in rows
         ]

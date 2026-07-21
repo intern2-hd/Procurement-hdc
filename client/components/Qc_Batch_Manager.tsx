@@ -1,23 +1,37 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
-import { 
-  Plus, CheckCircle2, Package, Save,
-  Timer, AlertCircle, Trash2, ChevronDown, 
-  ClipboardList, Loader2, ShieldCheck 
+import {
+  Plus,
+  CheckCircle2,
+  Package,
+  Save,
+  Timer,
+  AlertCircle,
+  Trash2,
+  ChevronDown,
+  ClipboardList,
+  Loader2,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { 
-  Select, 
-  SelectContent, 
-  SelectItem, 
-  SelectTrigger, 
-  SelectValue 
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
 } from "@/components/ui/select";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { toast } from "sonner";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { X, Image as ImageIcon } from "lucide-react";
 import { CachedImage } from "@/components/ui/cached-image";
@@ -40,8 +54,10 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
 
   // 📊 Calculate Overall Totals for the Summary Bar
   const overallStats = useMemo(() => {
-    let alloc = 0, pass = 0, fail = 0;
-    batches.forEach(b => {
+    let alloc = 0,
+      pass = 0,
+      fail = 0;
+    batches.forEach((b) => {
       b.items?.forEach((i: any) => {
         alloc += Number(i.qc_qty || 0);
         pass += Number(i.passed || 0);
@@ -56,7 +72,7 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
       setLoading(true);
       const [skuRes, batchRes] = await Promise.all([
         GateEntryPointService.getPoSkusForQc(poNumber),
-        GateEntryPointService.listEntryBatches(gateEntryId)
+        GateEntryPointService.listEntryBatches(gateEntryId),
       ]);
       setAvailableSkus(skuRes?.data || skuRes || []);
       console.log("Fetched Skus", skuRes);
@@ -78,7 +94,7 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
       const nextBatchNo = `BATCH-${batches.length + 1}`;
       await GateEntryPointService.createQcBatch({
         gate_entry_id: gateEntryId,
-        batch_no: nextBatchNo
+        batch_no: nextBatchNo,
       });
       toast.success(`${nextBatchNo} created`);
       loadData();
@@ -98,101 +114,103 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
       toast.error("Delete failed");
     }
   };
-// Inside QCBatchManager.tsx
-const handleFinalizeQC = async () => {
-  const hasActiveBatches = batches.some(b => b.status !== 'completed');
-  if (hasActiveBatches) {
-    toast.error("Please 'Complete & Lock' all batches before finalization.");
-    return;
-  }
-
-  setIsFinalizing(true);
-  try {
-    const res = await GateEntryPointService.QcFinialedBatches(gateEntryId);
-    const responseData = res?.data || res;
-    
-    if (responseData && responseData.status === "threshold_exceeded") {
-      setBreachInfo(responseData);
-      setUploadedUrls([]);
-      setFailureReason("");
-      setFailureRemarks("");
-      setIsBreachDialogOpen(true);
-      toast.warning(`QC Failure exceeds allowed threshold (5%).`);
+  // Inside QCBatchManager.tsx
+  const handleFinalizeQC = async () => {
+    const hasActiveBatches = batches.some((b) => b.status !== "completed");
+    if (hasActiveBatches) {
+      toast.error("Please 'Complete & Lock' all batches before finalization.");
       return;
     }
-    
-    toast.success("QC Finalized Successfully");
-    
-    // 🚀 REDIRECT WITH TAB PARAMETER
-    window.location.replace("/procurement/process?tab=QC Pending"); 
-    
-    if (onComplete) onComplete();
-  } catch (err: any) {
-    const errorMsg = err.response?.data?.message || "Finalization failed";
-    toast.error(errorMsg, {
-      description: "Check if all items from GRN were added to batches."
-    });
-  } finally {
-    setIsFinalizing(false);
-  }
-};
 
-const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-  if (!e.target.files || e.target.files.length === 0) return;
-  setIsUploading(true);
-  const formData = new FormData();
-  for (let i = 0; i < e.target.files.length; i++) {
-    formData.append("images", e.target.files[i]);
-  }
-  try {
-    const res = await GateEntryPointService.uploadQcReviewImages(formData);
-    const urls = res.image_urls || res.data?.image_urls || [];
-    setUploadedUrls(prev => [...prev, ...urls]);
-    toast.success("Image(s) uploaded successfully");
-  } catch (err) {
-    toast.error("Image upload failed");
-  } finally {
-    setIsUploading(false);
-  }
-};
+    setIsFinalizing(true);
+    try {
+      const res = await GateEntryPointService.QcFinialedBatches(gateEntryId);
+      const responseData = res?.data || res;
 
-const handleRemoveImage = (url: string) => {
-  setUploadedUrls(prev => prev.filter(u => u !== url));
-};
+      if (responseData && responseData.status === "threshold_exceeded") {
+        setBreachInfo(responseData);
+        setUploadedUrls([]);
+        setFailureReason("");
+        setFailureRemarks("");
+        setIsBreachDialogOpen(true);
+        toast.warning(`QC Failure exceeds allowed threshold (5%).`);
+        return;
+      }
 
-const handleSubmitQCReview = async () => {
-  if (!failureReason.trim()) {
-    toast.error("Please enter a failure reason");
-    return;
-  }
-  if (uploadedUrls.length === 0) {
-    toast.error("Please upload at least 1 image");
-    return;
-  }
-  setIsSubmittingReview(true);
-  try {
-    await GateEntryPointService.QcFinialedBatches(gateEntryId, {
-      reason: failureReason,
-      remarks: failureRemarks,
-      images: uploadedUrls
-    });
-    toast.success("QC Review submitted successfully");
-    setIsBreachDialogOpen(false);
-    window.location.replace("/procurement/process?tab=qc-review"); 
-    if (onComplete) onComplete();
-  } catch (err: any) {
-    const msg = err.response?.data?.message || "Submission failed";
-    toast.error(msg);
-  } finally {
-    setIsSubmittingReview(false);
-  }
-};
+      toast.success("QC Finalized Successfully");
+
+      // 🚀 REDIRECT WITH TAB PARAMETER
+      window.location.replace("/procurement/process?tab=QC Pending");
+
+      if (onComplete) onComplete();
+    } catch (err: any) {
+      const errorMsg = err.response?.data?.message || "Finalization failed";
+      toast.error(errorMsg, {
+        description: "Check if all items from GRN were added to batches.",
+      });
+    } finally {
+      setIsFinalizing(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!e.target.files || e.target.files.length === 0) return;
+    setIsUploading(true);
+    const formData = new FormData();
+    for (let i = 0; i < e.target.files.length; i++) {
+      formData.append("images", e.target.files[i]);
+    }
+    try {
+      const res = await GateEntryPointService.uploadQcReviewImages(formData);
+      const urls = res.image_urls || res.data?.image_urls || [];
+      setUploadedUrls((prev) => [...prev, ...urls]);
+      toast.success("Image(s) uploaded successfully");
+    } catch (err) {
+      toast.error("Image upload failed");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleRemoveImage = (url: string) => {
+    setUploadedUrls((prev) => prev.filter((u) => u !== url));
+  };
+
+  const handleSubmitQCReview = async () => {
+    if (!failureReason.trim()) {
+      toast.error("Please enter a failure reason");
+      return;
+    }
+    if (uploadedUrls.length === 0) {
+      toast.error("Please upload at least 1 image");
+      return;
+    }
+    setIsSubmittingReview(true);
+    try {
+      await GateEntryPointService.QcFinialedBatches(gateEntryId, {
+        reason: failureReason,
+        remarks: failureRemarks,
+        images: uploadedUrls,
+      });
+      toast.success("QC Review submitted successfully");
+      setIsBreachDialogOpen(false);
+      window.location.replace("/procurement/process?tab=qc-review");
+      if (onComplete) onComplete();
+    } catch (err: any) {
+      const msg = err.response?.data?.message || "Submission failed";
+      toast.error(msg);
+    } finally {
+      setIsSubmittingReview(false);
+    }
+  };
 
   if (loading && batches.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center p-12 bg-slate-50 rounded-[3rem]">
         <Loader2 className="animate-spin text-blue-600 mb-4" size={32} />
-        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Syncing QC Data...</p>
+        <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
+          Syncing QC Data...
+        </p>
       </div>
     );
   }
@@ -201,54 +219,72 @@ const handleSubmitQCReview = async () => {
     <div className="flex flex-col gap-8 w-full max-w-4xl mx-auto">
       {/* SUMMARY STATS BAR */}
       <div className="grid grid-cols-3 gap-4 bg-white-400 dark:bg-slate-700 p-6 rounded-[2.5rem] shadow-2xl">
-          <div className="text-center">
-            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Allocated</p>
-            <p className="text-3xl font-black text-blue-400">{overallStats.alloc}</p>
-          </div>
-          <div className="text-center border-x border-slate-800">
-            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Total Passed</p>
-            <p className="text-3xl font-black text-emerald-400">{overallStats.pass}</p>
-          </div>
-          <div className="text-center">
-            <p className="text-[10px] font-black text-slate-500 uppercase mb-1">Failed</p>
-            <p className="text-3xl font-black text-red-400">{overallStats.fail}</p>
-          </div>
+        <div className="text-center">
+          <p className="text-[10px] font-black text-slate-500 uppercase mb-1">
+            Total Allocated
+          </p>
+          <p className="text-3xl font-black text-blue-400">{overallStats.alloc}</p>
+        </div>
+        <div className="text-center border-x border-slate-800">
+          <p className="text-[10px] font-black text-slate-500 uppercase mb-1">
+            Total Passed
+          </p>
+          <p className="text-3xl font-black text-emerald-400">
+            {overallStats.pass}
+          </p>
+        </div>
+        <div className="text-center">
+          <p className="text-[10px] font-black text-slate-500 uppercase mb-1">
+            Failed
+          </p>
+          <p className="text-3xl font-black text-red-400">{overallStats.fail}</p>
+        </div>
       </div>
 
       <div className="flex justify-between items-end px-2">
         <div className="space-y-1">
-          <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">QC Operations</h3>
+          <h3 className="text-2xl font-black text-slate-900 uppercase tracking-tighter">
+            QC Operations
+          </h3>
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
             Step 1: Create Batch → Step 2: Set Qty → Step 3: Log Inspection
           </p>
         </div>
         <div className="flex gap-2">
-           <Button 
+          <Button
             disabled={isCreating}
-            onClick={handleStartBatch} 
+            onClick={handleStartBatch}
             className="bg-emerald-600 hover:bg-emerald-700 rounded-2xl font-black uppercase text-[10px] h-12 px-8 shadow-lg shadow-emerald-100 transition-all active:scale-95"
-           >
-              {isCreating ? <Loader2 className="animate-spin" size={16} /> : "+ New Inspection Batch"}
-           </Button>
-           <Button 
-            variant="outline" 
+          >
+            {isCreating ? (
+              <Loader2 className="animate-spin" size={16} />
+            ) : (
+              "+ New Inspection Batch"
+            )}
+          </Button>
+          <Button
+            variant="outline"
             disabled={isFinalizing || batches.length === 0}
-            onClick={handleFinalizeQC} 
+            onClick={handleFinalizeQC}
             className="rounded-2xl font-black uppercase text-[10px] h-12 border-slate-200 hover:bg-slate-50 flex items-center gap-2"
-           >
-              {isFinalizing ? <Loader2 className="animate-spin" size={16} /> : <ShieldCheck size={18} className="text-emerald-600" />}
-              Finalize QC
-           </Button>
+          >
+            {isFinalizing ? (
+              <Loader2 className="animate-spin" size={16} />
+            ) : (
+              <ShieldCheck size={18} className="text-emerald-600" />
+            )}
+            Finalize QC
+          </Button>
         </div>
       </div>
 
       <div className="space-y-6">
-        {batches.map(batch => (
-          <BatchWorksheet 
-            key={batch.id} 
-            batch={batch} 
-            availableSkus={availableSkus} 
-            onDelete={() => handleDeleteBatch(batch.id)} 
+        {batches.map((batch) => (
+          <BatchWorksheet
+            key={batch.id}
+            batch={batch}
+            availableSkus={availableSkus}
+            onDelete={() => handleDeleteBatch(batch.id)}
             onRefresh={loadData}
           />
         ))}
@@ -272,18 +308,28 @@ const handleSubmitQCReview = async () => {
               {/* Breach Summary Card */}
               <div className="bg-red-50/50 border border-red-100 rounded-3xl p-4 grid grid-cols-2 gap-4 text-center">
                 <div>
-                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">Failed Quantity</p>
-                  <p className="text-xl font-black text-red-500">{breachInfo.failed_qty} Units</p>
+                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">
+                    Failed Quantity
+                  </p>
+                  <p className="text-xl font-black text-red-500">
+                    {breachInfo.failed_qty} Units
+                  </p>
                 </div>
                 <div className="border-l border-red-100">
-                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">Failure Rate</p>
-                  <p className="text-xl font-black text-red-600">{breachInfo.failure_rate}%</p>
+                  <p className="text-[8px] font-black text-slate-400 uppercase mb-0.5">
+                    Failure Rate
+                  </p>
+                  <p className="text-xl font-black text-red-600">
+                    {breachInfo.failure_rate}%
+                  </p>
                 </div>
               </div>
 
               {/* Reason Input */}
               <div className="space-y-1">
-                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Failure Reason <span className="text-red-500">*</span></span>
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">
+                  Failure Reason <span className="text-red-500">*</span>
+                </span>
                 <Input
                   placeholder="e.g. Elastic issue and color mismatch"
                   value={failureReason}
@@ -294,7 +340,9 @@ const handleSubmitQCReview = async () => {
 
               {/* Remarks Input */}
               <div className="space-y-1">
-                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Remarks</span>
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">
+                  Remarks
+                </span>
                 <Textarea
                   placeholder="Provide additional details or remarks..."
                   value={failureRemarks}
@@ -305,8 +353,10 @@ const handleSubmitQCReview = async () => {
 
               {/* Image Upload Input */}
               <div className="space-y-2">
-                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block">QC Evidence Images <span className="text-red-500">*</span> (min 1)</span>
-                
+                <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block">
+                  QC Evidence Images <span className="text-red-500">*</span> (min 1)
+                </span>
+
                 {/* Upload Trigger button */}
                 <div className="flex gap-2">
                   <label className="flex-1 flex items-center justify-center border-2 border-dashed border-slate-200 rounded-2xl p-4 hover:border-blue-400 cursor-pointer transition">
@@ -335,8 +385,15 @@ const handleSubmitQCReview = async () => {
                 {uploadedUrls.length > 0 && (
                   <div className="grid grid-cols-4 gap-2 mt-2">
                     {uploadedUrls.map((url, idx) => (
-                      <div key={idx} className="relative group aspect-square rounded-2xl overflow-hidden border border-slate-200">
-                        <img src={url} alt="Evidence" className="object-cover w-full h-full" />
+                      <div
+                        key={idx}
+                        className="relative group aspect-square rounded-2xl overflow-hidden border border-slate-200"
+                      >
+                        <img
+                          src={url}
+                          alt="Evidence"
+                          className="object-cover w-full h-full"
+                        />
                         <button
                           type="button"
                           onClick={() => handleRemoveImage(url)}
@@ -361,11 +418,18 @@ const handleSubmitQCReview = async () => {
                   Cancel
                 </Button>
                 <Button
-                  disabled={isSubmittingReview || isUploading || !failureReason.trim() || uploadedUrls.length === 0}
+                  disabled={
+                    isSubmittingReview ||
+                    isUploading ||
+                    !failureReason.trim() ||
+                    uploadedUrls.length === 0
+                  }
                   onClick={handleSubmitQCReview}
                   className="bg-red-600 hover:bg-red-700 text-white rounded-2xl font-black uppercase text-[10px] h-10 px-6 flex items-center gap-1 shadow-lg shadow-red-100"
                 >
-                  {isSubmittingReview ? <Loader2 className="animate-spin" size={12} /> : null}
+                  {isSubmittingReview ? (
+                    <Loader2 className="animate-spin" size={12} />
+                  ) : null}
                   Submit QC Review
                 </Button>
               </DialogFooter>
@@ -380,61 +444,80 @@ const handleSubmitQCReview = async () => {
 function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   const [selectedItems, setSelectedItems] = useState<any[]>(batch.items || []);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isOpen, setIsOpen] = useState(batch.status !== 'completed');
+  const [isOpen, setIsOpen] = useState(batch.status !== "completed");
 
   const addItem = (skuCode: string) => {
-    const sku = availableSkus.find(s => s.sku_code === skuCode);
-    if (!sku || selectedItems.find(i => i.sku_id === sku.skuid)) return;
-    
-    setSelectedItems([...selectedItems, { 
-        sku_id: sku.skuid, 
-        sku_code: sku.sku_code, 
-        product_name: sku.product_name, 
+    const sku = availableSkus.find((s) => s.sku_code === skuCode);
+    if (!sku || selectedItems.find((i) => i.sku_id === sku.skuid)) return;
+
+    setSelectedItems([
+      ...selectedItems,
+      {
+        sku_id: sku.skuid,
+        sku_code: sku.sku_code,
+        product_name: sku.product_name,
         image_url: sku.image_url,
         vinculum_qty: sku.qty || 0, // Initial value from API
-        qc_qty: 0, 
-        passed: 0, 
-        failed: 0, 
-        remarks: "" 
-    }]);
+        qc_qty: 0,
+        passed: 0,
+        failed: 0,
+        remarks: "",
+      },
+    ]);
   };
 
   const updateItem = (skuId: number, field: string, value: any) => {
-    setSelectedItems(prev => prev.map(item => 
-      item.sku_id === skuId ? { ...item, [field]: value } : item
-    ));
+    setSelectedItems((prev) =>
+      prev.map((item) =>
+        item.sku_id === skuId ? { ...item, [field]: value } : item,
+      ),
+    );
   };
 
   const handleSyncData = async (isFinalize = false) => {
     if (isFinalize) {
       const isIncorrect = selectedItems.some(
-        (i) => Number(i.passed) + Number(i.failed) !== Number(i.qc_qty) || Number(i.qc_qty) === 0
+        (i) =>
+          Number(i.passed) + Number(i.failed) !== Number(i.qc_qty) ||
+          Number(i.qc_qty) === 0,
       );
       if (isIncorrect) {
         toast.error("Allocation must match (Passed + Failed) to Complete & Lock.");
         return;
       }
+
+      const vinculumMismatch = selectedItems.some(
+        (i) => Number(i.passed) !== Number(i.vinculum_qty),
+      );
+      if (vinculumMismatch) {
+        toast.error(
+          "Passed Qty must match Vinculum Qty for every item to Complete & Lock.",
+        );
+        return;
+      }
     }
 
     setIsSubmitting(true);
-    
+
     // ✅ Updated payload to include vinculum_qty
-    const cleanedItems = selectedItems.map(item => ({
-        sku_id: item.sku_id,
-        vinculum_qty: Number(item.vinculum_qty) || 0, 
-        qc_qty: Number(item.qc_qty) || 0,
-        passed: Number(item.passed) || 0,
-        failed: Number(item.failed) || 0,
-        remarks: item.remarks || ""
+    const cleanedItems = selectedItems.map((item) => ({
+      sku_id: item.sku_id,
+      vinculum_qty: Number(item.vinculum_qty) || 0,
+      qc_qty: Number(item.qc_qty) || 0,
+      passed: Number(item.passed) || 0,
+      failed: Number(item.failed) || 0,
+      remarks: item.remarks || "",
     }));
 
     try {
       await GateEntryPointService.saveBatchItems({
         batch_id: batch.id,
         items: cleanedItems,
-        finalize_batch: isFinalize 
+        finalize_batch: isFinalize,
       });
-      toast.success(isFinalize ? "Batch Locked Successfully" : "Draft Progress Saved");
+      toast.success(
+        isFinalize ? "Batch Locked Successfully" : "Draft Progress Saved",
+      );
       onRefresh();
     } catch (err) {
       toast.error("Failed to save worksheet");
@@ -444,34 +527,51 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   };
 
   return (
-    <div className={`bg-white dark:bg-slate-900 border rounded-[2.5rem] overflow-hidden shadow-xl transition-all ${
-      batch.status === 'completed' 
-        ? 'border-emerald-100 dark:border-emerald-900/30 opacity-90' 
-        : 'border-slate-200 dark:border-slate-800'
-    }`}>
+    <div
+      className={`bg-white dark:bg-slate-900 border rounded-[2.5rem] overflow-hidden shadow-xl transition-all ${
+        batch.status === "completed"
+          ? "border-emerald-100 dark:border-emerald-900/30 opacity-90"
+          : "border-slate-200 dark:border-slate-800"
+      }`}
+    >
       {/* HEADER SECTION */}
       <div className="px-8 py-6 bg-slate-50 dark:bg-slate-800/50 flex flex-col sm:flex-row justify-between items-center gap-4 border-b border-slate-100 dark:border-slate-800">
-        <div className="flex items-center gap-4 cursor-pointer" onClick={() => setIsOpen(!isOpen)}>
-           <div className={`h-10 w-10 rounded-xl flex items-center justify-center font-black text-white ${batch.status === 'completed' ? 'bg-emerald-500' : 'bg-blue-500'}`}>
-                {batch.batch_no.split('-')[1] || 'QC'}
-           </div>
-           <div>
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">
-                {batch.status === 'completed' ? 'RECORD LOCKED' : 'DRAFT MODE'}
-                {batch.created_by_name && ` • WORKER: ${batch.created_by_name.toUpperCase()}`}
-              </p>
-              <div className="flex items-center gap-2">
-                <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">{batch.batch_no}</h4>
-                <ChevronDown size={18} className={`text-slate-400 transition-transform ${isOpen ? 'rotate-180' : ''}`} />
-              </div>
-           </div>
+        <div
+          className="flex items-center gap-4 cursor-pointer"
+          onClick={() => setIsOpen(!isOpen)}
+        >
+          <div
+            className={`h-10 w-10 rounded-xl flex items-center justify-center font-black text-white ${
+              batch.status === "completed" ? "bg-emerald-500" : "bg-blue-500"
+            }`}
+          >
+            {batch.batch_no.split("-")[1] || "QC"}
+          </div>
+          <div>
+            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none mb-1">
+              {batch.status === "completed" ? "RECORD LOCKED" : "DRAFT MODE"}
+              {batch.created_by_name &&
+                ` • WORKER: ${batch.created_by_name.toUpperCase()}`}
+            </p>
+            <div className="flex items-center gap-2">
+              <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">
+                {batch.batch_no}
+              </h4>
+              <ChevronDown
+                size={18}
+                className={`text-slate-400 transition-transform ${
+                  isOpen ? "rotate-180" : ""
+                }`}
+              />
+            </div>
+          </div>
         </div>
 
         <div className="flex items-center gap-3 w-full sm:w-auto">
-          {batch.status !== 'completed' && (
+          {batch.status !== "completed" && (
             <Select onValueChange={addItem}>
-  <SelectTrigger
-    className="
+              <SelectTrigger
+                className="
       w-full sm:w-[260px]
       h-11
       bg-white dark:bg-slate-900
@@ -485,12 +585,12 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
       hover:border-blue-400
       transition-all
     "
-  >
-    <SelectValue placeholder="+ Allocate SKU" />
-  </SelectTrigger>
+              >
+                <SelectValue placeholder="+ Allocate SKU" />
+              </SelectTrigger>
 
-  <SelectContent
-    className="
+              <SelectContent
+                className="
       w-[260px]
       rounded-2xl
       border border-slate-200 dark:border-slate-700
@@ -498,13 +598,13 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
       shadow-2xl
       p-1
     "
-  >
-    <div className="max-h-[320px] overflow-y-auto pr-1">
-      {availableSkus.map((s) => (
-        <SelectItem
-          key={s.id}
-          value={s.sku_code}
-          className="
+              >
+                <div className="max-h-[320px] overflow-y-auto pr-1">
+                  {availableSkus.map((s) => (
+                    <SelectItem
+                      key={s.id}
+                      value={s.sku_code}
+                      className="
             rounded-xl
             px-3
             py-3
@@ -513,128 +613,188 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
             hover:bg-slate-100
             dark:hover:bg-slate-800
           "
-        >
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] font-black uppercase">
-              {s.sku_code}
-            </span>
+                    >
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[11px] font-black uppercase">
+                          {s.sku_code}
+                        </span>
 
-            <span className="text-[10px] text-slate-500 line-clamp-1">
-              {s.product_name}
-            </span>
-          </div>
-        </SelectItem>
-      ))}
-    </div>
-  </SelectContent>
-</Select>
+                        <span className="text-[10px] text-slate-500 line-clamp-1">
+                          {s.product_name}
+                        </span>
+                      </div>
+                    </SelectItem>
+                  ))}
+                </div>
+              </SelectContent>
+            </Select>
           )}
-          <Button variant="ghost" onClick={onDelete} disabled={batch.status === 'completed'} className="text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl">
-             <Trash2 size={20} />
+          <Button
+            variant="ghost"
+            onClick={onDelete}
+            disabled={batch.status === "completed"}
+            className="text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 rounded-xl"
+          >
+            <Trash2 size={20} />
           </Button>
         </div>
       </div>
 
       {isOpen && (
         <div className="p-8">
-            <div className="overflow-x-auto">
-                <table className="w-full border-separate border-spacing-y-3">
-                <thead>
-                    <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                    <th className="text-left px-4 w-[25%]">Item</th>
-                    <th className="text-center w-[12%]">Vinculum Qty</th> 
-                    <th className="text-center w-[12%]">Allocated</th>
-                    <th className="text-center w-[12%]">Passed</th>
-                    <th className="text-center w-[12%]">Failed</th>
-                    <th className="text-center w-[10%]">Status</th>
-                    <th className="text-right px-4 w-[17%]">Remarks</th>
+          <div className="overflow-x-auto">
+            <table className="w-full border-separate border-spacing-y-3">
+              <thead>
+                <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                  <th className="text-left px-4 w-[25%]">Item</th>
+                  <th className="text-center w-[12%]">Vinculum Qty</th>
+                  <th className="text-center w-[12%]">Allocated</th>
+                  <th className="text-center w-[12%]">Passed</th>
+                  <th className="text-center w-[12%]">Failed</th>
+                  <th className="text-center w-[10%]">Status</th>
+                  <th className="text-right px-4 w-[17%]">Remarks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {selectedItems.map((item) => {
+                  const isAllocated = Number(item.qc_qty) > 0;
+                  const isBalanced =
+                    isAllocated &&
+                    Number(item.passed) + Number(item.failed) ===
+                      Number(item.qc_qty);
+                  const matchesSystem =
+                    Number(item.qc_qty) === Number(item.vinculum_qty);
+
+                  return (
+                    <tr
+                      key={item.sku_id}
+                      className="bg-slate-50/50 dark:bg-slate-800/30 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group"
+                    >
+                      <td className="px-4 py-4 rounded-l-2xl border-l border-y border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                        {item.image_url && (
+                          <img
+                            src={item.image_url}
+                            className="w-9 h-9 rounded-lg object-cover bg-white"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-black text-blue-600 dark:text-blue-400 text-[10px] mb-1 leading-none uppercase">
+                            {item.sku_code}
+                          </p>
+                          <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 uppercase truncate max-w-[150px]">
+                            {item.product_name}
+                          </p>
+                        </div>
+                      </td>
+
+                      {/* ✅ Vinculum Qty - Editable and Styled for Dark Mode */}
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        <Input
+                          disabled={batch.status === "completed"}
+                          type="number"
+                          value={item.vinculum_qty || ""}
+                          placeholder="0"
+                          className="h-9 w-20 mx-auto text-center font-black bg-transparent border-none text-slate-400 dark:text-slate-500 focus:text-blue-500 transition-colors"
+                          onChange={(e) =>
+                            updateItem(item.sku_id, "vinculum_qty", e.target.value)
+                          }
+                        />
+                      </td>
+
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        <Input
+                          disabled={batch.status === "completed"}
+                          type="number"
+                          value={item.qc_qty || ""}
+                          placeholder="0"
+                          className={`h-9 w-20 mx-auto text-center font-black rounded-xl border-none ${
+                            !matchesSystem && isAllocated
+                              ? "bg-amber-50 dark:bg-amber-900/20 text-amber-600"
+                              : "bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-inner"
+                          }`}
+                          onChange={(e) =>
+                            updateItem(item.sku_id, "qc_qty", e.target.value)
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        <Input
+                          disabled={batch.status === "completed" || !isAllocated}
+                          type="number"
+                          value={item.passed || ""}
+                          placeholder="0"
+                          className="h-9 w-20 mx-auto text-center font-black bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 border-none rounded-xl disabled:opacity-30"
+                          onChange={(e) =>
+                            updateItem(item.sku_id, "passed", e.target.value)
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        <Input
+                          disabled={batch.status === "completed" || !isAllocated}
+                          type="number"
+                          value={item.failed || ""}
+                          placeholder="0"
+                          className="h-9 w-20 mx-auto text-center font-black bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border-none rounded-xl disabled:opacity-30"
+                          onChange={(e) =>
+                            updateItem(item.sku_id, "failed", e.target.value)
+                          }
+                        />
+                      </td>
+                      <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
+                        {isBalanced ? (
+                          <CheckCircle2
+                            className="text-emerald-500 mx-auto"
+                            size={20}
+                          />
+                        ) : (
+                          <AlertCircle
+                            className="text-amber-400 mx-auto"
+                            size={20}
+                          />
+                        )}
+                      </td>
+                      <td className="px-4 py-4 rounded-r-2xl border-r border-y border-slate-100 dark:border-slate-800">
+                        <Input
+                          disabled={batch.status === "completed"}
+                          value={item.remarks || ""}
+                          placeholder="..."
+                          className="h-9 text-[10px] bg-white dark:bg-slate-950 rounded-xl border-slate-100 dark:border-slate-800 text-slate-900 dark:text-slate-100"
+                          onChange={(e) =>
+                            updateItem(item.sku_id, "remarks", e.target.value)
+                          }
+                        />
+                      </td>
                     </tr>
-                </thead>
-                <tbody>
-                    {selectedItems.map(item => {
-                    const isAllocated = Number(item.qc_qty) > 0;
-                    const isBalanced = isAllocated && (Number(item.passed) + Number(item.failed) === Number(item.qc_qty));
-                    const matchesSystem = Number(item.qc_qty) === Number(item.vinculum_qty);
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
 
-                    return (
-                        <tr key={item.sku_id} className="bg-slate-50/50 dark:bg-slate-800/30 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors group">
-                        <td className="px-4 py-4 rounded-l-2xl border-l border-y border-slate-100 dark:border-slate-800 flex items-center gap-3">
-                            {item.image_url && <CachedImage src={item.image_url} className="w-9 h-9 rounded-lg object-cover bg-white" skeletonClassName="w-9 h-9 rounded-lg" />}
-                            <div className="min-w-0">
-                                <p className="font-black text-blue-600 dark:text-blue-400 text-[10px] mb-1 leading-none uppercase">{item.sku_code}</p>
-                                <p className="text-[11px] font-bold text-slate-800 dark:text-slate-200 uppercase truncate max-w-[150px]">{item.product_name}</p>
-                            </div>
-                        </td>
-                        
-                        {/* ✅ Vinculum Qty - Editable and Styled for Dark Mode */}
-                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
-                            <Input 
-                                disabled={batch.status === 'completed'}
-                                type="number" 
-                                value={item.vinculum_qty || ""} 
-                                placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-transparent border-none text-slate-400 dark:text-slate-500 focus:text-blue-500 transition-colors"
-                                onChange={(e) => updateItem(item.sku_id, 'vinculum_qty', e.target.value)}
-                            />
-                        </td>
-
-                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
-                            <Input 
-                                disabled={batch.status === 'completed'}
-                                type="number" 
-                                value={item.qc_qty || ""} 
-                                placeholder="0"
-                                className={`h-9 w-20 mx-auto text-center font-black rounded-xl border-none ${
-                                    !matchesSystem && isAllocated 
-                                    ? 'bg-amber-50 dark:bg-amber-900/20 text-amber-600' 
-                                    : 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 shadow-inner'
-                                }`}
-                                onChange={(e) => updateItem(item.sku_id, 'qc_qty', e.target.value)}
-                            />
-                        </td>
-                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
-                            <Input 
-                                disabled={batch.status === 'completed' || !isAllocated}
-                                type="number" value={item.passed || ""} placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 border-none rounded-xl disabled:opacity-30"
-                                onChange={(e) => updateItem(item.sku_id, 'passed', e.target.value)}
-                            />
-                        </td>
-                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
-                            <Input 
-                                disabled={batch.status === 'completed' || !isAllocated}
-                                type="number" value={item.failed || ""} placeholder="0"
-                                className="h-9 w-20 mx-auto text-center font-black bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-400 border-none rounded-xl disabled:opacity-30"
-                                onChange={(e) => updateItem(item.sku_id, 'failed', e.target.value)}
-                            />
-                        </td>
-                        <td className="px-2 py-4 border-y border-slate-100 dark:border-slate-800 text-center">
-                            {isBalanced ? <CheckCircle2 className="text-emerald-500 mx-auto" size={20} /> : <AlertCircle className="text-amber-400 mx-auto" size={20} />}
-                        </td>
-                        <td className="px-4 py-4 rounded-r-2xl border-r border-y border-slate-100 dark:border-slate-800">
-                            <Input 
-                                disabled={batch.status === 'completed'}
-                                value={item.remarks || ""} placeholder="..."
-                                className="h-9 text-[10px] bg-white dark:bg-slate-950 rounded-xl border-slate-100 dark:border-slate-800 text-slate-900 dark:text-slate-100"
-                                onChange={(e) => updateItem(item.sku_id, 'remarks', e.target.value)}
-                            />
-                        </td>
-                        </tr>
-                    )})}
-                </tbody>
-                </table>
+          {batch.status !== "completed" && (
+            <div className="mt-8 flex justify-end gap-3">
+              <Button
+                variant="outline"
+                disabled={isSubmitting}
+                onClick={() => handleSyncData(false)}
+                className="rounded-xl h-12 px-6 font-black uppercase text-[10px] flex gap-2 border-slate-200 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                <Save size={16} /> Save Progress
+              </Button>
+              <Button
+                disabled={isSubmitting || selectedItems.length === 0}
+                onClick={() => handleSyncData(true)}
+                className="bg-slate-900 dark:bg-blue-600 text-white rounded-xl h-12 px-12 font-black uppercase text-[10px] shadow-xl hover:bg-slate-800 dark:hover:bg-blue-500"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="animate-spin" size={16} />
+                ) : (
+                  "Complete & Lock Batch"
+                )}
+              </Button>
             </div>
-            
-            {batch.status !== 'completed' && (
-                <div className="mt-8 flex justify-end gap-3">
-                    <Button variant="outline" disabled={isSubmitting} onClick={() => handleSyncData(false)} className="rounded-xl h-12 px-6 font-black uppercase text-[10px] flex gap-2 border-slate-200 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800">
-                       <Save size={16} /> Save Progress
-                    </Button>
-                    <Button disabled={isSubmitting || selectedItems.length === 0} onClick={() => handleSyncData(true)} className="bg-slate-900 dark:bg-blue-600 text-white rounded-xl h-12 px-12 font-black uppercase text-[10px] shadow-xl hover:bg-slate-800 dark:hover:bg-blue-500">
-                       {isSubmitting ? <Loader2 className="animate-spin" size={16} /> : "Complete & Lock Batch"}
-                    </Button>
-                </div>
-            )}
+          )}
         </div>
       )}
     </div>

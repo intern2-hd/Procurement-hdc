@@ -97,18 +97,18 @@ export const mainNavLinks: NavLink[] = [
   },
   {
     name: "Planners",
-    url: "/planners/beauty-skus",
+    url: "/planners/bundle-skus",
     roles: [1, 2, 3, 5, 7, 10],
   },
   {
     name: "Security",
     url: "/security/dashboard",
-    roles: [7,12],
+    roles: [7, 12],
   },
-   {
+  {
     name: "Gate-Entry",
     url: "/procurement/process",
-    roles: [7,12],
+    roles: [7, 12],
   },
 ];
 
@@ -199,7 +199,9 @@ export const dashboardNavLinks: NavLink[] = [
     roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
   {
-    name: "Production_Sla", url:"/dashboard/production-sla", roles:[1,2,3,4,5,7,9,10]
+    name: "Production_Sla",
+    url: "/dashboard/production-sla",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
 ];
 
@@ -287,10 +289,11 @@ export const warehouseNavLinks: NavLink[] = [
     url: "/warehouse/enquiry",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
-  {name:"Cycle Count",
-  url:"/warehouse/cycle-count",
-  roles:[1,2,3,4,5,7,8,9,10,11]
-  }
+  {
+    name: "Cycle Count",
+    url: "/warehouse/cycle-count",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
 ];
 
 export const issueNavLinks: NavLink[] = [
@@ -308,8 +311,8 @@ export const issueNavLinks: NavLink[] = [
 
 export const plannersNavLinks: NavLink[] = [
   {
-    name: "Beauty SKUs",
-    url: "/planners/beauty-skus",
+    name: "Bundle SKUs",
+    url: "/planners/bundle-skus",
     roles: [1, 2, 3, 5, 7, 10],
   },
   {
@@ -385,7 +388,7 @@ export const mainActionCards: ActionCard[] = [
   {
     title: "Planners",
     description: "Smart production and dispatch planning",
-    url: "/planners/beauty-skus",
+    url: "/planners/bundle-skus",
     icon: Calendar,
     roles: [1, 2, 3, 5, 7, 10],
   },

@@ -57,6 +57,40 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 
+type BundleDropCalc = {
+  compSOH: Record<string, number>;
+  compETA: Record<string, number>;
+  maxProd: number;
+  limitingComponents: string[];
+};
+
+type CalculatedData = Record<
+  number,
+  {
+    dropStartSOH: Record<string, number>;
+    dropStartETA: Record<string, number>;
+    bundles: Record<string, BundleDropCalc>;
+  }
+>;
+
+// Value-equality check used to keep unchanged bundle/drop calc results
+// referentially stable across recomputes, so React.memo on BundlePlanCard
+// can actually skip re-rendering bundles the current edit didn't affect.
+function bundleCalcEqual(a: BundleDropCalc, b: BundleDropCalc): boolean {
+  if (a.maxProd !== b.maxProd) return false;
+  if (a.limitingComponents.length !== b.limitingComponents.length) return false;
+  for (let i = 0; i < a.limitingComponents.length; i++) {
+    if (a.limitingComponents[i] !== b.limitingComponents[i]) return false;
+  }
+  const keys = Object.keys(a.compSOH);
+  if (keys.length !== Object.keys(b.compSOH).length) return false;
+  for (const k of keys) {
+    if (a.compSOH[k] !== b.compSOH[k]) return false;
+    if (a.compETA[k] !== b.compETA[k]) return false;
+  }
+  return true;
+}
+
 const SkuHoverImage = ({
   sku,
   imageUrl,
@@ -91,6 +125,317 @@ const SkuHoverImage = ({
   );
 };
 
+interface BundlePlanCardProps {
+  s: PlannerSavedSku;
+  bundle: BundleProduct;
+  sortedDrops: PlannerDrop[];
+  calculatedData: CalculatedData;
+  dispatches: Record<string, Record<number, number>>;
+  busy: boolean;
+  canEdit: boolean;
+  setDispatches: React.Dispatch<
+    React.SetStateAction<Record<string, Record<number, number>>>
+  >;
+  onDispatchFocus: (bundleId: number, dropId: number) => void;
+  onDispatchBlur: (bundleId: number, dropId: number) => void;
+  onRemove: (id: number, sku: string) => void;
+}
+
+const BundlePlanCard = React.memo(
+  function BundlePlanCard({
+    s,
+    bundle,
+    sortedDrops,
+    calculatedData,
+    dispatches,
+    busy,
+    canEdit,
+    setDispatches,
+    onDispatchFocus,
+    onDispatchBlur,
+    onRemove,
+  }: BundlePlanCardProps) {
+    return (
+      <div className="rounded-xl border-2 border-primary/30 bg-card shadow-md overflow-x-auto">
+        {/* Bundle Header */}
+        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <HoverCard openDelay={100} closeDelay={100}>
+              <HoverCardTrigger asChild>
+                <div className="h-8 w-8 rounded border bg-white overflow-hidden flex-shrink-0 cursor-zoom-in">
+                  <img
+                    src={bundle.image_url || "https://placehold.co/100x100?text=NA"}
+                    alt={s.sku}
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              </HoverCardTrigger>
+              <HoverCardContent
+                className="w-80 p-0 overflow-hidden border-2 shadow-2xl z-[100]"
+                align="start"
+              >
+                <div className="relative aspect-square bg-white flex items-center justify-center">
+                  <img
+                    src={
+                      bundle.image_url ||
+                      "https://placehold.co/400x400?text=No+Image"
+                    }
+                    alt={s.sku}
+                    className="w-full h-full object-contain p-2"
+                  />
+                </div>
+                <div className="p-3 bg-muted/30 border-t">
+                  <p className="text-xs font-bold text-primary">{s.sku}</p>
+                  <p className="text-[10px] text-muted-foreground line-clamp-1">
+                    {s.name}
+                  </p>
+                </div>
+              </HoverCardContent>
+            </HoverCard>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-primary text-base">{s.sku}</span>
+              {bundle.is_bundle ? (
+                <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                  Bundle
+                </span>
+              ) : (
+                <span className="text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                  SKU
+                </span>
+              )}
+              <span className="text-sm font-medium text-foreground ml-1">
+                {s.name}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20">
+              Assembled Stock: {bundle.available_qty ?? 0}
+            </span>
+            {canEdit && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 text-destructive hover:bg-destructive/10"
+                onClick={() => onRemove(s.id, s.sku)}
+                disabled={busy}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <Table>
+          <TableHeader>
+            {/* Sub-header row: fixed cols + per-drop groups */}
+            <TableRow className="bg-muted/30">
+              <TableHead className="min-w-[150px] sticky left-0 bg-muted/30 z-10">
+                Component SKU
+              </TableHead>
+              <TableHead className="min-w-[200px]">Component Name</TableHead>
+              <TableHead className="text-center min-w-[70px]">BOM</TableHead>
+              <TableHead className="text-center min-w-[90px]">Live Stock</TableHead>
+              {sortedDrops.map((drop) => (
+                <TableHead
+                  key={drop.id}
+                  colSpan={2}
+                  className="text-center border-l-2 border-muted min-w-[180px] p-0"
+                >
+                  <div className="font-bold py-1 text-sm">
+                    Drop {drop.drop_number}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground pb-0.5">
+                    Recv:{" "}
+                    {drop.expected_date
+                      ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                      : "—"}
+                  </div>
+                  <div className="text-[10px] text-muted-foreground pb-1">
+                    Assemble:{" "}
+                    {drop.dispatch_date
+                      ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
+                      : "—"}
+                  </div>
+                  <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
+                    <div className="py-1 text-slate-400 dark:text-slate-500">
+                      SOH
+                    </div>
+                    <div
+                      className="py-1 text-primary"
+                      title="Quantity (SOH + Drop Receipt)"
+                    >
+                      QTY (SOH+Drop)
+                    </div>
+                  </div>
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {/* Component rows */}
+            {bundle.bom_components.map((comp) => {
+              return (
+                <TableRow key={comp.component_sku} className="hover:bg-muted/10">
+                  <TableCell className="sticky left-0 bg-card z-10">
+                    <div className="flex items-center gap-1.5">
+                      <SkuHoverImage
+                        sku={comp.component_sku}
+                        imageUrl={comp.image_url}
+                      />
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-sm">{comp.component_name}</TableCell>
+                  <TableCell className="text-center font-bold text-primary">
+                    {comp.required_qty}
+                  </TableCell>
+                  <TableCell className="text-center text-muted-foreground">
+                    {comp.available_qty}
+                  </TableCell>
+                  {sortedDrops.map((drop) => {
+                    const dd = calculatedData[drop.id]?.bundles[s.sku];
+                    const soh = dd?.compSOH[comp.component_sku] ?? 0;
+                    const eta = dd?.compETA[comp.component_sku] ?? 0;
+                    const isLimiting = dd?.limitingComponents?.includes(
+                      comp.component_sku,
+                    );
+                    return (
+                      <React.Fragment key={drop.id}>
+                        <TableCell
+                          className={cn(
+                            "text-center border-l-2 border-muted text-sm",
+                            soh < 0
+                              ? "text-destructive font-bold"
+                              : "text-slate-400 dark:text-slate-500",
+                            isLimiting && "bg-amber-500/10 dark:bg-amber-500/5",
+                          )}
+                        >
+                          {soh}
+                        </TableCell>
+                        <TableCell
+                          className={cn(
+                            "text-center text-sm",
+                            eta < 0 ? "text-destructive font-bold" : "",
+                            isLimiting
+                              ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
+                              : "text-foreground",
+                          )}
+                        >
+                          {eta}
+                        </TableCell>
+                      </React.Fragment>
+                    );
+                  })}
+                </TableRow>
+              );
+            })}
+
+            {/* Max Produceable row */}
+            <TableRow className="bg-amber-50/60 dark:bg-amber-950/20 border-t-2">
+              <TableCell
+                colSpan={4}
+                className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 bg-amber-50/60 dark:bg-amber-950/20 z-10"
+              >
+                Max Produceable
+              </TableCell>
+              {sortedDrops.map((drop) => {
+                const maxP = calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
+                return (
+                  <TableCell
+                    key={drop.id}
+                    colSpan={2}
+                    className="text-center border-l-2 border-muted"
+                  >
+                    <span className="font-bold text-amber-700 dark:text-amber-400 text-lg">
+                      {maxP}
+                    </span>
+                  </TableCell>
+                );
+              })}
+            </TableRow>
+
+            {/* Dispatch Plan row */}
+            <TableRow className="bg-primary/5 border-t">
+              <TableCell
+                colSpan={4}
+                className="text-right font-bold text-primary pr-4 sticky left-0 bg-primary/5 z-10"
+              >
+                Assemble Plan
+              </TableCell>
+              {sortedDrops.map((drop) => {
+                const maxP = calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
+                return (
+                  <TableCell
+                    key={drop.id}
+                    colSpan={2}
+                    className="border-l-2 border-muted p-2"
+                  >
+                    <Input
+                      type="number"
+                      className="h-9 text-center font-bold text-primary bg-white mx-auto w-[100px]"
+                      value={dispatches[String(bundle.id)]?.[drop.id] || ""}
+                      placeholder={`max ${maxP}`}
+                      disabled={busy || !canEdit}
+                      onFocus={() => onDispatchFocus(bundle.id, drop.id)}
+                      onChange={(e) => {
+                        let qty = parseInt(e.target.value) || 0;
+                        if (qty < 0) qty = 0;
+                        if (qty > maxP) {
+                          qty = maxP;
+                          toast.warning(`Cannot exceed max produceable (${maxP})`, {
+                            id: "max-prod-warning",
+                          });
+                        }
+                        setDispatches((prev) => ({
+                          ...prev,
+                          [String(bundle.id)]: {
+                            ...(prev[String(bundle.id)] || {}),
+                            [drop.id]: qty,
+                          },
+                        }));
+                      }}
+                      onBlur={() => onDispatchBlur(bundle.id, drop.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                    />
+                  </TableCell>
+                );
+              })}
+            </TableRow>
+          </TableBody>
+        </Table>
+      </div>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.s !== next.s ||
+      prev.bundle !== next.bundle ||
+      prev.sortedDrops !== next.sortedDrops ||
+      prev.busy !== next.busy ||
+      prev.canEdit !== next.canEdit
+    ) {
+      return false;
+    }
+    const prevDispatch = prev.dispatches[String(prev.bundle.id)];
+    const nextDispatch = next.dispatches[String(next.bundle.id)];
+    if (prevDispatch !== nextDispatch) return false;
+
+    for (const drop of next.sortedDrops) {
+      if (
+        prev.calculatedData[drop.id]?.bundles[next.s.sku] !==
+        next.calculatedData[drop.id]?.bundles[next.s.sku]
+      ) {
+        return false;
+      }
+    }
+    return true;
+  },
+);
+
 const BeautySkuPlanner = () => {
   const user = useStore((s) => s.user);
   // Editors: role 7, or specific user IDs 270 or 268
@@ -103,9 +448,6 @@ const BeautySkuPlanner = () => {
     {},
   );
   const [allBundles, setAllBundles] = useState<BundleProduct[]>([]);
-  const [allIndividualSkus, setAllIndividualSkus] = useState<BundleProduct[]>([]);
-  const [addIndivSkuOpen, setAddIndivSkuOpen] = useState(false);
-  const [indivSkuSearch, setIndivSkuSearch] = useState("");
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
@@ -149,7 +491,6 @@ const BeautySkuPlanner = () => {
         skusData,
         plannerData,
         bundleInvData,
-        individualSkusData,
         tallySyncRes,
         stockSyncRes,
       ] = await Promise.all([
@@ -157,22 +498,17 @@ const BeautySkuPlanner = () => {
         PlannerService.getSavedSkus(),
         PlannerService.getPlannerData(),
         DashboardService.getBundleInventory(),
-        DashboardService.getIndividualSkus(),
         InventoryService.getLastUploadTime(),
         OrderSkuService.getLastStockUploadTime(),
       ]);
       setDrops(dropsRes.drops);
       setSavedSkus(skusData);
       setAllBundles(bundleInvData);
-      setAllIndividualSkus(individualSkusData);
       setLastTallySyncTime(tallySyncRes.last_upload_time);
       setLastStockSyncTime(stockSyncRes.last_stock_upload_time);
 
       const bundleMap: Record<string, BundleProduct> = {};
       bundleInvData.forEach((b) => {
-        bundleMap[b.sku] = b;
-      });
-      individualSkusData.forEach((b) => {
         bundleMap[b.sku] = b;
       });
       setBundleDetails(bundleMap);
@@ -252,29 +588,22 @@ const BeautySkuPlanner = () => {
     }
   };
 
+  // Cache of the last computed per-bundle-per-drop result, keyed by bundle SKU
+  // then drop id. Lets the calculation engine reuse the previous render's
+  // object reference whenever a bundle's values didn't actually change, so
+  // React.memo on BundlePlanCard can skip re-rendering unaffected bundles.
+  const bundleCalcCacheRef = React.useRef<
+    Record<string, Record<number, BundleDropCalc>>
+  >({});
+
   // --- Calculation Engine (SOH, ETA, Max Produceable per drop) ---
-  const calculatedData = useMemo(() => {
+  const calculatedData = useMemo<CalculatedData>(() => {
     const pool: Record<string, number> = {};
     uniqueComponents.forEach((c) => {
       pool[c.component_sku] = c.available_qty;
     });
 
-    const result: Record<
-      number,
-      {
-        dropStartSOH: Record<string, number>;
-        dropStartETA: Record<string, number>;
-        bundles: Record<
-          string,
-          {
-            compSOH: Record<string, number>;
-            compETA: Record<string, number>;
-            maxProd: number;
-            limitingComponents: string[];
-          }
-        >;
-      }
-    > = {};
+    const result: CalculatedData = {};
 
     sortedDrops.forEach((drop) => {
       result[drop.id] = { dropStartSOH: {}, dropStartETA: {}, bundles: {} };
@@ -349,12 +678,20 @@ const BeautySkuPlanner = () => {
           }
         });
 
-        result[drop.id].bundles[s.sku] = {
+        const newEntry: BundleDropCalc = {
           compSOH: currentCompSOH,
           compETA: currentCompETA,
           maxProd: maxProd,
           limitingComponents: limitingComponents,
         };
+        const cacheForSku =
+          bundleCalcCacheRef.current[s.sku] ||
+          (bundleCalcCacheRef.current[s.sku] = {});
+        const prevEntry = cacheForSku[drop.id];
+        const stableEntry =
+          prevEntry && bundleCalcEqual(prevEntry, newEntry) ? prevEntry : newEntry;
+        cacheForSku[drop.id] = stableEntry;
+        result[drop.id].bundles[s.sku] = stableEntry;
       });
 
       // 4. Update the pool for the next drop
@@ -387,19 +724,81 @@ const BeautySkuPlanner = () => {
     }
   };
 
-  const handleSaveDispatch = async (bundleId: number, dropId: number) => {
-    const qty = dispatches[String(bundleId)]?.[dropId] || 0;
-    try {
-      await PlannerService.updatePlannerData({
+  // Refs mirroring the latest state, updated on every render below. Lets
+  // handleDispatchFocus/handleDispatchBlur stay referentially stable
+  // (useCallback with an empty dep array) while still reading fresh data —
+  // required so passing them down doesn't defeat BundlePlanCard's memoization.
+  const savedSkusRef = React.useRef(savedSkus);
+  const bundleDetailsRef = React.useRef(bundleDetails);
+  const calculatedDataRef = React.useRef<CalculatedData>(calculatedData);
+  const dispatchesRef = React.useRef(dispatches);
+  const sortedDropsRef = React.useRef(sortedDrops);
+  savedSkusRef.current = savedSkus;
+  bundleDetailsRef.current = bundleDetails;
+  calculatedDataRef.current = calculatedData;
+  dispatchesRef.current = dispatches;
+  sortedDropsRef.current = sortedDrops;
+
+  const handleDispatchFocus = useCallback((bundleId: number, dropId: number) => {
+    originalQtyRef.current = dispatchesRef.current[String(bundleId)]?.[dropId] || 0;
+  }, []);
+
+  const handleDispatchBlur = useCallback((bundleId: number, dropId: number) => {
+    const savedSkus = savedSkusRef.current;
+    const bundleDetails = bundleDetailsRef.current;
+    const calculatedData = calculatedDataRef.current;
+    const dispatches = dispatchesRef.current;
+    const sortedDrops = sortedDropsRef.current;
+
+    const conflicts: Array<{
+      bundleSku: string;
+      bundleId: number;
+      dropNum: number;
+      dropId: number;
+      planned: number;
+      newMax: number;
+    }> = [];
+
+    sortedDrops.forEach((d) => {
+      savedSkus.forEach((s) => {
+        const b = bundleDetails[s.sku];
+        if (!b) return;
+        // Skip the one we just edited, it's already clamped to its OWN maxP above
+        if (b.id === bundleId && d.id === dropId) return;
+
+        const max = calculatedData[d.id]?.bundles[s.sku]?.maxProd ?? 0;
+        const planned = dispatches[String(b.id)]?.[d.id] ?? 0;
+        if (planned > max) {
+          conflicts.push({
+            bundleSku: s.sku,
+            bundleId: b.id,
+            dropNum: d.drop_number,
+            dropId: d.id,
+            planned,
+            newMax: max,
+          });
+        }
+      });
+    });
+
+    if (conflicts.length > 0) {
+      isAcceptedRef.current = false;
+      setPendingConflict({
+        triggerBundleId: bundleId,
+        triggerDropId: dropId,
+        originalQty: originalQtyRef.current,
+        conflicts,
+      });
+    } else {
+      const qty = dispatches[String(bundleId)]?.[dropId] || 0;
+      PlannerService.updatePlannerData({
         type: "dispatch",
         bundle_sku_id: bundleId,
         drop_id: dropId,
         quantity: qty,
-      });
-    } catch {
-      toast.error("Failed to save dispatch");
+      }).catch(() => toast.error("Failed to save dispatch"));
     }
-  };
+  }, []);
 
   const handleAddDrop = async (date: Date) => {
     if (busy) return;
@@ -454,7 +853,7 @@ const BeautySkuPlanner = () => {
     if (busy) return;
     const drop = drops.find((d) => d.id === dropId);
     if (drop?.expected_date && date < parseISO(drop.expected_date)) {
-      toast.error("Dispatch date cannot be before the receive date");
+      toast.error("Assemble deadline cannot be before the receive date");
       return;
     }
     setBusy(true);
@@ -464,29 +863,24 @@ const BeautySkuPlanner = () => {
       });
       const res = await PlannerService.getDrops();
       setDrops(res.drops);
-      toast.success("Dispatch date updated");
+      toast.success("Assemble deadline updated");
     } catch {
-      toast.error("Dispatch date cannot be before the receive date");
+      toast.error("Assemble deadline cannot be before the receive date");
     } finally {
       setBusy(false);
     }
   };
 
-  const handleAddSku = async (sku: string, isIndividual: boolean = false) => {
+  const handleAddSku = async (sku: string) => {
     if (busy) return;
     setBusy(true);
     try {
       await PlannerService.addSkuToPlanner(sku);
       const updated = await PlannerService.getSavedSkus();
       setSavedSkus(updated);
-      if (isIndividual) {
-        setAddIndivSkuOpen(false);
-        setIndivSkuSearch("");
-      } else {
-        setAddSkuOpen(false);
-        setSkuSearch("");
-      }
-      toast.success(`${isIndividual ? "SKU" : "Bundle"} ${sku} added`);
+      setAddSkuOpen(false);
+      setSkuSearch("");
+      toast.success(`Bundle ${sku} added`);
     } catch {
       toast.error("Failed to add SKU");
     } finally {
@@ -521,20 +915,6 @@ const BeautySkuPlanner = () => {
         );
       });
   }, [allBundles, savedSkus, skuSearch]);
-
-  const availableIndividualSkus = useMemo(() => {
-    const saved = new Set(savedSkus.map((s) => s.sku));
-    return allIndividualSkus
-      .filter((b) => !saved.has(b.sku))
-      .filter((b) => {
-        if (!indivSkuSearch) return true;
-        const q = indivSkuSearch.toLowerCase();
-        return (
-          (b.sku || "").toLowerCase().includes(q) ||
-          (b.name || "").toLowerCase().includes(q)
-        );
-      });
-  }, [allIndividualSkus, savedSkus, indivSkuSearch]);
 
   const expiredDrops = useMemo(() => {
     return sortedDrops.filter(
@@ -592,7 +972,7 @@ const BeautySkuPlanner = () => {
       {/* Header */}
       <div className="flex justify-between items-center flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Beauty SKU Planner</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Bundle SKU Planner</h1>
           <div className="flex items-center gap-x-6 text-[11px] italic text-muted-foreground mt-1">
             {lastTallySyncTime && (
               <span>
@@ -675,57 +1055,7 @@ const BeautySkuPlanner = () => {
                       <button
                         key={b.id}
                         className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
-                        onClick={() => handleAddSku(b.sku, false)}
-                      >
-                        <span className="font-mono text-xs text-primary font-semibold">
-                          {b.sku}
-                        </span>
-                        <span className="block text-xs text-muted-foreground truncate">
-                          {b.name}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </ScrollArea>
-              </PopoverContent>
-            </Popover>
-          )}
-          {/* Add SKU */}
-          {canEdit && (
-            <Popover open={addIndivSkuOpen} onOpenChange={setAddIndivSkuOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={busy}
-                >
-                  <Plus className="h-4 w-4" /> Add SKU
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[350px] p-0" align="end">
-                <div className="p-3 border-b">
-                  <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
-                    <Search className="h-4 w-4 text-muted-foreground" />
-                    <input
-                      className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                      placeholder="Search SKU or name..."
-                      value={indivSkuSearch}
-                      onChange={(e) => setIndivSkuSearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <ScrollArea className="max-h-[250px]">
-                  {availableIndividualSkus.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-muted-foreground">
-                      No SKUs available
-                    </div>
-                  ) : (
-                    availableIndividualSkus.map((b) => (
-                      <button
-                        key={b.id}
-                        className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
-                        onClick={() => handleAddSku(b.sku, true)}
+                        onClick={() => handleAddSku(b.sku)}
                       >
                         <span className="font-mono text-xs text-primary font-semibold">
                           {b.sku}
@@ -833,10 +1163,10 @@ const BeautySkuPlanner = () => {
                       </PopoverContent>
                     </Popover>
                   </div>
-                  {/* Dispatch Date */}
+                  {/* Assemble Deadline Date */}
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-muted-foreground w-[55px]">
-                      Dispatch:
+                      Assemble:
                     </span>
                     <Popover>
                       <PopoverTrigger asChild>
@@ -881,7 +1211,7 @@ const BeautySkuPlanner = () => {
 
       {/* ====== SECTION 1: Component Incoming Supply (like top of the Excel) ====== */}
       {uniqueComponents.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm overflow-x-auto">
+        <div className="rounded-xl border bg-card shadow-sm">
           <div className="bg-muted/50 p-4 border-b">
             <h2 className="text-base font-semibold">
               Expected Receiving at Warehouse
@@ -890,105 +1220,112 @@ const BeautySkuPlanner = () => {
               Enter expected incoming quantities per component per drop
             </p>
           </div>
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/20">
-                <TableHead className="min-w-[140px] sticky left-0 bg-muted/20 z-10 p-0">
-                  <button
-                    onClick={() => handleCompSort("sku")}
-                    className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
-                  >
-                    SKU
-                    <span className="text-[10px] text-muted-foreground ml-auto">
-                      {compSortKey === "sku" ? (
-                        compSortDir === "asc" ? (
-                          "↑"
+          <div className="max-h-[480px] overflow-y-auto overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-muted/20">
+                  <TableHead className="min-w-[140px] sticky left-0 top-0 bg-muted/20 z-20 p-0">
+                    <button
+                      onClick={() => handleCompSort("sku")}
+                      className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
+                    >
+                      SKU
+                      <span className="text-[10px] text-muted-foreground ml-auto">
+                        {compSortKey === "sku" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
                         ) : (
-                          "↓"
-                        )
-                      ) : (
-                        <span className="opacity-30">↕</span>
-                      )}
-                    </span>
-                  </button>
-                </TableHead>
-                <TableHead className="min-w-[200px]">Name</TableHead>
-                <TableHead className="text-center min-w-[90px] p-0">
-                  <button
-                    onClick={() => handleCompSort("live_stock")}
-                    className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
-                  >
-                    Live Stock
-                    <span className="text-[10px] text-muted-foreground">
-                      {compSortKey === "live_stock" ? (
-                        compSortDir === "asc" ? (
-                          "↑"
-                        ) : (
-                          "↓"
-                        )
-                      ) : (
-                        <span className="opacity-30">↕</span>
-                      )}
-                    </span>
-                  </button>
-                </TableHead>
-                {sortedDrops.map((drop) => (
-                  <TableHead key={drop.id} className="text-center min-w-[120px]">
-                    <div className="font-bold">Drop {drop.drop_number}</div>
-                    <div className="text-[10px] font-normal text-muted-foreground">
-                      {drop.expected_date
-                        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                        : "—"}
-                    </div>
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
                   </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sortedUniqueComponents.map((comp) => (
-                <TableRow key={comp.component_sku} className="hover:bg-muted/20">
-                  <TableCell className="sticky left-0 bg-card z-10">
-                    <SkuHoverImage
-                      sku={comp.component_sku}
-                      imageUrl={comp.image_url}
-                    />
-                  </TableCell>
-                  <TableCell className="text-sm">{comp.component_name}</TableCell>
-                  <TableCell className="text-center font-semibold text-primary">
-                    {comp.available_qty}
-                  </TableCell>
+                  <TableHead className="min-w-[200px] sticky top-0 bg-muted/20 z-10">
+                    Name
+                  </TableHead>
+                  <TableHead className="text-center min-w-[90px] sticky top-0 bg-muted/20 z-10 p-0">
+                    <button
+                      onClick={() => handleCompSort("live_stock")}
+                      className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
+                    >
+                      Live Stock
+                      <span className="text-[10px] text-muted-foreground">
+                        {compSortKey === "live_stock" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
+                        ) : (
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
+                  </TableHead>
                   {sortedDrops.map((drop) => (
-                    <TableCell key={drop.id} className="p-1">
-                      <Input
-                        type="number"
-                        className="h-8 text-center w-[90px] mx-auto"
-                        value={receipts[comp.component_sku]?.[drop.id] || ""}
-                        disabled={busy || !canEdit}
-                        onChange={(e) => {
-                          const qty = parseInt(e.target.value) || 0;
-                          setReceipts((prev) => ({
-                            ...prev,
-                            [comp.component_sku]: {
-                              ...(prev[comp.component_sku] || {}),
-                              [drop.id]: qty,
-                            },
-                          }));
-                        }}
-                        onBlur={() =>
-                          handleSaveReceipt(comp.component_sku, drop.id)
-                        }
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.currentTarget.blur();
-                          }
-                        }}
-                      />
-                    </TableCell>
+                    <TableHead
+                      key={drop.id}
+                      className="text-center min-w-[120px] sticky top-0 bg-muted/20 z-10"
+                    >
+                      <div className="font-bold">Drop {drop.drop_number}</div>
+                      <div className="text-[10px] font-normal text-muted-foreground">
+                        {drop.expected_date
+                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                          : "—"}
+                      </div>
+                    </TableHead>
                   ))}
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {sortedUniqueComponents.map((comp) => (
+                  <TableRow key={comp.component_sku} className="hover:bg-muted/20">
+                    <TableCell className="sticky left-0 bg-card z-10">
+                      <SkuHoverImage
+                        sku={comp.component_sku}
+                        imageUrl={comp.image_url}
+                      />
+                    </TableCell>
+                    <TableCell className="text-sm">{comp.component_name}</TableCell>
+                    <TableCell className="text-center font-semibold text-primary">
+                      {comp.available_qty}
+                    </TableCell>
+                    {sortedDrops.map((drop) => (
+                      <TableCell key={drop.id} className="p-1">
+                        <Input
+                          type="number"
+                          className="h-8 text-center w-[90px] mx-auto"
+                          value={receipts[comp.component_sku]?.[drop.id] || ""}
+                          disabled={busy || !canEdit}
+                          onChange={(e) => {
+                            const qty = parseInt(e.target.value) || 0;
+                            setReceipts((prev) => ({
+                              ...prev,
+                              [comp.component_sku]: {
+                                ...(prev[comp.component_sku] || {}),
+                                [drop.id]: qty,
+                              },
+                            }));
+                          }}
+                          onBlur={() =>
+                            handleSaveReceipt(comp.component_sku, drop.id)
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                        />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
         </div>
       )}
 
@@ -1009,318 +1346,20 @@ const BeautySkuPlanner = () => {
         if (!bundle?.bom_components) return null;
 
         return (
-          <div
+          <BundlePlanCard
             key={s.id}
-            className="rounded-xl border-2 border-primary/30 bg-card shadow-md overflow-x-auto"
-          >
-            {/* Bundle Header */}
-            <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center">
-              <div className="flex items-center gap-3">
-                <HoverCard openDelay={100} closeDelay={100}>
-                  <HoverCardTrigger asChild>
-                    <div className="h-8 w-8 rounded border bg-white overflow-hidden flex-shrink-0 cursor-zoom-in">
-                      <img
-                        src={
-                          bundle.image_url || "https://placehold.co/100x100?text=NA"
-                        }
-                        alt={s.sku}
-                        className="h-full w-full object-cover"
-                      />
-                    </div>
-                  </HoverCardTrigger>
-                  <HoverCardContent
-                    className="w-80 p-0 overflow-hidden border-2 shadow-2xl z-[100]"
-                    align="start"
-                  >
-                    <div className="relative aspect-square bg-white flex items-center justify-center">
-                      <img
-                        src={
-                          bundle.image_url ||
-                          "https://placehold.co/400x400?text=No+Image"
-                        }
-                        alt={s.sku}
-                        className="w-full h-full object-contain p-2"
-                      />
-                    </div>
-                    <div className="p-3 bg-muted/30 border-t">
-                      <p className="text-xs font-bold text-primary">{s.sku}</p>
-                      <p className="text-[10px] text-muted-foreground line-clamp-1">
-                        {s.name}
-                      </p>
-                    </div>
-                  </HoverCardContent>
-                </HoverCard>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-bold text-primary text-base">{s.sku}</span>
-                  {bundle.is_bundle ? (
-                    <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
-                      Bundle
-                    </span>
-                  ) : (
-                    <span className="text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                      SKU
-                    </span>
-                  )}
-                  <span className="text-sm font-medium text-foreground ml-1">
-                    {s.name}
-                  </span>
-                </div>
-              </div>
-              {canEdit && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                  onClick={() => handleRemoveSku(s.id, s.sku)}
-                  disabled={busy}
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              )}
-            </div>
-
-            <Table>
-              <TableHeader>
-                {/* Sub-header row: fixed cols + per-drop groups */}
-                <TableRow className="bg-muted/30">
-                  <TableHead className="min-w-[150px] sticky left-0 bg-muted/30 z-10">
-                    Component SKU
-                  </TableHead>
-                  <TableHead className="min-w-[200px]">Component Name</TableHead>
-                  <TableHead className="text-center min-w-[70px]">BOM</TableHead>
-                  <TableHead className="text-center min-w-[90px]">
-                    Live Stock
-                  </TableHead>
-                  {sortedDrops.map((drop) => (
-                    <TableHead
-                      key={drop.id}
-                      colSpan={2}
-                      className="text-center border-l-2 border-muted min-w-[180px] p-0"
-                    >
-                      <div className="font-bold py-1 text-sm">
-                        Drop {drop.drop_number}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground pb-0.5">
-                        Recv:{" "}
-                        {drop.expected_date
-                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                          : "—"}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground pb-1">
-                        Disp:{" "}
-                        {drop.dispatch_date
-                          ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
-                          : "—"}
-                      </div>
-                      <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
-                        <div className="py-1 text-slate-400 dark:text-slate-500">
-                          SOH
-                        </div>
-                        <div
-                          className="py-1 text-primary"
-                          title="Quantity (SOH + Drop Receipt)"
-                        >
-                          QTY (SOH+Drop)
-                        </div>
-                      </div>
-                    </TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {/* Component rows */}
-                {bundle.bom_components.map((comp) => {
-                  return (
-                    <TableRow
-                      key={comp.component_sku}
-                      className="hover:bg-muted/10"
-                    >
-                      <TableCell className="sticky left-0 bg-card z-10">
-                        <div className="flex items-center gap-1.5">
-                          <SkuHoverImage
-                            sku={comp.component_sku}
-                            imageUrl={comp.image_url}
-                          />
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-sm">
-                        {comp.component_name}
-                      </TableCell>
-                      <TableCell className="text-center font-bold text-primary">
-                        {comp.required_qty}
-                      </TableCell>
-                      <TableCell className="text-center text-muted-foreground">
-                        {comp.available_qty}
-                      </TableCell>
-                      {sortedDrops.map((drop) => {
-                        const dd = calculatedData[drop.id]?.bundles[s.sku];
-                        const soh = dd?.compSOH[comp.component_sku] ?? 0;
-                        const eta = dd?.compETA[comp.component_sku] ?? 0;
-                        const isLimiting = dd?.limitingComponents?.includes(
-                          comp.component_sku,
-                        );
-                        return (
-                          <React.Fragment key={drop.id}>
-                            <TableCell
-                              className={cn(
-                                "text-center border-l-2 border-muted text-sm",
-                                soh < 0
-                                  ? "text-destructive font-bold"
-                                  : "text-slate-400 dark:text-slate-500",
-                                isLimiting && "bg-amber-500/10 dark:bg-amber-500/5",
-                              )}
-                            >
-                              {soh}
-                            </TableCell>
-                            <TableCell
-                              className={cn(
-                                "text-center text-sm",
-                                eta < 0 ? "text-destructive font-bold" : "",
-                                isLimiting
-                                  ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
-                                  : "text-foreground",
-                              )}
-                            >
-                              {eta}
-                            </TableCell>
-                          </React.Fragment>
-                        );
-                      })}
-                    </TableRow>
-                  );
-                })}
-
-                {/* Max Produceable row */}
-                <TableRow className="bg-amber-50/60 dark:bg-amber-950/20 border-t-2">
-                  <TableCell
-                    colSpan={4}
-                    className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 bg-amber-50/60 dark:bg-amber-950/20 z-10"
-                  >
-                    Max Produceable
-                  </TableCell>
-                  {sortedDrops.map((drop) => {
-                    const maxP =
-                      calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
-                    return (
-                      <TableCell
-                        key={drop.id}
-                        colSpan={2}
-                        className="text-center border-l-2 border-muted"
-                      >
-                        <span className="font-bold text-amber-700 dark:text-amber-400 text-lg">
-                          {maxP}
-                        </span>
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-
-                {/* Dispatch Plan row */}
-                <TableRow className="bg-primary/5 border-t">
-                  <TableCell
-                    colSpan={4}
-                    className="text-right font-bold text-primary pr-4 sticky left-0 bg-primary/5 z-10"
-                  >
-                    Dispatch Plan
-                  </TableCell>
-                  {sortedDrops.map((drop) => {
-                    const maxP =
-                      calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
-                    return (
-                      <TableCell
-                        key={drop.id}
-                        colSpan={2}
-                        className="border-l-2 border-muted p-2"
-                      >
-                        <Input
-                          type="number"
-                          className="h-9 text-center font-bold text-primary bg-white mx-auto w-[100px]"
-                          value={dispatches[String(bundle.id)]?.[drop.id] || ""}
-                          placeholder={`max ${maxP}`}
-                          disabled={busy || !canEdit}
-                          onFocus={() => {
-                            originalQtyRef.current =
-                              dispatches[String(bundle.id)]?.[drop.id] || 0;
-                          }}
-                          onChange={(e) => {
-                            let qty = parseInt(e.target.value) || 0;
-                            if (qty < 0) qty = 0;
-                            if (qty > maxP) {
-                              qty = maxP;
-                              toast.warning(
-                                `Cannot exceed max produceable (${maxP})`,
-                                { id: "max-prod-warning" },
-                              );
-                            }
-                            setDispatches((prev) => ({
-                              ...prev,
-                              [String(bundle.id)]: {
-                                ...(prev[String(bundle.id)] || {}),
-                                [drop.id]: qty,
-                              },
-                            }));
-                          }}
-                          onBlur={() => {
-                            // Check if this new state caused any cascading conflicts
-                            const conflicts: Array<{
-                              bundleSku: string;
-                              bundleId: number;
-                              dropNum: number;
-                              dropId: number;
-                              planned: number;
-                              newMax: number;
-                            }> = [];
-
-                            sortedDrops.forEach((d) => {
-                              savedSkus.forEach((s) => {
-                                const b = bundleDetails[s.sku];
-                                if (!b) return;
-                                // Skip the one we just edited, it's already clamped to its OWN maxP above
-                                if (b.id === bundle.id && d.id === drop.id) return;
-
-                                const max =
-                                  calculatedData[d.id]?.bundles[s.sku]?.maxProd ??
-                                  0;
-                                const planned =
-                                  dispatches[String(b.id)]?.[d.id] ?? 0;
-                                if (planned > max) {
-                                  conflicts.push({
-                                    bundleSku: s.sku,
-                                    bundleId: b.id,
-                                    dropNum: d.drop_number,
-                                    dropId: d.id,
-                                    planned,
-                                    newMax: max,
-                                  });
-                                }
-                              });
-                            });
-
-                            if (conflicts.length > 0) {
-                              isAcceptedRef.current = false;
-                              setPendingConflict({
-                                triggerBundleId: bundle.id,
-                                triggerDropId: drop.id,
-                                originalQty: originalQtyRef.current,
-                                conflicts,
-                              });
-                            } else {
-                              handleSaveDispatch(bundle.id, drop.id);
-                            }
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.currentTarget.blur();
-                            }
-                          }}
-                        />
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              </TableBody>
-            </Table>
-          </div>
+            s={s}
+            bundle={bundle}
+            sortedDrops={sortedDrops}
+            calculatedData={calculatedData}
+            dispatches={dispatches}
+            busy={busy}
+            canEdit={canEdit}
+            setDispatches={setDispatches}
+            onDispatchFocus={handleDispatchFocus}
+            onDispatchBlur={handleDispatchBlur}
+            onRemove={handleRemoveSku}
+          />
         );
       })}
 
