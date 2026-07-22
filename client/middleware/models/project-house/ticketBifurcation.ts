@@ -42,6 +42,10 @@ export type TicketBifurcation = {
   currency?: string;
   sub_ticket_count: number;
   tally_voucher_no?: string | null;
+  is_component_sheet_downloaded?: boolean;
+  component_sheet_downloaded_at?: string | null;
+  is_production_issue_confirmed?: boolean;
+  production_issue_confirmed_at?: string | null;
   location?: string;
   revised_deadline?: string | null;
   activity_log?: string | null;

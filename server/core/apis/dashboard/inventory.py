@@ -1151,14 +1151,14 @@ def get_bundle_inventory(user_id, user_role):
     IGNORING standard inventory dashboard filters.
     """
 
-    # 1. Base Query: Find ALL Active/Non-Inactive Bundle Products
+    # 1. Base Query: Find approved, active, BOM-ready bundle finished goods
     base_bundle_query = (
         Product.query.filter(
             Product.is_bundle == True,
-            or_(
-                Product.status != "inactive",
-                Product.status == None,
-            ),
+            Product.type == TypeEnum.finished_goods,
+            Product.status == ProductStatusEnum.active,
+            Product.has_bom == True,
+            Product.is_product_approved == True,
         )
         .order_by(Product.name)
         .all()

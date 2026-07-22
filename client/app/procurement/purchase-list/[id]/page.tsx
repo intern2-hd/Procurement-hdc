@@ -64,6 +64,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 
 function PurchaseListDetailPage() {
   const { id } = useParams();
@@ -428,14 +429,14 @@ function PurchaseListDetailPage() {
     }
 
     const invalidItems = editingTransaction.details.filter((item: any) => {
-      if (!item.conversion_factor || Number(item.conversion_factor) < 1)
+      if (!item.conversion_factor || Number(item.conversion_factor) <= 0)
         return true;
       if (!item.vendor_uom?.trim()) return true;
       return false;
     });
     if (invalidItems.length > 0) {
       toast.error(
-        "Please ensure all items have a Vendor UOM and a Conversion Factor of at least 1.",
+        "Please ensure all items have a valid Vendor UOM and a Conversion Factor greater than 0.",
       );
       return;
     }
@@ -537,8 +538,38 @@ function PurchaseListDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="flex h-[80vh] items-center justify-center">
-        <Loader2 className="h-10 w-10 animate-spin text-primary" />
+      <div className="p-6 max-w-8xl mx-auto space-y-6 bg-background text-foreground min-h-screen">
+        {/* Header Skeleton */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <Skeleton className="h-10 w-10 rounded-full" />
+            <div>
+              <Skeleton className="h-8 w-64 mb-2" />
+              <Skeleton className="h-5 w-48" />
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <Skeleton className="h-10 w-32" />
+          </div>
+        </div>
+
+        {/* Info Cards Skeleton */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+          {[1, 2, 3, 4, 5, 6].map((i) => (
+            <Skeleton key={i} className="h-24 w-full rounded-xl" />
+          ))}
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <Skeleton className="h-20 w-full rounded-xl" />
+          <Skeleton className="h-20 w-full rounded-xl" />
+        </div>
+
+        {/* Tabs Skeleton */}
+        <div className="mt-8">
+          <Skeleton className="h-12 w-[400px] mb-4" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
       </div>
     );
   }
@@ -2022,7 +2053,7 @@ function PurchaseListDetailPage() {
                       (item: any) =>
                         !item.vendor_uom?.trim() ||
                         !item.conversion_factor ||
-                        Number(item.conversion_factor) < 1,
+                        Number(item.conversion_factor) <= 0,
                     )
                   }
                   className="bg-indigo-600 hover:bg-indigo-700 h-11 px-8 rounded-xl font-bold shadow-lg"

@@ -518,10 +518,10 @@ export default function SubProjectDetails({
     children.some((t) => ["export-orders", "exports-exclusive"].includes(t.channel?.toLowerCase() || ""));
 
 
-    //Swiggy 
-  const hasSwiggy = 
-  mainTicket.channel?.toLowerCase() === "swiggy" || // Changed to lowercase 'e'
-  children.some((t) => t.channel?.toLowerCase() === "swiggy");
+  //Swiggy 
+  const hasSwiggy =
+    mainTicket.channel?.toLowerCase() === "swiggy" || // Changed to lowercase 'e'
+    children.some((t) => t.channel?.toLowerCase() === "swiggy");
 
   // Myntra-Sjit
   const hasMyntraSjit =
@@ -1022,7 +1022,7 @@ export default function SubProjectDetails({
                                   "bg-transparent border-b border-dashed border-gray-600 focus:border-blue-500 outline-none text-xs font-bold transition-all w-full py-0.5",
                                   isOverdue(
                                     pendingDeadlines[ticket.project_id] ||
-                                      ticket.revised_deadline,
+                                    ticket.revised_deadline,
                                     ticket.status,
                                   )
                                     ? "text-red-500"
@@ -1040,7 +1040,7 @@ export default function SubProjectDetails({
 
                               {pendingDeadlines[ticket.project_id] &&
                                 pendingDeadlines[ticket.project_id] !==
-                                  toISODate(ticket.revised_deadline) && (
+                                toISODate(ticket.revised_deadline) && (
                                   <Button
                                     size="sm"
                                     variant="outline"
@@ -1357,16 +1357,16 @@ export default function SubProjectDetails({
           />
         </div>
       )}
-      
+
 
 
       {hasSwiggy && (
-  <div className="mt-10">
-    <SwiggyPOSection
-      ticketId={mainTicket.project_id}
-    />
-  </div>
-)}
+        <div className="mt-10">
+          <SwiggyPOSection
+            ticketId={mainTicket.project_id}
+          />
+        </div>
+      )}
 
       {hasMyntraSjit && (
         <div className="mt-10">

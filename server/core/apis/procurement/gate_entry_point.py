@@ -1523,7 +1523,6 @@ def update_gate_entry_extra(user_id, user_role, id):
             try:
                 if entry.process_type in [
                     "purchase_goods",
-                    "cash_purchased",
                     "cash_purchase_unregistered",
                 ]:
                     from core.apis.planner.hero_planner import (
@@ -3185,26 +3184,12 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         entry.status = "pending_pb"  # Moves to Purchase Booking Pending
         entry.updated_by = user_id
 
-        # 🆕 Push passed QC to hero allocation bucket
-        try:
-            from core.apis.planner.hero_planner import push_to_hero_allocation_bucket
-
-            passed_items = (
-                db.session.query(
-                    QCBatchItem.sku, func.sum(func.coalesce(QCBatchItem.passed_qty, 0))
-                )
-                .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
-                .filter(QCBatch.gate_entry_id == gate_entry_id)
-                .group_by(QCBatchItem.sku)
-                .all()
-            )
-            for sku, passed_qty in passed_items:
-                if sku and passed_qty and passed_qty > 0:
-                    push_to_hero_allocation_bucket(
-                        sku, float(passed_qty), "GATE_ENTRY", entry.id
-                    )
-        except Exception as e:
-            print(f"Failed to push QC finalized items to hero bucket: {e}")
+        # NOTE: Hero allocation bucket push already happened per-batch in
+        # save_batch_items (finalize_batch=True) — every batch must be
+        # "completed" before this endpoint can even be reached, so pushing
+        # again here would double-count. (Previously attempted a second push
+        # via QCBatchItem.sku, a column that doesn't exist on the model —
+        # removed rather than fixed, since batch-wise already covers this.)
 
         # 🆕 Trigger lead time calculation on success finalization
         try:
@@ -3479,33 +3464,12 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
             entry.qc_completed = True
             entry.updated_by = user_id
 
-            # 🆕 Push passed QC to hero allocation bucket
-            try:
-                from core.apis.planner.hero_planner import (
-                    push_to_hero_allocation_bucket,
-                )
-                from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
-                from sqlalchemy import func
-
-                passed_items = (
-                    db.session.query(
-                        QCBatchItem.sku,
-                        func.sum(func.coalesce(QCBatchItem.passed_qty, 0)),
-                    )
-                    .join(QCBatch, QCBatchItem.batch_id == QCBatch.id)
-                    .filter(QCBatch.gate_entry_id == gate_entry_id)
-                    .group_by(QCBatchItem.sku)
-                    .all()
-                )
-                for sku, passed_qty in passed_items:
-                    if sku and passed_qty and passed_qty > 0:
-                        push_to_hero_allocation_bucket(
-                            sku, float(passed_qty), "GATE_ENTRY", entry.id
-                        )
-            except Exception as e:
-                print(
-                    f"Failed to push QC finalized items to hero bucket on approval: {e}"
-                )
+            # NOTE: Hero allocation bucket push already happened per-batch in
+            # save_batch_items (finalize_batch=True) before this review/approval
+            # step was ever reached — pushing again here would double-count.
+            # (Previously attempted a second push via QCBatchItem.sku, a column
+            # that doesn't exist on the model — removed rather than fixed, since
+            # batch-wise already covers this.)
 
             # 🆕 Trigger lead time calculation on approval
             try:

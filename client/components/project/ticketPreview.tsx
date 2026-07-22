@@ -48,6 +48,8 @@ import { formatDateGlobal } from "../ui/GlobalDateFormat";
 
 import { OpenAPI } from "@/middleware/core/OpenAPI";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import AssemblingComponentPanel from "./AssemblingComponentPanel";
+import MissingBinDialog, { MissingBinSku } from "./MissingBinDialog";
 
 interface SkuQty {
   sku_id: number;
@@ -120,9 +122,11 @@ export default function TicketPreview({
   isClosedTab = false,
 }: TicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
+  const [assemblingSkus, setAssemblingSkus] = useState<Product[]>([]);
   const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
   const [skuDialogOpen, setSkuDialogOpen] = useState(false);
   const [editingSkus, setEditingSkus] = useState<SkuQty[]>([]);
+  const [skuDialogSkus, setSkuDialogSkus] = useState<Product[]>([]);
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
   const searchParams = useSearchParams();
@@ -141,6 +145,32 @@ export default function TicketPreview({
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
   const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
+
+  // ✅ Assembling (WH-Packaging) component deduction sheet flow
+  const [assemblingDownloading, setAssemblingDownloading] = useState(false);
+  const [missingBinDialogOpen, setMissingBinDialogOpen] = useState(false);
+  const [missingBinSkus, setMissingBinSkus] = useState<MissingBinSku[]>([]);
+  const [missingBinValues, setMissingBinValues] = useState<Record<number, string>>(
+    {},
+  );
+  const [missingBinSubmitting, setMissingBinSubmitting] = useState(false);
+  const [confirmingProductionIssue, setConfirmingProductionIssue] = useState(false);
+
+  // ✅ Assembling bundle received-qty (Vinculum-up) flow
+  const [bundleQtyMissingBinDialogOpen, setBundleQtyMissingBinDialogOpen] =
+    useState(false);
+  const [bundleQtyMissingBinSkus, setBundleQtyMissingBinSkus] = useState<
+    MissingBinSku[]
+  >([]);
+  const [bundleQtyMissingBinValues, setBundleQtyMissingBinValues] = useState<
+    Record<number, string>
+  >({});
+  const [bundleQtyMissingBinSubmitting, setBundleQtyMissingBinSubmitting] =
+    useState(false);
+  const [pendingBundleQtyPayload, setPendingBundleQtyPayload] = useState<{
+    is_final: boolean;
+    completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+  } | null>(null);
 
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
   const [newStatus, setNewStatus] = useState<string | null>(null);
@@ -170,7 +200,6 @@ export default function TicketPreview({
     }
   }, [selectedLocation, isLocationLoaded]);
 
-
   useEffect(() => {
     if (skuViewDialogOpen) {
       setSelectedSkuIds(viewSkus.map((s) => s.sku_id));
@@ -178,86 +207,210 @@ export default function TicketPreview({
   }, [skuViewDialogOpen, viewSkus]);
 
   useEffect(() => {
-  if (skuViewDialogOpen) {
-    ManufacturingPlanService.listOpenPlans().then(setPlans);
-  }
-}, [skuViewDialogOpen]);
+    if (skuViewDialogOpen) {
+      ManufacturingPlanService.listOpenPlans().then(setPlans);
+    }
+  }, [skuViewDialogOpen]);
 
   useEffect(() => {
     setStatusTickets(tickets);
   }, [tickets]);
 
+  const buildItemsPayload = () => {
+    return viewSkus.map((s) => ({
+      sku_id: s.sku_id,
+      qty: s.qty,
+      ticket_id: viewTicketId, // IMPORTANT (your backend supports this)
+    }));
+  };
 
-
-const buildItemsPayload = () => {
-  return viewSkus.map((s) => ({
-    sku_id: s.sku_id,
-    qty: s.qty,
-    ticket_id: viewTicketId, // IMPORTANT (your backend supports this)
-  }));
-};
-
-
-
-const handleSkuSync = async () => {
-  if (mode === "existing" && !selectedPlanId) {
-    return toast.error("Please select an existing plan");
-  }
-  if (mode === "new" && !newPlanName.trim()) {
-    return toast.error("Please enter a new plan name");
-  }
-
-  const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
-  if (selectedSkusToSync.length === 0) {
-    return toast.error("Please select at least one SKU to sync");
-  }
-
-  setIsSubmitting(true);
-
-  try {
-    const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
-    const ticketLocation = currentTicket?.location;
-
-    const payload = {
-      plan_name: mode === "new" ? newPlanName : "",
-      plan_month: new Date().getMonth() + 1,
-      plan_year: new Date().getFullYear(),
-      location: ticketLocation,
-      items: selectedSkusToSync.map((s) => ({
-        sku_id: s.sku_id,
-        qty: s.qty,
-        ticket_id: viewTicketId, // ✅ IMPORTANT
-        remark: `Synced from Ticket #${viewTicketId}`,
-      })),
-    };
-
-    if (mode === "new") {
-      // ✅ Create new plan
-      await ManufacturingPlanService.createPlan(payload);
-    } else {
-      // ✅ Add to existing plan
-      await ManufacturingPlanService.updatePlanItems(
-        Number(selectedPlanId),
-        payload
-      );
+  const handleSkuSync = async () => {
+    if (mode === "existing" && !selectedPlanId) {
+      return toast.error("Please select an existing plan");
+    }
+    if (mode === "new" && !newPlanName.trim()) {
+      return toast.error("Please enter a new plan name");
     }
 
-    toast.success("SKUs successfully synced to plan");
-    setSkuViewDialogOpen(false);
+    const selectedSkusToSync = viewSkus.filter((s) =>
+      selectedSkuIds.includes(s.sku_id),
+    );
+    if (selectedSkusToSync.length === 0) {
+      return toast.error("Please select at least one SKU to sync");
+    }
 
-    // Reset inputs on success
-    setNewPlanName("");
-    setSelectedPlanId(null);
-  } catch (e) {
-    console.error("Sync Error:", e);
-    toast.error("Sync failed");
-  } finally {
-    setIsSubmitting(false);
-  }
-};
+    setIsSubmitting(true);
 
+    try {
+      const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
+      const ticketLocation = currentTicket?.location;
 
+      const payload = {
+        plan_name: mode === "new" ? newPlanName : "",
+        plan_month: new Date().getMonth() + 1,
+        plan_year: new Date().getFullYear(),
+        location: ticketLocation,
+        items: selectedSkusToSync.map((s) => ({
+          sku_id: s.sku_id,
+          qty: s.qty,
+          ticket_id: viewTicketId, // ✅ IMPORTANT
+          remark: `Synced from Ticket #${viewTicketId}`,
+        })),
+      };
 
+      if (mode === "new") {
+        // ✅ Create new plan
+        await ManufacturingPlanService.createPlan(payload);
+      } else {
+        // ✅ Add to existing plan
+        await ManufacturingPlanService.updatePlanItems(
+          Number(selectedPlanId),
+          payload,
+        );
+      }
+
+      toast.success("SKUs successfully synced to plan");
+      setSkuViewDialogOpen(false);
+
+      // Reset inputs on success
+      setNewPlanName("");
+      setSelectedPlanId(null);
+    } catch (e) {
+      console.error("Sync Error:", e);
+      toast.error("Sync failed");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // ---------------------------------------------------------------------
+  // Assembling (WH-Packaging) component deduction sheet flow
+  // ---------------------------------------------------------------------
+  const triggerBase64Download = (base64Data: string, filename: string) => {
+    const byteChars = atob(base64Data);
+    const byteNumbers = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNumbers[i] = byteChars.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNumbers);
+    const blob = new Blob([byteArray], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  };
+
+  const applyAssemblingTicketPatch = (
+    ticketId: number,
+    patch: Partial<TicketBifurcation>,
+  ) => {
+    setStatusTickets((prev) =>
+      prev.map((t) => (t.project_id === ticketId ? { ...t, ...patch } : t)),
+    );
+    setPrintTicket((prev) =>
+      prev && prev.project_id === ticketId ? { ...prev, ...patch } : prev,
+    );
+  };
+
+  const handleDownloadDeductionSheet = async (
+    ticketId: number,
+    binOverrides?: Record<number, string>,
+  ) => {
+    if (assemblingDownloading || missingBinSubmitting) return;
+
+    if (binOverrides) setMissingBinSubmitting(true);
+    else setAssemblingDownloading(true);
+
+    try {
+      const res = await TicketServices.downloadAssemblingDeductionSheet(
+        ticketId,
+        binOverrides,
+      );
+      const payload = res;
+
+      triggerBase64Download(payload.file_base64, payload.filename);
+      toast.success("Component deduction sheet downloaded and notifications sent.");
+
+      applyAssemblingTicketPatch(ticketId, {
+        is_component_sheet_downloaded: payload.is_component_sheet_downloaded,
+        component_sheet_downloaded_at: payload.component_sheet_downloaded_at,
+        is_production_issue_confirmed: payload.is_production_issue_confirmed,
+        production_issue_confirmed_at: payload.production_issue_confirmed_at,
+      });
+
+      setMissingBinDialogOpen(false);
+      setMissingBinSkus([]);
+      setMissingBinValues({});
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      const missing = inner?.missing_bin_skus;
+
+      if (Array.isArray(missing) && missing.length > 0) {
+        setMissingBinSkus(missing);
+        setMissingBinValues((prev) => {
+          const next = { ...prev };
+          missing.forEach((m: MissingBinSku) => {
+            if (!(m.sku_id in next)) next[m.sku_id] = "";
+          });
+          return next;
+        });
+        setMissingBinDialogOpen(true);
+      } else {
+        toast.error(
+          inner?.message || "Failed to download the component deduction sheet",
+        );
+      }
+    } finally {
+      setAssemblingDownloading(false);
+      setMissingBinSubmitting(false);
+    }
+  };
+
+  const handleMissingBinSubmit = async () => {
+    if (!viewTicketId) return;
+
+    for (const s of missingBinSkus) {
+      if (!(missingBinValues[s.sku_id] || "").trim()) {
+        toast.error(`Please enter a bin for ${s.sku}`);
+        return;
+      }
+    }
+
+    const overrides: Record<number, string> = {};
+    missingBinSkus.forEach((s) => {
+      overrides[s.sku_id] = missingBinValues[s.sku_id].trim();
+    });
+
+    await handleDownloadDeductionSheet(viewTicketId, overrides);
+  };
+
+  const handleConfirmProductionIssue = async () => {
+    if (!viewTicketId || confirmingProductionIssue) return;
+    setConfirmingProductionIssue(true);
+    try {
+      const res =
+        await TicketServices.confirmAssemblingProductionIssue(viewTicketId);
+      const payload = res;
+      toast.success("Production issue confirmed.");
+      applyAssemblingTicketPatch(viewTicketId, {
+        is_production_issue_confirmed: payload.is_production_issue_confirmed,
+        production_issue_confirmed_at: payload.production_issue_confirmed_at,
+      });
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      toast.error(inner?.message || "Failed to confirm production issue");
+    } finally {
+      setConfirmingProductionIssue(false);
+    }
+  };
 
   const [activeFilter, setActiveFilter] = useState<
     | "bulk"
@@ -331,10 +484,16 @@ const handleSkuSync = async () => {
 
   // ✅ Export SKU Price Dialog state
   const [exportPriceDialogOpen, setExportPriceDialogOpen] = useState(false);
-  const [exportPriceSkus, setExportPriceSkus] = useState<{ sku_id: number; qty: number }[]>([]);
-  const [exportPriceTicketId, setExportPriceTicketId] = useState<number | null>(null);
+  const [exportPriceSkus, setExportPriceSkus] = useState<
+    { sku_id: number; qty: number }[]
+  >([]);
+  const [exportPriceTicketId, setExportPriceTicketId] = useState<number | null>(
+    null,
+  );
   const [exportPriceCurrency, setExportPriceCurrency] = useState<string>("$");
-  const [existingExportItems, setExistingExportItems] = useState<{ sku_id: number; qty: number; price: number }[]>([]);
+  const [existingExportItems, setExistingExportItems] = useState<
+    { sku_id: number; qty: number; price: number }[]
+  >([]);
   const [existingCourierCharges, setExistingCourierCharges] = useState<number>(0);
   const [exportPriceLoading, setExportPriceLoading] = useState(false);
 
@@ -354,6 +513,11 @@ const handleSkuSync = async () => {
     printableTicket &&
     printableTypes.includes(printableTicket.ticket_type) &&
     printableTicket.assigned_department === "Production";
+
+  // Assembling tickets don't use the Mfg-plan sync flow (multi-select + plan
+  // fields) — they'll get a dedicated "download component deduction sheet"
+  // action instead.
+  const isAssemblingViewTicket = printTicket?.ticket_type === "Assembling";
 
   const openStatusDialogForTicket = (ticket: TicketBifurcation) => {
     setActiveTicketId(ticket.project_id);
@@ -515,10 +679,147 @@ const handleSkuSync = async () => {
     }
   };
 
+  // ---------------------------------------------------------------------
+  // Assembling — bundle received qty (Vinculum-up sheet) flow
+  // ---------------------------------------------------------------------
+  const saveBundleReceivedQty = async (
+    payload: {
+      is_final: boolean;
+      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+    },
+    binOverrides?: Record<number, string>,
+  ) => {
+    if (!selectedCompletionTicketId) return false;
+
+    try {
+      const res = await TicketServices.saveAssemblingBundleReceivedQty(
+        selectedCompletionTicketId,
+        { ...payload, bin_overrides: binOverrides },
+      );
+      const data = res;
+
+      triggerBase64Download(data.file_base64, data.filename);
+      toast.success("Bundle inventory-increase sheet sent and ticket locked.");
+
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? {
+                ...t,
+                is_locked: data.is_locked,
+                skus: t.skus.map((sku) => {
+                  const updated = (data.skus || []).find(
+                    (s: any) => s.sku_id === sku.sku_id,
+                  );
+                  return updated
+                    ? {
+                        ...sku,
+                        completion_qty: updated.completion_qty,
+                        sent_qty: updated.sent_qty,
+                      }
+                    : sku;
+                }),
+              }
+            : t,
+        ),
+      );
+
+      setBundleQtyMissingBinDialogOpen(false);
+      setBundleQtyMissingBinSkus([]);
+      setBundleQtyMissingBinValues({});
+      setPendingBundleQtyPayload(null);
+      setCompletionDialogOpen(false);
+      return true;
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      const missing = inner?.missing_bin_skus;
+
+      if (Array.isArray(missing) && missing.length > 0) {
+        setBundleQtyMissingBinSkus(missing);
+        setBundleQtyMissingBinValues((prev) => {
+          const next = { ...prev };
+          missing.forEach((m: MissingBinSku) => {
+            if (!(m.sku_id in next)) next[m.sku_id] = "";
+          });
+          return next;
+        });
+        setPendingBundleQtyPayload(payload);
+        setBundleQtyMissingBinDialogOpen(true);
+      } else {
+        toast.error(inner?.message || "Failed to save received qty");
+      }
+      return false;
+    }
+  };
+
+  const handleBundleQtyMissingBinSubmit = async () => {
+    if (!pendingBundleQtyPayload) return;
+
+    for (const s of bundleQtyMissingBinSkus) {
+      if (!(bundleQtyMissingBinValues[s.sku_id] || "").trim()) {
+        toast.error(`Please enter a bin for ${s.sku}`);
+        return;
+      }
+    }
+
+    const overrides: Record<number, string> = {};
+    bundleQtyMissingBinSkus.forEach((s) => {
+      overrides[s.sku_id] = bundleQtyMissingBinValues[s.sku_id].trim();
+    });
+
+    setBundleQtyMissingBinSubmitting(true);
+    try {
+      await saveBundleReceivedQty(pendingBundleQtyPayload, overrides);
+    } finally {
+      setBundleQtyMissingBinSubmitting(false);
+    }
+  };
+
+  const handleUnlockBundleQty = async () => {
+    if (!selectedCompletionTicketId || isUnlocking) return;
+    try {
+      setIsUnlocking(true);
+      await TicketServices.unlockAssemblingBundleQty(selectedCompletionTicketId);
+
+      setStatusTickets((prev) =>
+        prev.map((t) =>
+          t.project_id === selectedCompletionTicketId
+            ? { ...t, is_locked: false }
+            : t,
+        ),
+      );
+
+      toast.success(`🔓 Ticket #${selectedCompletionTicketId} unlocked`);
+      setCompletionDialogOpen(false);
+    } catch (error: any) {
+      const backendData = error?.response?.data || error?.body || null;
+      const inner = backendData?.data || backendData;
+      toast.error(inner?.message || "Failed to unlock ticket");
+    } finally {
+      setIsUnlocking(false);
+    }
+  };
+
   const handleSaveCompletionSkus = async (payload: {
     is_final: boolean;
     completion_skus: SkuCompletionQty[];
   }) => {
+    const assemblingTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+
+    if (assemblingTicket?.ticket_type === "Assembling") {
+      return saveBundleReceivedQty({
+        is_final: Boolean(payload.is_final),
+        completion_skus: payload.completion_skus.map((s) => ({
+          sku_id: s.sku_id,
+          qty: s.qty,
+          received_qty: s.received_qty ?? 0,
+        })),
+      });
+    }
+
     if (!selectedCompletionTicketId) return false;
 
     try {
@@ -660,6 +961,14 @@ const handleSkuSync = async () => {
   const handleUnlockCompletionTicket = async () => {
     if (!selectedCompletionTicketId) return;
     if (isUnlocking) return;
+
+    const assemblingTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+    if (assemblingTicket?.ticket_type === "Assembling") {
+      return handleUnlockBundleQty();
+    }
+
     try {
       setIsUnlocking(true);
       await TicketServices.unlockTicket(selectedCompletionTicketId);
@@ -754,7 +1063,8 @@ const handleSkuSync = async () => {
         workingTickets = workingTickets.filter(
           (ticket) =>
             openStatuses.includes(getStatus(ticket)) &&
-            (ticket.ticket_type === "Bulk" || ticket.ticket_type === "Bulk-packing"),
+            (ticket.ticket_type === "Bulk" ||
+              ticket.ticket_type === "Bulk-packing"),
         );
       }
 
@@ -773,7 +1083,8 @@ const handleSkuSync = async () => {
         workingTickets = workingTickets.filter(
           (ticket) =>
             openStatuses.includes(getStatus(ticket)) &&
-            (ticket.ticket_type === "Packaging" || ticket.ticket_type === "Assembling"),
+            (ticket.ticket_type === "Packaging" ||
+              ticket.ticket_type === "Assembling"),
         );
       }
 
@@ -872,11 +1183,13 @@ const handleSkuSync = async () => {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [skus, categories] = await Promise.all([
+        const [skus, assemblingEligibleSkus, categories] = await Promise.all([
           ProductsService.getAllProducts(),
+          ProductsService.getAllProducts(true),
           ProductCategoriesService.getProductCategories(),
         ]);
         setAllSkus(skus);
+        setAssemblingSkus(assemblingEligibleSkus);
         setAllCategories(categories || []);
       } catch (error) {
         console.error("Error loading SKUs", error);
@@ -913,7 +1226,11 @@ const handleSkuSync = async () => {
       }));
 
       // ✅ If this is an Export-orders ticket, open price dialog directly
-      if (["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(ticket.channel || "")) {
+      if (
+        ["Export-orders", "Amazon-Exports", "Exports-Exclusive"].includes(
+          ticket.channel || "",
+        )
+      ) {
         setExportPriceSkus(initialSkuData);
         setExportPriceTicketId(ticket.project_id);
         setExportPriceCurrency(ticket.currency || "$");
@@ -921,7 +1238,9 @@ const handleSkuSync = async () => {
         setExportPriceDialogOpen(true);
 
         try {
-          const res = await ExportOrderServices.getExportOrderItems(ticket.project_id);
+          const res = await ExportOrderServices.getExportOrderItems(
+            ticket.project_id,
+          );
           const data = res?.data || res;
           setExistingExportItems(data?.items || []);
           setExistingCourierCharges(data?.courier_charges || 0);
@@ -936,6 +1255,9 @@ const handleSkuSync = async () => {
           setExportPriceLoading(false);
         }
       } else {
+        setSkuDialogSkus(
+          ticket.ticket_type === "Assembling" ? assemblingSkus : allSkus,
+        );
         setEditingSkus(initialSkuData);
         setSkuDialogOpen(true);
       }
@@ -989,17 +1311,24 @@ const handleSkuSync = async () => {
   // ✅ Handler for saving export item prices + courier charges
   const handleSaveExportPrices = async (
     items: { sku_id: number; qty: number; price: number }[],
-    courierCharges: number
+    courierCharges: number,
   ) => {
     if (!exportPriceTicketId) return false;
     try {
       // 1. Update the base SKUs for the ticket
       const baseSkus = items.map((i) => ({ sku_id: i.sku_id, qty: i.qty }));
-      const skuRes = await TicketServices.updateTicketSkus(exportPriceTicketId, baseSkus);
+      const skuRes = await TicketServices.updateTicketSkus(
+        exportPriceTicketId,
+        baseSkus,
+      );
       const updatedSkus = skuRes.data?.data?.skus ?? baseSkus;
 
       // 2. Update the export order file items
-      await ExportOrderServices.updateExportOrderItems(exportPriceTicketId, items, courierCharges);
+      await ExportOrderServices.updateExportOrderItems(
+        exportPriceTicketId,
+        items,
+        courierCharges,
+      );
 
       // 3. Update UI
       setStatusTickets((prev) =>
@@ -1114,7 +1443,9 @@ const handleSkuSync = async () => {
           if (!product) {
             throw new Error(`Product not found for SKU ID ${item.sku_id}`);
           }
-          return product.mrp !== undefined && product.mrp !== null ? Number(product.mrp) : 0;
+          return product.mrp !== undefined && product.mrp !== null
+            ? Number(product.mrp)
+            : 0;
         }),
 
         productName: itemsToPrint.map((item) => {
@@ -1216,7 +1547,16 @@ const handleSkuSync = async () => {
         <div className="flex gap-3">
           <Link href="/project-house/transfer">
             <button className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-5 py-2.5 rounded-lg shadow-md transition-all duration-200 transform hover:scale-[1.02]">
-              <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                className="h-5 w-5"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
                 <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
                 <line x1="8" y1="21" x2="16" y2="21"></line>
                 <line x1="12" y1="17" x2="12" y2="21"></line>
@@ -1436,27 +1776,35 @@ const handleSkuSync = async () => {
                     <td className="px-4 py-4 text-gray-800 dark:text-gray-400">
                       <div className="flex items-center gap-2">
                         <span>{ticket.project_name || "N/A"}</span>
-                        {ticket.channel === "Myntra-Sjit" && ticket.myntra_status && (
-                          <TooltipProvider>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <div
-                                  className={cn(
-                                    "w-3 h-3 rounded-full shadow-sm cursor-help flex-shrink-0",
-                                    ticket.myntra_status === "carton_uploaded" ? "bg-green-500" :
-                                    ticket.myntra_status === "packing_uploaded" ? "bg-blue-500" :
-                                    ticket.myntra_status === "po_uploaded" ? "bg-yellow-400" : "bg-gray-300"
-                                  )}
-                                />
-                              </TooltipTrigger>
-                              <TooltipContent>
-                                {ticket.myntra_status === "carton_uploaded" ? "Carton Label Uploaded" :
-                                 ticket.myntra_status === "packing_uploaded" ? "Packing List Uploaded" :
-                                 "PO Uploaded"}
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
-                        )}
+                        {ticket.channel === "Myntra-Sjit" &&
+                          ticket.myntra_status && (
+                            <TooltipProvider>
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <div
+                                    className={cn(
+                                      "w-3 h-3 rounded-full shadow-sm cursor-help flex-shrink-0",
+                                      ticket.myntra_status === "carton_uploaded"
+                                        ? "bg-green-500"
+                                        : ticket.myntra_status ===
+                                            "packing_uploaded"
+                                          ? "bg-blue-500"
+                                          : ticket.myntra_status === "po_uploaded"
+                                            ? "bg-yellow-400"
+                                            : "bg-gray-300",
+                                    )}
+                                  />
+                                </TooltipTrigger>
+                                <TooltipContent>
+                                  {ticket.myntra_status === "carton_uploaded"
+                                    ? "Carton Label Uploaded"
+                                    : ticket.myntra_status === "packing_uploaded"
+                                      ? "Packing List Uploaded"
+                                      : "PO Uploaded"}
+                                </TooltipContent>
+                              </Tooltip>
+                            </TooltipProvider>
+                          )}
                       </div>
                     </td>
 
@@ -1654,13 +2002,16 @@ const handleSkuSync = async () => {
                           </Button>
                         )}
 
-                        {/* ✏️ Edit SKUs */}
-                        <button
-                          onClick={() => handleEditSkus(ticket)}
-                          className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
-                        >
-                          <Pencil size={14} /> Add SKUs
-                        </button>
+                        {/* ✏️ Edit SKUs — locked once the Assembling component
+                            deduction sheet has been downloaded */}
+                        {!ticket.is_component_sheet_downloaded && (
+                          <button
+                            onClick={() => handleEditSkus(ticket)}
+                            className="flex items-center gap-1 text-yellow-500 hover:text-yellow-400 transition-all duration-150 text-xs font-medium self-start"
+                          >
+                            <Pencil size={14} /> Add SKUs
+                          </button>
+                        )}
                       </div>
                     </td>
 
@@ -1714,8 +2065,7 @@ const handleSkuSync = async () => {
                             ).length > 1
                               ? `+${
                                   ticket.skus.filter(
-                                    (s) =>
-                                      s.completion_qty && s.completion_qty > 0,
+                                    (s) => s.completion_qty && s.completion_qty > 0,
                                   ).length - 1
                                 } more`
                               : "View SKU"}
@@ -1744,7 +2094,9 @@ const handleSkuSync = async () => {
                           {ticket.location}
                         </span>
                       ) : (
-                        <span className="text-gray-400 text-xs italic">Ahmedabad</span>
+                        <span className="text-gray-400 text-xs italic">
+                          Ahmedabad
+                        </span>
                       )}
                     </td>
 
@@ -1798,12 +2150,17 @@ const handleSkuSync = async () => {
                               }
 
                               try {
-                                await TicketServices.updateTallyVoucher(
-                                  ticket.project_id,
-                                  {
-                                    tally_voucher_no: value,
-                                  },
-                                );
+                                if (ticket.ticket_type === "Assembling") {
+                                  await TicketServices.setAssemblingTallyVoucher(
+                                    ticket.project_id,
+                                    { tally_voucher_no: value },
+                                  );
+                                } else {
+                                  await TicketServices.updateTallyVoucher(
+                                    ticket.project_id,
+                                    { tally_voucher_no: value },
+                                  );
+                                }
 
                                 // 🔒 Lock it in UI
                                 setStatusTickets((prev) =>
@@ -1815,8 +2172,13 @@ const handleSkuSync = async () => {
                                 );
 
                                 toast.success("Voucher saved");
-                              } catch {
-                                toast.error("Failed to save voucher");
+                              } catch (error: any) {
+                                const backendData =
+                                  error?.response?.data || error?.body || null;
+                                const inner = backendData?.data || backendData;
+                                toast.error(
+                                  inner?.message || "Failed to save voucher",
+                                );
                               }
                             }}
                           />
@@ -1932,221 +2294,283 @@ const handleSkuSync = async () => {
           </table>
         </div>
 
-       {/* ✳️ View All SKUs Modal */}
-<Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-  <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
-
-    {/* 🧾 Header */}
-    <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between">
-      <span>
-        Ticket #{viewTicketId} SKUs
-        <span className="ml-2 text-sm text-gray-500 font-normal">
-          ({viewSkus.length})
-        </span>
-      </span>
-      {viewSkus.length > 0 && (
-        <button
-          onClick={() => {
-            const allSelected = selectedSkuIds.length === viewSkus.length;
-            setSelectedSkuIds(allSelected ? [] : viewSkus.map((s) => s.sku_id));
-          }}
-          className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
-        >
-          {selectedSkuIds.length === viewSkus.length ? "Deselect All" : "Select All"}
-        </button>
-      )}
-    </DialogTitle>
-
-    {/* 📦 SKU LIST */}
-    <div className="max-h-72 overflow-y-auto mt-3 space-y-2 pr-1">
-      {viewSkus.map((s, i) => {
-        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-        const imageUrl = productDetails?.image_url;
-
-        return (
-          <div
-            key={i}
-            className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
-              selectedSkuIds.includes(s.sku_id)
-                ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
-                : "opacity-60"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <input
-                type="checkbox"
-                checked={selectedSkuIds.includes(s.sku_id)}
-                onChange={(e) => {
-                  const isChecked = e.target.checked;
-                  setSelectedSkuIds((prev) =>
-                    isChecked
-                      ? [...prev, s.sku_id]
-                      : prev.filter((id) => id !== s.sku_id)
-                  );
-                }}
-                className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
-              />
-
-              {imageUrl ? (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <img
-                        src={imageUrl}
-                        alt={skuLookup(s.sku_id)}
-                        className="w-8 h-8 rounded object-cover border cursor-zoom-in"
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent className="p-2 rounded-lg shadow-lg">
-                      <img src={imageUrl} className="w-60 rounded" />
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              ) : (
-                <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
-                  📦
-                </div>
-              )}
-
-              <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                {skuLookup(s.sku_id)}
+        {/* ✳️ View All SKUs Modal */}
+        <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
+            {/* 🧾 Header */}
+            <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between">
+              <span>
+                Ticket #{viewTicketId} SKUs
+                <span className="ml-2 text-sm text-gray-500 font-normal">
+                  ({viewSkus.length})
+                </span>
               </span>
+              {viewSkus.length > 0 && !isAssemblingViewTicket && (
+                <button
+                  onClick={() => {
+                    const allSelected = selectedSkuIds.length === viewSkus.length;
+                    setSelectedSkuIds(
+                      allSelected ? [] : viewSkus.map((s) => s.sku_id),
+                    );
+                  }}
+                  className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
+                >
+                  {selectedSkuIds.length === viewSkus.length
+                    ? "Deselect All"
+                    : "Select All"}
+                </button>
+              )}
+            </DialogTitle>
+
+            {/* 📦 SKU LIST */}
+            <div className="max-h-72 overflow-y-auto mt-3 space-y-2 pr-1">
+              {viewSkus.map((s, i) => {
+                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+                const imageUrl = productDetails?.image_url;
+
+                return (
+                  <div
+                    key={i}
+                    className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
+                      selectedSkuIds.includes(s.sku_id)
+                        ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
+                        : "opacity-60"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {!isAssemblingViewTicket && (
+                        <input
+                          type="checkbox"
+                          checked={selectedSkuIds.includes(s.sku_id)}
+                          onChange={(e) => {
+                            const isChecked = e.target.checked;
+                            setSelectedSkuIds((prev) =>
+                              isChecked
+                                ? [...prev, s.sku_id]
+                                : prev.filter((id) => id !== s.sku_id),
+                            );
+                          }}
+                          className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      )}
+
+                      {imageUrl ? (
+                        <TooltipProvider>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <img
+                                src={imageUrl}
+                                alt={skuLookup(s.sku_id)}
+                                className="w-8 h-8 rounded object-cover border cursor-zoom-in"
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent className="p-2 rounded-lg shadow-lg">
+                              <img src={imageUrl} className="w-60 rounded" />
+                            </TooltipContent>
+                          </Tooltip>
+                        </TooltipProvider>
+                      ) : (
+                        <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
+                          📦
+                        </div>
+                      )}
+
+                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
+                        {skuLookup(s.sku_id)}
+                      </span>
+                    </div>
+
+                    <span className="text-gray-900 dark:text-white font-semibold">
+                      Qty: {s.qty}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
 
-            <span className="text-gray-900 dark:text-white font-semibold">
-             Qty: {s.qty}
-            </span>
-          </div>
-        );
-      })}
-    </div>
+            {/* 🔁 PLAN ACTION SECTION (not used for Assembling — will get a
+        "Download Component Deduction Sheet" action instead) */}
+            {!isAssemblingViewTicket && (
+              <div className="mt-4 border-t pt-4 space-y-4">
+                {/* Toggle */}
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setMode("existing")}
+                    className={`flex-1 py-1.5 text-sm rounded-md ${
+                      mode === "existing"
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+                    }`}
+                  >
+                    Existing Plan
+                  </button>
 
-    {/* 🔁 PLAN ACTION SECTION */}
-    <div className="mt-4 border-t pt-4 space-y-4">
+                  <button
+                    onClick={() => setMode("new")}
+                    className={`flex-1 py-1.5 text-sm rounded-md ${
+                      mode === "new"
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
+                    }`}
+                  >
+                    New Plan
+                  </button>
+                </div>
 
-      {/* Toggle */}
-      <div className="flex gap-2">
-        <button
-          onClick={() => setMode("existing")}
-          className={`flex-1 py-1.5 text-sm rounded-md ${
-            mode === "existing"
-              ? "bg-blue-600 text-white"
-              : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-          }`}
-        >
-          Existing Plan
-        </button>
+                {/* Existing Plan */}
+                {mode === "existing" && (
+                  <div className="space-y-2">
+                    <label className="text-xs text-gray-500">Select Plan</label>
+                    <select
+                      value={selectedPlanId || ""}
+                      onChange={(e) => setSelectedPlanId(e.target.value)}
+                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
+                    >
+                      <option value="">-- Select Plan --</option>
+                      {plans.map((plan) => (
+                        <option key={plan.id} value={plan.id}>
+                          {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
+                        </option>
+                      ))}
+                    </select>
 
-        <button
-          onClick={() => setMode("new")}
-          className={`flex-1 py-1.5 text-sm rounded-md ${
-            mode === "new"
-              ? "bg-blue-600 text-white"
-              : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-          }`}
-        >
-          New Plan
-        </button>
-      </div>
+                    {selectedPlanId && (
+                      <p className="text-xs text-green-500">
+                        Will be added to selected plan
+                      </p>
+                    )}
+                  </div>
+                )}
 
-      {/* Existing Plan */}
-      {mode === "existing" && (
-        <div className="space-y-2">
-          <label className="text-xs text-gray-500">Select Plan</label>
-          <select
-            value={selectedPlanId || ""}
-            onChange={(e) => setSelectedPlanId(e.target.value)}
-            className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-          >
-            <option value="">-- Select Plan --</option>
-            {plans.map((plan) => (
-              <option key={plan.id} value={plan.id}>
-                {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
-              </option>
-            ))}
-          </select>
+                {/* New Plan */}
+                {mode === "new" && (
+                  <div className="space-y-2">
+                    <label className="text-xs text-gray-500">Plan Name</label>
+                    <input
+                      type="text"
+                      value={newPlanName}
+                      onChange={(e) => setNewPlanName(e.target.value)}
+                      placeholder="Enter plan name"
+                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
-          {selectedPlanId && (
-            <p className="text-xs text-green-500">
-              Will be added to selected plan
-            </p>
-          )}
-        </div>
-      )}
+            {isAssemblingViewTicket && viewTicketId && (
+              <AssemblingComponentPanel
+                isComponentSheetDownloaded={Boolean(
+                  printTicket?.is_component_sheet_downloaded,
+                )}
+                componentSheetDownloadedAt={
+                  printTicket?.component_sheet_downloaded_at
+                }
+                isProductionIssueConfirmed={Boolean(
+                  printTicket?.is_production_issue_confirmed,
+                )}
+                productionIssueConfirmedAt={
+                  printTicket?.production_issue_confirmed_at
+                }
+                isDownloading={assemblingDownloading}
+                onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
+                isConfirmingProduction={confirmingProductionIssue}
+                onConfirmProduction={handleConfirmProductionIssue}
+              />
+            )}
 
-      {/* New Plan */}
-      {mode === "new" && (
-        <div className="space-y-2">
-          <label className="text-xs text-gray-500">Plan Name</label>
-          <input
-            type="text"
-            value={newPlanName}
-            onChange={(e) => setNewPlanName(e.target.value)}
-            placeholder="Enter plan name"
-            className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-          />
-        </div>
-      )}
-    </div>
+            {/* 🔘 FOOTER */}
+            <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
+              {canPrintSkus && (
+                <>
+                  <Button
+                    onClick={handlePrintSkus}
+                    disabled={!canPrint}
+                    className={`flex-1 ${
+                      canPrint
+                        ? "bg-blue-600 hover:bg-blue-700 text-white"
+                        : "bg-gray-300 text-gray-600 cursor-not-allowed"
+                    }`}
+                  >
+                    Print Sheet
+                  </Button>
+                  <Button
+                    onClick={handlePrintEanLabels}
+                    disabled={selectedSkuIds.length === 0}
+                    className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
+                  >
+                    Print EAN Labels
+                  </Button>
+                </>
+              )}
 
-    {/* 🔘 FOOTER */}
-    <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
+              {!isAssemblingViewTicket && (
+                <Button
+                  onClick={handleSkuSync}
+                  disabled={
+                    isSubmitting ||
+                    selectedSkuIds.length === 0 ||
+                    (mode === "existing" && !selectedPlanId) ||
+                    (mode === "new" && !newPlanName)
+                  }
+                  className={`flex-1 ${
+                    isSubmitting
+                      ? "bg-gray-400"
+                      : "bg-green-600 hover:bg-green-700 text-white"
+                  }`}
+                >
+                  {isSubmitting
+                    ? "Syncing..."
+                    : mode === "new"
+                      ? "Create & Sync"
+                      : "Sync"}
+                </Button>
+              )}
 
-      {canPrintSkus && (
-        <>
-          <Button
-            onClick={handlePrintSkus}
-            disabled={!canPrint}
-            className={`flex-1 ${
-              canPrint
-                ? "bg-blue-600 hover:bg-blue-700 text-white"
-                : "bg-gray-300 text-gray-600 cursor-not-allowed"
-            }`}
-          >
-            Print Sheet
-          </Button>
-          <Button
-            onClick={handlePrintEanLabels}
-            disabled={selectedSkuIds.length === 0}
-            className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
-          >
-            Print EAN Labels
-          </Button>
-        </>
-      )}
+              <Button
+                variant="secondary"
+                onClick={() => setSkuViewDialogOpen(false)}
+                className="flex-1 bg-gray-100 dark:bg-gray-800"
+              >
+                Close
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-      <Button
-        onClick={handleSkuSync}
-        disabled={
-          isSubmitting ||
-          selectedSkuIds.length === 0 ||
-          (mode === "existing" && !selectedPlanId) ||
-          (mode === "new" && !newPlanName)
-        }
-        className={`flex-1 ${
-          isSubmitting
-            ? "bg-gray-400"
-            : "bg-green-600 hover:bg-green-700 text-white"
-        }`}
-      >
-        {isSubmitting
-          ? "Syncing..."
-          : mode === "new"
-          ? "Create & Sync"
-          : "Sync"}
-      </Button>
+        {/* ✳️ Missing Bin Dialog — stacked above the View SKU dialog */}
+        <MissingBinDialog
+          open={missingBinDialogOpen}
+          onClose={() => {
+            if (!missingBinSubmitting) setMissingBinDialogOpen(false);
+          }}
+          skus={missingBinSkus}
+          values={missingBinValues}
+          onChange={(skuId, value) =>
+            setMissingBinValues((prev) => ({ ...prev, [skuId]: value }))
+          }
+          isSubmitting={missingBinSubmitting}
+          onSubmit={handleMissingBinSubmit}
+        />
 
-      <Button
-        variant="secondary"
-        onClick={() => setSkuViewDialogOpen(false)}
-        className="flex-1 bg-gray-100 dark:bg-gray-800"
-      >
-        Close
-      </Button>
-
-    </DialogFooter>
-  </DialogContent>
-</Dialog>
+        {/* ✳️ Missing Bin Dialog — bundle received-qty flow, stacked above
+            the Add Completion Qty dialog */}
+        <MissingBinDialog
+          open={bundleQtyMissingBinDialogOpen}
+          onClose={() => {
+            if (!bundleQtyMissingBinSubmitting) {
+              setBundleQtyMissingBinDialogOpen(false);
+              setPendingBundleQtyPayload(null);
+            }
+          }}
+          skus={bundleQtyMissingBinSkus}
+          values={bundleQtyMissingBinValues}
+          onChange={(skuId, value) =>
+            setBundleQtyMissingBinValues((prev) => ({ ...prev, [skuId]: value }))
+          }
+          isSubmitting={bundleQtyMissingBinSubmitting}
+          onSubmit={handleBundleQtyMissingBinSubmit}
+        />
 
         {/* ✳️ Follow-on Remark Modal */}
         <Dialog open={followOnOpen} onOpenChange={setFollowOnOpen}>
@@ -2319,7 +2743,7 @@ const handleSkuSync = async () => {
             setSkuDialogError(null); // clear error on close
             setSkuDialogOpen(false);
           }}
-          allSkus={allSkus}
+          allSkus={skuDialogSkus}
           initialValues={editingSkus}
           onSave={handleSaveSkus}
           errorMessage={skuDialogError} // ⬅ NEW PROP
@@ -2375,6 +2799,13 @@ const handleSkuSync = async () => {
               onSaveSent={handleSaveSentSkus}
               ticketType={selectedTicket?.ticket_type}
               isLocked={isLocked}
+              isComponentSheetDownloaded={Boolean(
+                selectedTicket?.is_component_sheet_downloaded,
+              )}
+              isProductionIssueConfirmed={Boolean(
+                selectedTicket?.is_production_issue_confirmed,
+              )}
+              tallyVoucherNo={selectedTicket?.tally_voucher_no}
             />
           );
         })()}
