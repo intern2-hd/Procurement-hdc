@@ -49,18 +49,21 @@ function formatDate(dateStr: string | null | undefined) {
   });
 }
 
+import useStore from "@/stores/authStore";
+
 export default function PendingMfgTicketList() {
   const [search, setSearch] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("all");
   const [selectedSku, setSelectedSku] = useState("all");
   const [selectedDeadline, setSelectedDeadline] = useState("all");
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   // --- QUERY ---
   // We query all unallocated tickets and filter them entirely client-side
   // for an instantaneous, zero-lag searching and filtering experience.
   const { data, isLoading, isRefetching, refetch } = useQuery({
-    queryKey: ["pending-mfg-tickets"],
-    queryFn: () => TicketServices.GetUnallocatedProductionSkus(),
+    queryKey: ["pending-mfg-tickets", selectedLocation],
+    queryFn: () => TicketServices.GetUnallocatedProductionSkus(undefined, selectedLocation || undefined),
     staleTime: 1000 * 60,
   });
 

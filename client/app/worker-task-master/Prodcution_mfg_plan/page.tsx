@@ -19,9 +19,12 @@ import {
 import ManufacturingPlanList from "@/components/Production/MFG_components/ManufacturingPlanList";
 import CreateMfgPlanForm from "@/components/Production/MFG_components/CreateMfgPlanForm";
 
+import useStore from "@/stores/authStore";
+
 export default function ManufacturingPlanPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   // 🗓️ 1. Fetch Existing Plans
   const {
@@ -29,8 +32,8 @@ export default function ManufacturingPlanPage() {
     isLoading: isLoadingPlans,
     refetch: refetchPlans,
   } = useQuery({
-    queryKey: ["mfg-plans"],
-    queryFn: () => ManufacturingPlanService.listPlans(),
+    queryKey: ["mfg-plans", selectedLocation],
+    queryFn: () => ManufacturingPlanService.listPlans(selectedLocation || undefined),
     staleTime: 1000 * 60 * 2,
   });
 

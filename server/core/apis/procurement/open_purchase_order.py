@@ -237,33 +237,88 @@ def process_file_chunk(temp_file_path, fileName):
     batch_size = 200
     imported_count = 0
 
+    EXPECTED_COLUMNS = [
+        "date", "order number", "party name", "item name",
+        "ordered quantity", "balance quantity", "rate", "value", "due_on", "overdue",
+    ]
+
     try:
-        # Use chunksize parameter to read file in chunks
         if fileName.endswith(".xlsx"):
-            # For Excel files, we need to read in chunks manually
             return process_excel_in_chunks(temp_file_path, chunk_size, batch_size)
+
         elif fileName.endswith(".csv"):
-            # CSV files support native chunking
-            chunk_iterator = pd.read_csv(
-                temp_file_path,
-                header=None,
-                skiprows=10,  # Skip header rows + first data row
-                chunksize=chunk_size,
-                low_memory=True,
+            # Single-pass: collect all valid file_keys AND process inserts/updates per chunk.
+            # Closing of missing DB records is done once at the end via a single bulk UPDATE.
+            # This fixes the per-batch close bug where items in later chunks were wrongly closed.
+            file_keys = set()
+
+            for chunk_num, chunk in enumerate(
+                pd.read_csv(
+                    temp_file_path,
+                    header=None,
+                    skiprows=10,
+                    chunksize=chunk_size,
+                    low_memory=True,
+                )
+            ):
+                if chunk.empty:
+                    continue
+
+                # Assign column names
+                chunk = chunk.iloc[:, : len(EXPECTED_COLUMNS)]
+                chunk.columns = EXPECTED_COLUMNS
+
+                # Filter invalid rows early — before any loops or DB calls
+                chunk = chunk[chunk["order number"].notna() & chunk["item name"].notna()]
+                chunk = chunk[
+                    pd.to_numeric(chunk["value"], errors="coerce").fillna(0) > 0
+                ]
+
+                if chunk.empty:
+                    continue
+
+                # Collect normalized composite keys for global close logic
+                order_col = chunk["order number"].astype(str).str.strip().str.upper()
+                item_col = chunk["item name"].astype(str).str.strip().str.upper()
+                file_keys.update(zip(order_col, item_col))
+
+                print(f"Processing chunk {chunk_num + 1}")
+                imported_count += process_chunk(chunk, batch_size)
+
+                gc.collect()
+                log_memory_usage(
+                    f"After chunk {chunk_num + 1}, imported {imported_count}"
+                )
+
+            # Global close — composite key lookup, then single bulk UPDATE via tuple_
+            db_open = (
+                db.session.query(
+                    OpenPurchaseOrder.order_number,
+                    OpenPurchaseOrder.item_name,
+                )
+                .filter(OpenPurchaseOrder.is_open == True)
+                .all()
             )
 
-        for chunk_num, chunk in enumerate(chunk_iterator):
-            if chunk.empty:
-                continue
+            keys_to_close = [
+                (rec.order_number, rec.item_name)
+                for rec in db_open
+                if (
+                    rec.order_number.strip().upper(),
+                    rec.item_name.strip().upper(),
+                )
+                not in file_keys
+            ]
 
-            print("processing chunk file", chunk_num + 1)
-            imported_count += process_chunk(chunk, batch_size)
-
-            del_chunk = chunk
-            gc.collect()
-            log_memory_usage(
-                f"After processing chunk {chunk_num + 1}, and Impoted item {imported_count}"
-            )
+            if keys_to_close:
+                db.session.query(OpenPurchaseOrder).filter(
+                    tuple_(
+                        OpenPurchaseOrder.order_number,
+                        OpenPurchaseOrder.item_name,
+                    ).in_(keys_to_close)
+                ).update({"is_open": False}, synchronize_session=False)
+                db.session.commit()
+                print(f"Closed {len(keys_to_close)} records not present in uploaded file.")
 
         return APIResponse.respond(
             {
@@ -277,24 +332,17 @@ def process_file_chunk(temp_file_path, fileName):
 
 
 def process_chunk(chunk, batch_size):
-    """Process a single chunk of data and insert into the database and add logic
+    """Process a single chunk of data — handles inserts and updates only.
+    Closing of missing records is handled by the calling orchestrator function
+    (process_file_chunk, process_excel_in_chunks, or process_data_from_dataframe).
 
-          1. If composite PK (order_number + item_name) exists in file AND in DB → Update row
-
-    Means: if the same order_number and item_name already exist, update fields like balance_quantity, rate, value, etc.
-
-    If composite PK not in DB → Insert row
-
-    New order → add it.
-
-    If composite PK exists in DB but not in the file → Mark record as closed (is_open = False)
-
-    The file is treated as the current truth. If something is missing, that order has been closed or fulfilled.
+    Logic:
+        1. If composite PK (order_number + item_name) exists in DB → Update row
+        2. If composite PK not in DB → Insert new row
     """
 
     processed_count = 0
 
-    # Normalize headers
     expected_columns = [
         "date",
         "order number",
@@ -308,69 +356,56 @@ def process_chunk(chunk, batch_size):
         "overdue",
     ]
 
-    # Check if the incoming DataFrame has string-based column names (like from the Tally Sync).
-    # The `all()` check is important for DataFrames that might have mixed types.
     is_named_chunk = all(isinstance(c, str) for c in chunk.columns)
 
     if is_named_chunk:
         # LOGIC FOR TALLY SYNC (and other named sources)
-        # This is the robust, name-based approach.
-
-        # Ensure all expected columns exist, fill missing ones with None.
         for col in expected_columns:
             if col not in chunk.columns:
                 chunk[col] = None
-        # Select and reorder the chunk to match our expected structure.
         chunk = chunk[expected_columns]
     else:
         # LOGIC FOR MANUAL UPLOAD (with positional columns 0, 1, 2...)
-        # This is the original, position-based approach.
-
         chunk = chunk.iloc[:, : len(expected_columns)]
         chunk.columns = expected_columns
 
+    # Filter invalid rows early — before any DB interaction or Python loops
+    # 1. Drop rows with missing composite key fields
+    chunk = chunk[chunk["order number"].notna() & chunk["item name"].notna()]
+    # 2. Drop rows where value is negative or zero (corrupted / unwanted data)
+    chunk = chunk[pd.to_numeric(chunk["value"], errors="coerce").fillna(0) > 0]
+
+    if chunk.empty:
+        return processed_count
+
+    # Normalize composite key columns vectorially — once per chunk, not per row
+    chunk = chunk.copy()
+    chunk["__order__"] = chunk["order number"].astype(str).str.strip().str.upper()
+    chunk["__item__"] = chunk["item name"].astype(str).str.strip().str.upper()
+
     for start_idx in range(0, len(chunk), batch_size):
         end_idx = min(start_idx + batch_size, len(chunk))
-        batch = chunk.iloc[start_idx:end_idx].copy()  # Use .copy() for safety
+        batch = chunk.iloc[start_idx:end_idx]
 
-        # ⭐️ ADD THIS DEDUPLICATION STEP ⭐️
+        # Drop duplicates by composite key, keeping the last occurrence
+        batch = batch.drop_duplicates(subset=["__order__", "__item__"], keep="last")
 
-        # 1. Prepare key columns for deduplication
-        batch["__key__"] = (
-            batch["order number"].astype(str).str.strip().str.upper()
-            + "||"
-            + batch["item name"].astype(str).str.strip().str.upper()
-        )
-
-        # 2. Drop duplicates, keeping the last occurrence (most recent in the file)
-        batch = batch.drop_duplicates(subset=["__key__"], keep="last").drop(
-            columns=["__key__"]
-        )
-
-        # 3. Check for empty batch after deduplication
         if batch.empty:
             continue
 
         try:
-            # 🔹 Collect batch keys
-            batch_keys = set(
-                (
-                    str(row["order number"]).strip().upper(),
-                    str(row["item name"]).strip().upper(),
-                )
-                for _, row in batch.iterrows()
-                if pd.notna(row["order number"]) and pd.notna(row["item name"])
-            )
+            # Build batch key sets — vectorized, no iterrows()
+            batch_keys = set(zip(batch["__order__"], batch["__item__"]))
+            order_numbers_in_batch = {k[0] for k in batch_keys}
 
-            order_numbers_in_batch = {key[0] for key in batch_keys}
-
-            # 🔹 Fetch ALL DB records for these order_numbers
+            # Fetch only is_open=True records for this batch's order numbers.
+            # Using pre-normalized Python strings with plain .in_() preserves the DB index
+            # (func.upper/func.trim wrapping disables index scans).
             existing_records = (
                 db.session.query(OpenPurchaseOrder)
                 .filter(
-                    func.upper(func.trim(OpenPurchaseOrder.order_number)).in_(
-                        order_numbers_in_batch
-                    )
+                    OpenPurchaseOrder.is_open == True,
+                    OpenPurchaseOrder.order_number.in_(order_numbers_in_batch),
                 )
                 .all()
             )
@@ -380,33 +415,24 @@ def process_chunk(chunk, batch_size):
                 for rec in existing_records
             }
 
-            rows_to_insert, rows_to_update, rows_to_close = [], [], []
+            rows_to_insert, rows_to_update = [], []
 
-            for _, row in batch.iterrows():
-                if pd.isna(row["order number"]) or pd.isna(row["item name"]):
-                    continue
-
-                key = (
-                    str(row["order number"]).strip().upper(),
-                    str(row["item name"]).strip().upper(),
-                )
+            # Use to_dict("records") instead of iterrows() — significantly faster
+            for row in batch.to_dict("records"):
+                key = (row["__order__"], row["__item__"])
 
                 if key in db_keys:
-                    # ✅ Update existing
-                    print(f"🔄 Updating existing: {key}")
+                    # Update existing record
                     record = db_keys[key]
-
                     record.date = (
                         pd.to_datetime(row["date"], errors="coerce") or record.date
                     )
                     record.party_name = row["party name"] or record.party_name
                     record.ordered_quantity = (
-                        format_quantity(row["ordered quantity"])
-                        or record.ordered_quantity
+                        format_quantity(row["ordered quantity"]) or record.ordered_quantity
                     )
                     record.balance_quantity = (
-                        format_quantity(row["balance quantity"])
-                        or record.balance_quantity
+                        format_quantity(row["balance quantity"]) or record.balance_quantity
                     )
                     record.rate = format_value(row["rate"]) or record.rate
                     record.value = format_value(row["value"]) or record.value
@@ -414,15 +440,12 @@ def process_chunk(chunk, batch_size):
                         pd.to_datetime(row["due_on"], errors="coerce") or record.due_on
                     )
                     record.overdue = (
-                        str(row["overdue"])
-                        if pd.notna(row["overdue"])
-                        else record.overdue
+                        str(row["overdue"]) if pd.notna(row["overdue"]) else record.overdue
                     )
                     record.is_open = True
                     rows_to_update.append(record)
                 else:
-                    # ✅ Insert new
-                    print(f"➕ Inserting new: {key}")
+                    # Insert new record
                     opo = OpenPurchaseOrder(
                         order_number=key[0],
                         item_name=key[1],
@@ -433,34 +456,24 @@ def process_chunk(chunk, batch_size):
                         rate=format_value(row["rate"]),
                         value=format_value(row["value"]),
                         due_on=pd.to_datetime(row["due_on"], errors="coerce"),
-                        overdue=(
-                            str(row["overdue"]) if pd.notna(row["overdue"]) else None
-                        ),
+                        overdue=str(row["overdue"]) if pd.notna(row["overdue"]) else None,
                         is_open=True,
                     )
                     rows_to_insert.append(opo)
 
                 processed_count += 1
 
-            # 🔹 Find missing records for these orders → close them
-            missing_keys = set(db_keys.keys()) - batch_keys
-            for key in missing_keys:
-                print(f"❌ Closing missing record: {key}")
-                record = db_keys[key]
-                record.is_open = False
-                rows_to_close.append(record)
-
-            # 🔹 Save all changes
+            # Persist all changes in a single commit per batch
             if rows_to_insert:
                 db.session.bulk_save_objects(rows_to_insert)
-            if rows_to_update or rows_to_close:
-                db.session.add_all(rows_to_update + rows_to_close)
+            if rows_to_update:
+                db.session.add_all(rows_to_update)
 
             db.session.commit()
             db.session.expunge_all()
 
             print(
-                f"Batch {start_idx}-{end_idx}: inserted={len(rows_to_insert)}, updated={len(rows_to_update)}, closed={len(rows_to_close)}"
+                f"Batch {start_idx}-{end_idx}: inserted={len(rows_to_insert)}, updated={len(rows_to_update)}"
             )
 
         except Exception as e:
@@ -475,7 +488,6 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
     imported_count = 0
     df_iter = pd.read_excel(temp_file_path, header=None, skiprows=10)
 
-    # 🔹 Normalize headers
     columns = [
         "date",
         "order number",
@@ -489,54 +501,62 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
         "overdue",
     ]
     df_iter = df_iter.iloc[:, : len(columns)]
-
     df_iter.columns = columns
 
-    # 🔹 Collect all keys from Excel (whole file)
-    file_keys = set(
-        (
-            str(row["order number"]).strip().upper(),
-            str(row["item name"]).strip().upper(),
+    # Filter invalid rows early — drop negatives/zeros and missing keys
+    df_iter = df_iter[df_iter["order number"].notna() & df_iter["item name"].notna()]
+    df_iter = df_iter[
+        pd.to_numeric(df_iter["value"], errors="coerce").fillna(0) > 0
+    ]
+
+    if df_iter.empty:
+        return APIResponse.respond(
+            {"message": "No valid Open Purchase Orders found in the uploaded file."},
+            200,
         )
-        for _, row in df_iter.iterrows()
-        if pd.notna(row["order number"]) and pd.notna(row["item name"])
-    )
 
-    # 🔹 Fetch all open records in DB (not per chunk)
+    # Collect all keys from Excel — vectorized, no iterrows()
+    order_col = df_iter["order number"].astype(str).str.strip().str.upper()
+    item_col = df_iter["item name"].astype(str).str.strip().str.upper()
+    file_keys = set(zip(order_col, item_col))
 
+    # Fetch only is_open=True records — minimal columns to save memory
     db_records = (
-        db.session.query(OpenPurchaseOrder)
+        db.session.query(
+            OpenPurchaseOrder.order_number,
+            OpenPurchaseOrder.item_name,
+        )
         .filter(OpenPurchaseOrder.is_open == True)
         .all()
     )
 
-    db_keys = {
-        (rec.order_number.strip().upper(), rec.item_name.strip().upper()): rec
-        for rec in db_records
-    }
-
-    # 🔹 Process file in chunks (insert + update)
+    # Process file in chunks (insert + update only; close handled below)
     for start in range(0, len(df_iter), chunk_size):
         chunk = df_iter.iloc[start : start + chunk_size]
         if chunk.empty:
             continue
-
         imported_count += process_chunk(chunk, batch_size)
 
-    # 🔹 After processing all chunks → close missing records
-    missing_keys = set(db_keys.keys()) - file_keys
-    for key in missing_keys:
-        print(f"❌ Closing missing record (not in file): {key}")
-        record = db_keys[key]
-        record.is_open = False
-        db.session.add(record)
+    # After all chunks — single bulk UPDATE to close missing records
+    keys_to_close = [
+        (rec.order_number, rec.item_name)
+        for rec in db_records
+        if (
+            rec.order_number.strip().upper(),
+            rec.item_name.strip().upper(),
+        )
+        not in file_keys
+    ]
 
-    db.session.commit()
-
-    return APIResponse.respond(
-        {"message": f"Successfully imported {imported_count} Open Purchase Orders."},
-        200,
-    )
+    if keys_to_close:
+        db.session.query(OpenPurchaseOrder).filter(
+            tuple_(
+                OpenPurchaseOrder.order_number,
+                OpenPurchaseOrder.item_name,
+            ).in_(keys_to_close)
+        ).update({"is_open": False}, synchronize_session=False)
+        db.session.commit()
+        print(f"Closed {len(keys_to_close)} records not present in uploaded file.")
 
     return APIResponse.respond(
         {"message": f"Successfully imported {imported_count} Open Purchase Orders."},
@@ -550,7 +570,6 @@ def process_data_from_dataframe(df, chunk_size=200, batch_size=200):
     This mimics the logic of process_excel_in_chunks for a direct data feed.
     """
     if df.empty:
-        # If the dataframe is empty, close all currently open POs.
         closed_count = (
             db.session.query(OpenPurchaseOrder)
             .filter(OpenPurchaseOrder.is_open == True)
@@ -564,55 +583,58 @@ def process_data_from_dataframe(df, chunk_size=200, batch_size=200):
             200,
         )
 
+    # Filter invalid rows early before any processing
+    df = df[df["order number"].notna() & df["item name"].notna()]
+    df = df[pd.to_numeric(df["value"], errors="coerce").fillna(0) > 0]
+
     imported_count = 0
 
-    # 🔹 Collect all keys from the Tally DataFrame (the "source of truth")
-    tally_keys = set(
-        (
-            str(row["order number"]).strip().upper(),
-            str(row["item name"]).strip().upper(),
-        )
-        for _, row in df.iterrows()
-        if pd.notna(row["order number"]) and pd.notna(row["item name"])
-    )
+    # Collect all keys from the Tally DataFrame — vectorized, no iterrows()
+    order_col = df["order number"].astype(str).str.strip().str.upper()
+    item_col = df["item name"].astype(str).str.strip().str.upper()
+    tally_keys = set(zip(order_col, item_col))
 
-    # 🔹 Fetch all currently open records in our DB
+    # Fetch only is_open=True records — minimal columns to save memory
     db_records = (
-        db.session.query(OpenPurchaseOrder)
+        db.session.query(
+            OpenPurchaseOrder.order_number,
+            OpenPurchaseOrder.item_name,
+        )
         .filter(OpenPurchaseOrder.is_open == True)
         .all()
     )
-    db_keys = {
-        (rec.order_number.strip().upper(), rec.item_name.strip().upper()): rec
-        for rec in db_records
-    }
 
-    # 🔹 Process the DataFrame in chunks to handle inserts and updates
+    # Process the DataFrame in chunks to handle inserts and updates
     for start in range(0, len(df), chunk_size):
         chunk = df.iloc[start : start + chunk_size]
         if chunk.empty:
             continue
-
-        # We call process_chunk, but note that its internal "close" logic will be incomplete.
-        # That is fine, because we handle the definitive close logic below.
         imported_count += process_chunk(chunk, batch_size)
 
-    # 🔹 After processing all chunks, definitively close any records that are in our DB but were NOT in the Tally data
-    missing_keys = set(db_keys.keys()) - tally_keys
-    rows_to_close = []
-    for key in missing_keys:
-        print(f"❌ Closing missing record (not in Tally sync): {key}")
-        record = db_keys[key]
-        record.is_open = False
-        rows_to_close.append(record)
+    # After all chunks — single bulk UPDATE to close records missing from Tally data
+    keys_to_close = [
+        (rec.order_number, rec.item_name)
+        for rec in db_records
+        if (
+            rec.order_number.strip().upper(),
+            rec.item_name.strip().upper(),
+        )
+        not in tally_keys
+    ]
 
-    if rows_to_close:
-        db.session.add_all(rows_to_close)
+    if keys_to_close:
+        db.session.query(OpenPurchaseOrder).filter(
+            tuple_(
+                OpenPurchaseOrder.order_number,
+                OpenPurchaseOrder.item_name,
+            ).in_(keys_to_close)
+        ).update({"is_open": False}, synchronize_session=False)
         db.session.commit()
+        print(f"Closed {len(keys_to_close)} records not present in Tally sync.")
 
     return APIResponse.respond(
         {
-            "message": f"Successfully processed {imported_count} Open Purchase Orders from Tally. Closed {len(rows_to_close)} missing orders."
+            "message": f"Successfully processed {imported_count} Open Purchase Orders from Tally. Closed {len(keys_to_close)} missing orders."
         },
         200,
     )

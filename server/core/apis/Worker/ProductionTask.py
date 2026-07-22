@@ -580,10 +580,21 @@ def get_admin_tasks(user_id, user_role):
             stats_query.c.active_start,
             latest_remark_subquery.label("latest_remark") # ✅ Added this
         ).outerjoin(stats_query, ProductionTask.id == stats_query.c.task_id)\
+         .join(User, ProductionTask.worker_id == User.id)\
          .options(
             joinedload(ProductionTask.sku), 
             joinedload(ProductionTask.worker)
         )
+        
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+            
+        if location == 'Ahmedabad':
+            query = query.filter(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+        elif location:
+            query = query.filter(User.location == location)
 
         if worker_filter:
             query = query.filter(ProductionTask.worker_id == worker_filter)
@@ -646,6 +657,11 @@ def get_production_summary(user_id, user_role):
         else:
             start_date = today_midnight - timedelta(days=90)    
 
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
         # 🚀 1. SUBQUERY: Sum seconds per task first to avoid duplicating 'assigned_qty' in joins
         time_subquery = db.session.query(
             TaskSession.task_id,
@@ -653,6 +669,19 @@ def get_production_summary(user_id, user_role):
         ).group_by(TaskSession.task_id).subquery()
 
         # 🚀 2. MAIN QUERY: Fetch tasks (Excluding Maintenance)
+        
+        filter_conditions = [
+             User.department.isnot(None),
+             User.department != '',
+             ProductionTask.created_at >= start_date,
+             ProductionTask.work_type != 'maintenance'  # 👈 NO MAINTENANCE SKUS
+        ]
+        
+        if location == 'Ahmedabad':
+            filter_conditions.append(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+        elif location:
+            filter_conditions.append(User.location == location)
+
         summary_query = db.session.query(
             User.department.label("dept"),
             Product.sku.label("sku_code"),
@@ -665,12 +694,7 @@ def get_production_summary(user_id, user_role):
          .join(Product, ProductionTask.sku_id == Product.id)\
          .join(User, ProductionTask.worker_id == User.id)\
          .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)\
-         .filter(
-             User.department.isnot(None),
-             User.department != '',
-             ProductionTask.created_at >= start_date,
-             ProductionTask.work_type != 'maintenance'  # 👈 NO MAINTENANCE SKUS
-         ).all()
+         .filter(*filter_conditions).all()
 
         dept_data = {}
         sku_details = {}

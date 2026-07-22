@@ -1,5 +1,7 @@
 "use client";
 
+import useStore from "@/stores/authStore";
+
 import React, { useEffect, useMemo, useState } from "react";
 import { 
   Table, TableBody, TableCell, TableHead, 
@@ -35,6 +37,7 @@ export default function AdminMonitoring({ tasks, onRefresh }: AdminMonitoringPro
   const [summaryData, setSummaryData] = useState<any>(null);
   const [isSummaryLoading, setIsSummaryLoading] = useState(false);
   const [selectedDept, setSelectedDept] = useState<string | null>(null);
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   const [timeRange, setTimeRange] = useState<"today" | "week" | "month">("week");
   
@@ -49,7 +52,7 @@ const fetchSummary = async () => {
   try {
     setIsSummaryLoading(true);
     // 🚀 Pass the timeRange to your service
-    const data = await ProductionTaskServices.getProductionSummary(timeRange);
+    const data = await ProductionTaskServices.getProductionSummary(timeRange, selectedLocation || undefined);
     setSummaryData(data);
     console.log("Fetched production summary: ", data);
   } catch (err) {
@@ -64,7 +67,7 @@ useEffect(() => {
   if (activeView === "insights") {
     fetchSummary();
   }
-}, [activeView, timeRange]);
+}, [activeView, timeRange, selectedLocation]);
 
 
 const chartData = useMemo(() => {

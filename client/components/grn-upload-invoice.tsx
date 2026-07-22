@@ -3,6 +3,7 @@ import { Button } from "./ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "./ui/input";
 import { Switch } from "@/components/ui/switch"; // Ensure this is imported or use a checkbox
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Loader2, CheckCircle, Search, FileText, ExternalLink, ClipboardCheck } from "lucide-react";
 import { toast } from "sonner";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
@@ -23,6 +24,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
   const [grnNumber, setGrnNumber] = useState("");
   const [totalGrnQty, setTotalGrnQty] = useState(""); 
   const [isQcRequired, setIsQcRequired] = useState(true); 
+  const [materialType, setMaterialType] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
@@ -30,6 +32,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
     setGrnNumber("");
     setTotalGrnQty("");
     setIsQcRequired(true);
+    setMaterialType("");
     setSubmitted(false);
   }, [invoice_id]);
 
@@ -37,6 +40,10 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
     // Basic Validation
     if (!grnNumber.trim()) {
       toast.error("Please enter GRN Number");
+      return;
+    }
+    if (!materialType) {
+      toast.error("Please select Material Type");
       return;
     }
     if (isQcRequired) {
@@ -54,6 +61,7 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
         grn_number: grnNumber.trim(),
         total_grn_qty: isQcRequired ? parseFloat(totalGrnQty) : 0,
         is_qc_required: isQcRequired,
+        material_type: materialType,
       };
 
       // 1. Backend Service Call
@@ -66,7 +74,8 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
       onGrnSubmitSuccess({
         grnNumber: grnNumber.trim(),
         totalGrnQty: isQcRequired ? parseFloat(totalGrnQty) : 0,
-        isQcRequired: isQcRequired
+        isQcRequired: isQcRequired,
+        materialType: materialType
       });
 
     } catch (error) {
@@ -142,6 +151,25 @@ export default function GrnUploadComponent({ gateEntryData, invoiceData, onGrnSu
                 disabled={isLoading}
                 className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all"
               />
+            </div>
+
+            {/* MATERIAL TYPE */}
+            <div className="space-y-2">
+              <Label className="text-xs font-bold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                Material Type <span className="text-red-500">*</span>
+              </Label>
+              <Select value={materialType} onValueChange={setMaterialType} disabled={isLoading}>
+                <SelectTrigger className="h-11 bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 transition-all">
+                  <SelectValue placeholder="Select Material Type" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1: Finished good">1: Finished good</SelectItem>
+                  <SelectItem value="2: raw material">2: raw material</SelectItem>
+                  <SelectItem value="3: Job Work FG">3: Job Work FG</SelectItem>
+                  <SelectItem value="4: Job Work SFG">4: Job Work SFG</SelectItem>
+                  <SelectItem value="5: packaging">5: packaging</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
             {/* TOTAL GRN QTY */}
