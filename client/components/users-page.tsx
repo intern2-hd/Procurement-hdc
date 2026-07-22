@@ -62,6 +62,7 @@ export default function UsersPage() {
   const [editingUser, setEditingUser] = useState<any | null>(null);
   const [emailError, setEmailError] = useState("");
   const [phoneError, setPhoneError] = useState("");
+  const [location, setLocation] = useState("Ahmedabad");
 
   const [paymentMode, setPaymentMode] = useState<string>("NEFT");
   const [beneAccountName, setBeneAccountName] = useState("");
@@ -296,6 +297,7 @@ export default function UsersPage() {
       setBeneAccountName(user.bene_account_name || "");
       setBeneAccountNo(user.bene_account_no || "");
       setBeneIfsc(user.bene_ifsc || "");
+      setLocation(user.location || "Ahmedabad");
     } else {
       setEditingUser(null);
       setEmail("");
@@ -307,6 +309,7 @@ export default function UsersPage() {
       setBeneAccountName("");
       setBeneAccountNo("");
       setBeneIfsc("");
+      setLocation("Ahmedabad");
     }
     setDialogOpen(true);
   };
@@ -341,6 +344,7 @@ export default function UsersPage() {
           email: email || undefined,
           password: password || undefined,
           role: activeTab === "vendors" ? 6 : Number(role),
+          location: activeTab === "vendors" ? undefined : location,
           name: name || "",
           phone_number: phoneNumber || "",
           payment_mode: activeTab === "vendors" ? paymentMode : undefined,
@@ -402,6 +406,7 @@ export default function UsersPage() {
           phone_number: phoneNumber || "",
           password: password,
           role: Number(role),
+          location: location,
         });
 
         toast.success("User created successfully");
@@ -417,6 +422,7 @@ export default function UsersPage() {
       setEditingUser(null);
       setName("");
       setPhoneNumber("");
+      setLocation("Ahmedabad");
       await (activeTab === "vendors" ? loadVendors() : loadData());
     } catch (error) {
       console.error("Failed to submit", error);
@@ -443,6 +449,7 @@ export default function UsersPage() {
                   setBeneAccountName("");
                   setBeneAccountNo("");
                   setBeneIfsc("");
+                  setLocation("Ahmedabad");
                   setDialogOpen(true);
                 }}
               >
@@ -603,10 +610,23 @@ export default function UsersPage() {
                   </>
                 )}
                 {activeTab !== "vendors" && (
-                  <div className="grid grid-cols-4 items-center gap-4">
-                    <Label htmlFor="password" className="text-right">
-                      Password
-                    </Label>
+                  <>
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="userName" className="text-right">
+                        Name
+                      </Label>
+                      <Input
+                        id="userName"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        className="col-span-3"
+                        placeholder="User Name"
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 items-center gap-4">
+                      <Label htmlFor="password" className="text-right">
+                        Password
+                      </Label>
                     {editingUser ? (
                       <Input
                         id="password"
@@ -626,8 +646,10 @@ export default function UsersPage() {
                       />
                     )}
                   </div>
+                  </>
                 )}
                 {activeTab !== "vendors" && (
+                  <>
                   <div className="grid grid-cols-4 items-center gap-4">
                     <Label htmlFor="role" className="text-right">
                       Role
@@ -645,6 +667,21 @@ export default function UsersPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="grid grid-cols-4 items-center gap-4">
+                    <Label htmlFor="location" className="text-right">
+                      Location
+                    </Label>
+                    <Select value={location} onValueChange={setLocation}>
+                      <SelectTrigger className="col-span-3">
+                        <SelectValue placeholder="Select location" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
+                        <SelectItem value="Delhi">Delhi</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  </>
                 )}
 
                 <div className="mt-4 flex items-center justify-between">

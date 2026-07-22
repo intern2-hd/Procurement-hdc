@@ -14,6 +14,7 @@ class User(db.Model):
     role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False, index=True)
 
     department = db.Column(db.String(100), nullable=True, index=True)
+    location = db.Column(db.String(100), default="Ahmedabad", nullable=True)
 
     # Bank Details for Vendors (Role 6)
     payment_mode = db.Column(db.String(50), nullable=True)

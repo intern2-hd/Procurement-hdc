@@ -1,4 +1,4 @@
-import { create } from "zustand";
+ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { UsersService } from "@/middleware"; // Ensure this path is correct
 import tokenService from "@/middleware/services/TokenService"; // Ensure this path is correct
@@ -8,11 +8,14 @@ type User = {
   id?: number;
   // password?: string; // Usually don't store password in state
   role?: number;
+  location?: string;
   // Add other relevant non-sensitive user fields if needed
 };
 
 type AuthStore = {
   user: User | null;
+  selectedLocation: string | null;
+  setSelectedLocation: (location: string) => void;
   loading: boolean;
   error: string | null;
   token: string | null;
@@ -38,6 +41,8 @@ const useStore = create<AuthStore>()(
       // Set initial state to null.
       // Persist middleware will overwrite these with stored values on the client.
       user: null,
+      selectedLocation: null,
+      setSelectedLocation: (location: string) => set({ selectedLocation: location }),
       token: null,
       loading: false, // Initial loading state is false
       error: null,
@@ -220,7 +225,9 @@ const useStore = create<AuthStore>()(
                 id: response.id,
                 email: response.email,
                 role: response.role ?? response.user_role, // FIXED
+                location: response.location,
               },
+              selectedLocation: get().selectedLocation || response.location || "Ahmedabad",
               token: currentToken, // Keep the same token
               loading: false,
               error: null,
@@ -251,7 +258,7 @@ const useStore = create<AuthStore>()(
     {
       name: "auth-storage",
       storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({ user: state.user, token: state.token }),
+      partialize: (state) => ({ user: state.user, token: state.token, selectedLocation: state.selectedLocation }),
       // Optional: Add onRehydrateStorage callback for actions after hydration
       onRehydrateStorage: () => {
         return (state, error) => {
