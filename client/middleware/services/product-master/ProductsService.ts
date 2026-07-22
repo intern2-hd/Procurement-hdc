@@ -109,10 +109,13 @@ export class ProductsService {
     });
   }
   // List all Products
-  public static getAllProducts(): CancelablePromise<Array<Product>> {
+  public static getAllProducts(
+    assemblingOnly?: boolean,
+  ): CancelablePromise<Array<Product>> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/product/all",
+      query: assemblingOnly ? { assembling_only: "true" } : undefined,
       errors: {
         500: "Internal Server Error",
         204: "No Products in Database",

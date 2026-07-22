@@ -183,7 +183,6 @@ export default function HeroUnallocatedTab() {
 
   const totalMain = data.filter((d) => d.category === "main").length;
   const totalOverstock = data.filter((d) => d.category === "overstock").length;
-  const totalBundle = data.filter((d) => d.category === "bundle_components").length;
 
   const totalSkus = filteredData.length;
   const totalUnallocatedQty = filteredData.reduce(
@@ -456,18 +455,6 @@ export default function HeroUnallocatedTab() {
                     className="ml-2 bg-slate-100 text-slate-700"
                   >
                     {totalOverstock}
-                  </Badge>
-                </TabsTrigger>
-                <TabsTrigger
-                  value="bundle_components"
-                  className="data-[state=active]:border-b-2 data-[state=active]:border-amber-500 rounded-none bg-transparent shadow-none"
-                >
-                  Bundle Components{" "}
-                  <Badge
-                    variant="secondary"
-                    className="ml-2 bg-slate-100 text-slate-700"
-                  >
-                    {totalBundle}
                   </Badge>
                 </TabsTrigger>
               </TabsList>

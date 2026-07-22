@@ -1,4 +1,5 @@
 from flask import Blueprint, request
+from sqlalchemy.orm import joinedload, load_only
 from core import db
 from core.models.planner.beauty_planner import (
     BeautyPlannerSKU,
@@ -144,7 +145,13 @@ def update_drop(user_id, user_role, drop_id):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_planner_skus(user_id, user_role):
-    skus = BeautyPlannerSKU.query.order_by(BeautyPlannerSKU.order_index).all()
+    skus = (
+        BeautyPlannerSKU.query.options(
+            joinedload(BeautyPlannerSKU.product).load_only(Product.sku, Product.name)
+        )
+        .order_by(BeautyPlannerSKU.order_index)
+        .all()
+    )
     return APIResponse.respond(
         [
             {

@@ -22,7 +22,11 @@ import { ProductCategory } from "@/middleware/models/product-master/ProductCateg
 import useStore from "@/stores/authStore";
 
 import { get } from "http";
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@radix-ui/react-hover-card";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@radix-ui/react-hover-card";
 
 interface SkuCompletionQty {
   assigned_qty?: number;
@@ -56,6 +60,9 @@ interface SkuCompletionQtyEditorProps {
   ticketStatus?: string;
   ticketType?: string;
   isLocked: boolean;
+  isComponentSheetDownloaded?: boolean;
+  isProductionIssueConfirmed?: boolean;
+  tallyVoucherNo?: string | null;
 }
 
 export default function SKUCompletionQtyEditor({
@@ -74,6 +81,9 @@ export default function SKUCompletionQtyEditor({
   ticketStatus = "",
   ticketType = "",
   isLocked,
+  isComponentSheetDownloaded = false,
+  isProductionIssueConfirmed = false,
+  tallyVoucherNo = null,
 }: SkuCompletionQtyEditorProps) {
   const [skuList, setSkuList] = useState<SkuCompletionQty[]>([]);
   const [allCategories, setAllCategories] = useState<ProductCategory[]>([]);
@@ -87,6 +97,13 @@ export default function SKUCompletionQtyEditor({
 
   const showBinField = isCompletionTicket && department === "Production";
   const showBulkBin = ticketType === "Bulk" && department === "Production";
+  const isAssemblingFlow =
+    ticketType === "Assembling" && department === "WH-Packaging";
+  const canAddReceivedQty =
+    !isAssemblingFlow ||
+    (isComponentSheetDownloaded &&
+      isProductionIssueConfirmed &&
+      Boolean(tallyVoucherNo));
   const { user } = useStore();
   const currentUserId = user?.id;
   const currentUserRole = user?.role;
@@ -136,11 +153,13 @@ export default function SKUCompletionQtyEditor({
 
     setSkuList(initialValues.map((item) => ({ ...item })));
 
-    // reset received qty for this session
+    // reset received qty for this session — except Assembling, where the
+    // field starts pre-filled with last round's sent_qty (0 once unlocked)
+    // so it doubles as the "what did I send last time" indicator.
     const initialMap: Record<number, number> = {};
     const initialReprint: Record<number, number> = {};
     initialValues.forEach((i) => {
-      initialMap[i.sku_id] = 0;
+      initialMap[i.sku_id] = isAssemblingFlow ? i.sent_qty || 0 : 0;
       initialReprint[i.sku_id] = i.sent_qty || 0;
     });
     setReceivedQtyMap(initialMap);
@@ -168,9 +187,18 @@ export default function SKUCompletionQtyEditor({
       return;
     }
 
+    // Assembling mirrors the same pattern via is_locked instead of a
+    // separate sent/received stage: ready for a new round (unlocked) →
+    // force an explicit choice each time; waiting on Tally (locked) →
+    // show what was actually submitted for that round.
+    if (isAssemblingFlow) {
+      setIsFinalQty(isLocked ? initialIsFinal ?? null : null);
+      return;
+    }
+
     // RECEIVED STAGE → hydrate from backend
     setIsFinalQty(initialIsFinal ?? null);
-  }, [open, isSentStage, initialIsFinal]);
+  }, [open, isSentStage, initialIsFinal, isAssemblingFlow, isLocked]);
   const hasSentReceivedMismatch = useMemo(() => {
     if (isSentStage) return false; // not applicable
 
@@ -207,6 +235,11 @@ export default function SKUCompletionQtyEditor({
 
   const getDisplayQty = (item: SkuCompletionQty) => {
     const received = receivedQtyMap[item.sku_id] || 0;
+    // Assembling pre-fills the Received field with last round's sent_qty,
+    // which is already baked into item.qty (completion_qty) while locked —
+    // adding it again here would double-count. Once unlocked, sent_qty (and
+    // this pre-fill) is 0, so this only matters while still locked.
+    if (isAssemblingFlow && isLocked) return item.qty;
     return item.qty + received;
   };
 
@@ -215,11 +248,10 @@ export default function SKUCompletionQtyEditor({
     return s ? `${s.sku} (${s.unit_of_measure})` : `Unknown SKU #${id}`;
   };
 
-
   const getSkuImage = (id: number) => {
-  const s = allSkus.find((p) => p.id === id);
-  return s?.image_url || null;
-};
+    const s = allSkus.find((p) => p.id === id);
+    return s?.image_url || null;
+  };
 
   const underProducedItems = useMemo(() => {
     return skuList.filter((item) => getDisplayQty(item) < (item.assigned_qty || 0));
@@ -266,17 +298,40 @@ export default function SKUCompletionQtyEditor({
     });
   };
 
-  const handleSaveAttempt = () => {
+  const handleSaveAttempt = async () => {
     if (isLocked) return;
+    if (isAssemblingFlow && !canAddReceivedQty) {
+      setError(
+        "Complete the component sheet download, production issue confirmation, and Tally voucher number before adding received qty.",
+      );
+      return;
+    }
     if (!isSentStage && hasSentReceivedMismatch) {
       setError(
         "Received quantity must exactly match Sent quantity for all dispatched SKUs.",
       );
       return;
     }
-    if (showBinField || showBulkBin) {
+    if (showBinField || showBulkBin || isAssemblingFlow) {
       if (isFinalQty === null) {
         setError("Please select whether this is a Final or Partial receipt.");
+        return;
+      }
+    }
+
+    // ✅ Assembling → cumulative completion qty can never exceed the
+    // originally requested qty (materials issued per BOM; damage can leave
+    // you with less, never more).
+    if (isAssemblingFlow) {
+      const overRequested = skuList.filter(
+        (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
+      );
+      if (overRequested.length > 0) {
+        setError(
+          `Completion qty cannot exceed the requested qty for: ${overRequested
+            .map((item) => getSkuLabel(item.sku_id))
+            .join(", ")}.`,
+        );
         return;
       }
     }
@@ -305,10 +360,25 @@ export default function SKUCompletionQtyEditor({
       setShowConfirm(true);
       return;
     }
+
     const finalPayload = {
       is_final: isFinalQty,
       completion_skus: buildFinalSkuPayload(),
     };
+
+    // ✅ Assembling → await the save (mails + lock), stays open on failure
+    // (e.g. missing bins), matching the review-step flow's success handling.
+    if (isAssemblingFlow) {
+      setIsSubmitting(true);
+      try {
+        const success = await onSave(finalPayload);
+        if (success) onClose();
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     // ✅ All other cases → direct save
     onSave(finalPayload);
     onClose();
@@ -347,11 +417,25 @@ export default function SKUCompletionQtyEditor({
     if (!isLocked) return false;
 
     const ADMIN_ROLE = 7;
+
+    if (isAssemblingFlow) {
+      const ASSEMBLING_UNLOCK_USER_IDS = [6, 12];
+      return (
+        currentUserRole === ADMIN_ROLE ||
+        ASSEMBLING_UNLOCK_USER_IDS.includes(currentUserId)
+      );
+    }
+
     const SPECIAL_USER_ID = 225;
-    
 
     return currentUserRole === ADMIN_ROLE || currentUserId === SPECIAL_USER_ID;
-  }, [isTerminalStatus, isLocked, currentUserRole, currentUserId]);
+  }, [
+    isTerminalStatus,
+    isLocked,
+    currentUserRole,
+    currentUserId,
+    isAssemblingFlow,
+  ]);
 
   const canPrint = useMemo(() => {
     const printableTypes = [
@@ -419,7 +503,11 @@ export default function SKUCompletionQtyEditor({
       // ✅ CLOSE dialog on success
       onClose();
     } catch (e: any) {
-      const errorMsg = e?.body?.data?.message || e?.body?.message || e?.message || "Failed to save sent quantities";
+      const errorMsg =
+        e?.body?.data?.message ||
+        e?.body?.message ||
+        e?.message ||
+        "Failed to save sent quantities";
       setError(errorMsg);
       toast.error(errorMsg);
     } finally {
@@ -520,7 +608,23 @@ export default function SKUCompletionQtyEditor({
                   </span>
                 </div>
               )}
-              {(showBinField || showBulkBin) && (
+              {isAssemblingFlow && !canAddReceivedQty && (
+                <div className="mb-4 px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/10 text-sm text-amber-800 dark:text-amber-300">
+                  Complete these before adding received qty:
+                  <ul className="list-disc list-inside mt-1">
+                    {!isComponentSheetDownloaded && (
+                      <li>Download the component deduction sheet</li>
+                    )}
+                    {!isProductionIssueConfirmed && (
+                      <li>Confirm production issue (materials issued)</li>
+                    )}
+                    {!tallyVoucherNo && (
+                      <li>Add the packaging Tally voucher number</li>
+                    )}
+                  </ul>
+                </div>
+              )}
+              {(showBinField || showBulkBin || isAssemblingFlow) && (
                 <div className="mb-4 flex items-center gap-3">
                   <label className="text-sm font-semibold text-gray-700 dark:text-gray-300 whitespace-nowrap">
                     Is Final? <span className="text-red-500">*</span>
@@ -528,7 +632,11 @@ export default function SKUCompletionQtyEditor({
 
                   <div className="relative">
                     <select
-                      disabled={isLocked || isReceivedStage}
+                      disabled={
+                        isLocked ||
+                        (isReceivedStage && !isAssemblingFlow) ||
+                        (isAssemblingFlow && !canAddReceivedQty)
+                      }
                       value={isFinalQty === null ? "" : String(isFinalQty)}
                       onChange={(e) =>
                         setIsFinalQty(
@@ -577,151 +685,159 @@ export default function SKUCompletionQtyEditor({
 
               <ScrollArea className="h-[400px] pr-2">
                 {skuList.map((item, i) => {
-    // 1. Find the product to get the image_url
-    const product = allSkus.find((p) => p.id === item.sku_id);
+                  // 1. Find the product to get the image_url
+                  const product = allSkus.find((p) => p.id === item.sku_id);
 
-    return (
-      <div
-        key={item.sku_id}
-        className={cn(
-          "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
-          isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
-        )}
-      >
-        {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
-        {/* --- UPDATED IMAGE COLUMN WITH PORTALED PREVIEW --- */}
-<div className={cn(skuColSpan, "flex items-center gap-3")}>
-  {product?.image_url && (
-    <HoverCard openDelay={100} closeDelay={0}>
-      <HoverCardTrigger asChild>
-        <div className="shrink-0 cursor-zoom-in">
-          <img
-            src={product.image_url}
-            alt="sku"
-            className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm hover:ring-2 hover:ring-primary/50 transition-all"
-          />
-        </div>
-      </HoverCardTrigger>
-      {/* HoverCardContent automatically uses a Portal, so it won't be hidden by ScrollArea */}
-      <HoverCardContent 
-        side="right" 
-        align="start" 
-        className="w-64 p-1 bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 shadow-2xl z-[9999]"
-      >
-        <img
-          src={product.image_url}
-          alt="preview"
-          className="h-60 w-60 rounded-lg object-cover animate-in fade-in zoom-in-95 duration-150"
-        />
-        {/* Optional: Add SKU Name inside the preview for clarity */}
-        <div className="px-2 py-2">
-          <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">SKU Preview</p>
-          <p className="text-sm font-medium">{product.sku}</p>
-        </div>
-      </HoverCardContent>
-    </HoverCard>
-  )}
-  
-  <div className="min-w-0 flex-1"> {/* Added min-w-0 flex-1 to fix truncation issues */}
-    <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 ">
-      {getSkuLabel(item.sku_id)}
-    </p>
-  </div>
-</div>
-
-        {/* --- 3. KEEP ALL YOUR ORIGINAL LOGIC BELOW AS IS --- */}
-        <div className="col-span-2 text-center">
-          <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
-            <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
-              {item.assigned_qty ?? 0}
-            </span>
-          </div>
-        </div>
-        <div className="col-span-2">
-          <Input
-            disabled
-            readOnly
-            value={getDisplayQty(item)}
-            className="text-center font-semibold bg-gray-100 cursor-not-allowed"
-          />
-        </div>
-                    {isEligibleForSentStage && (
-                      <div className="col-span-2">
-                        <Input
-                          type="number"
-                          min={0}
-                          disabled={!isSentStage || isLocked}
-                          value={sentQtyMap[item.sku_id] || 0}
-                          onChange={(e) =>
-                            setSentQtyMap((p) => ({
-                              ...p,
-                              [item.sku_id]: Number(e.target.value) || 0,
-                            }))
-                          }
-                          className="text-center font-semibold"
-                        />
-                      </div>
-                    )}
-
-                    {!isSentStage && (
-                      <div className="col-span-2">
-                        <Input
-                          type="number"
-                          min={0}
-                          disabled={isLocked || isSentStage}
-                          value={receivedQtyMap[item.sku_id] || 0}
-                          onChange={(e) =>
-                            setReceivedQtyMap((prev) => ({
-                              ...prev,
-                              [item.sku_id]: Number(e.target.value) || 0,
-                            }))
-                          }
-                          className="text-center font-semibold"
-                        />
-                      </div>
-                    )}
-                    {!isSentStage && (showBinField || showBulkBin) && (
-                      <div className="col-span-2">
-                        {showBulkBin ? (
-                          // 🔒 BULK BIN — READ ONLY
-                          <Input
-                            value="SALEABLE"
-                            disabled
-                            readOnly
-                            className="text-center font-bold uppercase rounded-lg bg-gray-100 dark:bg-gray-800 border-gray-300 cursor-not-allowed"
-                          />
-                        ) : (
-                          // ✍️ INVENTORY / PRODUCTION BIN — EDITABLE
-                          <Input
-                            type="text"
-                            disabled={isLocked || isSentStage}
-                            value={item.bin ?? ""}
-                            placeholder={
-                              Number(getDisplayQty(item)) > 0
-                                ? "BIN Required"
-                                : "BIN"
-                            }
-                            onChange={(e) => {
-                              if (!showBinField) return;
-
-                              const formatted = formatBinSimple(e.target.value);
-                              handleChange(item.sku_id, "bin", formatted);
-                            }}
-                            className={cn(
-                              "text-center rounded-lg shadow-sm uppercase bg-white dark:bg-gray-950 border-gray-300",
-                              Number(item.qty) > 0 &&
-                                (!item.bin || item.bin.trim() === "") &&
-                                !isLocked &&
-                                "border-red-400 bg-red-50/50",
-                            )}
-                          />
+                  return (
+                    <div
+                      key={item.sku_id}
+                      className={cn(
+                        "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
+                        isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
+                      )}
+                    >
+                      {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
+                      {/* --- UPDATED IMAGE COLUMN WITH PORTALED PREVIEW --- */}
+                      <div className={cn(skuColSpan, "flex items-center gap-3")}>
+                        {product?.image_url && (
+                          <HoverCard openDelay={100} closeDelay={0}>
+                            <HoverCardTrigger asChild>
+                              <div className="shrink-0 cursor-zoom-in">
+                                <img
+                                  src={product.image_url}
+                                  alt="sku"
+                                  className="h-10 w-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 shadow-sm hover:ring-2 hover:ring-primary/50 transition-all"
+                                />
+                              </div>
+                            </HoverCardTrigger>
+                            {/* HoverCardContent automatically uses a Portal, so it won't be hidden by ScrollArea */}
+                            <HoverCardContent
+                              side="right"
+                              align="start"
+                              className="w-64 p-1 bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-700 shadow-2xl z-[9999]"
+                            >
+                              <img
+                                src={product.image_url}
+                                alt="preview"
+                                className="h-60 w-60 rounded-lg object-cover animate-in fade-in zoom-in-95 duration-150"
+                              />
+                              {/* Optional: Add SKU Name inside the preview for clarity */}
+                              <div className="px-2 py-2">
+                                <p className="text-xs font-bold text-gray-500 uppercase tracking-wider">
+                                  SKU Preview
+                                </p>
+                                <p className="text-sm font-medium">{product.sku}</p>
+                              </div>
+                            </HoverCardContent>
+                          </HoverCard>
                         )}
+
+                        <div className="min-w-0 flex-1">
+                          {" "}
+                          {/* Added min-w-0 flex-1 to fix truncation issues */}
+                          <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 ">
+                            {getSkuLabel(item.sku_id)}
+                          </p>
+                        </div>
                       </div>
-                    )}
-                  </div>
-              );
-  })}
-</ScrollArea>
+
+                      {/* --- 3. KEEP ALL YOUR ORIGINAL LOGIC BELOW AS IS --- */}
+                      <div className="col-span-2 text-center">
+                        <div className="inline-block px-3 py-1 rounded-md bg-gray-200/60 dark:bg-gray-700 border border-gray-300/50 dark:border-gray-600">
+                          <span className="text-sm font-bold text-gray-700 dark:text-gray-300">
+                            {item.assigned_qty ?? 0}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="col-span-2">
+                        <Input
+                          disabled
+                          readOnly
+                          value={getDisplayQty(item)}
+                          className="text-center font-semibold bg-gray-100 cursor-not-allowed"
+                        />
+                      </div>
+                      {isEligibleForSentStage && (
+                        <div className="col-span-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={!isSentStage || isLocked}
+                            value={sentQtyMap[item.sku_id] || 0}
+                            onChange={(e) =>
+                              setSentQtyMap((p) => ({
+                                ...p,
+                                [item.sku_id]: Number(e.target.value) || 0,
+                              }))
+                            }
+                            className="text-center font-semibold"
+                          />
+                        </div>
+                      )}
+
+                      {!isSentStage && (
+                        <div className="col-span-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            disabled={
+                              isLocked ||
+                              isSentStage ||
+                              (isAssemblingFlow && !canAddReceivedQty)
+                            }
+                            value={receivedQtyMap[item.sku_id] || 0}
+                            onChange={(e) =>
+                              setReceivedQtyMap((prev) => ({
+                                ...prev,
+                                [item.sku_id]: Number(e.target.value) || 0,
+                              }))
+                            }
+                            className="text-center font-semibold"
+                          />
+                        </div>
+                      )}
+                      {!isSentStage && (showBinField || showBulkBin) && (
+                        <div className="col-span-2">
+                          {showBulkBin ? (
+                            // 🔒 BULK BIN — READ ONLY
+                            <Input
+                              value="SALEABLE"
+                              disabled
+                              readOnly
+                              className="text-center font-bold uppercase rounded-lg bg-gray-100 dark:bg-gray-800 border-gray-300 cursor-not-allowed"
+                            />
+                          ) : (
+                            // ✍️ INVENTORY / PRODUCTION BIN — EDITABLE
+                            <Input
+                              type="text"
+                              disabled={isLocked || isSentStage}
+                              value={item.bin ?? ""}
+                              placeholder={
+                                Number(getDisplayQty(item)) > 0
+                                  ? "BIN Required"
+                                  : "BIN"
+                              }
+                              onChange={(e) => {
+                                if (!showBinField) return;
+
+                                const formatted = formatBinSimple(e.target.value);
+                                handleChange(item.sku_id, "bin", formatted);
+                              }}
+                              className={cn(
+                                "text-center rounded-lg shadow-sm uppercase bg-white dark:bg-gray-950 border-gray-300",
+                                Number(item.qty) > 0 &&
+                                  (!item.bin || item.bin.trim() === "") &&
+                                  !isLocked &&
+                                  "border-red-400 bg-red-50/50",
+                              )}
+                            />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </ScrollArea>
 
               {error && (
                 <p
@@ -790,9 +906,18 @@ export default function SKUCompletionQtyEditor({
                 {isReceivedStage && !isLocked && (
                   <Button
                     onClick={handleSaveAttempt}
+                    disabled={
+                      isAssemblingFlow && (isSubmitting || !canAddReceivedQty)
+                    }
                     className="bg-purple-600 hover:bg-purple-700 text-white rounded-xl px-8"
                   >
-                    {showBinField || showBulkBin ? "Review & Save" : "Save"}
+                    {isAssemblingFlow
+                      ? isSubmitting
+                        ? "Saving & Sending..."
+                        : "Save & Download Vinculum-Up Sheet"
+                      : showBinField || showBulkBin
+                        ? "Review & Save"
+                        : "Save"}
                   </Button>
                 )}
               </DialogFooter>
