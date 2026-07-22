@@ -49,10 +49,11 @@ export class ProductionTaskServices {
         },
     });
   }
-  public static getAdminProductionTasks(): CancelablePromise<ProductionTask[]> {
+  public static getAdminProductionTasks(location?: string): CancelablePromise<ProductionTask[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/worker/productionTask/admin/all-tasks`,
+      query: { location },
       errors: {
         403: `Forbidden`,
         500: `Internal Server Error`,
@@ -258,13 +259,14 @@ public static adminDeleteTask(taskId: number): CancelablePromise<any> {
 }
 
 
-public static getProductionSummary(range: string = 'week'): CancelablePromise<any> {
+public static getProductionSummary(range: string = 'week', location?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "GET",
         url: `/worker/productionTask/admin/production-summary`,
         // 🚀 Add this query block
         query: {
             'range': range,
+            'location': location,
         },
         errors: {
             403: `Forbidden`, 
@@ -319,7 +321,8 @@ public static updateTaskProgressQty(
 
   public static getWorkerPerformanceSummary(
     fromDate: string,
-    toDate: string
+    toDate: string,
+    location?: string
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -327,6 +330,7 @@ public static updateTaskProgressQty(
       query: {
         from_date: fromDate,
         to_date: toDate,
+        location: location,
       },
       errors: {
         400: `Bad Request`,

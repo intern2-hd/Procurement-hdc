@@ -20,18 +20,25 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import DispatchManifestManager from "../MFG_components/DispatchManifestManager"; 
 
+import useStore from "@/stores/authStore";
+
 export default function RmAllocatorPage() {
   const [selectedDispatch, setSelectedDispatch] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTab, setActiveTab] = useState("active");
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   // 🛰️ Fetching Manifests
   const { data: dispatchRes, isLoading, isRefetching, refetch } = useQuery({
-    queryKey: ["production-dispatches"],
-    queryFn: () => ManufacturingPlanService.DailyBatchList(),
+    queryKey: ["production-dispatches", selectedLocation],
+    queryFn: () => ManufacturingPlanService.DailyBatchList(selectedLocation || undefined),
   });
 
   const dispatches = Array.isArray(dispatchRes) ? dispatchRes : dispatchRes?.data || [];
+  
+  console.log("RawIssueAllocatorList - selectedLocation:", selectedLocation);
+  console.log("RawIssueAllocatorList - dispatchRes:", dispatchRes);
+  console.log("RawIssueAllocatorList - dispatches:", dispatches);
 
   // 🔍 GLOBAL FILTER LOGIC (Tabs + SKU/Name/ID)
   const filteredDispatches = useMemo(() => {

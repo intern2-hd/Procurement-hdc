@@ -1,5 +1,7 @@
 "use client";
 
+import useStore from "@/stores/authStore";
+
 import React, { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { 
@@ -21,6 +23,8 @@ interface WorkerSlaBoardProps {
 }
 
 export default function WorkerSlaBoard({ tasks }: WorkerSlaBoardProps) {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+
   // Get unique workers list from tasks prop
   const workersList = useMemo(() => {
     const unique = new Map();
@@ -64,8 +68,8 @@ export default function WorkerSlaBoard({ tasks }: WorkerSlaBoardProps) {
 
   // Query Performance Summary data
   const { data: summaryListRes, isLoading: isSummaryLoading, isError: isSummaryError, refetch: refetchSummary, isFetching: isSummaryFetching } = useQuery({
-    queryKey: ["workerPerformanceSummary", fromDate, toDate],
-    queryFn: () => ProductionTaskServices.getWorkerPerformanceSummary(fromDate, toDate),
+    queryKey: ["workerPerformanceSummary", fromDate, toDate, selectedLocation],
+    queryFn: () => ProductionTaskServices.getWorkerPerformanceSummary(fromDate, toDate, selectedLocation || undefined),
   });
 
   const summaryList = summaryListRes?.workers || [];

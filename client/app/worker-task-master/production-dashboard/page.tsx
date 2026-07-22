@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { RefreshCcw, LayoutDashboard, Activity } from "lucide-react";
 
+import useStore from "@/stores/authStore";
+
 // 🦴 Modern Skeleton Loader for the Admin View
 const AdminSkeleton = () => (
   <div className="p-8 space-y-8 max-w-[1600px] mx-auto">
@@ -29,6 +31,8 @@ const AdminSkeleton = () => (
 );
 
 export default function ProductionDashboardPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+
   // 🛰️ Fetch all production tasks for Admin
   // Note: You'll need to create getAdminProductionTasks in your service
   const { 
@@ -37,8 +41,8 @@ export default function ProductionDashboardPage() {
     isRefetching, 
     refetch 
   } = useQuery({
-    queryKey: ["admin-production-monitor"],
-    queryFn: () => ProductionTaskServices.getAdminProductionTasks(),
+    queryKey: ["admin-production-monitor", selectedLocation],
+    queryFn: () => ProductionTaskServices.getAdminProductionTasks(selectedLocation || undefined),
     staleTime: 1000 * 30, // Refresh every 30 seconds
   });
 

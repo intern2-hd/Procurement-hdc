@@ -41,6 +41,11 @@ class GateEntry(db.Model):
 
     purchase_booking_number = db.Column(db.String(200), nullable=True)
 
+    # 🆕 NEW: Material type classification for workflows
+    material_type = db.Column(db.String(100), nullable=True)
+    is_received_by_owner = db.Column(db.Boolean, default=False, nullable=True)
+    is_received_by_owner_at = db.Column(db.DateTime, nullable=True)
+
     # 🆕 NEW: Integration with Provisional Vendors & Purchase Lists
     is_provisional_vendor = db.Column(db.Boolean, default=False, nullable=True)
     provisional_vendor_id = db.Column(

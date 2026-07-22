@@ -50,6 +50,8 @@ export function Navigation() {
   const logout = useStore((state) => state.logout);
   const token = useStore((state) => state.token);
   const user = useStore((state) => state.user);
+  const selectedLocation = useStore((state) => state.selectedLocation);
+  const setSelectedLocation = useStore((state) => state.setSelectedLocation);
   const role = user?.role;
   const router = useRouter();
   const pathname = usePathname();
@@ -214,6 +216,25 @@ export function Navigation() {
               {/* --- NEW: Use the dedicated NotificationDialog component --- */}
               <NotificationDialog />
               {/* -------------------------------------------------------- */}
+              
+              {/* Location Toggle (For Admins - Role 7/1) */}
+              {(role === 7 || role === 1) && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" className="h-8">
+                      {selectedLocation || "Ahmedabad"}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => setSelectedLocation("Ahmedabad")}>
+                      Ahmedabad
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setSelectedLocation("Delhi")}>
+                      Delhi
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
 
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

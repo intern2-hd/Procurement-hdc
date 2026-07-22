@@ -18,15 +18,19 @@ const AllocationSkeleton = () => (
   </div>
 );
 
+import useStore from "@/stores/authStore";
+
 export default function DailyBatchAllocationPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+
   // 🛰️ API CALL 1: Fetch Grouped SKUs (CLP-0222 -> Batch A, Batch B...)
   const { 
     data: batchDataRes, 
     isLoading: isBatchLoading, 
     refetch: refetchBatches 
   } = useQuery({
-    queryKey: ["batch-allocations-grouped"],
-    queryFn: () => ManufacturingPlanService.getBatchSkusForAllocation(),
+    queryKey: ["batch-allocations-grouped", selectedLocation],
+    queryFn: () => ManufacturingPlanService.getBatchSkusForAllocation(selectedLocation || undefined),
     staleTime: 1000 * 60 * 2, // 2 minutes
   });
 
@@ -36,8 +40,8 @@ export default function DailyBatchAllocationPage() {
     isLoading: isUsersLoading, 
     refetch: refetchUsers 
   } = useQuery({
-    queryKey: ["all-workers"],
-    queryFn: () => UsersService.getAllWorkers(),
+    queryKey: ["all-workers", selectedLocation],
+    queryFn: () => UsersService.getAllWorkers(selectedLocation || undefined),
     staleTime: 1000 * 60 * 10,
   });
 
