@@ -363,7 +363,7 @@ export default function SubTicketForm({
                         {...field}
                         type="text"
                         placeholder="Enter a Sub-project Name"
-                        className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                        className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                       />
                     )}
                   />
@@ -411,7 +411,7 @@ export default function SubTicketForm({
                     render={({ field }) => (
                       <textarea
                         {...field}
-                        rows={1} // Reduced rows to save vertical space
+                        rows={1}
                         placeholder="Enter Remarks or instructions"
                         className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                       />

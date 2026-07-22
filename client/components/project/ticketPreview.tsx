@@ -232,9 +232,7 @@ export default function TicketPreview({
       return toast.error("Please enter a new plan name");
     }
 
-    const selectedSkusToSync = viewSkus.filter((s) =>
-      selectedSkuIds.includes(s.sku_id),
-    );
+    const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
     if (selectedSkusToSync.length === 0) {
       return toast.error("Please select at least one SKU to sync");
     }
@@ -265,7 +263,7 @@ export default function TicketPreview({
         // ✅ Add to existing plan
         await ManufacturingPlanService.updatePlanItems(
           Number(selectedPlanId),
-          payload,
+          payload
         );
       }
 
