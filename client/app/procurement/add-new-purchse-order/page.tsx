@@ -76,6 +76,7 @@ function OpenPurchaseOrderPage() {
   } | null>(null);
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
 
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
@@ -471,6 +472,7 @@ function OpenPurchaseOrderPage() {
   }, [filteredPOs, activeTab]);
 
   const handleFileUpload = async (file: File) => {
+    setIsUploading(true);
     try {
       const res = await OpenPurchaseOrderService.postBulkOpenPurchseOrders(file);
       invalidateCache();
@@ -484,6 +486,8 @@ function OpenPurchaseOrderPage() {
       } else {
         toast.error(err.message);
       }
+    } finally {
+      setIsUploading(false);
     }
   };
 
@@ -566,14 +570,19 @@ function OpenPurchaseOrderPage() {
               >
                 {isSyncing ? "Syncing..." : "Sync from Tally"}
               </Button>
-              <Button onClick={() => setUploadDialogOpen(true)}>Upload PO's</Button>
+              <Button
+                onClick={() => !isUploading && setUploadDialogOpen(true)}
+                disabled={isUploading}
+              >
+                {isUploading ? "Uploading..." : "Upload PO's"}
+              </Button>
               <Button onClick={handleExportOverdue} disabled={isExporting}>
                 {isExporting ? "Exporting..." : "Export Overdue CSV"}
               </Button>
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}
-                setOpen={setUploadDialogOpen}
+                setOpen={(open) => { if (!isUploading) setUploadDialogOpen(open); }}
               />
             </div>
           </div>
