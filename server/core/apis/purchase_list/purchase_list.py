@@ -152,6 +152,13 @@ def get_paginated_lists(user_id, user_role):
         query = query.filter(PurchaseList.status.in_([PurchaseListStatusEnum.APPROVED, PurchaseListStatusEnum.SHOPPING]))
         if review_filter == 'pending_review':
             query = query.join(PurchaseList.transactions).filter(PurchaseListTransaction.status == PurchaseListTransactionStatusEnum.PENDING_REVIEW).distinct()
+        elif review_filter == 'overdue':
+            from core.libs.helpers import get_ist_now_datetime
+            now = get_ist_now_datetime().date()
+            query = query.filter(
+                PurchaseList.deadline < now,
+                PurchaseList.status != PurchaseListStatusEnum.COMPLETED
+            )
     elif tab == 'closed':
         query = query.filter_by(status=PurchaseListStatusEnum.COMPLETED)
     else:
