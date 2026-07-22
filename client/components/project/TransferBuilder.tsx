@@ -9,6 +9,7 @@ import { Combobox } from "@/components/ui/combobox";
 import { TransferServices } from "@/middleware/services/project-house/transferServices";
 import { TransferDetails, TransferSkuDetails } from "@/middleware/models/project-house/Transfer";
 import { toast } from "sonner";
+import { CachedImage } from "@/components/ui/cached-image";
 
 interface TransferBuilderProps {
   open: boolean;
@@ -228,7 +229,7 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
                   <div key={`${item.transfer_ticket_id}-${item.sku_id}`} className="grid grid-cols-12 gap-4 items-center mb-3 border-b pb-2 last:border-0 last:mb-0 last:pb-0">
                     <div className="col-span-4 flex items-center gap-3">
                       {item.image_url ? (
-                        <img src={item.image_url} alt="sku" className="h-10 w-10 rounded object-cover border" />
+                        <CachedImage src={item.image_url} alt="sku" className="h-10 w-10 rounded object-cover border" skeletonClassName="h-10 w-10 rounded" />
                       ) : (
                         <div className="h-10 w-10 rounded bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-xs text-gray-400">No Img</div>
                       )}

@@ -205,194 +205,223 @@ export default function SubTicketForm({
         </p>
 
         {/* Dynamic Fields */}
-        {fields.map((field, index) => (
-          <div
-            key={field.id}
-            className="border-b border-gray-200 dark:border-gray-700 pb-6 mb-6 last:border-b-0 last:pb-0"
-          >
-            <div className="flex justify-between items-center mb-3">
-              <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100">
-                Ticket #{index + 1}
-              </h3>
-              {index > 0 && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => remove(index)}
-                  className="text-xs"
-                >
-                  Remove
-                </Button>
-              )}
+        {fields.map((field, index) => {
+          const currentTicketType = form.watch(`tickets.${index}.ticket_type`);
+          const isAssembling = currentTicketType === "Assembling";
+
+          return (
+            <div
+              key={field.id}
+              className="border-b border-gray-200 dark:border-gray-700 pb-6 mb-6 last:border-b-0 last:pb-0"
+            >
+              <div className="flex justify-between items-center mb-3">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-gray-100">
+                  Ticket #{index + 1}
+                </h3>
+                {index > 0 && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => remove(index)}
+                    className="text-xs"
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+
+              {/* Grid for main fields: Owner, Type, Department, Location, Name */}
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-4">
+                {/* 1. Owner */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Owner *
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.owner_id`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <Combobox
+                        options={ownerOptions}
+                        value={String(field.value || "")}
+                        onChange={(selectedValue: string) => {
+                          field.onChange(Number(selectedValue));
+                        }}
+                        placeholder="Select Owner"
+                        className="w-full"
+                      />
+                    )}
+                  />
+                  {form.formState.errors.tickets?.[index]?.owner_id && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.tickets[index].owner_id?.message}
+                    </p>
+                  )}
+                </div>
+
+                {/* 2. Ticket Type */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Ticket Type *
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.ticket_type`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <Combobox
+                        options={TICKET_TYPES}
+                        value={field.value || ""}
+                        onChange={(val) => {
+                          field.onChange(val);
+
+                          if (val === "Assembling") {
+                            // force WH-Packaging
+                            form.setValue(
+                              `tickets.${index}.Assigned_department`,
+                              "WH-Packaging",
+                              { shouldDirty: true },
+                            );
+                          } else {
+                            // clear only if it was auto-set
+                            const dept = form.getValues(
+                              `tickets.${index}.Assigned_department`,
+                            );
+                            if (dept === "WH-Packaging") {
+                              form.setValue(
+                                `tickets.${index}.Assigned_department`,
+                                "",
+                                { shouldDirty: true },
+                              );
+                            }
+                          }
+                        }}
+                        placeholder="Select Type"
+                        className="w-full"
+                      />
+                    )}
+                  />
+                  {form.formState.errors.tickets?.[index]?.ticket_type && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.tickets[index].ticket_type?.message}
+                    </p>
+                  )}
+                </div>
+
+                {/* 3. Assigned Department ✨ NEW FIELD ✨ */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Assigned Department
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.Assigned_department`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <Combobox
+                        options={DEPARTMENTS_TYPES}
+                        value={field.value || ""}
+                        onChange={field.onChange}
+                        placeholder="Select Department"
+                        className="w-full"
+                        disabled={isAssembling}
+                      />
+                    )}
+                  />
+                  {/* No Zod error check needed here if it's optional */}
+                </div>
+
+                {/* Location */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Location
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.location`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <select
+                        {...field}
+                        className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                      >
+                        <option value="Ahmedabad">Ahmedabad</option>
+                        <option value="Delhi">Delhi</option>
+                      </select>
+                    )}
+                  />
+                </div>
+
+                {/* 4. Project Name */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Project Name *
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.project_name`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <input
+                        {...field}
+                        type="text"
+                        placeholder="Enter a Sub-project Name"
+                        className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                      />
+                    )}
+                  />
+                  {form.formState.errors.tickets?.[index]?.project_name && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.tickets[index].project_name?.message}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Grid for secondary fields: Deadline, Remarks */}
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
+                {/* 5. Deadline */}
+                <div className="col-span-1">
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Deadline *
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.deadline_date`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <input
+                        {...field}
+                        type="date"
+                        className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                      />
+                    )}
+                  />
+                  {form.formState.errors.tickets?.[index]?.deadline_date && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.tickets[index].deadline_date.message}
+                    </p>
+                  )}
+                </div>
+
+                {/* 6. Remarks */}
+                <div className="col-span-3">
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Remarks
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.remarks`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <textarea
+                        {...field}
+                        rows={1}
+                        placeholder="Enter Remarks or instructions"
+                        className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                      />
+                    )}
+                  />
+                </div>
+              </div>
             </div>
-
-            {/* Grid for main fields: Owner, Type, Department, Location, Name */}
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-4">
-              {/* 1. Owner */}
-              <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Owner *
-                </label>
-                <Controller
-                  name={`tickets.${index}.owner_id`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <Combobox
-                      options={ownerOptions}
-                      value={String(field.value || "")}
-                      onChange={(selectedValue: string) => {
-                        field.onChange(Number(selectedValue));
-                      }}
-                      placeholder="Select Owner"
-                      className="w-full"
-                    />
-                  )}
-                />
-                {form.formState.errors.tickets?.[index]?.owner_id && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].owner_id?.message}
-                  </p>
-                )}
-              </div>
-
-              {/* 2. Ticket Type */}
-              <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Ticket Type *
-                </label>
-                <Controller
-                  name={`tickets.${index}.ticket_type`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <Combobox
-                      options={TICKET_TYPES}
-                      value={field.value || ""}
-                      onChange={field.onChange}
-                      placeholder="Select Type"
-                      className="w-full"
-                    />
-                  )}
-                />
-                {form.formState.errors.tickets?.[index]?.ticket_type && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].ticket_type?.message}
-                  </p>
-                )}
-              </div>
-
-              {/* 3. Assigned Department ✨ NEW FIELD ✨ */}
-              <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Assigned Department
-                </label>
-                <Controller
-                  name={`tickets.${index}.Assigned_department`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <Combobox
-                      options={DEPARTMENTS_TYPES}
-                      value={field.value || ""}
-                      onChange={field.onChange}
-                      placeholder="Select Department"
-                      className="w-full"
-                    />
-                  )}
-                />
-                {/* No Zod error check needed here if it's optional */}
-              </div>
-
-              {/* Location */}
-              <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Location
-                </label>
-                <Controller
-                  name={`tickets.${index}.location`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <select
-                      {...field}
-                      className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-                    >
-                      <option value="Ahmedabad">Ahmedabad</option>
-                      <option value="Delhi">Delhi</option>
-                    </select>
-                  )}
-                />
-              </div>
-
-              {/* 4. Project Name */}
-              <div>
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Project Name *
-                </label>
-                <Controller
-                  name={`tickets.${index}.project_name`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <input
-                      {...field}
-                      type="text"
-                      placeholder="Enter a Sub-project Name"
-                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  )}
-                />
-                {form.formState.errors.tickets?.[index]?.project_name && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].project_name?.message}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Grid for secondary fields: Deadline, Remarks */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-start">
-              {/* 5. Deadline */}
-              <div className="col-span-1">
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Deadline *
-                </label>
-                <Controller
-                  name={`tickets.${index}.deadline_date`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <input
-                      {...field}
-                      type="date"
-                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  )}
-                />
-                {form.formState.errors.tickets?.[index]?.deadline_date && (
-                  <p className="text-red-500 text-xs mt-1">
-                    {form.formState.errors.tickets[index].deadline_date.message}
-                  </p>
-                )}
-              </div>
-
-              {/* 6. Remarks */}
-              <div className="col-span-3">
-                <label className="block text-sm font-medium text-gray-900 dark:text-white">
-                  Remarks
-                </label>
-                <Controller
-                  name={`tickets.${index}.remarks`}
-                  control={form.control}
-                  render={({ field }) => (
-                    <textarea
-                      {...field}
-                      rows={1} // Reduced rows to save vertical space
-                      placeholder="Enter Remarks or instructions"
-                      className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  )}
-                />
-              </div>
-            </div>
-          </div>
-        ))}
+          );
+        })}
 
         {/* Action Buttons */}
         <div className="mt-8 flex justify-between items-center pt-4 border-t border-gray-200 dark:border-gray-700">

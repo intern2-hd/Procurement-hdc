@@ -1269,12 +1269,19 @@ def get_hero_planning(user_id, user_role):
             continue
 
         if prod.is_bundle:
+            # Net the bundle's own available_stock before exploding into components —
+            # pre-assembled bundle stock directly fulfills target without needing any
+            # more of its components/raw materials.
+            bundle_available = float(prod.available_stock or 0)
+            effective_target_qty = max(0.0, target_qty - bundle_available)
+            if effective_target_qty <= 0:
+                continue
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
                 if not c_prod:
                     continue
-                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
                 if c_prod.type == TypeEnum.raw_material:
                     bundle_rm_demand[c_prod.id] = (
                         bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
@@ -2357,12 +2364,18 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         if not prod:
             continue
         if prod.is_bundle:
+            # Net the bundle's own available_stock before exploding into components,
+            # mirroring get_hero_planning.
+            bundle_available = float(prod.available_stock or 0)
+            effective_target_qty = max(0.0, target_qty - bundle_available)
+            if effective_target_qty <= 0:
+                continue
             comps = _get_direct_components_optimized(prod.id, prod.sku)
             for comp in comps:
                 c_prod = _get_product_by_id(comp["component_id"])
                 if not c_prod:
                     continue
-                comp_qty = target_qty * (comp["qty_per_unit"] or 1)
+                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
                 if c_prod.type == TypeEnum.raw_material:
                     bundle_rm_demand[c_prod.id] = (
                         bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
@@ -2784,7 +2797,6 @@ def get_hero_unallocated(user_id, user_role):
     )
     from core.models.Project.pendency import OrderSku
     from core.models.product.product import Product
-    from core.models.product.bombing import ProductBOM
     import datetime
 
     # 1. Fetch all buckets with product uom
@@ -2797,11 +2809,6 @@ def get_hero_unallocated(user_id, user_role):
 
     if not buckets:
         return APIResponse.respond([], 200)
-
-    # Pre-fetch all direct SKUs to identify Bundle Components
-    all_direct_skus = set(
-        r[0] for r in db.session.query(HeroSKUTarget.sku).distinct().all()
-    )
 
     # Pre-fetch current/future targets to calculate unfulfilled qty and priority
     now_str = datetime.datetime.now().strftime("%Y-%m")
@@ -2833,25 +2840,6 @@ def get_hero_unallocated(user_id, user_role):
         Product.query.filter(Product.sku.in_(target_skus)).all() if target_skus else []
     )
     product_map = {p.sku: p for p in target_products}
-
-    # --- BATCH 3: All BOM components for bundle products (replaces N+1 per bundle) ---
-    bundle_products = [p for p in target_products if p.is_bundle]
-    bundle_ids = [p.id for p in bundle_products]
-    all_bom_entries = (
-        ProductBOM.query.filter(ProductBOM.parent_id.in_(bundle_ids)).all()
-        if bundle_ids
-        else []
-    )
-    bom_by_parent = {}
-    for bom in all_bom_entries:
-        bom_by_parent.setdefault(bom.parent_id, []).append(bom)
-
-    # --- BATCH 4: All component products (replaces N+1 Product.query.get per component) ---
-    comp_ids = list(set(bom.component_id for bom in all_bom_entries))
-    comp_products = (
-        Product.query.filter(Product.id.in_(comp_ids)).all() if comp_ids else []
-    )
-    comp_product_map = {p.id: p for p in comp_products}
 
     # Build target_map and priority_map using batch-fetched data
     target_map = {}  # sku -> unfulfilled qty
@@ -2885,14 +2873,7 @@ def get_hero_unallocated(user_id, user_role):
         # Priority mapping using batch-fetched product data
         prod = product_map.get(t.sku)
         if prod:
-            if prod.is_bundle:
-                comps = bom_by_parent.get(prod.id, [])
-                for c in comps:
-                    c_prod = comp_product_map.get(c.component_id)
-                    if c_prod:
-                        update_priority(c_prod.sku, t.priority)
-            else:
-                update_priority(t.sku, t.priority)
+            update_priority(t.sku, t.priority)
 
     # --- BATCH 5: Pendency aggregation (replaces loading all rows) ---
     # Use open_qty (not pending_qty which is always 0) and same date filter as allocation context
@@ -2918,14 +2899,11 @@ def get_hero_unallocated(user_id, user_role):
     for b, uom in buckets:
         sku = b.sku
         if sku not in sku_data:
-            is_direct = sku in all_direct_skus
             unfulfilled_targets = target_map.get(sku, 0)
             unallocated_pendency = pendency_map.get(sku, 0)
 
             category = "main"
-            if not is_direct and unallocated_pendency == 0:
-                category = "bundle_components"
-            elif unfulfilled_targets == 0 and unallocated_pendency == 0:
+            if unfulfilled_targets == 0 and unallocated_pendency == 0:
                 category = "overstock"
 
             sku_data[sku] = {
@@ -3798,13 +3776,14 @@ def add_supplementary_hero_sku(user_id, user_role):
 
 def _get_targeted_component_skus(min_month_str=None):
     """
-    Returns a unique set of trackable component SKUs derived from all current/future targets.
-    If a target is a bundle, its components are added instead of the bundle itself.
+    Returns the set of directly-targeted Hero SKUs (current/future months).
+    Bundles are tracked under their own SKU (they carry their own
+    available_stock and get inwarded directly via Gate Entry / Tickets /
+    Assembling tickets), so no BOM explosion into components is done here.
     """
     import datetime
     from core.models.planner.hero_sku_targets import HeroSKUTarget
     from core.models.product.product import Product
-    from core.apis.planner.hero_planner import _get_direct_components_optimized
 
     if not min_month_str:
         now = datetime.datetime.now()
@@ -3832,39 +3811,10 @@ def _get_targeted_component_skus(min_month_str=None):
 
     trackable_skus = set()
     if target_skus:
-        # Batch-load the target products (was one query per sku).
-        prod_by_sku = {
-            p.sku: p for p in Product.query.filter(Product.sku.in_(target_skus)).all()
+        existing_skus = {
+            p.sku for p in Product.query.filter(Product.sku.in_(target_skus)).all()
         }
-        bundle_prods = []
-        for sku in target_skus:
-            prod = prod_by_sku.get(sku)
-            if not prod:
-                continue
-            if prod.is_bundle:
-                bundle_prods.append(prod)
-            else:
-                trackable_skus.add(sku)
-
-        # Resolve bundle components, then batch-load those component products
-        # (was one Product.query.get() per component).
-        bundle_comps = {}
-        comp_ids = set()
-        for prod in bundle_prods:
-            comps = _get_direct_components_optimized(prod.id, prod.sku)
-            bundle_comps[prod.id] = comps
-            for c in comps:
-                comp_ids.add(c["component_id"])
-        comp_by_id = {}
-        if comp_ids:
-            comp_by_id = {
-                p.id: p for p in Product.query.filter(Product.id.in_(comp_ids)).all()
-            }
-        for prod in bundle_prods:
-            for c in bundle_comps.get(prod.id, []):
-                c_prod = comp_by_id.get(c["component_id"])
-                if c_prod:
-                    trackable_skus.add(c_prod.sku)
+        trackable_skus = {sku for sku in target_skus if sku in existing_skus}
 
     if has_request_context():
         g._targeted_skus_memo[min_month_str] = trackable_skus

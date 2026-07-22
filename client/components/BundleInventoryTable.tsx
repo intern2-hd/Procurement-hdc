@@ -143,6 +143,9 @@ const BundleInventoryTable: React.FC = () => {
             <TableHead className="w-[50px]"></TableHead>
             {/* Combined column for SKU and Name */}
             <TableHead className="min-w-[250px]">SKU / Product Name</TableHead>
+            <TableHead className="text-right min-w-[140px]">
+              Assembled Stock
+            </TableHead>
             <TableHead className="text-right font-bold text-lg min-w-[200px]">
               Calculated Max Bundles (BOM Limit)
             </TableHead>
@@ -152,7 +155,7 @@ const BundleInventoryTable: React.FC = () => {
           {filteredBundles.length === 0 ? (
             <TableRow>
               <TableCell
-                colSpan={3}
+                colSpan={4}
                 className="h-24 text-center text-muted-foreground"
               >
                 {searchTerm
@@ -233,6 +236,11 @@ const BundleInventoryTable: React.FC = () => {
                       </HoverCard>
                     </TableCell>
 
+                    {/* Assembled Stock */}
+                    <TableCell className="text-right text-muted-foreground font-medium">
+                      {bundle.available_qty}
+                    </TableCell>
+
                     {/* Calculated Quantity */}
                     <TableCell className="text-right font-bold text-lg text-primary">
                       {bundle.calculated_available_qty}
@@ -242,7 +250,7 @@ const BundleInventoryTable: React.FC = () => {
                   {/* Nested table for BOM Components (Expanded Row) */}
                   {isExpanded && hasComponents && (
                     <TableRow className="bg-muted/20 border-b-2 border-primary/20">
-                      <TableCell colSpan={3} className="p-0">
+                      <TableCell colSpan={4} className="p-0">
                         <div className="pl-16 pr-6 py-3">
                           {/* REMOVED: h4 header tag */}
                           <Table className="w-full text-sm">

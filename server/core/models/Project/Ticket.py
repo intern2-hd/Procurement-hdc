@@ -6,6 +6,7 @@ from core.models.Project.States import State
 from core.models.Project.HamleysStores import HamleysStore
 import enum
 
+
 class TicketLocation(enum.Enum):
     AHMEDABAD = "Ahmedabad"
     DELHI = "Delhi"
@@ -90,7 +91,12 @@ class Ticket(db.Model):
 
     assigned_department = db.Column(db.String(200), nullable=True)
 
-    location = db.Column(db.String(50), default=TicketLocation.AHMEDABAD.value, server_default=TicketLocation.AHMEDABAD.value, nullable=True)
+    location = db.Column(
+        db.String(50),
+        default=TicketLocation.AHMEDABAD.value,
+        server_default=TicketLocation.AHMEDABAD.value,
+        nullable=True,
+    )
 
     channel = db.Column(db.String(200), nullable=True, index=True)
 
@@ -115,10 +121,7 @@ class Ticket(db.Model):
     customer_pincode = db.Column(db.String(20), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
 
-
-
-    currency = db.Column(db.String(50),nullable=True)
-    
+    currency = db.Column(db.String(50), nullable=True)
 
     # ✅ Revised Deadline (original deadline_date stays as-is, set once)
     revised_deadline = db.Column(db.Date(), nullable=True)
@@ -127,7 +130,7 @@ class Ticket(db.Model):
     # Format: [timestamp] message (by user_email)
     activity_log = db.Column(db.Text, nullable=True)
 
-    # dispatched staus 
+    # dispatched staus
     is_dispatched = db.Column(db.Boolean, default=False)
 
     is_dispatched_at = db.Column(db.DateTime(timezone=True), nullable=True)
@@ -137,6 +140,21 @@ class Ticket(db.Model):
         db.ForeignKey("users.id"),
         nullable=True,
     )
+
+    # Assembling (WH-Packaging) workflow fields
+    # Permanent, one-way flag: once the component consumption sheet has been
+    # downloaded, the SKU/qty list on the ticket is frozen for good.
+    is_component_sheet_downloaded = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("false")
+    )
+    component_sheet_downloaded_at = db.Column(db.DateTime(), nullable=True)
+
+    # Only meaningful when the ticket's aggregated BOM contains raw_material/
+    # semi_finished components; bypassed entirely otherwise.
+    is_production_issue_confirmed = db.Column(
+        db.Boolean, nullable=False, default=False, server_default=db.text("false")
+    )
+    production_issue_confirmed_at = db.Column(db.DateTime(), nullable=True)
 
     # Relationships (Existing fields)
     sku = db.relationship("Product")

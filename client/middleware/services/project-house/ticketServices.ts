@@ -80,7 +80,9 @@ export class TicketServices {
   }
   // Required structural change in your TicketServices class:
 
-  public static getTickets(type: 'active' | 'closed' = 'active'): CancelablePromise<any> {
+  public static getTickets(
+    type: "active" | "closed" = "active",
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/all?type=${type}`,
@@ -134,7 +136,9 @@ export class TicketServices {
     });
   }
 
-  public static getSubTickets(type: 'active' | 'closed' = 'active'): CancelablePromise<any> {
+  public static getSubTickets(
+    type: "active" | "closed" = "active",
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/all-sub-tickets?type=${type}`,
@@ -367,12 +371,12 @@ export class TicketServices {
       location,
     },
 
-    errors: {
-      500: `Internal server error`,
-    },
-  });
-}
-public static getPendingDispatchTickets(): CancelablePromise<any> {
+      errors: {
+        500: `Internal server error`,
+      },
+    });
+  }
+  public static getPendingDispatchTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/pending-dispatch`,
@@ -385,22 +389,20 @@ public static getPendingDispatchTickets(): CancelablePromise<any> {
     });
   }
 
-  public static markTicketDispatched(
-  projectId: number
-): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "PUT",
+  public static markTicketDispatched(projectId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
 
-    url: `/project/ticket/${projectId}/mark-dispatched`,
+      url: `/project/ticket/${projectId}/mark-dispatched`,
 
-    errors: {
-      400: `Ticket already dispatched.`,
-      403: `Forbidden: Token missing or invalid.`,
-      404: `Ticket not found.`,
-      500: `Internal server error.`,
-    },
-  });
-}
+      errors: {
+        400: `Ticket already dispatched.`,
+        403: `Forbidden: Token missing or invalid.`,
+        404: `Ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
   public static getMyOverdueTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -409,6 +411,94 @@ public static getPendingDispatchTickets(): CancelablePromise<any> {
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         500: `Internal server error.`,
+      },
+    });
+  }
+
+  // ✅ Assembling (WH-Packaging) flow
+  public static downloadAssemblingDeductionSheet(
+    ticketId: number,
+    binOverrides?: Record<number, string>,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/assembling/${ticketId}/download-deduction-sheet`,
+      body: binOverrides ? { bin_overrides: binOverrides } : {},
+      errors: {
+        400: ``, // allow backend message to pass through
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        409: ``, // missing bin locations — backend message + missing_bin_skus passed through
+        500: `Internal server error`,
+      },
+    });
+  }
+
+  public static confirmAssemblingProductionIssue(
+    ticketId: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/assembling/${ticketId}/confirm-production-issue`,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
+    });
+  }
+
+  public static setAssemblingTallyVoucher(
+    ticketId: number,
+    body: UpdateTallyVoucherPayload,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/assembling/${ticketId}/tally-voucher`,
+      body,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
+      },
+    });
+  }
+
+  public static saveAssemblingBundleReceivedQty(
+    ticketId: number,
+    payload: {
+      is_final: boolean;
+      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      bin_overrides?: Record<number, string>;
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/ticket/assembling/${ticketId}/save-bundle-received-qty`,
+      body: payload,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        409: ``, // missing bin locations — backend message + missing_bin_skus passed through
+        500: `Internal server error`,
+      },
+    });
+  }
+
+  public static unlockAssemblingBundleQty(
+    ticketId: number,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/assembling/${ticketId}/unlock-bundle-qty`,
+      errors: {
+        400: ``,
+        403: `Forbidden`,
+        404: `Ticket not found`,
+        500: `Internal server error`,
       },
     });
   }

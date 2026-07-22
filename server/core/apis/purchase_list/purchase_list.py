@@ -1,4 +1,5 @@
 import logging
+import math
 import uuid
 from datetime import datetime, timedelta, date
 from flask import Blueprint, request
@@ -121,6 +122,84 @@ def get_all_lists(user_id, user_role):
     return APIResponse.respond(purchase_lists_schema.dump(lists), 200)
 
 
+@purchase_list_resources.route("/paginated", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def get_paginated_lists(user_id, user_role):
+    tab = request.args.get('tab', 'pending')
+    try:
+        page = int(request.args.get('page', 1))
+    except:
+        page = 1
+    try:
+        limit = int(request.args.get('limit', 10))
+    except:
+        limit = 10
+        
+    review_filter = request.args.get('review_filter', 'all')
+
+    query = PurchaseList.query
+
+    # Count total for all tabs
+    pending_count = query.filter_by(status=PurchaseListStatusEnum.PENDING).count()
+    active_count = query.filter(PurchaseList.status.in_([PurchaseListStatusEnum.APPROVED, PurchaseListStatusEnum.SHOPPING])).count()
+    closed_count = query.filter_by(status=PurchaseListStatusEnum.COMPLETED).count()
+
+    # Filter for active tab
+    if tab == 'pending':
+        query = query.filter_by(status=PurchaseListStatusEnum.PENDING)
+    elif tab == 'active':
+        query = query.filter(PurchaseList.status.in_([PurchaseListStatusEnum.APPROVED, PurchaseListStatusEnum.SHOPPING]))
+        if review_filter == 'pending_review':
+            query = query.join(PurchaseList.transactions).filter(PurchaseListTransaction.status == PurchaseListTransactionStatusEnum.PENDING_REVIEW).distinct()
+    elif tab == 'closed':
+        query = query.filter_by(status=PurchaseListStatusEnum.COMPLETED)
+    else:
+        query = query.filter_by(status=PurchaseListStatusEnum.PENDING)
+
+    total = query.count()
+    
+    lists = (
+        query.options(
+            joinedload(PurchaseList.type),
+            joinedload(PurchaseList.reason),
+            joinedload(PurchaseList.location),
+            joinedload(PurchaseList.department),
+            joinedload(PurchaseList.created_by),
+            joinedload(PurchaseList.approved_by),
+            selectinload(PurchaseList.transactions),
+        )
+        .order_by(PurchaseList.created_at.desc())
+        .offset((page - 1) * limit)
+        .limit(limit)
+        .all()
+    )
+
+    dumped_lists = purchase_lists_schema.dump(lists)
+
+    if tab == 'active':
+        for i, lst in enumerate(lists):
+            dumped_lists[i]['has_pending_reviews'] = any(
+                t.status == PurchaseListTransactionStatusEnum.PENDING_REVIEW
+                for t in lst.transactions
+            )
+
+    return APIResponse.respond({
+        "lists": dumped_lists,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "pages": math.ceil(total / limit) if limit else 0
+        },
+        "tabCounts": {
+            "pending": pending_count,
+            "active": active_count,
+            "closed": closed_count
+        }
+    }, 200)
+
+
 @purchase_list_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
@@ -150,7 +229,31 @@ def get_list_details(user_id, user_role, id):
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
 def get_list_transactions(user_id, user_role, id):
-    transactions = PurchaseListTransaction.query.filter_by(purchase_list_id=id).all()
+    transactions = (
+        PurchaseListTransaction.query.options(
+            selectinload(PurchaseListTransaction.details)
+            .joinedload(PurchaseListTransactionItem.purchase_list_item)
+            .joinedload(PurchaseListItem.product)
+        )
+        .filter_by(purchase_list_id=id)
+        .all()
+    )
+
+    # Preload vendors to prevent N+1 queries in schema
+    from core.models.user.user import User
+
+    provisional_vendor_ids = {t.vendor_id for t in transactions if t.is_provisional_vendor}
+    user_vendor_ids = {t.vendor_id for t in transactions if not t.is_provisional_vendor}
+
+    provisional_vendors = {v.id: v.name for v in ProvisionalVendor.query.filter(ProvisionalVendor.id.in_(provisional_vendor_ids)).all()} if provisional_vendor_ids else {}
+    user_vendors = {u.id: u.name for u in User.query.filter(User.id.in_(user_vendor_ids)).all()} if user_vendor_ids else {}
+
+    for t in transactions:
+        if t.is_provisional_vendor:
+            t._preloaded_vendor_name = provisional_vendors.get(t.vendor_id, "Unknown")
+        else:
+            t._preloaded_vendor_name = user_vendors.get(t.vendor_id, "Unknown")
+
     return APIResponse.respond(
         purchase_list_transactions_schema.dump(transactions), 200
     )

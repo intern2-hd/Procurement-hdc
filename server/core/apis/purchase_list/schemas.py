@@ -33,6 +33,7 @@ class PurchaseListSchema(ma.SQLAlchemyAutoSchema):
         model = PurchaseList
         load_instance = True
         include_relationships = True
+        exclude = ("transactions",)
 
     type_name = fields.String(attribute="type.name", dump_only=True)
     reason_name = fields.String(attribute="reason.name", dump_only=True)
@@ -72,13 +73,10 @@ class PurchaseListSummarySchema(ma.SQLAlchemyAutoSchema):
     vendor_ids = fields.Method("get_vendor_ids")
 
     def get_vendor_ids(self, obj):
-        # Get unique vendors from transactions
-        transactions = PurchaseListTransaction.query.filter_by(
-            purchase_list_id=obj.id
-        ).all()
+        # Use the relationship to avoid N+1 queries if preloaded
         return [
             {"vendor_id": t.vendor_id, "is_provisional": t.is_provisional_vendor}
-            for t in transactions
+            for t in obj.transactions
         ]
 
 
@@ -107,6 +105,9 @@ class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
     pr_id = fields.Integer(dump_only=True)
 
     def get_vendor_name(self, obj):
+        if hasattr(obj, '_preloaded_vendor_name'):
+            return obj._preloaded_vendor_name
+
         if obj.is_provisional_vendor:
             vendor = ProvisionalVendor.query.get(obj.vendor_id)
             return vendor.name if vendor else "Unknown"
