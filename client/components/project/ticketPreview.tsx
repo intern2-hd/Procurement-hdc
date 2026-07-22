@@ -215,10 +215,14 @@ const handleSkuSync = async () => {
   setIsSubmitting(true);
 
   try {
+    const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
+    const ticketLocation = currentTicket?.location;
+
     const payload = {
       plan_name: mode === "new" ? newPlanName : "",
       plan_month: new Date().getMonth() + 1,
       plan_year: new Date().getFullYear(),
+      location: ticketLocation,
       items: selectedSkusToSync.map((s) => ({
         sku_id: s.sku_id,
         qty: s.qty,

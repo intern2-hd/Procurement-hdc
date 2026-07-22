@@ -3715,6 +3715,11 @@ def get_unallocated_production_skus(user_id, user_role):
         # Query
         # ---------------------------------------------------
 
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = getattr(req_user, 'location', 'Ahmedabad')
+
         stmt = (
             db.session.query(
                 Ticket,
@@ -3753,6 +3758,8 @@ def get_unallocated_production_skus(user_id, user_role):
                 ManufacturingTicketLink.id.is_(None),
             )
         )
+        if location:
+            stmt = stmt.filter(Ticket.location == location)
 
         # ---------------------------------------------------
         # Search Filter

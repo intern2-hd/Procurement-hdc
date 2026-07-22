@@ -11,6 +11,7 @@ export class ManufacturingPlanService {
         plan_name: string;
         plan_month: number;
         plan_year: number;
+        location?: string;
         items: Array<{ sku_id: number; qty: number; remark?: string }>;
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
@@ -27,10 +28,11 @@ export class ManufacturingPlanService {
     /**
      * Get a list of all manufacturing plans (Fast List).
      */
-    public static listPlans(): CancelablePromise<Array<any>> {
+    public static listPlans(location?: string): CancelablePromise<Array<any>> {
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/list-plans",
+            query: { location },
             errors: {
                 500: "Internal Server Error",
             },
@@ -38,10 +40,11 @@ export class ManufacturingPlanService {
     }
 
 
-    public static listOpenPlans(): CancelablePromise<Array<any>> {
+    public static listOpenPlans(location?: string): CancelablePromise<Array<any>> {
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/list-open-plans",
+            query: { location },
             errors: {
                 500: "Internal Server Error",
             },
@@ -195,10 +198,11 @@ public static updatePlanItems(
     }
 
 
-     public static DailyBatchList(): CancelablePromise<Array<any>> {
+     public static DailyBatchList(location?: string): CancelablePromise<Array<any>> {
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/list-production-dispatches",
+            query: { location },
             errors: {
                 500: "Internal Server Error",
             },
@@ -284,10 +288,11 @@ public static getPlanBatches(planId: number): CancelablePromise<any> {
     });
 }
 
-public static getBatchSkusForAllocation(): CancelablePromise<any> {
+public static getBatchSkusForAllocation(location?: string): CancelablePromise<any> {
     return __request(OpenAPI,{
         method: "GET",
         url: "/worker/manufacturing-plan/get-batch-skus-for-allocation",
+        query: { location },
         errors: {
             500: "Internal Server Error",
             404: "No batch SKUs found for allocation",
@@ -321,20 +326,22 @@ public static scanAndIssueMaterial(barcode: string, manifestId: number): Cancela
     });
 }
 
-    public static getMfgPlanLedger(): CancelablePromise<any> {
+    public static getMfgPlanLedger(location?: string): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/ledgers", // 👈 Make sure to create this backend route
+            query: { location },
             errors: {
                 500: "Internal Server Error",
             },
         });
     }
 
-    public static getMfgPlanCompletedLedger(): CancelablePromise<any> {
+    public static getMfgPlanCompletedLedger(location?: string): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "GET",
             url: "/worker/manufacturing-plan/ledgers/completed",
+            query: { location },
             errors: {
                 500: "Internal Server Error",
             },

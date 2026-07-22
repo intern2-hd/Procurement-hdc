@@ -354,7 +354,8 @@ export class TicketServices {
   }
 
   public static GetUnallocatedProductionSkus(
-  search?: string
+  search?: string,
+  location?: string
 ): CancelablePromise<any> {
 
   return __request(OpenAPI, {
@@ -363,6 +364,7 @@ export class TicketServices {
     
     query: {
       search,
+      location,
     },
 
     errors: {
