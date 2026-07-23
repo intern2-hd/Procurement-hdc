@@ -1194,7 +1194,7 @@ export default function GateEntryBifurcation({ entry }) {
   // ✅ Corrected Parent Handler
   const handleGrnSuccess = async (grnData) => {
     // Destructure the object sent by the component
-    const { grnNumber, totalGrnQty, isQcRequired } = grnData;
+    const { grnNumber, totalGrnQty, isQcRequired, materialType } = grnData;
 
     try {
       // 1. Update gate entry in backend with all fields
@@ -1202,6 +1202,7 @@ export default function GateEntryBifurcation({ entry }) {
         grn_number: grnNumber,
         total_grn_qty: totalGrnQty,
         is_qc_required: isQcRequired,
+        material_type: materialType,
       });
 
       // 2. Update LOCAL UI state

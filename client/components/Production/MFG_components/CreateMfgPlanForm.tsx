@@ -10,6 +10,7 @@ import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_pla
 import { toast } from "sonner";
 import { Trash2, Upload, Save, Loader2, PackageOpen } from "lucide-react";
 import Papa from "papaparse";
+import useStore from "@/stores/authStore";
 
 interface CreateMfgPlanFormProps {
   products: any[];
@@ -163,11 +164,15 @@ export default function CreateMfgPlanForm({
     setIsSaving(true);
     onLoading(true); // Notify parent to disable dialog close
     
+    // Get location from store
+    const { selectedLocation } = useStore.getState();
+
     try {
       await ManufacturingPlanService.createPlan({
         plan_name: planName,
         plan_month: new Date().getMonth() + 1,
         plan_year: new Date().getFullYear(),
+        location: selectedLocation || undefined,
         items: items.map(i => ({ 
           sku_id: i.sku_id, 
           qty: i.qty,

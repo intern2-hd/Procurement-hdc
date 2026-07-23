@@ -29,10 +29,11 @@ export class UsersService {
    * @returns any A list of all users.
    * @throws ApiError
    */
-  public static getAllWorkers(): CancelablePromise<any> {
+  public static getAllWorkers(location?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/user/worker-list",
+      query: { location },
       errors: {
         500: `Internal server error.`,
       },
@@ -75,6 +76,7 @@ export class UsersService {
     email: string | undefined;
     password: string | undefined;
     role: number;
+    location?: string;
     payment_mode?: string;
     bene_account_name?: string;
     bene_account_no?: string;
@@ -102,7 +104,9 @@ export class UsersService {
     phone_number: string | undefined;
     email: string | undefined;
     password: string | undefined;
-    department: number;
+    department?: string | number;
+    role?: number;
+    location?: string;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -128,6 +132,7 @@ export class UsersService {
     role: number;
     name: string | undefined;
     phone_number: string | undefined;
+    location?: string;
     payment_mode?: string;
     bene_account_name?: string;
     bene_account_no?: string;
@@ -157,6 +162,9 @@ export class UsersService {
       phone_number: string | undefined;
       email: string | undefined;
       password: string | undefined;
+      department?: string | number;
+      role?: number;
+      location?: string;
     },
   ): CancelablePromise<any> {
     return __request(OpenAPI, {

@@ -35,6 +35,7 @@ from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchM
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.Worker.TaskSession import TaskSession
 from core.models.product.BOMMaterial import BOMMaterial
+from core.models.user.user import User
 import math # Make sure this is at the top of your file
 from core.models.product.bombing import ProductBombing
 from core.models.Worker.ProductionQc import ProductionQc, ProductionQcLine
@@ -59,6 +60,11 @@ def create_mfg_plan(user_id, user_role):
         plan_month = data.get("plan_month") 
         plan_year = data.get("plan_year")   
         items_input = data.get("items", []) # List of {sku_id, qty, ticket_id, remark}
+        
+        req_user = User.get_by_id(user_id)
+        location = data.get("location")
+        if user_role not in [7] or not location:
+            location = getattr(req_user, 'location', 'Ahmedabad')
 
         if not plan_name or not items_input:
             return APIResponse.respond({"error": "Plan name and items are required"}, 400)
@@ -69,7 +75,8 @@ def create_mfg_plan(user_id, user_role):
             plan_month=plan_month,
             plan_year=plan_year,
             status="Open",
-            created_by=user_id
+            created_by=user_id,
+            location=location
         )
         db.session.add(new_plan)
         db.session.flush() # Generate new_plan.id for links
@@ -141,7 +148,16 @@ def create_mfg_plan(user_id, user_role):
 @check_jwt
 def list_plans(user_id, user_role):
     """List all plans for the dashboard."""
-    plans = ManufacturingPlan.query.order_by(ManufacturingPlan.created_at.desc()).all()
+    req_user = User.get_by_id(user_id)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, 'location', 'Ahmedabad')
+        
+    query = ManufacturingPlan.query
+    if location:
+        query = query.filter(ManufacturingPlan.location == location)
+        
+    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
     return APIResponse.respond([{
         "id": p.id,
         "name": p.plan_name,
@@ -158,14 +174,21 @@ def list_plans(user_id, user_role):
 def list_open_plans(user_id, user_role):
     """Fetch only plans that are currently Open."""
     try:
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = getattr(req_user, 'location', 'Ahmedabad')
+            
+        query = ManufacturingPlan.query.filter_by(status="Open")
+        if location:
+            query = query.filter(ManufacturingPlan.location == location)
+            
         # Filter strictly for 'Open' status
         open_plans = (
-            ManufacturingPlan.query
-            .filter_by(status="Open")
+            query
             .order_by(ManufacturingPlan.created_at.desc())
             .all()
         )
-        
         return APIResponse.respond([{
             "id": p.id,
             "plan_name": p.plan_name,  # Key matches frontend dropdown logic
@@ -1374,16 +1397,25 @@ def list_production_dispatches(user_id, user_role):
     try:
         from sqlalchemy.orm import joinedload
         
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
         # Fetching all dispatch folders with eager loading to prevent N+1 queries
-        dispatches = (
+        query = (
             ProductionDispatch.query
+            .join(ManufacturingPlan)
             .options(
                 joinedload(ProductionDispatch.plan),
                 joinedload(ProductionDispatch.manifest_items).joinedload(DispatchManifest.product)
             )
-            .order_by(ProductionDispatch.created_at.desc())
-            .all()
         )
+        if location:
+            query = query.filter(ManufacturingPlan.location == location)
+            
+        dispatches = query.order_by(ProductionDispatch.created_at.desc()).all()
+        print(f"DEBUG: location={location}, count={len(dispatches)}", flush=True)
 
         results = []
         for d in dispatches:
@@ -1628,11 +1660,18 @@ def get_plan_batches(user_id, user_role, plan_id):
 @role_required([1, 2, 7])
 def get_batch_skus_for_allocation(user_id, user_role):
     try:
-        # 1. Fetch active manifest items (Daily Batches)
-        # We join with Product to get the stock details
-        active_manifests = DispatchManifest.query.join(ProductionDispatch).filter(
+        req_user = User.get_by_id(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
+        query = DispatchManifest.query.join(ProductionDispatch).join(ManufacturingPlan).filter(
             ProductionDispatch.status != 'closed'
-        ).order_by(ProductionDispatch.created_at.desc()).all()
+        )
+        if location:
+            query = query.filter(ManufacturingPlan.location == location)
+            
+        active_manifests = query.order_by(ProductionDispatch.created_at.desc()).all()
 
         unique_sku_ids = list(set([m.product_id for m in active_manifests]))
         assigned_totals_map = {}
@@ -1804,6 +1843,13 @@ def delete_material_issue_line(user_id, user_role, line_id):
 def get_mfg_plan_ledgers(user_id, user_role):
     try:
         from core.models.Project.Ticket import Ticket
+        from core.models.user.user import User
+        
+        req_user = User.query.get(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink, 
@@ -1827,6 +1873,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 ManufacturingTicketLink.is_qc_complete == False,
                 ManufacturingTicketLink.is_vinculum_updated == False
             ))
+            .filter(ManufacturingPlan.location == location)
             .filter(Ticket.ticket_type != "Repair-Maintenance")
             .order_by(ManufacturingTicketLink.created_at.desc())
             .all()
@@ -1919,6 +1966,13 @@ def get_mfg_plan_ledgers(user_id, user_role):
 def get_mfg_plan_completed_ledgers(user_id, user_role):
     try:
         from core.models.Project.Ticket import Ticket
+        from core.models.user.user import User
+
+        req_user = User.query.get(user_id)
+        location = request.args.get("location")
+        if user_role not in [1, 7] or not location:
+            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink, 
@@ -1942,6 +1996,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 ManufacturingTicketLink.is_qc_complete == True,
                 ManufacturingTicketLink.is_vinculum_updated == True
             )
+            .filter(ManufacturingPlan.location == location)
             .filter(Ticket.ticket_type != "Repair-Maintenance")
             .order_by(ManufacturingTicketLink.created_at.desc())
             .all()

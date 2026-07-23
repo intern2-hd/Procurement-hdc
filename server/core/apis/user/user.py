@@ -93,10 +93,11 @@ def create(user_id, user_role):
             email=user_email or None,
             password=hash_password(password) if password else "",
             role=role,
+            name=data.get("name"),
+            location=data.get("location", "Ahmedabad")
         )
 
         if role == 6:
-            user.name = data.get("name")
             user.phone_number = data.get("phone_number")
             user.payment_mode = data.get("payment_mode")
             user.bene_account_name = data.get("bene_account_name")
@@ -185,16 +186,17 @@ def edit(user_id, user_role):
 def check_jwt_route(user_id, user_role):
     """Check if the JWT token is valid."""
     try:
-
+        user = User.get_by_id(user_id)
         if user_role == 6:
             return APIResponse.respond(
-                {"email": User.get_by_id(user_id).name, "user_role": user_role}, 200
+                {"email": user.name, "user_role": user_role, "location": getattr(user, 'location', 'Ahmedabad')}, 200
             )
         return APIResponse.respond(
             {
                 "id": user_id,
-                "email": User.get_by_id(user_id).email,
+                "email": user.email,
                 "user_role": user_role,
+                "location": getattr(user, 'location', 'Ahmedabad')
             },
             200,
         )
@@ -514,10 +516,27 @@ def list_roles(user_id, user_role):
 
     role = Role.get_by_role("Worker(Production)")
 
-    workers = User.query.filter(User.role == role.id).all()
+    req_user = User.get_by_id(user_id)
+    # Check if a specific location is requested (for role 7 who can toggle)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        # Default to the user's assigned location
+        location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+
+    from sqlalchemy import or_
+    
+    query = User.query.filter(User.role == role.id)
+    if location == 'Ahmedabad':
+        query = query.filter(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+    else:
+        query = query.filter(User.location == location)
+
+    workers = query.all()
+
+    print(f"workers.... location={location}, count={len(workers)}", flush=True)
 
     if not workers:
-        return APIResponse.respond({"message": "No Worker in Database"}, 204)
+        return []
 
     try:
         return [
@@ -527,6 +546,7 @@ def list_roles(user_id, user_role):
                 "email": w.email,
                 "phone_number": w.phone_number,
                 "department": getattr(w, "department", None),
+                "location": getattr(w, "location", "Ahmedabad"),
             }
             for w in workers
         ]
@@ -543,8 +563,10 @@ def create_worker(user_id, user_role):
     name = data.get("name")
     email = data.get("email")
     phone_number = data.get("phone_number")
-
     password = data.get("password")
+    location = data.get("location", "Ahmedabad")
+
+    department = data.get("department")
 
     # Validation
     if not name or not phone_number or not password:
@@ -569,16 +591,21 @@ def create_worker(user_id, user_role):
             return APIResponse.respond({"message": "Email already exists"}, 403)
 
     try:
-        role_obj = Role.get_by_role("Worker(Production)")
-        if not role_obj:
-            return APIResponse.respond({"message": "Worker role not found"}, 404)
+        role_id = data.get("role")
+        if not role_id:
+            role_obj = Role.get_by_role("Worker(Production)")
+            if not role_obj:
+                return APIResponse.respond({"message": "Worker role not found"}, 404)
+            role_id = role_obj.id
 
         worker = User(
             name=name,
             email=email or None,
             phone_number=phone_number,
-            role=role_obj.id,
+            role=role_id,
+            department=department,
             password=hash_password(password),
+            location=location,
         )
 
         db.session.add(worker)
@@ -606,6 +633,18 @@ def update_worker(user_id, user_role, worker_id):
     email = data.get("email")
     phone_number = data.get("phone_number")
     password = data.get("password")
+    location = data.get("location")
+    department = data.get("department")
+    role_id = data.get("role")
+
+    if location is not None:
+        worker.location = location
+
+    if department is not None:
+        worker.department = department
+        
+    if role_id is not None:
+        worker.role = role_id
 
     # 1. Check if phone number is being changed to one that already exists
     if phone_number and phone_number != worker.phone_number:

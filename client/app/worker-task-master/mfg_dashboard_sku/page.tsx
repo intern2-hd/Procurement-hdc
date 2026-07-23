@@ -17,10 +17,13 @@ import { Input } from "@/components/ui/input";
 import { useState, useMemo, useEffect } from "react";
 import MfgWorkflowTable from "@/components/Production/MFG_components/MfgWorkflowTable";
 
+import useStore from "@/stores/authStore";
+
 export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process" | "sfg_completed">("pending");
   const [isLoaded, setIsLoaded] = useState(false);
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -55,22 +58,23 @@ export default function MfgPlanLedgerPage() {
     isRefetching, 
     refetch 
   } = useQuery({
-    queryKey: ["mfg-plan-ledger", activeTab],
+    queryKey: ["mfg-plan-ledger", activeTab, selectedLocation],
     queryFn: async () => {
+      const loc = selectedLocation || undefined;
       if (activeTab === "completed") {
-        return ManufacturingPlanService.getMfgPlanCompletedLedger();
+        return ManufacturingPlanService.getMfgPlanCompletedLedger(loc);
       }
       if (activeTab === "sfg_completed") {
         const [pending, completed] = await Promise.all([
-          ManufacturingPlanService.getMfgPlanLedger(),
-          ManufacturingPlanService.getMfgPlanCompletedLedger()
+          ManufacturingPlanService.getMfgPlanLedger(loc),
+          ManufacturingPlanService.getMfgPlanCompletedLedger(loc)
         ]);
         const pendingData = Array.isArray(pending) ? pending : pending?.data || [];
         const completedData = Array.isArray(completed) ? completed : completed?.data || [];
         // Return a combined array so the filter logic can pick up SFGs from both
         return { data: [...pendingData, ...completedData] };
       }
-      return ManufacturingPlanService.getMfgPlanLedger();
+      return ManufacturingPlanService.getMfgPlanLedger(loc);
     },
     enabled: activeTab !== "pending_tickets",
     staleTime: 1000 * 60,

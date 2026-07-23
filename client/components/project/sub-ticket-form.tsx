@@ -66,6 +66,7 @@ const createSubTicketItemSchema = (parentDeadline?: string) => {
     remarks: z.string().optional(),
     // ✨ ADDED: Assigned_department field
     Assigned_department: z.string().optional(),
+    location: z.string().optional(),
   });
 
   // Apply refinement for the deadline comparison
@@ -119,6 +120,7 @@ export default function SubTicketForm({
           remarks: "",
           // ✨ ADDED: Default value for new field
           Assigned_department: "",
+          location: "Ahmedabad",
         },
       ],
     },
@@ -153,6 +155,7 @@ export default function SubTicketForm({
       remarks: "",
       // ✨ ADDED: Default value for new field on append
       Assigned_department: "",
+      location: "Ahmedabad",
     });
   };
 
@@ -228,8 +231,8 @@ export default function SubTicketForm({
                 )}
               </div>
 
-              {/* Grid for main fields: Owner, Type, Department, Name */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+              {/* Grid for main fields: Owner, Type, Department, Location, Name */}
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-4">
                 {/* 1. Owner */}
                 <div>
                   <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -327,6 +330,26 @@ export default function SubTicketForm({
                   {/* No Zod error check needed here if it's optional */}
                 </div>
 
+                {/* Location */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-900 dark:text-white">
+                    Location
+                  </label>
+                  <Controller
+                    name={`tickets.${index}.location`}
+                    control={form.control}
+                    render={({ field }) => (
+                      <select
+                        {...field}
+                        className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                      >
+                        <option value="Ahmedabad">Ahmedabad</option>
+                        <option value="Delhi">Delhi</option>
+                      </select>
+                    )}
+                  />
+                </div>
+
                 {/* 4. Project Name */}
                 <div>
                   <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -340,7 +363,7 @@ export default function SubTicketForm({
                         {...field}
                         type="text"
                         placeholder="Enter a Sub-project Name"
-                        className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
+                        className="w-full border border-gray-300 rounded px-3 py-2 h-10 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                       />
                     )}
                   />
@@ -388,7 +411,7 @@ export default function SubTicketForm({
                     render={({ field }) => (
                       <textarea
                         {...field}
-                        rows={1} // Reduced rows to save vertical space
+                        rows={1}
                         placeholder="Enter Remarks or instructions"
                         className="w-full border border-gray-300 rounded px-3 py-2 bg-white text-gray-900 dark:bg-gray-900 dark:border-gray-700 dark:text-white focus:ring-blue-500 focus:border-blue-500"
                       />

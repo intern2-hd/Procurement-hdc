@@ -39,7 +39,10 @@ const UnallocatedSkuSkeleton = () => (
 );
 
 
+import useStore from "@/stores/authStore";
+
 export default function UnallocatedSkusPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
 
   // 📡 Fetch API
   const {
@@ -48,10 +51,10 @@ export default function UnallocatedSkusPage() {
     isRefetching,
     refetch,
   } = useQuery({
-    queryKey: ["unallocated-production-skus"],
+    queryKey: ["unallocated-production-skus", selectedLocation],
 
     queryFn: () =>
-      TicketServices.GetUnallocatedProductionSkus(),
+      TicketServices.GetUnallocatedProductionSkus(undefined, selectedLocation || undefined),
 
     staleTime: 1000 * 60,
   });

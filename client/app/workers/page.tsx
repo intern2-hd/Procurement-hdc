@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { UsersService } from "@/middleware";
+import { UsersService, UserRolesService } from "@/middleware";
+import useStore from "@/stores/authStore";
 
 type Worker = {
   id: number;
@@ -9,10 +10,14 @@ type Worker = {
   email?: string;
   phone_number: string;
   department?: string;
+  role?: number;
 };
 
 export default function WorkersPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+  
   const [workers, setWorkers] = useState<Worker[]>([]);
+  const [roles, setRoles] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -23,6 +28,9 @@ export default function WorkersPage() {
     email: "",
     phone_number: "",
     password: "",
+    location: selectedLocation || "Ahmedabad",
+    department: "",
+    role: "",
   });
 
   const [error, setError] = useState("");
@@ -32,8 +40,12 @@ export default function WorkersPage() {
   const fetchWorkers = async () => {
     try {
       setLoading(true);
-      const data = await UsersService.getAllWorkers();
-      setWorkers(data || []);
+      const [workersData, rolesData] = await Promise.all([
+        UsersService.getAllWorkers(selectedLocation || undefined),
+        UserRolesService.getAllUserRole(),
+      ]);
+      setWorkers(workersData || []);
+      setRoles(rolesData || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -69,12 +81,17 @@ export default function WorkersPage() {
 
     try {
       setSaving(true);
+      const payload = {
+        ...form,
+        role: form.role ? parseInt(form.role) : undefined,
+      };
+
       if (editId) {
         // Update existing
-        await UsersService.putWorkerUpdate(editId, form);
+        await UsersService.putWorkerUpdate(editId, payload);
       } else {
         // Create new
-        await UsersService.postWorkerCreate(form);
+        await UsersService.postWorkerCreate(payload as any);
       }
 
       closeModal();
@@ -96,6 +113,9 @@ export default function WorkersPage() {
       email: worker.email || "",
       phone_number: worker.phone_number,
       password: "", // Keep blank; backend only updates if not empty
+      location: (worker as any).location || selectedLocation || "Ahmedabad",
+      department: worker.department || "",
+      role: worker.role ? String(worker.role) : "",
     });
     setShowModal(true);
   };
@@ -103,13 +123,13 @@ export default function WorkersPage() {
   const closeModal = () => {
     setShowModal(false);
     setEditId(null);
-    setForm({ name: "", email: "", phone_number: "", password: "" });
+    setForm({ name: "", email: "", phone_number: "", password: "", location: selectedLocation || "Ahmedabad", department: "", role: "" });
     setError("");
   };
 
   useEffect(() => {
     fetchWorkers();
-  }, []);
+  }, [selectedLocation]);
 
   return (
     <div className="p-6 min-h-screen bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
@@ -136,6 +156,7 @@ export default function WorkersPage() {
               <th className="p-3">Name</th>
               <th className="p-3">Email</th>
               <th className="p-3">Phone</th>
+              <th className="p-3">Department</th>
               <th className="p-3 text-center">Actions</th>
             </tr>
           </thead>
@@ -143,11 +164,11 @@ export default function WorkersPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={4} className="p-6 text-center">Loading...</td>
+                <td colSpan={5} className="p-6 text-center">Loading...</td>
               </tr>
             ) : workers.length === 0 ? (
               <tr>
-                <td colSpan={4} className="p-6 text-center text-gray-500">No workers found</td>
+                <td colSpan={5} className="p-6 text-center text-gray-500">No workers found</td>
               </tr>
             ) : (
               workers.map((w) => (
@@ -158,6 +179,15 @@ export default function WorkersPage() {
                   <td className="p-3 font-medium">{w.name}</td>
                   <td className="p-3">{w.email || "-"}</td>
                   <td className="p-3">{w.phone_number}</td>
+                  <td className="p-3">
+                    {w.department ? (
+                      <span className="bg-slate-100 text-slate-800 text-xs font-semibold px-2 py-1 rounded-full dark:bg-slate-800 dark:text-slate-300">
+                        {w.department}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400 italic text-xs">Unassigned</span>
+                    )}
+                  </td>
                   <td className="p-3 flex justify-center gap-3">
                     <button
                       onClick={() => openEditModal(w)}
@@ -212,6 +242,41 @@ export default function WorkersPage() {
               value={form.phone_number}
               onChange={(e) => setForm({ ...form, phone_number: e.target.value })}
             />
+
+            <label className="block text-xs mb-1 text-gray-500 uppercase">Location</label>
+            <select
+              className="w-full p-2 border rounded-lg mb-3 bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600"
+              value={form.location}
+              onChange={(e) => setForm({ ...form, location: e.target.value })}
+            >
+              <option value="Ahmedabad">Ahmedabad</option>
+              <option value="Delhi">Delhi</option>
+            </select>
+
+            <label className="block text-xs mb-1 text-gray-500 uppercase">Department</label>
+            <select
+              className="w-full p-2 border rounded-lg mb-3 bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600"
+              value={form.department}
+              onChange={(e) => setForm({ ...form, department: e.target.value })}
+            >
+              <option value="">Select Department</option>
+              <option value="Embroidery">Embroidery</option>
+              <option value="HandLadies">HandLadies</option>
+              <option value="Stitching">Stitching</option>
+              <option value="QC">QC</option>
+            </select>
+
+            <label className="block text-xs mb-1 text-gray-500 uppercase">Role</label>
+            <select
+              className="w-full p-2 border rounded-lg mb-3 bg-gray-50 dark:bg-gray-700 border-gray-300 dark:border-gray-600"
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+            >
+              <option value="">Default Worker Role</option>
+              {roles.map((r) => (
+                <option key={r.id} value={r.id}>{r.role}</option>
+              ))}
+            </select>
 
             <label className="block text-xs mb-1 text-gray-500 uppercase">
               {editId ? "New Password (Leave blank to keep current)" : "Password *"}

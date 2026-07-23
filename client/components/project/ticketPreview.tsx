@@ -232,9 +232,7 @@ export default function TicketPreview({
       return toast.error("Please enter a new plan name");
     }
 
-    const selectedSkusToSync = viewSkus.filter((s) =>
-      selectedSkuIds.includes(s.sku_id),
-    );
+    const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
     if (selectedSkusToSync.length === 0) {
       return toast.error("Please select at least one SKU to sync");
     }
@@ -242,10 +240,14 @@ export default function TicketPreview({
     setIsSubmitting(true);
 
     try {
+      const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
+      const ticketLocation = currentTicket?.location;
+
       const payload = {
         plan_name: mode === "new" ? newPlanName : "",
         plan_month: new Date().getMonth() + 1,
         plan_year: new Date().getFullYear(),
+        location: ticketLocation,
         items: selectedSkusToSync.map((s) => ({
           sku_id: s.sku_id,
           qty: s.qty,
@@ -261,7 +263,7 @@ export default function TicketPreview({
         // ✅ Add to existing plan
         await ManufacturingPlanService.updatePlanItems(
           Number(selectedPlanId),
-          payload,
+          payload
         );
       }
 

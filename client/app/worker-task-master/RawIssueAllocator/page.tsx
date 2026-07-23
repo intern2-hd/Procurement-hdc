@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { RefreshCcw, Package, Warehouse, Layers } from "lucide-react";
 
+import useStore from "@/stores/authStore";
+
 // 🦴 Custom Skeleton for the Allocator View
 const AllocatorSkeleton = () => (
   <div className="p-8 space-y-8 max-w-[1600px] mx-auto">
@@ -28,6 +30,8 @@ const AllocatorSkeleton = () => (
 );
 
 export default function RawMaterialAllocationPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+
   // 🛰️ Fetch Daily Batches for the Allocator
   const { 
     data: batchRes, 
@@ -35,8 +39,8 @@ export default function RawMaterialAllocationPage() {
     isRefetching, 
     refetch 
   } = useQuery({
-    queryKey: ["daily-batch-allocation"],
-    queryFn: () => ManufacturingPlanService.DailyBatchList(),
+    queryKey: ["daily-batch-allocation", selectedLocation],
+    queryFn: () => ManufacturingPlanService.DailyBatchList(selectedLocation || undefined),
     staleTime: 1000 * 60, // Refresh every minute
   });
 
