@@ -4001,6 +4001,443 @@ def sync_stock_cron():
         return APIResponse.respond({"error": str(e)}, 500)
 
 
+# ── POST /hero/targets/export-report ──────────────────────────────────────────
+
+
+@hero_planner_bp.route("/targets/export-report", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def export_channel_report(user_id, user_role):
+    """
+    Generate a channel-wise XLSX report for the selected month.
+    Request body: { "month": "YYYY-MM", "channels": ["Shopify", "Blinkit", ...] }
+    Returns an XLSX file with one sheet per selected channel.
+    Each sheet contains: targeted SKUs + non-targeted SKUs that had sales.
+    Columns: SKU, Product Name, Is Targeted, Priority, Inv Target, Allocation Qty,
+             Allocation %, Sales Target, MTD Sales, Sales Achievement %, Inv Achievement %
+    """
+    import openpyxl
+    from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
+    from io import BytesIO
+    from flask import send_file
+    from core.models.planner.hero_sku_targets import (
+        HeroSKUTarget,
+        HeroSKUAllocationLog,
+    )
+    from core.models.sales.sales_data import ProductMTDSales, TopSalesData
+    from core.models.product.product import Product
+    from sqlalchemy import func
+    import calendar
+
+    try:
+        data = request.get_json()
+        month = data.get("month")
+        channels = data.get("channels", [])
+
+        if not month:
+            return APIResponse.respond({"error": "month is required"}, 400)
+        if not channels or not isinstance(channels, list):
+            return APIResponse.respond(
+                {"error": "channels must be a non-empty list"}, 400
+            )
+
+        # Validate channels against known list
+        valid_channels = [ch for ch in channels if ch in HERO_CHANNELS]
+        if not valid_channels:
+            return APIResponse.respond({"error": "No valid channels provided"}, 400)
+
+        # ── Fetch progress date ──
+        latest_date_row = (
+            db.session.query(TopSalesData.metric_date)
+            .order_by(TopSalesData.metric_date.desc())
+            .first()
+        )
+        # ── Fetch targeted SKUs for this month, scoped to the selected channels ──
+        all_targets = (
+            db.session.query(
+                HeroSKUTarget.sku,
+                HeroSKUTarget.channel_name,
+                HeroSKUTarget.priority,
+                HeroSKUTarget.inventory_qty,
+                HeroSKUTarget.sales_qty,
+            )
+            .filter(
+                HeroSKUTarget.month == month,
+                HeroSKUTarget.channel_name.in_(valid_channels),
+            )
+            .all()
+        )
+        # Build: sku -> channel -> { priority, inventory_qty, sales_qty }
+        # channel_targets: channel -> sku -> same data (avoids re-scanning target_map per channel below)
+        target_map = {}
+        channel_targets = {}
+        for t in all_targets:
+            if t.sku not in target_map:
+                target_map[t.sku] = {}
+            entry = {
+                "priority": t.priority.name if t.priority else "NORMAL",
+                "inventory_qty": float(t.inventory_qty or 0),
+                "sales_qty": float(t.sales_qty or 0),
+            }
+            target_map[t.sku][t.channel_name] = entry
+            channel_targets.setdefault(t.channel_name, {})[t.sku] = entry
+
+        # ── Fetch MTD sales for this month, scoped to the selected channels ──
+        all_mtd = (
+            db.session.query(
+                ProductMTDSales.sku,
+                ProductMTDSales.channel_name,
+                ProductMTDSales.qty_mtd,
+            )
+            .filter(
+                ProductMTDSales.month == month,
+                ProductMTDSales.channel_name.in_(valid_channels),
+            )
+            .all()
+        )
+        # Build: sku -> channel -> qty_mtd
+        # channel_mtd: channel -> sku -> qty_mtd (avoids re-scanning mtd_map per channel below)
+        mtd_map = {}
+        channel_mtd = {}
+        for m in all_mtd:
+            if m.sku not in mtd_map:
+                mtd_map[m.sku] = {}
+            qty = float(m.qty_mtd or 0)
+            mtd_map[m.sku][m.channel_name] = qty
+            channel_mtd.setdefault(m.channel_name, {})[m.sku] = qty
+
+        # ── Fetch allocation logs for this month, scoped to the selected channels ──
+        all_allocs = (
+            db.session.query(
+                HeroSKUAllocationLog.sku,
+                HeroSKUAllocationLog.channel_name,
+                HeroSKUAllocationLog.allocated_qty,
+                HeroSKUAllocationLog.allocated_at,
+            )
+            .filter(
+                HeroSKUAllocationLog.month == month,
+                HeroSKUAllocationLog.channel_name.in_(valid_channels),
+            )
+            .all()
+        )
+        # Build: sku -> channel -> [log, ...]
+        alloc_map = {}
+        for a in all_allocs:
+            if a.sku not in alloc_map:
+                alloc_map[a.sku] = {}
+            if a.channel_name not in alloc_map[a.sku]:
+                alloc_map[a.sku][a.channel_name] = []
+            alloc_map[a.sku][a.channel_name].append(a)
+
+        # ── Collect all SKUs we need product info for ──
+        all_skus = set()
+        for sku in target_map:
+            all_skus.add(sku)
+        for sku in mtd_map:
+            all_skus.add(sku)
+
+        # ── Fetch product details ──
+        products = (
+            db.session.query(Product.sku, Product.name)
+            .filter(Product.sku.in_(list(all_skus)))
+            .all()
+        )
+        product_name_map = {p.sku: p.name for p in products}
+
+        # ── Time-weighted allocation & sales % (matching frontend logic) ──
+        y, mo = [int(x) for x in month.split("-")]
+        _, total_days = calendar.monthrange(y, mo)
+
+        date_to_use = (
+            latest_date_row[0]
+            if latest_date_row
+            else datetime.now(pytz.timezone("Asia/Kolkata")).date()
+        )
+        is_current_month = date_to_use.year == y and date_to_use.month == mo
+        progress_day = date_to_use.day if is_current_month else total_days
+
+        # Format the subtitle to show the actual date used for calculations
+        if is_current_month:
+            progress_date_str = date_to_use.strftime("%d %b %Y")
+        else:
+            # For past months, we use the last day of that month
+            progress_date_str = datetime(y, mo, total_days).strftime("%d %b %Y")
+
+        def _calc_alloc_pct(sku, channel, alloc_target, actual_fallback):
+            logs = alloc_map.get(sku, {}).get(channel, [])
+            has_logs = bool(logs)
+
+            if alloc_target <= 0:
+                has_actual_alloc = actual_fallback > 0 or (
+                    has_logs and any(log.allocated_qty > 0 for log in logs)
+                )
+                return 100 if has_actual_alloc else 0
+
+            ideal_sum = alloc_target * progress_day
+            if ideal_sum <= 0:
+                return 0
+
+            weighted_sum = 0
+            if has_logs:
+                for log in logs:
+                    qty = log.allocated_qty
+                    if qty <= 0:
+                        continue
+                    if log.allocated_at:
+                        if log.allocated_at.tzinfo is None:
+                            log_date = pytz.utc.localize(log.allocated_at).astimezone(
+                                pytz.timezone("Asia/Kolkata")
+                            )
+                        else:
+                            log_date = log.allocated_at.astimezone(
+                                pytz.timezone("Asia/Kolkata")
+                            )
+                        log_y, log_mo = log_date.year, log_date.month
+                        if log_y == y and log_mo == mo:
+                            log_day = log_date.day
+                        elif log_y < y or (log_y == y and log_mo < mo):
+                            log_day = 1
+                        else:
+                            log_day = progress_day
+
+                        days_available = max(1, progress_day - log_day + 1)
+                    else:
+                        days_available = progress_day
+                    weighted_sum += qty * days_available
+            elif actual_fallback > 0:
+                weighted_sum = actual_fallback * (progress_day / 2)
+
+            return (weighted_sum / ideal_sum) * 100
+
+        def _calc_sales_pct(mtd_sales, sales_target):
+            if sales_target <= 0:
+                return 100 if mtd_sales > 0 else 0
+            ideal_pace = (sales_target / total_days) * progress_day
+            return (mtd_sales / ideal_pace) * 100 if ideal_pace > 0 else 0
+
+        # ── Build workbook ──
+        wb = openpyxl.Workbook()
+        # Remove default sheet
+        wb.remove(wb.active)
+
+        # Styles
+        title_font = Font(size=14, bold=True, color="FFFFFF")
+        title_fill = PatternFill(
+            start_color="312E81", end_color="312E81", fill_type="solid"
+        )
+        subtitle_font = Font(size=10, italic=True, color="6B7280")
+        header_fill = PatternFill(
+            start_color="4F46E5", end_color="4F46E5", fill_type="solid"
+        )
+        header_font = Font(color="FFFFFF", bold=True, size=10)
+        center_align = Alignment(horizontal="center", vertical="center")
+        left_align = Alignment(horizontal="left", vertical="center")
+        targeted_fill = PatternFill(
+            start_color="F0FDF4", end_color="F0FDF4", fill_type="solid"
+        )
+        non_targeted_fill = PatternFill(
+            start_color="FEF2F2", end_color="FEF2F2", fill_type="solid"
+        )
+        thin_border = Border(
+            left=Side(style="thin", color="E5E7EB"),
+            right=Side(style="thin", color="E5E7EB"),
+            top=Side(style="thin", color="E5E7EB"),
+            bottom=Side(style="thin", color="E5E7EB"),
+        )
+        pct_good_font = Font(color="16A34A", bold=True)
+        pct_bad_font = Font(color="DC2626", bold=True)
+
+        format_month_label = datetime(y, mo, 1).strftime("%b %Y").upper()
+
+        headers = [
+            "SKU",
+            "Product Name",
+            "Is Targeted",
+            "Priority",
+            "Inv Target",
+            "Allocation Qty",
+            "Allocation %",
+            "Sales Target",
+            "MTD Sales",
+            "Sales Achievement %",
+            "Inv Achievement %",
+        ]
+
+        priority_order = {"DIAMOND": 0, "HERO": 1, "NORMAL": 2}
+
+        for ch in valid_channels:
+            # Sheet name limited to 31 chars (Excel limit)
+            sheet_name = ch[:31]
+            ws = wb.create_sheet(title=sheet_name)
+
+            # Row 1: Title
+            ws.merge_cells(
+                start_row=1, start_column=1, end_row=1, end_column=len(headers)
+            )
+            title_cell = ws.cell(row=1, column=1, value=f"{ch} — {format_month_label}")
+            title_cell.font = title_font
+            title_cell.fill = title_fill
+            title_cell.alignment = center_align
+
+            # Row 2: Progress Date
+            ws.merge_cells(
+                start_row=2, start_column=1, end_row=2, end_column=len(headers)
+            )
+            sub_cell = ws.cell(
+                row=2, column=1, value=f"Progress Date: {progress_date_str}"
+            )
+            sub_cell.font = subtitle_font
+            sub_cell.alignment = center_align
+
+            # Row 3: Headers
+            for col_idx, h in enumerate(headers, start=1):
+                c = ws.cell(row=3, column=col_idx, value=h)
+                c.fill = header_fill
+                c.font = header_font
+                c.alignment = center_align
+                c.border = thin_border
+
+            # ── Collect SKUs for this channel ──
+            targeted_rows = []
+            non_targeted_rows = []
+            targeted_skus_for_ch = set()
+
+            # 1) Targeted SKUs for this channel
+            for sku, t in channel_targets.get(ch, {}).items():
+                targeted_skus_for_ch.add(sku)
+                inv_target = t["inventory_qty"]
+                sales_target = t["sales_qty"]
+
+                alloc_logs = alloc_map.get(sku, {}).get(ch, [])
+                alloc_qty = sum(a.allocated_qty for a in alloc_logs)
+                alloc_pct = _calc_alloc_pct(sku, ch, inv_target, alloc_qty)
+
+                mtd_sales = mtd_map.get(sku, {}).get(ch, 0)
+                sales_ach = _calc_sales_pct(mtd_sales, sales_target)
+
+                inv_ach = (
+                    round((alloc_qty / inv_target) * 100, 1) if inv_target > 0 else "—"
+                )
+
+                targeted_rows.append(
+                    {
+                        "sku": sku,
+                        "name": product_name_map.get(sku, sku),
+                        "is_targeted": "Yes",
+                        "priority": t["priority"],
+                        "inv_target": inv_target,
+                        "alloc_qty": alloc_qty,
+                        "alloc_pct": round(alloc_pct, 1),
+                        "sales_target": sales_target,
+                        "mtd_sales": mtd_sales,
+                        "sales_ach": round(sales_ach, 1) if sales_ach != "—" else "—",
+                        "inv_ach": inv_ach,
+                    }
+                )
+
+            # 2) Non-targeted SKUs with sales in this channel
+            for sku, mtd_sales in channel_mtd.get(ch, {}).items():
+                if sku in targeted_skus_for_ch:
+                    continue
+                if mtd_sales <= 0:
+                    continue
+
+                non_targeted_rows.append(
+                    {
+                        "sku": sku,
+                        "name": product_name_map.get(sku, sku),
+                        "is_targeted": "No",
+                        "priority": "—",
+                        "inv_target": 0,
+                        "alloc_qty": 0,
+                        "alloc_pct": "—",
+                        "sales_target": 0,
+                        "mtd_sales": mtd_sales,
+                        "sales_ach": round(_calc_sales_pct(mtd_sales, 0), 1),
+                        "inv_ach": "—",
+                    }
+                )
+
+            # Sort: targeted by priority (Diamond→Hero→Normal), then by SKU
+            targeted_rows.sort(
+                key=lambda r: (priority_order.get(r["priority"], 99), r["sku"])
+            )
+            # Non-targeted: by MTD Sales descending
+            non_targeted_rows.sort(key=lambda r: r["mtd_sales"], reverse=True)
+
+            all_rows = targeted_rows + non_targeted_rows
+
+            col_widths = {
+                col_idx: len(h) + 2 for col_idx, h in enumerate(headers, start=1)
+            }
+
+            # Write data rows starting at row 4
+            for r_idx, row_data in enumerate(all_rows, start=4):
+                values = [
+                    row_data["sku"],
+                    row_data["name"],
+                    row_data["is_targeted"],
+                    row_data["priority"],
+                    row_data["inv_target"],
+                    row_data["alloc_qty"],
+                    row_data["alloc_pct"],
+                    row_data["sales_target"],
+                    row_data["mtd_sales"],
+                    row_data["sales_ach"],
+                    row_data["inv_ach"],
+                ]
+
+                row_fill = (
+                    targeted_fill
+                    if row_data["is_targeted"] == "Yes"
+                    else non_targeted_fill
+                )
+
+                for c_idx, val in enumerate(values, start=1):
+                    cell = ws.cell(row=r_idx, column=c_idx, value=val)
+                    cell.border = thin_border
+                    cell.fill = row_fill
+
+                    if c_idx <= 2:
+                        cell.alignment = left_align
+                    else:
+                        cell.alignment = center_align
+
+                    # Color-code percentages
+                    if c_idx in (7, 10, 11) and isinstance(val, (int, float)):
+                        cell.font = pct_good_font if val >= 100 else pct_bad_font
+
+                    # Track max column width
+                    col_widths[c_idx] = max(col_widths[c_idx], len(str(val)) + 2)
+
+            # Apply column widths
+            for col_idx, max_len in col_widths.items():
+                ws.column_dimensions[
+                    openpyxl.utils.get_column_letter(col_idx)
+                ].width = min(max_len, 40)
+
+        # ── Save and return ──
+        out = BytesIO()
+        wb.save(out)
+        out.seek(0)
+
+        filename = f"Hero_Channel_Report_{month}.xlsx"
+
+        return send_file(
+            out,
+            as_attachment=True,
+            download_name=filename,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
 # ── CRON /hero/planning/cron/monthly-report ───────────────────────────────────
 
 

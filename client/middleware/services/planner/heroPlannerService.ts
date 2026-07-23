@@ -412,4 +412,16 @@ export class HeroPlannerService {
       body: payload,
     });
   }
+
+  /** Export channel-wise XLSX report for a given month */
+  public static exportReport(
+    month: string,
+    channels: string[],
+  ): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/targets/export-report",
+      body: { month, channels },
+    });
+  }
 }
