@@ -69,6 +69,16 @@ export class PurchaseListService {
     });
   }
 
+  public static canCreateList(): CancelablePromise<{ can_create: boolean; blocking_lists: Array<{ id: number; title: string; deadline: string; status: string }> }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/can-create",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
   public static getListDetails(id: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
