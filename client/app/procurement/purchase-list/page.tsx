@@ -50,7 +50,7 @@ function PurchaseListPage() {
   const [tabCounts, setTabCounts] = useState({ pending: 0, active: 0, closed: 0 });
   const [reviewFilter, setReviewFilter] = useState("all");
   const [overdueListWarning, setOverdueListWarning] = useState<any | null>(null);
-  const [canCreate, setCanCreate] = useState<boolean>(true);
+  const [canCreate, setCanCreate] = useState<boolean>(false);
   const [blockingLists, setBlockingLists] = useState<any[]>([]);
 
   const cacheRef = useRef<Record<string, any>>({});
@@ -97,9 +97,13 @@ function PurchaseListPage() {
     fetchPaginatedLists();
   }, [activeTab, pagination.page, pagination.limit, reviewFilter]);
 
-  // Fetch the can-create flag once on mount
+  // Fetch the can-create flag once on mount and whenever window regains focus
+  // (covers: user extends deadline or closes/approves list on the detail page)
   useEffect(() => {
     fetchCanCreate();
+    const handleFocus = () => fetchCanCreate();
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
   }, []);
 
   // Reset page when tab changes
@@ -432,7 +436,7 @@ function PurchaseListPage() {
               Action Blocked
             </DialogTitle>
             <div className="text-base pt-4 text-foreground text-left">
-              <p className="text-sm text-muted-foreground mb-2">You cannot create a new list right now.</p>
+              <p className="text-sm text-muted-foreground mb-2">You cannot create a new list right now. Either approve/close the list or extend the deadline.</p>
               <ul className="list-disc pl-5 mt-2 mb-4 space-y-1">
                 {blockingLists.map((list: any) => (
                   <li key={list.id}>
