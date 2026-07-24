@@ -50,8 +50,22 @@ function PurchaseListPage() {
   const [tabCounts, setTabCounts] = useState({ pending: 0, active: 0, closed: 0 });
   const [reviewFilter, setReviewFilter] = useState("all");
   const [overdueListWarning, setOverdueListWarning] = useState<any | null>(null);
+  const [canCreate, setCanCreate] = useState<boolean>(true);
+  const [blockingLists, setBlockingLists] = useState<any[]>([]);
 
   const cacheRef = useRef<Record<string, any>>({});
+
+  // Separate lightweight call — only fetches 4 cols from DB
+  const fetchCanCreate = async () => {
+    try {
+      const res = await PurchaseListService.canCreateList();
+      setCanCreate(res.can_create);
+      setBlockingLists(res.blocking_lists);
+    } catch {
+      // Fail open — don't block the user if the check itself fails
+      setCanCreate(true);
+    }
+  };
 
   const fetchPaginatedLists = async (force: boolean = false) => {
     const cacheKey = `${activeTab}-${pagination.page}-${pagination.limit}-${reviewFilter}`;
@@ -83,6 +97,11 @@ function PurchaseListPage() {
     fetchPaginatedLists();
   }, [activeTab, pagination.page, pagination.limit, reviewFilter]);
 
+  // Fetch the can-create flag once on mount
+  useEffect(() => {
+    fetchCanCreate();
+  }, []);
+
   // Reset page when tab changes
   const handleTabChange = (val: string) => {
     setActiveTab(val);
@@ -97,6 +116,7 @@ function PurchaseListPage() {
       toast.success("List approved successfully");
       cacheRef.current = {}; // Clear cache on mutation
       fetchPaginatedLists(true);
+      fetchCanCreate(); // Refresh can-create status
     } catch (error) {
       toast.error("Failed to approve list");
     } finally {
@@ -127,19 +147,10 @@ function PurchaseListPage() {
   };
 
   const handleCreateNewList = () => {
-    if (activeTab === "active") {
-      const overdueLists = lists.filter(list => 
-        list.deadline && 
-        new Date(list.deadline) < new Date() &&
-        list.status !== "COMPLETED"
-      );
-      
-      if (overdueLists.length > 0) {
-        setOverdueListWarning(true);
-        return;
-      }
+    if (!canCreate) {
+      setOverdueListWarning(true);
+      return;
     }
-    
     router.push("/procurement/purchase-list/add");
   };
 
@@ -193,7 +204,7 @@ function PurchaseListPage() {
         <div onClick={handleCreateNewList} className="inline-block">
           <Button 
             className={
-              activeTab === "active" && lists.some(list => list.deadline && new Date(list.deadline) < new Date() && list.status !== "COMPLETED") 
+              !canCreate
               ? "opacity-50 cursor-not-allowed pointer-events-none" 
               : ""
             }
@@ -218,7 +229,7 @@ function PurchaseListPage() {
         </Tabs>
 
         <div className="flex items-center gap-4 shrink-0">
-          {activeTab === "active" && (
+          {(activeTab === "active" || activeTab === "pending") && (
             <div className="flex items-center gap-2">
               <p className="text-sm text-muted-foreground">Filter</p>
               <Select
@@ -233,7 +244,9 @@ function PurchaseListPage() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="pending_review">Pending Review</SelectItem>
+                  {activeTab === "active" && (
+                    <SelectItem value="pending_review">Pending Review</SelectItem>
+                  )}
                   <SelectItem value="overdue">Overdue</SelectItem>
                 </SelectContent>
               </Select>
@@ -418,16 +431,30 @@ function PurchaseListPage() {
               <AlertTriangle className="h-5 w-5" />
               Action Blocked
             </DialogTitle>
-            <DialogDescription className="text-base pt-4 text-foreground text-left">
-              You cannot create a new list right now. <br /><br />
-              There are purchase lists where the deadline has passed.
-              <br /><br />
-              Please extend the deadlines or close these lists before creating a new one.
-            </DialogDescription>
+            <div className="text-base pt-4 text-foreground text-left">
+              <p className="text-sm text-muted-foreground mb-2">You cannot create a new list right now.</p>
+              <ul className="list-disc pl-5 mt-2 mb-4 space-y-1">
+                {blockingLists.map((list: any) => (
+                  <li key={list.id}>
+                    <Link href={`/procurement/purchase-list/${list.id}`} className="text-blue-600 hover:underline font-semibold">
+                      {list.title || `List #${list.id}`}
+                    </Link>
+                    <span className="text-muted-foreground text-xs ml-2">(Deadline: {list.deadline})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOverdueListWarning(null)}>Understood</Button>
             <Button onClick={() => {
+              // If there are any blocking lists still in PENDING status, go there first
+              const hasPendingOverdue = blockingLists.some(l => l.status === "Pending");
+              if (hasPendingOverdue) {
+                setActiveTab("pending");
+              } else {
+                setActiveTab("active");
+              }
               setReviewFilter("overdue");
               setPagination(prev => ({ ...prev, page: 1 }));
               setOverdueListWarning(null);
