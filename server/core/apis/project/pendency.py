@@ -659,6 +659,9 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
 
         missing_keys = db_keys - all_file_keys
         keys_to_close = []
+        
+        today_date = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+
         for k in missing_keys:
             rec = db_data_map[k]
             if rec.app_status != "Pending" or not rec.order_date:
@@ -670,6 +673,10 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
                 if isinstance(rec.order_date, datetime)
                 else rec.order_date
             )
+
+            # Safety condition: skip closing if the order date is today
+            if order_date == today_date:
+                continue
 
             if from_date <= order_date <= to_date:
                 keys_to_close.append(k)
@@ -968,6 +975,7 @@ def get_all_order_skus(user_id, user_role):
                 ),
                 "image_url": image_url,
                 "product_name": product_name,
+                "transporter": sku.transporter,
             }
 
             # 🔹 Add sensitive fields (logic is already correct)
@@ -1092,6 +1100,7 @@ def get_closed_orders(user_id, user_role):
                 ),
                 "image_url": image_url,
                 "product_name": product_name,
+                "transporter": sku.transporter,
             }
             if can_view_sensitive:
                 item.update(
@@ -1440,11 +1449,18 @@ def update_priority(user_id, user_role):
                 {"message": "Actionable date required for priority"}, 400
             )
         try:
-            actionable_date_obj = datetime.strptime(
-                actionable_date_str, "%Y-%m-%d"
-            ).date()
+            if actionable_date_str.endswith('Z'):
+                actionable_date_str = actionable_date_str[:-1] + '+00:00'
+            actionable_date_obj = datetime.fromisoformat(actionable_date_str)
         except ValueError:
-            return APIResponse.respond({"message": "Invalid date format"}, 400)
+            try:
+                actionable_date_obj = datetime.strptime(
+                    actionable_date_str, "%Y-%m-%d"
+                ).replace(tzinfo=pytz.utc)
+            except ValueError:
+                return APIResponse.respond({"message": "Invalid date format"}, 400)
+
+    transporter = data.get("transporter")
 
     # This is the dictionary of fields to update
     update_data = {
@@ -1452,6 +1468,10 @@ def update_priority(user_id, user_role):
         "actionable_date": actionable_date_obj,
         "actionable_date_updated_at": now_ts if priority_flag else None,
     }
+
+    # Only update transporter if it is provided
+    if transporter is not None:
+        update_data["transporter"] = transporter
 
     try:
         # Extract valid keys
@@ -1542,13 +1562,18 @@ def update_remarks(user_id, user_role):
 
     if actionable_date_str:
         try:
-            actionable_date_obj = datetime.strptime(
-                actionable_date_str, "%Y-%m-%d"
-            ).date()
+            if actionable_date_str.endswith('Z'):
+                actionable_date_str = actionable_date_str[:-1] + '+00:00'
+            actionable_date_obj = datetime.fromisoformat(actionable_date_str)
         except ValueError:
-            return APIResponse.respond(
-                {"message": "Invalid date format. Use YYYY-MM-DD"}, 400
-            )
+            try:
+                actionable_date_obj = datetime.strptime(
+                    actionable_date_str, "%Y-%m-%d"
+                ).replace(tzinfo=pytz.utc)
+            except ValueError:
+                return APIResponse.respond(
+                    {"message": "Invalid date format. Use YYYY-MM-DD or ISO 8601 string"}, 400
+                )
     # Get the current time in IST
     # We set this *once* so all updated rows get the same timestamp
     # ist = pytz.timezone("Asia/Kolkata")
