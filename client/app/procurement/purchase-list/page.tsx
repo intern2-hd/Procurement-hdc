@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { PurchaseListService } from "@/middleware";
 import useStore from "@/stores/authStore";
 import { withAuth } from "@/components/auth/withAuth";
@@ -14,6 +15,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
@@ -40,11 +49,39 @@ function PurchaseListPage() {
   const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 0 });
   const [tabCounts, setTabCounts] = useState({ pending: 0, active: 0, closed: 0 });
   const [reviewFilter, setReviewFilter] = useState("all");
+  const [overdueListWarning, setOverdueListWarning] = useState<any | null>(null);
+  const [canCreate, setCanCreate] = useState<boolean>(false);
+  const [blockingLists, setBlockingLists] = useState<any[]>([]);
 
-  const fetchPaginatedLists = async () => {
+  const cacheRef = useRef<Record<string, any>>({});
+
+  // Separate lightweight call — only fetches 4 cols from DB
+  const fetchCanCreate = async () => {
+    try {
+      const res = await PurchaseListService.canCreateList();
+      setCanCreate(res.can_create);
+      setBlockingLists(res.blocking_lists);
+    } catch {
+      // Fail open — don't block the user if the check itself fails
+      setCanCreate(true);
+    }
+  };
+
+  const fetchPaginatedLists = async (force: boolean = false) => {
+    const cacheKey = `${activeTab}-${pagination.page}-${pagination.limit}-${reviewFilter}`;
+    
+    if (!force && cacheRef.current[cacheKey]) {
+      const data = cacheRef.current[cacheKey];
+      setLists(data.lists);
+      setPagination(data.pagination);
+      setTabCounts(data.tabCounts);
+      return;
+    }
+
     setIsLoading(true);
     try {
       const data = await PurchaseListService.getPaginatedLists(activeTab, pagination.page, pagination.limit, reviewFilter);
+      cacheRef.current[cacheKey] = data;
       setLists(data.lists);
       setPagination(data.pagination);
       setTabCounts(data.tabCounts);
@@ -60,6 +97,15 @@ function PurchaseListPage() {
     fetchPaginatedLists();
   }, [activeTab, pagination.page, pagination.limit, reviewFilter]);
 
+  // Fetch the can-create flag once on mount and whenever window regains focus
+  // (covers: user extends deadline or closes/approves list on the detail page)
+  useEffect(() => {
+    fetchCanCreate();
+    const handleFocus = () => fetchCanCreate();
+    window.addEventListener("focus", handleFocus);
+    return () => window.removeEventListener("focus", handleFocus);
+  }, []);
+
   // Reset page when tab changes
   const handleTabChange = (val: string) => {
     setActiveTab(val);
@@ -72,7 +118,9 @@ function PurchaseListPage() {
     try {
       await PurchaseListService.approveList(id);
       toast.success("List approved successfully");
-      fetchPaginatedLists();
+      cacheRef.current = {}; // Clear cache on mutation
+      fetchPaginatedLists(true);
+      fetchCanCreate(); // Refresh can-create status
     } catch (error) {
       toast.error("Failed to approve list");
     } finally {
@@ -100,6 +148,14 @@ function PurchaseListPage() {
     } catch (error) {
       toast.error("Failed to generate sharing link");
     }
+  };
+
+  const handleCreateNewList = () => {
+    if (!canCreate) {
+      setOverdueListWarning(true);
+      return;
+    }
+    router.push("/procurement/purchase-list/add");
   };
 
   const getStatusBadge = (status: string) => {
@@ -145,31 +201,21 @@ function PurchaseListPage() {
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="p-6 bg-background min-h-screen">
-        <div className="flex justify-between items-center mb-6">
-          <Skeleton className="h-10 w-48" />
-          <Skeleton className="h-10 w-32" />
-        </div>
-        <Skeleton className="h-10 w-full max-w-[500px] mb-6" />
-        <div className="rounded-lg shadow border overflow-hidden bg-card p-4 space-y-4">
-          <Skeleton className="h-10 w-full" />
-          {[1, 2, 3, 4, 5].map((i) => (
-            <Skeleton key={i} className="h-16 w-full" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="p-6 bg-background min-h-screen text-foreground transition-colors duration-300">
       <div className="flex justify-between items-center mb-6">
         <h1 className="text-3xl font-bold">Purchase Lists</h1>
-        <Button onClick={() => router.push("/procurement/purchase-list/add")}>
-          Create New List
-        </Button>
+        <div onClick={handleCreateNewList} className="inline-block">
+          <Button 
+            className={
+              !canCreate
+              ? "opacity-50 cursor-not-allowed pointer-events-none" 
+              : ""
+            }
+          >
+            Create New List
+          </Button>
+        </div>
       </div>
 
       <div className="flex justify-between items-center mb-6">
@@ -187,7 +233,7 @@ function PurchaseListPage() {
         </Tabs>
 
         <div className="flex items-center gap-4 shrink-0">
-          {activeTab === "active" && (
+          {(activeTab === "active" || activeTab === "pending") && (
             <div className="flex items-center gap-2">
               <p className="text-sm text-muted-foreground">Filter</p>
               <Select
@@ -197,12 +243,15 @@ function PurchaseListPage() {
                   setPagination(prev => ({ ...prev, page: 1 }));
                 }}
               >
-                <SelectTrigger className="w-[160px]">
+                <SelectTrigger className="w-[240px]">
                   <SelectValue placeholder="All" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="pending_review">Pending Review</SelectItem>
+                  {activeTab === "active" && (
+                    <SelectItem value="pending_review">Pending Review</SelectItem>
+                  )}
+                  <SelectItem value="overdue">Overdue</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -243,7 +292,15 @@ function PurchaseListPage() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {lists.length === 0 ? (
+            {isLoading ? (
+              Array.from({ length: Math.min(pagination.limit || 5, 10) }).map((_, idx) => (
+                <TableRow key={`skeleton-${idx}`}>
+                  <TableCell colSpan={8} className="py-4">
+                    <Skeleton className="h-10 w-full" />
+                  </TableCell>
+                </TableRow>
+              ))
+            ) : lists.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={8}
@@ -370,6 +427,47 @@ function PurchaseListPage() {
           </div>
         </div>
       </div>
+
+      <Dialog open={!!overdueListWarning} onOpenChange={(open) => !open && setOverdueListWarning(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="text-red-600 flex items-center gap-2">
+              <AlertTriangle className="h-5 w-5" />
+              Action Blocked
+            </DialogTitle>
+            <div className="text-base pt-4 text-foreground text-left">
+              <p className="text-sm text-muted-foreground mb-2">You cannot create a new list right now. Either approve/close the list or extend the deadline.</p>
+              <ul className="list-disc pl-5 mt-2 mb-4 space-y-1">
+                {blockingLists.map((list: any) => (
+                  <li key={list.id}>
+                    <Link href={`/procurement/purchase-list/${list.id}`} className="text-blue-600 hover:underline font-semibold">
+                      {list.title || `List #${list.id}`}
+                    </Link>
+                    <span className="text-muted-foreground text-xs ml-2">(Deadline: {list.deadline})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOverdueListWarning(null)}>Understood</Button>
+            <Button onClick={() => {
+              // If there are any blocking lists still in PENDING status, go there first
+              const hasPendingOverdue = blockingLists.some(l => l.status === "Pending");
+              if (hasPendingOverdue) {
+                setActiveTab("pending");
+              } else {
+                setActiveTab("active");
+              }
+              setReviewFilter("overdue");
+              setPagination(prev => ({ ...prev, page: 1 }));
+              setOverdueListWarning(null);
+            }}>
+              View Lists
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

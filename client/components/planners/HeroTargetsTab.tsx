@@ -49,6 +49,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   HoverCard,
   HoverCardContent,
@@ -1274,6 +1275,13 @@ export default function HeroTargetsTab() {
   const [isSaving, setIsSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+
+  // ── Export Report State ──
+  const [exportOpen, setExportOpen] = useState(false);
+  const [selectedExportChannels, setSelectedExportChannels] =
+    useState<string[]>(HERO_CHANNELS);
+  const [isExporting, setIsExporting] = useState(false);
+
   // Sort state — ordered list of active sort levels (primary, secondary, tertiary)
   const [sortCriteria, setSortCriteria] = useState<SortCriterion[]>([]);
 
@@ -1761,6 +1769,35 @@ export default function HeroTargetsTab() {
     a.download = "hero_sku_targets_template.csv";
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  // ── Export Report ──
+  const handleExportReport = async () => {
+    if (selectedExportChannels.length === 0) {
+      toast.error("Please select at least one channel to export");
+      return;
+    }
+    setIsExporting(true);
+    try {
+      const blob = await HeroPlannerService.exportReport(
+        selectedMonth,
+        selectedExportChannels,
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Hero_Channel_Report_${selectedMonth}.xlsx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setExportOpen(false);
+      toast.success("Report downloaded successfully");
+    } catch (err: any) {
+      toast.error(
+        err?.body?.data?.error || err?.body?.error || "Failed to export report",
+      );
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   // ── Past month = read-only ──
@@ -2353,6 +2390,19 @@ export default function HeroTargetsTab() {
               title="Past month is permanently read-only"
             >
               <Lock className="h-4 w-4" />
+            </Button>
+          )}
+
+          {/* Export Report Button (Only visible for current/past months) */}
+          {selectedMonth <= CURRENT_MONTH && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-2 h-9 font-medium shadow-sm hover:bg-accent hover:text-accent-foreground transition-all"
+              onClick={() => setExportOpen(true)}
+            >
+              <Download className="h-4 w-4" />
+              Export Report
             </Button>
           )}
 
@@ -3381,6 +3431,86 @@ export default function HeroTargetsTab() {
         showUploadOptions={false}
         onUpload={handleBulkUpload}
       />
+
+      {/* ── Export Report Dialog ── */}
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Export Channel Report</DialogTitle>
+            <DialogDescription>
+              Select the channels to include in the report. Each channel will have
+              its own sheet.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="flex items-center justify-between pb-2 border-b">
+              <span className="text-sm font-medium">Select Channels</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (selectedExportChannels.length === HERO_CHANNELS.length) {
+                    setSelectedExportChannels([]);
+                  } else {
+                    setSelectedExportChannels([...HERO_CHANNELS]);
+                  }
+                }}
+              >
+                {selectedExportChannels.length === HERO_CHANNELS.length
+                  ? "Deselect All"
+                  : "Select All"}
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              {HERO_CHANNELS.map((ch) => (
+                <div key={ch} className="flex items-center space-x-2">
+                  <Checkbox
+                    id={`export-ch-${ch}`}
+                    checked={selectedExportChannels.includes(ch)}
+                    onCheckedChange={(checked) => {
+                      if (checked) {
+                        setSelectedExportChannels((prev) => [...prev, ch]);
+                      } else {
+                        setSelectedExportChannels((prev) =>
+                          prev.filter((c) => c !== ch),
+                        );
+                      }
+                    }}
+                  />
+                  <label
+                    htmlFor={`export-ch-${ch}`}
+                    className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                  >
+                    {ch}
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setExportOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleExportReport}
+              disabled={selectedExportChannels.length === 0 || isExporting}
+              className="gap-2"
+            >
+              {isExporting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  Download
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
