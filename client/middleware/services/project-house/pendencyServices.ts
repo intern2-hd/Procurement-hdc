@@ -27,6 +27,7 @@ export type OrderSku = {
   actionable_date?: string | null;
   image_url?: string | null;
   product_name?: string | null;
+  transporter?: string | null; // 🔹 Added
 };
 
 export type SkuSummary = {
@@ -83,6 +84,7 @@ export type UpdatePriorityPayload = {
   }>;
   priority_flag: boolean;
   actionable_date?: string;
+  transporter?: string;
 };
 export type UpdateRemarksPayload = {
   items: Array<{

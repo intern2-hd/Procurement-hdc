@@ -894,7 +894,9 @@ def list_pb_uploaded_entries(user_id, user_role):
         # Combine Filters
         # ---------------------------
         base_filter = and_(
-            GateEntry.location == location, or_(standard_pb, skipped_grn_pb, status_pb)
+            GateEntry.location == location, 
+            GateEntry.status != "pending_receipt_approval",
+            or_(standard_pb, skipped_grn_pb, status_pb)
         )
 
         # 🔍 Global search filter
@@ -1462,7 +1464,11 @@ def update_gate_entry_extra(user_id, user_role, id):
             }
             # The dropdown will likely send "1: Finished good"
             prefix = str(material_type).split(":")[0].strip()
-            owner_emails = email_mapping.get(prefix, [])
+            
+            if entry.location == "Delhi":
+                owner_emails = ["veerendra.kumar@hairdramacompany.com"]
+            else:
+                owner_emails = email_mapping.get(prefix, [])
 
             if owner_emails:
                 try:

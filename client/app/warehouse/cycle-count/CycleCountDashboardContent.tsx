@@ -160,6 +160,33 @@ export default function CycleCountDashboardContent({
   // Local state for tracking which batch is loading
   const [loadingBatchId, setLoadingBatchId] = useState<number | null>(null);
 
+  const [dragActive, setDragActive] = useState<"transaction" | "sales" | "movement" | "adjustment" | null>(null);
+
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDrop = (e: React.DragEvent, type: "transaction" | "sales" | "movement" | "adjustment") => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(null);
+    if (creatingBatch) return;
+
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      const file = e.dataTransfer.files[0];
+      if (type === "transaction" && !salesFile && !movementFile && !adjustmentFile) {
+        setTransactionFile(file);
+      } else if (type === "sales" && !transactionFile) {
+        setSalesFile(file);
+      } else if (type === "movement" && !transactionFile) {
+        setMovementFile(file);
+      } else if (type === "adjustment" && !transactionFile) {
+        setAdjustmentFile(file);
+      }
+    }
+  };
+
   // Initialize rectified physical inputs when selectedBatch changes
   React.useEffect(() => {
     if (selectedBatch) {
@@ -1376,7 +1403,13 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     {/* Single Transaction File */}
-                    <div className="flex items-center justify-between p-3.5 bg-indigo-50/40 dark:bg-indigo-950/10 rounded-xl border border-indigo-100 dark:border-indigo-900/60">
+                    <div 
+                      className={`flex items-center justify-between p-3.5 bg-indigo-50/40 dark:bg-indigo-950/10 rounded-xl border transition-colors ${dragActive === 'transaction' ? 'border-indigo-500 border-dashed bg-indigo-100/50 dark:bg-indigo-900/30' : 'border-indigo-100 dark:border-indigo-900/60'}`}
+                      onDragEnter={(e) => { handleDrag(e); setDragActive('transaction'); }}
+                      onDragOver={handleDrag}
+                      onDragLeave={(e) => { handleDrag(e); setDragActive(null); }}
+                      onDrop={(e) => handleDrop(e, 'transaction')}
+                    >
                       <div className="flex items-center gap-2.5">
                         <FileSpreadsheet className="text-indigo-500 dark:text-indigo-400 h-6 w-6" />
                         <div>
@@ -1411,7 +1444,13 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     {/* Sales Data */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div 
+                      className={`flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border transition-colors ${dragActive === 'sales' ? 'border-indigo-500 border-dashed bg-indigo-50/50 dark:bg-indigo-900/20' : 'border-slate-200 dark:border-slate-800'}`}
+                      onDragEnter={(e) => { handleDrag(e); setDragActive('sales'); }}
+                      onDragOver={handleDrag}
+                      onDragLeave={(e) => { handleDrag(e); setDragActive(null); }}
+                      onDrop={(e) => handleDrop(e, 'sales')}
+                    >
                       <div className="flex items-center gap-2.5">
                         <FileSpreadsheet className="text-indigo-655 dark:text-indigo-400 h-6 w-6 opacity-75" />
                         <div>
@@ -1434,7 +1473,13 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     {/* Stock Movement Bin to Bin */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div 
+                      className={`flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border transition-colors ${dragActive === 'movement' ? 'border-indigo-500 border-dashed bg-indigo-50/50 dark:bg-indigo-900/20' : 'border-slate-200 dark:border-slate-800'}`}
+                      onDragEnter={(e) => { handleDrag(e); setDragActive('movement'); }}
+                      onDragOver={handleDrag}
+                      onDragLeave={(e) => { handleDrag(e); setDragActive(null); }}
+                      onDrop={(e) => handleDrop(e, 'movement')}
+                    >
                       <div className="flex items-center gap-2.5">
                         <FileSpreadsheet className="text-emerald-600 dark:text-emerald-400 h-6 w-6 opacity-75" />
                         <div>
@@ -1457,7 +1502,13 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     {/* Stock Adjustment Report */}
-                    <div className="flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div 
+                      className={`flex items-center justify-between p-3.5 bg-slate-50 dark:bg-slate-900/50 rounded-xl border transition-colors ${dragActive === 'adjustment' ? 'border-indigo-500 border-dashed bg-indigo-50/50 dark:bg-indigo-900/20' : 'border-slate-200 dark:border-slate-800'}`}
+                      onDragEnter={(e) => { handleDrag(e); setDragActive('adjustment'); }}
+                      onDragOver={handleDrag}
+                      onDragLeave={(e) => { handleDrag(e); setDragActive(null); }}
+                      onDrop={(e) => handleDrop(e, 'adjustment')}
+                    >
                       <div className="flex items-center gap-2.5">
                         <FileSpreadsheet className="text-amber-600 dark:text-amber-400 h-6 w-6 opacity-75" />
                         <div>
