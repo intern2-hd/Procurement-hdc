@@ -19,42 +19,42 @@ export function StaleDataWarning() {
   const [staleItems, setStaleItems] = useState<
     { name: string; time: string | null; owner: string }[]
   >([]);
+  const [hasFetched, setHasFetched] = useState(false);
 
   const { inventoryTime, poTime, vinculumTime, pendencyTime, fetchTimestamps } =
     useTimestampStore();
 
   useEffect(() => {
-    fetchTimestamps();
+    // Force-fetch fresh timestamps on mount.
+    // Only mark hasFetched=true if the fetch actually succeeded (returned true).
+    fetchTimestamps().then((success) => {
+      if (success) setHasFetched(true);
+    });
   }, [fetchTimestamps]);
 
   useEffect(() => {
-    // Check if any timestamps are > 24 hours old
-    const checkStale = () => {
-      const items = [
-        { name: "Tally Inventory", time: inventoryTime, owner: "Bhaskar" },
-        { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
-        { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
-        { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
-      ];
+    // Only evaluate staleness AFTER the fresh fetch has completed.
+    // This prevents the popup from firing on stale localStorage-hydrated values.
+    if (!hasFetched) return;
 
-      const stale = items.filter((item) => {
-        if (!item.time) return false;
-        const diff = differenceInHours(new Date(), new Date(item.time));
-        return diff > 24;
-      });
+    const items = [
+      { name: "Tally Inventory", time: inventoryTime, owner: "Bhaskar" },
+      { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
+      { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
+      { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
+    ];
 
-      if (stale.length > 0) {
-        setStaleItems(stale);
-        setOpen(true);
-      }
-    };
+    const stale = items.filter((item) => {
+      if (!item.time) return false;
+      const diff = differenceInHours(new Date(), new Date(item.time));
+      return diff > 24;
+    });
 
-    // We wait for timestamps to be fetched (if they are null, they are either fetching or missing)
-    // Only check if we have at least one fetched (we could be more strict, but this works)
-    if (inventoryTime || poTime || vinculumTime || pendencyTime) {
-      checkStale();
+    if (stale.length > 0) {
+      setStaleItems(stale);
+      setOpen(true);
     }
-  }, [inventoryTime, poTime, vinculumTime, pendencyTime]);
+  }, [hasFetched, inventoryTime, poTime, vinculumTime, pendencyTime]);
 
   return (
     <Dialog open={open}>
