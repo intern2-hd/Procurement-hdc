@@ -293,7 +293,7 @@ def print_barcode(user, role):
 
                     category=category[i],
                     
-                    mfd=(mfd[i] if mfd and i < len(mfd) else None),
+                    # mfd=(mfd[i] if mfd and i < len(mfd) else None),
 
                     copies=quantity[i],
 
