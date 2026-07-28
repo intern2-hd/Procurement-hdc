@@ -86,6 +86,11 @@ def print_barcode(user, role):
             []
         )
 
+        mfd = data.get(
+            "mfd",
+            []
+        )
+
         # =========================================================
         # SWIGGY FINAL LABEL DATA
         # =========================================================
@@ -287,6 +292,8 @@ def print_barcode(user, role):
                     barcode_data=barcode[i],
 
                     category=category[i],
+                    
+                    mfd=(mfd[i] if mfd and i < len(mfd) else None),
 
                     copies=quantity[i],
 

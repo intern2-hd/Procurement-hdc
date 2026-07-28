@@ -7,21 +7,36 @@ from core.libs.user_helper import role_required
 from core.models.procurement.inventory import Inventory
 from sqlalchemy import text
 from .schemas import inventorys_schema
-import pandas as pd
 
-import tracemalloc
-import psutil
+# Lightweight stdlib — kept at module level
 import os
 import gc
 
+# Heavy libraries (pandas, psutil, openpyxl) are lazy-loaded inside functions.
+# Saves ~80-100 MB of idle RSS on the 512 MB Render server.
+
+# Shared upload lock helpers (Redis-backed, works across all Gunicorn workers).
+# Imported from upload_lock.py — NOT from open_purchase_order.py —
+# to avoid a cross-blueprint circular import that breaks CSV/XLSX processing.
+from core.apis.procurement.upload_lock import (
+    _acquire_upload_lock,
+    _release_upload_lock,
+    _get_upload_lock_status,
+)
+
+inventory_resources = Blueprint("inventory_resources", __name__)
+
 
 def log_memory_usage(label=""):
+    """Lazy-load psutil to avoid importing it at module start."""
+    import psutil
     process = psutil.Process(os.getpid())
     mem = process.memory_info().rss / (1024 * 1024)  # in MB
     print(f"[MEMORY] {label} - RSS Memory Usage: {mem:.2f} MB")
 
 
 def format_quantity(value):
+    import pandas as pd
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -29,6 +44,7 @@ def format_quantity(value):
 
 
 def format_value(value):
+    import pandas as pd
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -36,13 +52,11 @@ def format_value(value):
 
 
 def format_value_add(value):
+    import pandas as pd
     if pd.isna(value) or str(value).strip() == "":
         return 0
     else:
         return round(float(value), 2)
-
-
-inventory_resources = Blueprint("inventory_resources", __name__)
 
 
 @inventory_resources.route("/list", methods=["GET"], strict_slashes=False)
@@ -97,19 +111,42 @@ def get_last_upload_time(user_id, user_role):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+@inventory_resources.route("/bulk/status", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9])
+def get_bulk_upload_status(user_id, user_role):
+    """Poll endpoint: returns whether any bulk upload is currently running.
+    Frontend uses this to disable upload buttons globally for all users.
+    """
+    return APIResponse.respond(_get_upload_lock_status(), 200)
+
+
 @inventory_resources.route("/bulk", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
 def bulk_upload(user_id, user_role):
-    """Memory-optimized bulk Upload Inventory data."""
+    """Memory-optimized bulk Upload Inventory data.
+    Protected by a global Redis lock — returns 409 if another upload is already running.
+    """
     import tempfile
-    import os
-    import gc
+
+    # --- Global upload lock check (prevents concurrent uploads on 512 MB Render) ---
+    if not _acquire_upload_lock("inventory"):
+        status = _get_upload_lock_status()
+        return APIResponse.respond(
+            {
+                "message": f"Another upload ({status.get('type', 'unknown')}) is already in progress. Please wait for it to finish.",
+                "locked": True,
+                "started_at": status.get("started_at"),
+            },
+            409,
+        )
 
     log_memory_usage("Start of bulk_upload")
 
     files = request.files
     if "file" not in files:
+        _release_upload_lock()
         return APIResponse.respond({"message": "No file was uploaded"}, 400)
 
     file = files["file"]
@@ -149,7 +186,12 @@ def bulk_upload(user_id, user_role):
                 ]
             )
         ).all()
+        # Build a sku-keyed dict for O(1) lookup during stock sync
+        # (avoids the second Product.query later)
         target_skus = {p.sku.strip().lower() for p in target_products if p.sku}
+        target_products_by_sku = {
+            p.sku.strip().lower(): p for p in target_products if p.sku
+        }
         stock_updates = {}  # To collect {sku: quantity}
 
         # Process file in streaming chunks
@@ -160,27 +202,15 @@ def bulk_upload(user_id, user_role):
         # After successful inventory import, sync the stock in one shot
         if stock_updates:
             try:
-                # Re-fetch products fresh here to avoid DetachedInstanceError
-                sync_targets = Product.query.filter(
-                    Product.type.in_(
-                        [
-                            TypeEnum.raw_material,
-                            TypeEnum.packaging,
-                            TypeEnum.semi_finished,
-                        ]
-                    )
-                ).all()
-
+                # Use the already-fetched target_products_by_sku dict — no second DB query needed
                 updated_count = 0
-                for product in sync_targets:
+                for sku_key, product in target_products_by_sku.items():
                     # 1. Reset to 0 first (as requested)
                     product.available_stock = 0
 
-                    # 2. Update if SKU in file and quantity is positive (handled in process_chunk)
-                    sku_key = product.sku.strip().lower()
+                    # 2. Update if SKU in file and quantity is positive
                     if sku_key in stock_updates:
                         qty = stock_updates[sku_key]
-                        # Only update if quantity is positive (negatives were normalized to 0 in process_chunk)
                         product.available_stock = int(qty or 0)
                         from core.libs import helpers
 
@@ -225,6 +255,7 @@ def bulk_upload(user_id, user_role):
             rollback_db=True, error=f"Bulk upload failed: {e}"
         )
     finally:
+        _release_upload_lock()  # Always release — even on crash/exception
         # Clean up temp file
         if temp_file and os.path.exists(temp_file_path):
             os.unlink(temp_file_path)
@@ -233,10 +264,10 @@ def bulk_upload(user_id, user_role):
 
 def validate_file_headers(file_path, filename):
     """Validate headers with minimal memory usage"""
+    import pandas as pd
     try:
         # Read only the header rows needed for validation
         if filename.endswith(".xlsx"):
-            # Read only first 10 rows for header validation
             df_header = pd.read_excel(file_path, header=None, nrows=10, skiprows=7)
         elif filename.endswith(".csv"):
             df_header = pd.read_csv(file_path, header=None, nrows=10, skiprows=7)
@@ -310,6 +341,7 @@ def process_file_in_chunks(file_path, filename, target_skus, stock_updates):
             )
         elif filename.endswith(".csv"):
             # CSV files support native chunking
+            import pandas as pd
             chunk_iterator = pd.read_csv(
                 file_path,
                 header=None,
@@ -350,65 +382,80 @@ def process_file_in_chunks(file_path, filename, target_skus, stock_updates):
 def process_excel_in_chunks(
     file_path, chunk_size, batch_size, target_skus, stock_updates
 ):
-    """Process Excel files in chunks (Excel doesn't support native chunking)"""
+    """
+    Memory-optimized Excel processing using openpyxl read_only streaming.
+    Avoids re-reading the entire .xlsx file on every chunk iteration —
+    instead streams one row at a time and dispatches to process_chunk.
+    """
+    import openpyxl
+    import pandas as pd
+
+    HEADER_SKIP_ROWS = 9  # rows to skip (matches original skiprows=9)
     imported_count = 0
+    chunk_rows = []
+    row_index = 0
+    chunk_num = 0
+
+    wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+    ws = wb.active
 
     try:
-        # First, get total row count without loading entire file
-        df_info = pd.read_excel(file_path, header=None, nrows=0)
+        for row in ws.iter_rows(values_only=True):
+            row_index += 1
+            if row_index <= HEADER_SKIP_ROWS:
+                continue  # skip header / metadata rows
 
-        # Read file in chunks by specifying row ranges
-        start_row = 9  # Skip headers + first data row
-        chunk_num = 0
+            chunk_rows.append(list(row))
 
-        while True:
-            try:
-                # Read only a small chunk of rows
-                chunk = pd.read_excel(
-                    file_path, header=None, skiprows=start_row, nrows=chunk_size
-                )
+            if len(chunk_rows) >= chunk_size:
+                chunk_df = pd.DataFrame(chunk_rows)
+                chunk_rows = []  # free the raw buffer immediately
 
-                if chunk.empty:
-                    break
+                if not chunk_df.empty:
+                    chunk_num += 1
+                    print(
+                        f"Processing Excel chunk {chunk_num}, rows ~{(chunk_num - 1) * chunk_size} to {chunk_num * chunk_size}"
+                    )
+                    imported_count += process_chunk(
+                        chunk_df, batch_size, target_skus, stock_updates
+                    )
 
-                print(
-                    f"Processing Excel chunk {chunk_num + 1}, rows {start_row} to {start_row + len(chunk)}"
-                )
-                imported_count += process_chunk(
-                    chunk, batch_size, target_skus, stock_updates
-                )
-
-                # Move to next chunk
-                start_row += chunk_size
-                chunk_num += 1
-
-                # Clean up
-                del chunk
+                del chunk_df
                 gc.collect()
                 log_memory_usage(
                     f"After Excel chunk {chunk_num}, imported {imported_count} items"
                 )
 
-            except Exception as e:
-                if "Worksheet index" in str(e) or chunk.empty:
-                    break  # End of file
-                raise e
+        # Process any remaining rows that didn't fill a complete chunk
+        if chunk_rows:
+            chunk_df = pd.DataFrame(chunk_rows)
+            chunk_rows = []
+            if not chunk_df.empty:
+                chunk_num += 1
+                print(f"Processing final Excel chunk {chunk_num}")
+                imported_count += process_chunk(
+                    chunk_df, batch_size, target_skus, stock_updates
+                )
+            del chunk_df
+            gc.collect()
 
-        return APIResponse.respond(
-            {
-                "message": f"Inventory updated successfully! Imported {imported_count} items."
-            },
-            200,
-        )
+    finally:
+        wb.close()  # Always release the file handle
 
-    except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True, error=f"Excel processing failed: {e}"
-        )
+    return APIResponse.respond(
+        {
+            "message": f"Inventory updated successfully! Imported {imported_count} items."
+        },
+        200,
+    )
 
 
 def process_chunk(chunk, batch_size, target_skus, stock_updates):
-    """Process a single chunk of data in smaller batches"""
+    """Process a single chunk of data in smaller batches.
+    Uses to_dict('records') instead of iterrows() for significantly
+    faster, lower-memory row iteration.
+    """
+    import pandas as pd
     imported_count = 0
 
     # Process chunk in smaller batches
@@ -417,16 +464,15 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
         batch = chunk.iloc[start_idx:end_idx]
 
         inventory_items = []
-        for _, row in batch.iterrows():
+        # to_dict("records") is much faster and more memory-efficient than iterrows()
+        # because iterrows() creates a full pandas Series object per row
+        for row in batch.to_dict("records"):
             try:
-                if pd.isna(row[0]) or "Grand Total" in str(row[0]):
+                raw_sku = row[0]
+                if pd.isna(raw_sku) or "Grand Total" in str(raw_sku):
                     continue
 
                 # Clean SKU: handle numbers and strings correctly
-                raw_sku = row[0]
-                if pd.isna(raw_sku):
-                    continue
-
                 if isinstance(raw_sku, float) and raw_sku == int(raw_sku):
                     sku = str(int(raw_sku))
                 else:

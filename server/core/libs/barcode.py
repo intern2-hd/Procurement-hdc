@@ -211,14 +211,16 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 
 
 
+# Nilesh -MFD: chnage barcode ...
 
-
-# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, mfd=None, copies=1, x_offset=6, y_offset=4):
 #     """
 #     Minimal Label with adjusted barcode text spacing.
 #     Increases the gap between the bars and the human-readable digits.
 #     """
 #     for _ in range(int(copies)):
+
+#         mfd = "JULY 2026"
 #         # 1. TOP ROW - Keep this at the top
 #         top_y = height - y_offset - 10 
         
@@ -246,7 +248,13 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 #         # CHANGED: Increased offset to -15 to move text more below the bars
 #         c.drawCentredString(width / 2, bc_y - 15, str(barcode_data))
 
+#         if mfd:
+#             # 4. MFD TEXT
+#             c.setFont("Helvetica-Bold", 11)
+#             c.drawString(x_offset, bc_y - 26, f"MFD: {mfd}")
+
 #         c.showPage()
+
 
 # custom draw label set-0348
 

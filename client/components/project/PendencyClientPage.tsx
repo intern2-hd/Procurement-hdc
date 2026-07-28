@@ -14,6 +14,7 @@ import { UsersService } from "@/middleware";
 import { Product, ProductsService } from "@/middleware";
 import { AddPlaceholderOrderDialog } from "./AddPlaceholderOrderDialog";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { OrderSummary } from "../order-summary";
 
 // 🔹 Import our NEW dialog (adjust the path if needed)
@@ -114,6 +115,7 @@ function PendencyClientPage() {
   const [isRemarksDialogOpen, setIsRemarksDialogOpen] = useState(false);
   const [isPriorityDialogOpen, setIsPriorityDialogOpen] = useState(false);
   const [actionableDate, setActionableDate] = useState<Date | undefined>(undefined);
+  const [transporter, setTransporter] = useState<string>("");
   const userRole = useStore((state) => state.user?.role);
   const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
@@ -508,6 +510,7 @@ function PendencyClientPage() {
     if (priorityFlag && !actionDate) {
       // User clicked "Mark as Priority", so we open the dialog
       setActionableDate(undefined); // Reset date to today
+      setTransporter(""); // Reset transporter
       setIsPriorityDialogOpen(true);
       return; // Stop here, wait for dialog input
     }
@@ -531,6 +534,7 @@ function PendencyClientPage() {
         items: itemsToUpdate,
         priority_flag: priorityFlag,
         actionable_date: formattedDate, // Pass the date (or undefined)
+        transporter: transporter || undefined,
       });
 
       toast.success(
@@ -550,6 +554,7 @@ function PendencyClientPage() {
             actionable_date: priorityFlag ? newActionableDate : sku.actionable_date,
             actionable_date_updated_at:
               res.actionable_date_updated_at || new Date().toISOString(),
+            transporter: priorityFlag && transporter ? transporter : sku.transporter,
           };
         }
         return sku;
@@ -1031,7 +1036,6 @@ function PendencyClientPage() {
               <Label htmlFor="actionable-date" className="text-right">
                 Date
               </Label>
-              {/* 2. Make DatePicker span 3 columns and add an id */}
               <div className="col-span-3">
                 <DatePicker
                   id="actionable-date"
@@ -1039,6 +1043,20 @@ function PendencyClientPage() {
                   onChange={setActionableDate}
                   placeholder="Select a date"
                   className="w-full" // 3. Make it full-width
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-4 items-center gap-4">
+              <Label htmlFor="transporter" className="text-right">
+                Transporter
+              </Label>
+              <div className="col-span-3">
+                <Input
+                  id="transporter"
+                  value={transporter}
+                  onChange={(e) => setTransporter(e.target.value)}
+                  placeholder="e.g. Blue Dart"
+                  className="w-full"
                 />
               </div>
             </div>

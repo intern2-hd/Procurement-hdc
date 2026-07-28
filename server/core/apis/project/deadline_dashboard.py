@@ -16,19 +16,17 @@ from datetime import date
 deadline_dashboard_bp = Blueprint("deadline_dashboard_bp", __name__)
 
 
-# ─── Helper: serialize a pendency row ───────────────────────────────────────
-def _serialize_pendency(sku, image_url, product_name, today):
+def _serialize_pendency_group(sku, today):
     actionable = sku.actionable_date
-    days_overdue = (today - actionable).days if actionable and actionable < today else 0
+    actionable_date = actionable.date() if hasattr(actionable, 'date') else actionable
+    days_overdue = (today - actionable_date).days if actionable_date and actionable_date < today else 0
 
     return {
         "item_type": "pendency",
         "extern_order_no": sku.extern_order_no,
-        "sku": sku.sku,
-        "total_qty": sku.total_qty,
-        "open_qty": sku.open_qty,
-        "allocated_qty": sku.allocated_qty,
-        "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+        "customer_name": sku.customer_name,
+        "order_date": sku.order_date.isoformat() if sku.order_date else None,
+        "order_status": sku.order_status,
         "priority_flag": sku.priority_flag,
         "actionable_date": actionable.isoformat() if actionable else None,
         "actionable_date_updated_at": (
@@ -40,12 +38,9 @@ def _serialize_pendency(sku, image_url, product_name, today):
         "remarks_updated_at": (
             sku.remarks_updated_at.isoformat() if sku.remarks_updated_at else None
         ),
-        "order_date": sku.order_date.isoformat() if sku.order_date else None,
-        "order_status": sku.order_status,
-        "customer_name": sku.customer_name,
-        "product_name": product_name,
-        "image_url": image_url,
+        "transporter": getattr(sku, 'transporter', None),
         "days_overdue": days_overdue,
+        "skus": []
     }
 
 
@@ -109,33 +104,75 @@ def get_deadline_dashboard(user_id, user_role):
             .order_by(OrderSku.actionable_date.asc().nullslast())
         )
 
+        pendency_grouped = {}
+
+        for sku, image_url, product_name in pendency_query.all():
+            ext_order = sku.extern_order_no
+            if ext_order not in pendency_grouped:
+                item = _serialize_pendency_group(sku, today)
+
+                # Add sensitive fields if allowed
+                if can_view_sensitive:
+                    item["phone_number"] = sku.phone_number
+                    item["order_type"] = sku.order_type
+                    item["order_amount"] = sku.order_amount
+                    item["ship_city"] = sku.ship_city
+                    item["ship_by_date"] = (
+                        sku.ship_by_date.isoformat() if sku.ship_by_date else None
+                    )
+                
+                # Keep the original actionable_date around for bucketing later
+                pendency_grouped[ext_order] = {
+                    "item": item,
+                    "action_date_val": sku.actionable_date
+                }
+            else:
+                # Merge and deduplicate remarks if this SKU has different remarks
+                existing_remarks = pendency_grouped[ext_order]["item"]["remarks"]
+                new_remarks = sku.remarks
+                if new_remarks:
+                    if not existing_remarks:
+                        pendency_grouped[ext_order]["item"]["remarks"] = new_remarks
+                    else:
+                        combined = existing_remarks.split('\n') + new_remarks.split('\n')
+                        seen = set()
+                        deduped = []
+                        for line in combined:
+                            line = line.strip()
+                            if line and line not in seen:
+                                seen.add(line)
+                                deduped.append(line)
+                        pendency_grouped[ext_order]["item"]["remarks"] = '\n'.join(deduped)
+
+            # Append SKU details to the group
+            pendency_grouped[ext_order]["item"]["skus"].append({
+                "sku": sku.sku,
+                "total_qty": sku.total_qty,
+                "open_qty": sku.open_qty,
+                "allocated_qty": sku.allocated_qty,
+                "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+                "product_name": product_name,
+                "image_url": image_url,
+            })
+
         pendency_today = []
         pendency_overdue = []
         pendency_upcoming = []
 
-        for sku, image_url, product_name in pendency_query.all():
-            item = _serialize_pendency(sku, image_url, product_name, today)
+        for group in pendency_grouped.values():
+            item = group["item"]
+            action_date_val = group["action_date_val"]
 
-            # Add sensitive fields if allowed
-            if can_view_sensitive:
-                item["phone_number"] = sku.phone_number
-                item["order_type"] = sku.order_type
-                item["order_amount"] = sku.order_amount
-                item["ship_city"] = sku.ship_city
-                item["ship_by_date"] = (
-                    sku.ship_by_date.isoformat() if sku.ship_by_date else None
-                )
-
-            action_date = sku.actionable_date
-            if action_date is None:
-                # Items without a date go to upcoming
+            if action_date_val is None:
                 pendency_upcoming.append(item)
-            elif action_date == today:
-                pendency_today.append(item)
-            elif action_date < today:
-                pendency_overdue.append(item)
             else:
-                pendency_upcoming.append(item)
+                action_date = action_date_val.date() if hasattr(action_date_val, 'date') else action_date_val
+                if action_date == today:
+                    pendency_today.append(item)
+                elif action_date < today:
+                    pendency_overdue.append(item)
+                else:
+                    pendency_upcoming.append(item)
 
         # ── 2. TICKETS: PMN & Customization with deadlines ───────────────
         target_ticket_types = [
@@ -293,15 +330,14 @@ def add_dashboard_remark(user_id, user_role):
 
         elif item_type == "pendency":
             extern_order_no = data.get("extern_order_no", "").strip().upper()
-            sku = data.get("sku", "").strip().upper()
 
-            if not extern_order_no or not sku:
+            if not extern_order_no:
                 return APIResponse.respond(
-                    {"message": "extern_order_no and sku are required"}, 400
+                    {"message": "extern_order_no is required"}, 400
                 )
 
-            order_sku = OrderSku.get_by_key(extern_order_no, sku)
-            if not order_sku:
+            order_skus = OrderSku.query.filter_by(extern_order_no=extern_order_no).all()
+            if not order_skus:
                 return APIResponse.respond(
                     {"message": "Pendency item not found"}, 404
                 )
@@ -313,12 +349,13 @@ def add_dashboard_remark(user_id, user_role):
             now = datetime.now(pytz.timezone("Asia/Kolkata"))
             new_entry = f"[{now.strftime('%Y-%m-%d %H:%M')} | {user_name}]: {remark}"
 
-            if order_sku.remarks:
-                order_sku.remarks = f"{order_sku.remarks}\n{new_entry}"
-            else:
-                order_sku.remarks = new_entry
-
-            order_sku.remarks_updated_at = datetime.now(pytz.utc)
+            for order_sku in order_skus:
+                if order_sku.remarks:
+                    order_sku.remarks = f"{order_sku.remarks}\n{new_entry}"
+                else:
+                    order_sku.remarks = new_entry
+                order_sku.remarks_updated_at = datetime.now(pytz.utc)
+                
             db.session.commit()
 
             # Clear pendency caches
@@ -329,10 +366,11 @@ def add_dashboard_remark(user_id, user_role):
             cache.delete("actions:sensitive")
             cache.delete("actions:non-sensitive")
 
+            # We can return the updated remarks from the first sku since they should be identical
             return APIResponse.respond(
                 {
-                    "message": f"Remark added to pendency {extern_order_no}/{sku}",
-                    "remarks": order_sku.remarks,
+                    "message": f"Remark added to pendency group {extern_order_no}",
+                    "remarks": order_skus[0].remarks if order_skus else new_entry,
                 },
                 200,
             )

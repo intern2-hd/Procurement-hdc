@@ -44,6 +44,9 @@ function MRsPage() {
   const [allOwners, setAllOwners] = useState<Array<any>>([]);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isUploadLocked, setIsUploadLocked] = useState(false);
+  const [uploadLockType, setUploadLockType] = useState<string | null>(null);
 
   const { globalVendors, globalMRType, globalOwners, setDropdowns } =
     useProcurementDropdownStore();
@@ -136,6 +139,22 @@ function MRsPage() {
     fetchLastUploadTime();
   }, [showAll]);
 
+  // Continuous polling every 5s to sync lock state across all users
+  useEffect(() => {
+    const checkLock = async () => {
+      try {
+        const status = await InventoryService.getUploadStatus();
+        setIsUploadLocked(status.locked);
+        setUploadLockType(status.type);
+      } catch {
+        // silently ignore
+      }
+    };
+    checkLock();
+    const interval = setInterval(checkLock, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
   // Filter MRs based on search term
   const filteredMRs = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -154,20 +173,31 @@ function MRsPage() {
 
   // Function to implement on file upload Inventory
   const handleFileUpload = async (file: File) => {
+    setIsUploading(true);
     try {
       const res = await InventoryService.postBulkInventory(file);
       invalidateCache();
       toast.success("File uploaded successfully!");
-      fetchLastUploadTime();
     } catch (err: any) {
       console.error("Inventory Uploading Error: ", err);
-      if (err.status == 422) {
+      if (err.status === 409) {
+        toast.error("Another upload is already in progress. Please wait.");
+      } else if (err.status == 422) {
         toast.error("Wrong File Structure");
       } else if (err.status == 400) {
         toast.error("Unsupported File Format");
       } else {
         toast.error(err.message);
       }
+    } finally {
+      setIsUploading(false);
+      // Re-sync immediately after our upload finishes
+      try {
+        const status = await InventoryService.getUploadStatus();
+        setIsUploadLocked(status.locked);
+        setUploadLockType(status.type);
+      } catch { /* ignore */ }
+      fetchLastUploadTime();
     }
   };
 
@@ -227,10 +257,36 @@ function MRsPage() {
 
           <div className="flex items-center gap-4">
             <div className="flex flex-col items-end gap-1">
-              <Button onClick={() => setUploadDialogOpen(true)}>
-                Upload Inventory
+              <Button
+                onClick={async () => {
+                  if (isUploading || isUploadLocked) return;
+                  const tid = toast.loading("Checking lock status...");
+                  try {
+                    const status = await InventoryService.getUploadStatus();
+                    toast.dismiss(tid);
+                    if (status.locked) {
+                      setIsUploadLocked(true);
+                      setUploadLockType(status.type);
+                      toast.error(`Another upload (${status.type}) is already in progress. Please wait.`);
+                    } else {
+                      setUploadDialogOpen(true);
+                    }
+                  } catch {
+                    toast.dismiss(tid);
+                    setUploadDialogOpen(true);
+                  }
+                }}
+                disabled={isUploading || isUploadLocked}
+                title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress` : undefined}
+              >
+                {isUploading ? "Uploading..." : isUploadLocked ? `Locked (${uploadLockType})` : "Upload Inventory"}
               </Button>
-              {lastUploadTime && (
+              {isUploadLocked && (
+                <span className="text-[10px] text-amber-500 font-medium">
+                  {uploadLockType === "inventory" ? "Inventory" : "PO"} upload running — locked for all users
+                </span>
+              )}
+              {lastUploadTime && !isUploadLocked && (
                 <span className="text-[10px] text-muted-foreground">
                   Last Uploaded:{" "}
                   {formatDistanceToNow(new Date(lastUploadTime), {
