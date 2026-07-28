@@ -4138,11 +4138,12 @@ def export_channel_report(user_id, user_role):
 
         # ── Fetch product details ──
         products = (
-            db.session.query(Product.sku, Product.name)
+            db.session.query(Product.sku, Product.name, Product.available_stock)
             .filter(Product.sku.in_(list(all_skus)))
             .all()
         )
         product_name_map = {p.sku: p.name for p in products}
+        product_stock_map = {p.sku: (p.available_stock or 0) for p in products}
 
         # ── Time-weighted allocation & sales % (matching frontend logic) ──
         y, mo = [int(x) for x in month.split("-")]
@@ -4252,6 +4253,7 @@ def export_channel_report(user_id, user_role):
         headers = [
             "SKU",
             "Product Name",
+            "Live Stock",
             "Is Targeted",
             "Priority",
             "Inv Target",
@@ -4323,6 +4325,7 @@ def export_channel_report(user_id, user_role):
                     {
                         "sku": sku,
                         "name": product_name_map.get(sku, sku),
+                        "live_stock": product_stock_map.get(sku, 0),
                         "is_targeted": "Yes",
                         "priority": t["priority"],
                         "inv_target": inv_target,
@@ -4346,6 +4349,7 @@ def export_channel_report(user_id, user_role):
                     {
                         "sku": sku,
                         "name": product_name_map.get(sku, sku),
+                        "live_stock": product_stock_map.get(sku, 0),
                         "is_targeted": "No",
                         "priority": "—",
                         "inv_target": 0,
@@ -4376,6 +4380,7 @@ def export_channel_report(user_id, user_role):
                 values = [
                     row_data["sku"],
                     row_data["name"],
+                    row_data["live_stock"],
                     row_data["is_targeted"],
                     row_data["priority"],
                     row_data["inv_target"],
@@ -4404,7 +4409,7 @@ def export_channel_report(user_id, user_role):
                         cell.alignment = center_align
 
                     # Color-code percentages
-                    if c_idx in (7, 10, 11) and isinstance(val, (int, float)):
+                    if c_idx in (8, 11, 12) and isinstance(val, (int, float)):
                         cell.font = pct_good_font if val >= 100 else pct_bad_font
 
                     # Track max column width
