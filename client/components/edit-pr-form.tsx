@@ -104,6 +104,7 @@ const PROCESS_TYPES = [
   "Hand Stitching",
   "Assembling",
   "Puff Band Finishing",
+  "Cutting",
   "Packaging",
   "Fabric Printing",
 ];
@@ -349,29 +350,29 @@ export default function EditPRForm({
         })) || [],
       extra_charges_bifurcation: extraChargesBifurcation?.length
         ? extraChargesBifurcation.map((c) => ({
-            extra_charges: c.amount,
-            tax: c.tax,
-            extra_charges_remarks: c.remarks || "",
-            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-          }))
+          extra_charges: c.amount,
+          tax: c.tax,
+          extra_charges_remarks: c.remarks || "",
+          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+        }))
         : [defaultExtraChargeItem],
       other_job_work: jobWork?.length
         ? jobWork.map((j) => ({
-            skuid: String(j.skuid || j.id || ""),
-            qty: j.qty,
-            process_type: j.process_type,
-            cop_in_house: j.cop_in_house ?? 0,
-            cop_in_job: j.cop_in_job ?? 0,
-            vendor_code: j.vendor_code,
-            vendor_rate: j.Vendor_rate ?? 0,
-            remarks: j.remarks,
-            bom_data: j.bom_data?.map((b) => ({
-              sku: b.sku || "",
-              quantity: b.quantity || 0,
-              unit_of_measure: b.unit_of_measure || "",
-              image_url: b.image_url || "", // if you have image URL
-            })),
-          }))
+          skuid: String(j.skuid || j.id || ""),
+          qty: j.qty,
+          process_type: j.process_type,
+          cop_in_house: j.cop_in_house ?? 0,
+          cop_in_job: j.cop_in_job ?? 0,
+          vendor_code: j.vendor_code,
+          vendor_rate: j.Vendor_rate ?? 0,
+          remarks: j.remarks,
+          bom_data: j.bom_data?.map((b) => ({
+            sku: b.sku || "",
+            quantity: b.quantity || 0,
+            unit_of_measure: b.unit_of_measure || "",
+            image_url: b.image_url || "", // if you have image URL
+          })),
+        }))
         : [], // <-- always an array, even if empty
     };
 
@@ -887,7 +888,7 @@ export default function EditPRForm({
     { label: "Staff Welfare", value: "Staff Welfare" },
     { label: "Traveling Expenses", value: "Traveling Expenses" },
     { label: "Web Maintenance", value: "Web Maintenance" },
-    {label : "Scrap Material", value: "Scrap Material"},
+    { label: "Scrap Material", value: "Scrap Material" },
   ];
 
   // Example: Filter the options before rendering the JSX
@@ -1413,9 +1414,8 @@ export default function EditPRForm({
                                     );
                                     return daysAgo === 0
                                       ? "Today"
-                                      : `${daysAgo} day${
-                                          daysAgo > 1 ? "s" : ""
-                                        } ago`;
+                                      : `${daysAgo} day${daysAgo > 1 ? "s" : ""
+                                      } ago`;
                                   })()}
                                 </span>
                               </div>
@@ -1542,11 +1542,10 @@ export default function EditPRForm({
                                           .map((mr, idx) => (
                                             <div
                                               key={idx}
-                                              className={`flex justify-between items-center px-3 py-1 text-sm ${
-                                                mr.is_lowest
+                                              className={`flex justify-between items-center px-3 py-1 text-sm ${mr.is_lowest
                                                   ? "bg-green-50 dark:bg-green-900/20 border-l-4 border-green-500"
                                                   : ""
-                                              }`}
+                                                }`}
                                             >
                                               <div className="grid grid-cols-9 gap-20 w-full">
                                                 <span>
@@ -1627,140 +1626,140 @@ export default function EditPRForm({
 
                 {form.watch(`sku_bifurcation.${index}.sku`)?.toLowerCase() ===
                   "hdc" && (
-                  <div className="col-span-full mt-4">
-                    <h3 className="text-lg font-medium">Service Details</h3>
+                    <div className="col-span-full mt-4">
+                      <h3 className="text-lg font-medium">Service Details</h3>
 
-                    {fieldsExtraCharges.map((field, extraIndex) => {
-                      const selectedServiceCategory = form.watch(
-                        `extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`,
-                      );
+                      {fieldsExtraCharges.map((field, extraIndex) => {
+                        const selectedServiceCategory = form.watch(
+                          `extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`,
+                        );
 
-                      return (
-                        <div
-                          key={field.id}
-                          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
-                        >
-                          {/* Service Category */}
-                          <div className="w-full">
-                            <FormField
-                              control={form.control}
-                              name={`extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`}
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Service Category</FormLabel>
-                                  <Combobox
-                                    // Use the pre-filtered array here.
-                                    // If you cannot pre-filter, you can define and filter the array inline:
-                                    options={serviceOptions.filter((option) => {
-                                      if (
-                                        option.value ===
+                        return (
+                          <div
+                            key={field.id}
+                            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 p-4 border border-gray-400 rounded-lg items-end"
+                          >
+                            {/* Service Category */}
+                            <div className="w-full">
+                              <FormField
+                                control={form.control}
+                                name={`extra_charges_bifurcation.${extraIndex}.extra_charges_remarks`}
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Service Category</FormLabel>
+                                    <Combobox
+                                      // Use the pre-filtered array here.
+                                      // If you cannot pre-filter, you can define and filter the array inline:
+                                      options={serviceOptions.filter((option) => {
+                                        if (
+                                          option.value ===
                                           "Raw Material Processing Charges" &&
-                                        !hasHdcSku
-                                      ) {
-                                        return false;
-                                      }
-                                      return true;
-                                    })}
-                                    value={String(field.value)}
-                                    disabled={!isEditable}
-                                    onChange={(e) => field.onChange(e)}
-                                    placeholder="Select Service Category"
-                                  />
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                          </div>
+                                          !hasHdcSku
+                                        ) {
+                                          return false;
+                                        }
+                                        return true;
+                                      })}
+                                      value={String(field.value)}
+                                      disabled={!isEditable}
+                                      onChange={(e) => field.onChange(e)}
+                                      placeholder="Select Service Category"
+                                    />
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
 
-                          {/* Charges */}
-                          <div className="w-full">
-                            <FormField
-                              control={form.control}
-                              name={`extra_charges_bifurcation.${extraIndex}.extra_charges`}
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Charges</FormLabel>
-                                  <FormControl>
-                                    <Input
-                                      placeholder="Enter Extra Charges"
-                                      type="number"
-                                      {...field}
+                            {/* Charges */}
+                            <div className="w-full">
+                              <FormField
+                                control={form.control}
+                                name={`extra_charges_bifurcation.${extraIndex}.extra_charges`}
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Charges</FormLabel>
+                                    <FormControl>
+                                      <Input
+                                        placeholder="Enter Extra Charges"
+                                        type="number"
+                                        {...field}
+                                        disabled={!isEditable}
+                                        onChange={(e) => {
+                                          field.onChange(e);
+                                          calculateExtraChargesAmount(extraIndex);
+                                        }}
+                                      />
+                                    </FormControl>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
+
+                            {/* Tax */}
+                            <div className="w-full">
+                              <FormField
+                                control={form.control}
+                                name={`extra_charges_bifurcation.${extraIndex}.tax`}
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Tax %</FormLabel>
+                                    <Combobox
+                                      options={[
+                                        { label: "0%", value: "0" },
+                                        { label: "3%", value: "3" },
+                                        { label: "5%", value: "5" },
+                                        { label: "12%", value: "12" },
+                                        { label: "18%", value: "18" },
+                                        { label: "28%", value: "28" },
+                                      ]}
+                                      value={String(field.value)}
                                       disabled={!isEditable}
                                       onChange={(e) => {
                                         field.onChange(e);
                                         calculateExtraChargesAmount(extraIndex);
                                       }}
+                                      placeholder="Select Tax"
                                     />
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                          </div>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
 
-                          {/* Tax */}
-                          <div className="w-full">
-                            <FormField
-                              control={form.control}
-                              name={`extra_charges_bifurcation.${extraIndex}.tax`}
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Tax %</FormLabel>
-                                  <Combobox
-                                    options={[
-                                      { label: "0%", value: "0" },
-                                      { label: "3%", value: "3" },
-                                      { label: "5%", value: "5" },
-                                      { label: "12%", value: "12" },
-                                      { label: "18%", value: "18" },
-                                      { label: "28%", value: "28" },
-                                    ]}
-                                    value={String(field.value)}
-                                    disabled={!isEditable}
-                                    onChange={(e) => {
-                                      field.onChange(e);
-                                      calculateExtraChargesAmount(extraIndex);
-                                    }}
-                                    placeholder="Select Tax"
-                                  />
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                          </div>
+                            {/* Amount */}
+                            <div className="w-full">
+                              <FormField
+                                control={form.control}
+                                name={`extra_charges_bifurcation.${extraIndex}.extra_charges_amount`}
+                                render={({ field }) => (
+                                  <FormItem>
+                                    <FormLabel>Amount</FormLabel>
+                                    <FormControl>
+                                      <Input
+                                        type="number"
+                                        readOnly
+                                        disabled={!isEditable}
+                                        {...field}
+                                      />
+                                    </FormControl>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
+                            </div>
 
-                          {/* Amount */}
-                          <div className="w-full">
-                            <FormField
-                              control={form.control}
-                              name={`extra_charges_bifurcation.${extraIndex}.extra_charges_amount`}
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Amount</FormLabel>
-                                  <FormControl>
-                                    <Input
-                                      type="number"
-                                      readOnly
-                                      disabled={!isEditable}
-                                      {...field}
-                                    />
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
+                            {/* ✅ SHOW JOB WORK ONLY IF CATEGORY IS RAW MATERIAL */}
+                            {selectedServiceCategory ===
+                              "Raw Material Processing Charges" && (
+                                <div className="col-span-full mt-4"></div>
                               )}
-                            />
                           </div>
-
-                          {/* ✅ SHOW JOB WORK ONLY IF CATEGORY IS RAW MATERIAL */}
-                          {selectedServiceCategory ===
-                            "Raw Material Processing Charges" && (
-                            <div className="col-span-full mt-4"></div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                        );
+                      })}
+                    </div>
+                  )}
 
                 {hasJobWork && (
                   <div className="col-span-full mt-4">
@@ -1789,11 +1788,11 @@ export default function EditPRForm({
                                         vendorOptions.length > 0
                                           ? vendorOptions
                                           : [
-                                              {
-                                                label: "No vendors available",
-                                                value: "",
-                                              },
-                                            ]
+                                            {
+                                              label: "No vendors available",
+                                              value: "",
+                                            },
+                                          ]
                                       }
                                       value={field.value}
                                       disabled={!isEditable}
@@ -1821,11 +1820,11 @@ export default function EditPRForm({
                                         skuOptions.length > 0
                                           ? skuOptions
                                           : [
-                                              {
-                                                label: "No Sku Codes available",
-                                                value: "",
-                                              },
-                                            ]
+                                            {
+                                              label: "No Sku Codes available",
+                                              value: "",
+                                            },
+                                          ]
                                       }
                                       value={field.value}
                                       disabled={!isEditable}

@@ -210,6 +210,7 @@ const PROCESS_TYPES = [
   "Hand Stitching",
   "Assembling",
   "Puff Band Finishing",
+  "Cutting",
   "Packaging",
   "Fabric Printing",
 ];
@@ -451,16 +452,16 @@ export default function AddPRForm({
 
           const allBomData = bomDataMap[i] || [];
 
-// selected items only
-const selectedBomData = allBomData.filter(
-  (item: any) => item.is_selected,
-);
+          // selected items only
+          const selectedBomData = allBomData.filter(
+            (item: any) => item.is_selected,
+          );
 
-// if nothing selected -> send all
-const finalBomData =
-  selectedBomData.length > 0
-    ? selectedBomData
-    : allBomData;
+          // if nothing selected -> send all
+          const finalBomData =
+            selectedBomData.length > 0
+              ? selectedBomData
+              : allBomData;
 
           // Correct the bom_data payload to use the 'sku' key
 
@@ -1174,11 +1175,10 @@ const finalBomData =
                                   .map((mr, idx) => (
                                     <div
                                       key={idx}
-                                      className={`flex justify-between items-center px-3 py-1 text-sm ${
-                                        mr.is_lowest
+                                      className={`flex justify-between items-center px-3 py-1 text-sm ${mr.is_lowest
                                           ? "bg-green-50 dark:bg-green-900/20 border-l-4 border-green-500"
                                           : ""
-                                      }`}
+                                        }`}
                                     >
                                       <div className="grid grid-cols-10 gap-20 w-full">
                                         <span>
@@ -1409,10 +1409,11 @@ const finalBomData =
                                       value: "Web Maintenance",
                                     },
 
-                                    {label:"Scrap Material",
-                                     value: "Scrap Material",
+                                    {
+                                      label: "Scrap Material",
+                                      value: "Scrap Material",
                                     },
-                                    
+
                                   ]}
                                   value={String(field.value)}
                                   // disabled={!isEditable}
@@ -1525,7 +1526,7 @@ const finalBomData =
                               insertExtraCharges(index + 1, defaultExtraChargeItem)
                             }
                             className="flex items-center justify-center p-2"
-                            // disabled={!isEditable}
+                          // disabled={!isEditable}
                           >
                             <Plus className="h-4 w-4" />
                           </Button>
@@ -1536,7 +1537,7 @@ const finalBomData =
                               size="sm"
                               onClick={() => removeExtraCharges(index)}
                               className="flex items-center justify-center p-2"
-                              // disabled={!isEditable}
+                            // disabled={!isEditable}
                             >
                               <Minus className="h-4 w-4" />
                             </Button>
@@ -1568,11 +1569,11 @@ const finalBomData =
                                       vendorOptions.length > 0
                                         ? vendorOptions
                                         : [
-                                            {
-                                              label: "No vendors available",
-                                              value: "",
-                                            },
-                                          ]
+                                          {
+                                            label: "No vendors available",
+                                            value: "",
+                                          },
+                                        ]
                                     }
                                     value={field.value}
                                     onChange={field.onChange}
@@ -1598,11 +1599,11 @@ const finalBomData =
                                       skuOptions.length > 0
                                         ? skuOptions
                                         : [
-                                            {
-                                              label: "No Sku Codes available",
-                                              value: "",
-                                            },
-                                          ]
+                                          {
+                                            label: "No Sku Codes available",
+                                            value: "",
+                                          },
+                                        ]
                                     }
                                     value={field.value}
                                     onChange={async (selectedValue: string) => {
@@ -1807,230 +1808,230 @@ const finalBomData =
                             )}
                           />
                         </div>
-                       <div className="w-full col-span-full space-y-4">
-  {bomDataMap[index]?.length > 0 ? (
-    <div>
-      <p className="text-green-600 font-medium">
-        BOM Data Found
-      </p>
-    </div>
-  ) : (
-    <button
-      type="button"
-      className="text-blue-600 underline"
-      onClick={() => setShowBomDialogIndex(index)}
-    >
-      Add BOM Data
-    </button>
-  )}
+                        <div className="w-full col-span-full space-y-4">
+                          {bomDataMap[index]?.length > 0 ? (
+                            <div>
+                              <p className="text-green-600 font-medium">
+                                BOM Data Found
+                              </p>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="text-blue-600 underline"
+                              onClick={() => setShowBomDialogIndex(index)}
+                            >
+                              Add BOM Data
+                            </button>
+                          )}
 
-  {/* ========================================================= */}
-  {/* SELECTED BOM TABLE */}
-  {/* ========================================================= */}
+                          {/* ========================================================= */}
+                          {/* SELECTED BOM TABLE */}
+                          {/* ========================================================= */}
 
-  {bomDataMap[index]?.length > 0 && (
-    <div className="mt-4 overflow-x-auto rounded-md border">
-      <div className="flex items-center justify-between border-b bg-gray-50 px-4 py-2">
-        <h4 className="font-semibold">
-          Selected BOM SKUs
-        </h4>
+                          {bomDataMap[index]?.length > 0 && (
+                            <div className="mt-4 overflow-x-auto rounded-md border">
+                              <div className="flex items-center justify-between border-b bg-gray-50 px-4 py-2">
+                                <h4 className="font-semibold">
+                                  Selected BOM SKUs
+                                </h4>
 
-        {/* SELECT ALL OPTION */}
-        <div className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={
-              bomDataMap[index]?.every(
-                (item: any) => item.is_selected,
-              ) || false
-            }
-            onChange={(e) => {
-              const checked = e.target.checked;
+                                {/* SELECT ALL OPTION */}
+                                <div className="flex items-center gap-2 text-sm">
+                                  <input
+                                    type="checkbox"
+                                    checked={
+                                      bomDataMap[index]?.every(
+                                        (item: any) => item.is_selected,
+                                      ) || false
+                                    }
+                                    onChange={(e) => {
+                                      const checked = e.target.checked;
 
-              const updatedBom =
-                bomDataMap[index].map(
-                  (item: any) => ({
-                    ...item,
-                    is_selected: checked,
-                  }),
-                );
+                                      const updatedBom =
+                                        bomDataMap[index].map(
+                                          (item: any) => ({
+                                            ...item,
+                                            is_selected: checked,
+                                          }),
+                                        );
 
-              setBomDataMap((prev) => ({
-                ...prev,
-                [index]: updatedBom,
-              }));
+                                      setBomDataMap((prev) => ({
+                                        ...prev,
+                                        [index]: updatedBom,
+                                      }));
 
-              form.setValue(
-                `other_job_work.${index}.bom_data`,
-                updatedBom,
-              );
-            }}
-          />
+                                      form.setValue(
+                                        `other_job_work.${index}.bom_data`,
+                                        updatedBom,
+                                      );
+                                    }}
+                                  />
 
-          <span>Select All</span>
-        </div>
-      </div>
+                                  <span>Select All</span>
+                                </div>
+                              </div>
 
-      <table className="w-full table-auto">
-        <thead className="bg-gray-100">
-          <tr>
-            <th className="border px-3 py-2 text-center">
-              Select
-            </th>
+                              <table className="w-full table-auto">
+                                <thead className="bg-gray-100">
+                                  <tr>
+                                    <th className="border px-3 py-2 text-center">
+                                      Select
+                                    </th>
 
-            <th className="border px-3 py-2 text-left">
-              SKU
-            </th>
+                                    <th className="border px-3 py-2 text-left">
+                                      SKU
+                                    </th>
 
-            <th className="border px-3 py-2 text-left">
-              Unit of Measure
-            </th>
+                                    <th className="border px-3 py-2 text-left">
+                                      Unit of Measure
+                                    </th>
 
-            <th className="border px-3 py-2 text-left">
-              Quantity
-            </th>
+                                    <th className="border px-3 py-2 text-left">
+                                      Quantity
+                                    </th>
 
-            <th className="border px-3 py-2 text-left">
-              Image
-            </th>
-          </tr>
-        </thead>
+                                    <th className="border px-3 py-2 text-left">
+                                      Image
+                                    </th>
+                                  </tr>
+                                </thead>
 
-        <tbody>
-          {bomDataMap[index].map(
-            (bomItem: any, i: number) => (
-              <tr key={i}>
-                {/* SELECT OPTION */}
-                <td className="border px-3 py-2 text-center">
-                  <input
-                    type="checkbox"
-                    checked={
-                      bomItem.is_selected || false
-                    }
-                    onChange={(e) => {
-                      const updatedBom =
-                        bomDataMap[index].map(
-                          (
-                            item: any,
-                            idx: number,
-                          ) => {
-                            if (idx !== i)
-                              return item;
+                                <tbody>
+                                  {bomDataMap[index].map(
+                                    (bomItem: any, i: number) => (
+                                      <tr key={i}>
+                                        {/* SELECT OPTION */}
+                                        <td className="border px-3 py-2 text-center">
+                                          <input
+                                            type="checkbox"
+                                            checked={
+                                              bomItem.is_selected || false
+                                            }
+                                            onChange={(e) => {
+                                              const updatedBom =
+                                                bomDataMap[index].map(
+                                                  (
+                                                    item: any,
+                                                    idx: number,
+                                                  ) => {
+                                                    if (idx !== i)
+                                                      return item;
 
-                            return {
-                              ...item,
-                              is_selected:
-                                e.target.checked,
-                            };
-                          },
-                        );
+                                                    return {
+                                                      ...item,
+                                                      is_selected:
+                                                        e.target.checked,
+                                                    };
+                                                  },
+                                                );
 
-                      setBomDataMap((prev) => ({
-                        ...prev,
-                        [index]: updatedBom,
-                      }));
+                                              setBomDataMap((prev) => ({
+                                                ...prev,
+                                                [index]: updatedBom,
+                                              }));
 
-                      form.setValue(
-                        `other_job_work.${index}.bom_data`,
-                        updatedBom,
-                      );
-                    }}
-                  />
-                </td>
+                                              form.setValue(
+                                                `other_job_work.${index}.bom_data`,
+                                                updatedBom,
+                                              );
+                                            }}
+                                          />
+                                        </td>
 
-                <td className="border px-3 py-2">
-                  {bomItem.sku}
-                </td>
+                                        <td className="border px-3 py-2">
+                                          {bomItem.sku}
+                                        </td>
 
-                <td className="border px-3 py-2">
-                  {bomItem.unit_of_measure}
-                </td>
+                                        <td className="border px-3 py-2">
+                                          {bomItem.unit_of_measure}
+                                        </td>
 
-                <td className="border px-3 py-2">
-                  {bomItem.quantity}
-                </td>
+                                        <td className="border px-3 py-2">
+                                          {bomItem.quantity}
+                                        </td>
 
-                <td className="border px-3 py-2">
-                  {bomItem.image_url ? (
-                    <img
-                      src={bomItem.image_url}
-                      alt={bomItem.sku}
-                      className="w-12 h-12 rounded object-cover"
-                    />
-                  ) : (
-                    <span>N/A</span>
-                  )}
-                </td>
-              </tr>
-            ),
-          )}
-        </tbody>
-      </table>
-    </div>
-  )}
+                                        <td className="border px-3 py-2">
+                                          {bomItem.image_url ? (
+                                            <img
+                                              src={bomItem.image_url}
+                                              alt={bomItem.sku}
+                                              className="w-12 h-12 rounded object-cover"
+                                            />
+                                          ) : (
+                                            <span>N/A</span>
+                                          )}
+                                        </td>
+                                      </tr>
+                                    ),
+                                  )}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
 
-  {/* ========================================================= */}
-  {/* BOM DIALOG */}
-  {/* ========================================================= */}
+                          {/* ========================================================= */}
+                          {/* BOM DIALOG */}
+                          {/* ========================================================= */}
 
-  {showBomDialogIndex === index && (
-    <Dialog
-      open={true}
-      onOpenChange={(open) =>
-        !open && setShowBomDialogIndex(null)
-      }
-    >
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>
-            Add BOM Data for Row {index}
-          </DialogTitle>
-        </DialogHeader>
+                          {showBomDialogIndex === index && (
+                            <Dialog
+                              open={true}
+                              onOpenChange={(open) =>
+                                !open && setShowBomDialogIndex(null)
+                              }
+                            >
+                              <DialogContent className="max-w-2xl">
+                                <DialogHeader>
+                                  <DialogTitle>
+                                    Add BOM Data for Row {index}
+                                  </DialogTitle>
+                                </DialogHeader>
 
-        <JobBomSelectionDialog
-          bomingSkus={allSkus}
-          bombingFormState={
-            bomDataMap[index] || []
-          }
-          handleBombingFormChange={(
-            updatedData,
-          ) => {
-            setBomDataMap((prev) => ({
-              ...prev,
-              [index]: updatedData,
-            }));
-          }}
-          isLoadingSkus={false}
-          bombingMessage=""
-        />
+                                <JobBomSelectionDialog
+                                  bomingSkus={allSkus}
+                                  bombingFormState={
+                                    bomDataMap[index] || []
+                                  }
+                                  handleBombingFormChange={(
+                                    updatedData,
+                                  ) => {
+                                    setBomDataMap((prev) => ({
+                                      ...prev,
+                                      [index]: updatedData,
+                                    }));
+                                  }}
+                                  isLoadingSkus={false}
+                                  bombingMessage=""
+                                />
 
-        <div className="flex justify-end mt-4 space-x-4">
-          <Button
-            variant="outline"
-            onClick={() =>
-              setShowBomDialogIndex(null)
-            }
-          >
-            Cancel
-          </Button>
+                                <div className="flex justify-end mt-4 space-x-4">
+                                  <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                      setShowBomDialogIndex(null)
+                                    }
+                                  >
+                                    Cancel
+                                  </Button>
 
-          <Button
-            onClick={() => {
-              form.setValue(
-                `other_job_work.${index}.bom_data`,
-                bomDataMap[index],
-              );
+                                  <Button
+                                    onClick={() => {
+                                      form.setValue(
+                                        `other_job_work.${index}.bom_data`,
+                                        bomDataMap[index],
+                                      );
 
-              setShowBomDialogIndex(null);
-            }}
-          >
-            Save BOM Data
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )}
-</div>
+                                      setShowBomDialogIndex(null);
+                                    }}
+                                  >
+                                    Save BOM Data
+                                  </Button>
+                                </div>
+                              </DialogContent>
+                            </Dialog>
+                          )}
+                        </div>
 
                         {/* Action Buttons */}
                         <div className="flex gap-2">
@@ -2042,7 +2043,7 @@ const finalBomData =
                               insertOtherJobWork(index + 1, OtherJobWorkItem)
                             }
                             className="flex items-center justify-center p-2"
-                            // disabled={!isEditable}
+                          // disabled={!isEditable}
                           >
                             <Plus className="h-4 w-4" />
                           </Button>
@@ -2053,7 +2054,7 @@ const finalBomData =
                               size="sm"
                               onClick={() => removeOtherJobWork(index)}
                               className="flex items-center justify-center p-2"
-                              // disabled={!isEditable}
+                            // disabled={!isEditable}
                             >
                               <Minus className="h-4 w-4" />
                             </Button>
