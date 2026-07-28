@@ -10,7 +10,7 @@ type TimestampStore = {
   vinculumTime: string | null;
   pendencyTime: string | null;
   lastFetched: number | null;
-  fetchTimestamps: (force?: boolean) => Promise<void>;
+  fetchTimestamps: (force?: boolean) => Promise<boolean>;
   invalidateCache: () => void;
 };
 
@@ -23,7 +23,7 @@ const useTimestampStore = create<TimestampStore>()(
       pendencyTime: null,
       lastFetched: null,
 
-      fetchTimestamps: async (force = false) => {
+      fetchTimestamps: async (force = false): Promise<boolean> => {
         const { lastFetched } = get();
         const now = Date.now();
         // 5 minutes expiration
@@ -46,10 +46,10 @@ const useTimestampStore = create<TimestampStore>()(
               wrap(OrderSkuService.getLastUploadTime(), { last_upload_time: null }),
             ]);
 
-            // If the database returns forbidden (or any error), don't store it in cache.
-            // This ensures it retries upon login and the popup appears correctly.
+            // If any API errored (e.g. 403 before login), don't store or signal success.
+            // The component will retry on next mount.
             if (hasError) {
-              return;
+              return false;
             }
 
             set({
@@ -59,10 +59,13 @@ const useTimestampStore = create<TimestampStore>()(
               pendencyTime: pend?.last_upload_time || null,
               lastFetched: now,
             });
+            return true; // fresh data written to store
           } catch (error) {
             console.error("Failed to fetch timestamps", error);
+            return false;
           }
         }
+        return true; // cache hit — no fetch performed, but data is ready
       },
 
       invalidateCache: () => {
