@@ -484,6 +484,38 @@ def update_list(user_id, user_role, id):
 
 
 @purchase_list_resources.route(
+    "/<int:id>/deadline", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def extend_deadline(user_id, user_role, id):
+    data = request.get_json()
+    try:
+        purchase_list = PurchaseList.query.get(id)
+        if not purchase_list:
+            return APIResponse.respond({"message": "List not found"}, 404)
+
+        if not data.get("deadline"):
+            return APIResponse.respond({"message": "Deadline is required"}, 400)
+
+        new_deadline = datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+        
+        from core.libs.helpers import get_ist_now_datetime
+        now_datetime = get_ist_now_datetime()
+        if new_deadline < now_datetime.date():
+            return APIResponse.respond({"message": "Cannot select a past date"}, 400)
+
+        purchase_list.deadline = new_deadline
+        purchase_list.updated_at = now_datetime
+        db.session.commit()
+        return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error extending deadline: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@purchase_list_resources.route(
     "/generate-token/<int:id>", methods=["POST"], strict_slashes=False
 )
 @check_jwt
