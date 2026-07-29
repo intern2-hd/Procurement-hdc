@@ -496,15 +496,24 @@ function OpenPurchaseOrderPage() {
       invalidateCache();
       toast.success("File uploaded successfully!");
     } catch (err: any) {
-      console.error("Inventory Uploading Error: ", err);
+      console.error("PO Upload Error: ", err);
       if (err.status === 409) {
         toast.error("Another upload is already in progress. Please wait.");
-      } else if (err.status == 422) {
-        toast.error("Wrong File Structure");
-      } else if (err.status == 400) {
-        toast.error("Unsupported File Format");
+      } else if (err.status === 422) {
+        toast.error(
+          err.body?.message ||
+          "Wrong file structure — please check your column headers."
+        );
+      } else if (err.status === 400) {
+        toast.error(
+          "Unsupported file format — please upload a .csv or .xlsx file."
+        );
       } else {
-        toast.error(err.message);
+        toast.error(
+          err.body?.message ||
+          err.message ||
+          "Upload failed. Please try again."
+        );
       }
     } finally {
       setIsUploading(false);
