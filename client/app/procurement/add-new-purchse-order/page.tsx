@@ -96,7 +96,7 @@ function OpenPurchaseOrderPage() {
     } else {
       // Setting a new filter automatically replaces the previous one
       setStatusFilter({ column, value });
-      toast.success(`Filtering by ${value === "Γ£à" ? "Received" : "Pending"}`);
+      toast.success(`Filtering by ${value === "✅" ? "Received" : "Pending"}`);
     }
   };
 
@@ -181,9 +181,9 @@ function OpenPurchaseOrderPage() {
             _raw_due_on: Po.due_on,
             date: Po.date ? convertDateFormat(Po.date) : "",
             due_on: Po.due_on ? convertDateFormat(Po.due_on) : "",
-            Invoice_status: hasInvoice ? "Γ£à" : "Γ¥î",
-            Grn_status: allGrnsApproved ? "Γ£à" : "Γ¥î",
-            Purchase_booking_status: allPurchaseBookingsApproved ? "Γ£à" : "Γ¥î",
+            Invoice_status: hasInvoice ? "✅" : "❌",
+            Grn_status: allGrnsApproved ? "✅" : "❌",
+            Purchase_booking_status: allPurchaseBookingsApproved ? "✅" : "❌",
           };
         }),
       );
@@ -305,25 +305,25 @@ function OpenPurchaseOrderPage() {
       // Apply Status Filter (Invoice, GRN, PB dependencies)
       if (statusFilter) {
         filtered = filtered.filter((po) => {
-          const isInvoiceDone = po.Invoice_status === "Γ£à";
-          const isGrnDone = po.Grn_status === "Γ£à";
+          const isInvoiceDone = po.Invoice_status === "✅";
+          const isGrnDone = po.Grn_status === "✅";
 
           if (statusFilter.column === "Invoice_status") {
             return po.Invoice_status === statusFilter.value;
           }
           if (statusFilter.column === "Grn_status") {
-            if (statusFilter.value === "Γ¥î") {
-              return isInvoiceDone && po.Grn_status === "Γ¥î";
+            if (statusFilter.value === "❌") {
+              return isInvoiceDone && po.Grn_status === "❌";
             }
-            return po.Grn_status === "Γ£à";
+            return po.Grn_status === "✅";
           }
           if (statusFilter.column === "Purchase_booking_status") {
-            if (statusFilter.value === "Γ¥î") {
+            if (statusFilter.value === "❌") {
               return (
-                isInvoiceDone && isGrnDone && po.Purchase_booking_status === "Γ¥î"
+                isInvoiceDone && isGrnDone && po.Purchase_booking_status === "❌"
               );
             }
-            return po.Purchase_booking_status === "Γ£à";
+            return po.Purchase_booking_status === "✅";
           }
           return true;
         });
@@ -566,7 +566,7 @@ function OpenPurchaseOrderPage() {
       {selectedPO ? (
         <div className="p-4">
           <Button variant="outline" onClick={() => setSelectedPO(null)}>
-            ΓåÉ Back to list
+            ← Back to list
           </Button>
           <PODetail po={selectedPO} />
         </div>
