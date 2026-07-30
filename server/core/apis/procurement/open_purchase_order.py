@@ -168,7 +168,10 @@ def bulk_upload(user_id, user_role):
 
     temp_file_path = None
     try:
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".tmp") as tmp:
+        # Preserve the original file extension so openpyxl can validate it
+        # (openpyxl rejects files that don't end in .xlsx/.xlsm/.xltx/.xltm)
+        ext = os.path.splitext(fileName)[1].lower() or ".tmp"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp:
             file.save(tmp.name)
             temp_file_path = tmp.name
 
