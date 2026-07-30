@@ -221,25 +221,27 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 #     for _ in range(int(copies)):
 
 #         mfd = "JULY 2026"
-#         # 1. TOP ROW - Keep this at the top
-#         top_y = height - y_offset - 10 
+#         # 1. TOP ROW - Moved up to make room
+#         top_y = height - y_offset - 2.5 
         
-#         c.setFont("Helvetica-Bold", 10)
-#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
+#         mrp_text = f"MRP: Rs. {mrp}/-"
+#         c.setFont("Helvetica-Bold", 14)  # Increased font size for MRP
+#         c.drawString(x_offset, top_y, mrp_text)
         
-#         c.setFont("Helvetica", 7)
-#         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
-        
-#         c.setFont("Helvetica-Bold", 9)
+#         c.setFont("Helvetica-Bold", 13)  # Increased font size for SKU
 #         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # Place taxes text below the MRP and SKU, centered
+#         c.setFont("Helvetica-Bold", 7)
+#         c.drawCentredString(width / 2, top_y - 12, "(Incl. of all taxes)")
 
 #         # 2. BARCODE SECTION
 #         # barHeight=30 ensures it stays within the label height
 #         barcode = code128.Code128(barcode_data, barHeight=30, barWidth=1.1)
         
 #         bc_x = (width - barcode.width) / 2
-#         # Bars start 38 points below the top text line
-#         bc_y = top_y - 38  
+#         # Bars start 46 points below the top text line to preserve barcode position
+#         bc_y = top_y - 46  
         
 #         barcode.drawOn(c, bc_x, bc_y)
 
