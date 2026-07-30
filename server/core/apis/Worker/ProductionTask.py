@@ -984,27 +984,37 @@ def get_karigar_productivity_report(user_id, user_role):
 
 
 @Production_Task_Routes.route("/tv-production-summary", methods=["GET"], strict_slashes=False)
-def get_tv_dashboard_data():
+@check_jwt
+def get_tv_dashboard_data(user_id, user_role):
     try:
-        # 1. Get Today's Boundary in IST
-        now = datetime.utcnow()
+        current_user = User.query.get(user_id)
+
+        location = current_user.location if current_user else None
+
+        # 1. Get Today's Boundary in IST (UTC + 5:30)
+        now = datetime.utcnow() + timedelta(hours=5, minutes=30)
         today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
         # ---------------------------------------------------------
         # 1. BATCH: ASSIGNED (Waiting to start)
         # ---------------------------------------------------------
-        assigned_data = db.session.query(
+        assigned_query = db.session.query(
             ProductionTask.id, User.name, Product.sku, 
             ProductionTask.assigned_qty, Product.image_url
         ).join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
-         .filter(ProductionTask.status == 'assigned').all()
+         .filter(ProductionTask.status == 'assigned')
+         
+        if location and location.lower() != 'all':
+            assigned_query = assigned_query.filter(User.location.ilike(f"%{location}%"))
+            
+        assigned_data = assigned_query.all()
 
         # ---------------------------------------------------------
         # 2. BATCH: IN PROGRESS (Optimized)
         # ---------------------------------------------------------
         # First get all active sessions
-        in_progress_query = db.session.query(
+        in_progress_base_query = db.session.query(
             ProductionTask.id, 
             User.name, 
             Product.sku, 
@@ -1013,7 +1023,12 @@ def get_tv_dashboard_data():
         ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
-         .filter(TaskSession.status == 'active').all()
+         .filter(TaskSession.status == 'active')
+         
+        if location and location.lower() != 'all':
+            in_progress_base_query = in_progress_base_query.filter(User.location.ilike(f"%{location}%"))
+            
+        in_progress_query = in_progress_base_query.all()
 
         active_task_ids = [r.id for r in in_progress_query]
 
@@ -1051,24 +1066,30 @@ def get_tv_dashboard_data():
         # ---------------------------------------------------------
         # We look for tasks where the status is 'completed' AND 
         # the session actually ended today. Filtering BEFORE group_by is critical.
-        completed_data = db.session.query(
+        completed_base_query = db.session.query(
             ProductionTask.id, 
             User.name, 
             Product.sku, 
             Product.image_url,
-            func.max(TaskSession.end_time).label("finished_at")
+            func.max(TaskSession.end_time).label("finished_at"),
+            func.sum(TaskSession.total_seconds).label("total_seconds")
         ).join(User, ProductionTask.worker_id == User.id)\
          .join(Product, ProductionTask.sku_id == Product.id)\
          .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .filter(ProductionTask.status == 'completed')\
-         .filter(TaskSession.end_time >= today_start)\
+         .filter(TaskSession.end_time >= today_start)
+         
+        if location and location.lower() != 'all':
+            completed_base_query = completed_base_query.filter(User.location.ilike(f"%{location}%"))
+            
+        completed_data = completed_base_query\
          .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
          .order_by(func.max(TaskSession.end_time).desc()).all()
 
         return jsonify({
             "status": "success",
-            "server_time": now.strftime("%I:%M %p"),
             "data": {
+                "server_time": now.strftime("%I:%M %p"),
                 "assigned": [
                     {"id": r[0], "worker": r[1], "sku": r[2], "qty": r[3], "image": r[4]} 
                     for r in assigned_data
@@ -1080,7 +1101,8 @@ def get_tv_dashboard_data():
                         "worker": r.name, 
                         "sku": r.sku, 
                         "image": r.image_url,
-                        "finished_at": r.finished_at.strftime("%I:%M %p") if r.finished_at else "Today"
+                        "finished_at": r.finished_at.strftime("%I:%M %p") if r.finished_at else "Today",
+                        "total_effort_formatted": helpers.format_seconds_to_hms(int(r.total_seconds or 0))
                     } 
                     for r in completed_data
                 ]

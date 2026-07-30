@@ -1759,12 +1759,18 @@ def scan_and_issue_material(user_id, user_role):
         if not sku_to_find or not manifest_id:
             return APIResponse.respond({"message": "SKU and Manifest ID required"}, 400)
 
-        # 1. Identify the Raw Material using the SKU column
-        material = Product.query.filter_by(sku=sku_to_find).first()
+        # 1. Identify the Material using the SKU column
+        # Use ilike and trim to make it case-insensitive and ignore accidental trailing spaces in the DB
+        from sqlalchemy import func
+        material = Product.query.filter(func.trim(Product.sku).ilike(sku_to_find)).first()
         
         if not material:
             print(f"DEBUG: SKU '{sku_to_find}' not found in Product table.")
-            return APIResponse.respond({"message": f"SKU {sku_to_find} not recognized"}, 404)
+            return APIResponse.respond({"message": f"SKU '{sku_to_find}' not recognized in database."}, 404)
+
+        if not material.type or material.type.value not in ["Raw Material", "Semi Finished"]:
+            actual_type = material.type.value if material.type else "None"
+            return APIResponse.respond({"message": f"SKU {sku_to_find} cannot be scanned because its type is '{actual_type}'."}, 400)
 
         # 2. Identify the Finished Good Batch (Manifest)
         manifest = DispatchManifest.query.get(manifest_id)
