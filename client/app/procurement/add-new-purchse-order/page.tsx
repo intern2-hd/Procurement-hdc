@@ -77,6 +77,8 @@ function OpenPurchaseOrderPage() {
 
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isUploadLocked, setIsUploadLocked] = useState(false);
+  const [uploadLockType, setUploadLockType] = useState<string | null>(null);
 
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
@@ -94,7 +96,7 @@ function OpenPurchaseOrderPage() {
     } else {
       // Setting a new filter automatically replaces the previous one
       setStatusFilter({ column, value });
-      toast.success(`Filtering by ${value === "✅" ? "Received" : "Pending"}`);
+      toast.success(`Filtering by ${value === "Γ£à" ? "Received" : "Pending"}`);
     }
   };
 
@@ -179,9 +181,9 @@ function OpenPurchaseOrderPage() {
             _raw_due_on: Po.due_on,
             date: Po.date ? convertDateFormat(Po.date) : "",
             due_on: Po.due_on ? convertDateFormat(Po.due_on) : "",
-            Invoice_status: hasInvoice ? "✅" : "❌",
-            Grn_status: allGrnsApproved ? "✅" : "❌",
-            Purchase_booking_status: allPurchaseBookingsApproved ? "✅" : "❌",
+            Invoice_status: hasInvoice ? "Γ£à" : "Γ¥î",
+            Grn_status: allGrnsApproved ? "Γ£à" : "Γ¥î",
+            Purchase_booking_status: allPurchaseBookingsApproved ? "Γ£à" : "Γ¥î",
           };
         }),
       );
@@ -199,18 +201,34 @@ function OpenPurchaseOrderPage() {
   useEffect(() => {
     loadAllData();
   }, [activeTab]);
+  const fetchLastUploadTime = async () => {
+    try {
+      const response = await OpenPurchaseOrderService.getLastUploadTime();
+      setLastUploadTime(response.last_upload_time);
+    } catch (error) {
+      console.error("Error fetching last upload time:", error);
+      setLastUploadTime(null);
+    }
+  };
+
   useEffect(() => {
-    const fetchLastUploadTime = async () => {
+    fetchLastUploadTime();
+  }, []);
+
+  // Continuous polling every 5s to sync lock state across all users
+  useEffect(() => {
+    const checkLock = async () => {
       try {
-        const response = await OpenPurchaseOrderService.getLastUploadTime();
-        setLastUploadTime(response.last_upload_time);
-      } catch (error) {
-        console.error("Error fetching last upload time:", error);
-        setLastUploadTime(null);
+        const status = await OpenPurchaseOrderService.getUploadStatus();
+        setIsUploadLocked(status.locked);
+        setUploadLockType(status.type);
+      } catch {
+        // silently ignore
       }
     };
-
-    fetchLastUploadTime();
+    checkLock();
+    const interval = setInterval(checkLock, 5000);
+    return () => clearInterval(interval);
   }, []);
 
   const handleFetchPoDetails = async (orderNumber: string) => {
@@ -270,8 +288,8 @@ function OpenPurchaseOrderPage() {
       console.error("Tally Sync Error: ", err);
       toast.error(
         err.body?.message ||
-          err.message ||
-          "An error occurred during the Tally sync process.",
+        err.message ||
+        "An error occurred during the Tally sync process.",
       );
     } finally {
       setIsSyncing(false);
@@ -287,25 +305,25 @@ function OpenPurchaseOrderPage() {
       // Apply Status Filter (Invoice, GRN, PB dependencies)
       if (statusFilter) {
         filtered = filtered.filter((po) => {
-          const isInvoiceDone = po.Invoice_status === "✅";
-          const isGrnDone = po.Grn_status === "✅";
+          const isInvoiceDone = po.Invoice_status === "Γ£à";
+          const isGrnDone = po.Grn_status === "Γ£à";
 
           if (statusFilter.column === "Invoice_status") {
             return po.Invoice_status === statusFilter.value;
           }
           if (statusFilter.column === "Grn_status") {
-            if (statusFilter.value === "❌") {
-              return isInvoiceDone && po.Grn_status === "❌";
+            if (statusFilter.value === "Γ¥î") {
+              return isInvoiceDone && po.Grn_status === "Γ¥î";
             }
-            return po.Grn_status === "✅";
+            return po.Grn_status === "Γ£à";
           }
           if (statusFilter.column === "Purchase_booking_status") {
-            if (statusFilter.value === "❌") {
+            if (statusFilter.value === "Γ¥î") {
               return (
-                isInvoiceDone && isGrnDone && po.Purchase_booking_status === "❌"
+                isInvoiceDone && isGrnDone && po.Purchase_booking_status === "Γ¥î"
               );
             }
-            return po.Purchase_booking_status === "✅";
+            return po.Purchase_booking_status === "Γ£à";
           }
           return true;
         });
@@ -478,16 +496,34 @@ function OpenPurchaseOrderPage() {
       invalidateCache();
       toast.success("File uploaded successfully!");
     } catch (err: any) {
-      console.error("Inventory Uploading Error: ", err);
-      if (err.status == 422) {
-        toast.error("Wrong File Structure");
-      } else if (err.status == 400) {
-        toast.error("Unsupported File Format");
+      console.error("PO Upload Error: ", err);
+      if (err.status === 409) {
+        toast.error("Another upload is already in progress. Please wait.");
+      } else if (err.status === 422) {
+        toast.error(
+          err.body?.message ||
+          "Wrong file structure — please check your column headers."
+        );
+      } else if (err.status === 400) {
+        toast.error(
+          "Unsupported file format — please upload a .csv or .xlsx file."
+        );
       } else {
-        toast.error(err.message);
+        toast.error(
+          err.body?.message ||
+          err.message ||
+          "Upload failed. Please try again."
+        );
       }
     } finally {
       setIsUploading(false);
+      // Re-sync immediately after our upload finishes
+      try {
+        const status = await OpenPurchaseOrderService.getUploadStatus();
+        setIsUploadLocked(status.locked);
+        setUploadLockType(status.type);
+      } catch { /* ignore */ }
+      fetchLastUploadTime(); // always refresh — shows new timestamp automatically
     }
   };
 
@@ -530,7 +566,7 @@ function OpenPurchaseOrderPage() {
       {selectedPO ? (
         <div className="p-4">
           <Button variant="outline" onClick={() => setSelectedPO(null)}>
-            ← Back to list
+            ΓåÉ Back to list
           </Button>
           <PODetail po={selectedPO} />
         </div>
@@ -570,19 +606,44 @@ function OpenPurchaseOrderPage() {
               >
                 {isSyncing ? "Syncing..." : "Sync from Tally"}
               </Button>
-              <Button
-                onClick={() => !isUploading && setUploadDialogOpen(true)}
-                disabled={isUploading}
-              >
-                {isUploading ? "Uploading..." : "Upload PO's"}
-              </Button>
+              <div className="flex flex-col items-end gap-1">
+                <Button
+                  onClick={async () => {
+                    if (isUploading || isUploadLocked) return;
+                    const tid = toast.loading("Checking lock status...");
+                    try {
+                      const status = await OpenPurchaseOrderService.getUploadStatus();
+                      toast.dismiss(tid);
+                      if (status.locked) {
+                        setIsUploadLocked(true);
+                        setUploadLockType(status.type);
+                        toast.error(`Another upload (${status.type}) is already in progress. Please wait.`);
+                      } else {
+                        setUploadDialogOpen(true);
+                      }
+                    } catch {
+                      toast.dismiss(tid);
+                      setUploadDialogOpen(true);
+                    }
+                  }}
+                  disabled={isUploading || isUploadLocked}
+                  title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress` : undefined}
+                >
+                  {isUploading ? "Uploading..." : isUploadLocked ? `Locked (${uploadLockType})` : "Upload PO's"}
+                </Button>
+                {isUploadLocked && (
+                  <span className="text-[10px] text-amber-500 font-medium">
+                    {uploadLockType === "inventory" ? "Inventory" : "PO"} upload running — locked for all users
+                  </span>
+                )}
+              </div>
               <Button onClick={handleExportOverdue} disabled={isExporting}>
                 {isExporting ? "Exporting..." : "Export Overdue CSV"}
               </Button>
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}
-                setOpen={(open) => { if (!isUploading) setUploadDialogOpen(open); }}
+                setOpen={setUploadDialogOpen}
               />
             </div>
           </div>

@@ -57,4 +57,20 @@ export class InventoryService {
       },
     });
   }
+
+  // Check if any bulk upload (PO or Inventory) is currently in progress.
+  // Returns { locked: boolean, type: "po" | "inventory" | null, started_at: string | null }
+  public static getUploadStatus(): CancelablePromise<{
+    locked: boolean;
+    type: string | null;
+    started_at: string | null;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/inventory/bulk/status",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
