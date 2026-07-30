@@ -478,7 +478,11 @@ export default function GateEntryList({
                 {filteredEntries.map((e) => (
                   <TableRow
                     key={e.id}
-                    className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
+                    className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${
+                      e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                        ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
+                        : ""
+                    }`}
                     onClick={() => router.push(`/procurement/process/${e.id}`)}
                   >
                     <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
@@ -525,13 +529,23 @@ export default function GateEntryList({
                       </div>
                     </TableCell>
                     <TableCell
-                      title={e.qc_completed ? "QC Completed" : "QC Pending"}
+                      title={
+                        e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                          ? "Pending Batch Approval"
+                          : e.qc_completed
+                          ? "QC Completed"
+                          : "QC Pending"
+                      }
                     >
                       <div className="flex flex-col items-center gap-1">
                         {!e.is_qc_required ? (
                           <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
                             Skipped
                           </span>
+                        ) : (e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval") ? (
+                           <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
+                             WAITING OWNER
+                           </span>
                         ) : (
                           <>
                             <span

@@ -25,6 +25,10 @@ class QCBatch(db.Model):
     # Total duration in seconds for SLA analytics
     duration_seconds = db.Column(db.Integer, default=0)
 
+    # Owner Approval
+    is_received_by_owner = db.Column(db.Boolean, default=False)
+    is_received_by_owner_at = db.Column(db.DateTime, nullable=True)
+
     # Audit Fields
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)

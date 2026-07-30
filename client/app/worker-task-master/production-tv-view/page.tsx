@@ -31,14 +31,15 @@ export default function ProductionTVPage() {
 
   // --- DATA FORMATTING LOGIC ---
   const rawData = tvRes || {};
-  console.log("Raw TV Data:", tvRes);
   
   const formattedData = {
-  assigned: rawData.assigned || [],
-  in_progress: rawData.in_progress || [],
-  completed: rawData.completed || []
-};
-  console.log("Formatted TV Data:", formattedData);
+    assigned: rawData.assigned || [],
+    in_progress: rawData.in_progress || [],
+    completed: rawData.completed || []
+  };
+
+  const serverTime = tvRes?.server_time || "--:--";
+
   return (
     <div className="h-screen bg-black text-white flex flex-col overflow-hidden">
       <div className="px-10 py-6 flex justify-between items-center bg-slate-900/30 border-b border-slate-800">
@@ -50,7 +51,7 @@ export default function ProductionTVPage() {
         <div className="flex gap-12 items-center">
           <div className="text-right">
             <p className="text-slate-500 text-xs font-bold uppercase tracking-widest">Last Sync</p>
-            <p className="text-2xl font-mono text-blue-400 leading-none">{tvRes?.server_time || "--:--"}</p>
+            <p className="text-2xl font-mono text-blue-400 leading-none">{serverTime}</p>
           </div>
           <div className="text-right border-l border-slate-700 pl-12">
             <p className="text-slate-500 text-xs font-bold uppercase tracking-widest leading-none mb-1">Current Time</p>
