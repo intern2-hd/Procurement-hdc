@@ -655,15 +655,10 @@ def get_prs_ready_for_mr(user_id, user_role):
         if not pr_ids:
             return APIResponse.respond({"message": "No eligible PRs"}, 204)
 
-        # Step 2: Check RFQ completion status for these PRs
-        # --- Corrected: calling classmethod from PR model ---
-        rfq_status_map = PR.get_rfqs_status_for_prs(pr_ids)
-
-        # Keep only PRs where RFQ is completely raised (all rfqid != NULL)
-        completed_pr_ids = [pid for pid, done in rfq_status_map.items() if done]
-
-        if not completed_pr_ids:
-            return APIResponse.respond({"message": "No PRs with fully raised RFQ"}, 204)
+        # Step 2: Allow all approved PRs (they will be filtered by rfqid in the query below)
+        # We no longer require the entire PR to have all RFQs raised, since users can raise MRs for
+        # partially completed RFQ PRs.
+        completed_pr_ids = pr_ids
 
         # Step 3: Fetch SKUs for these PRs where mrid is NULL (pending MR)
         from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
@@ -701,6 +696,8 @@ def get_prs_ready_for_mr(user_id, user_role):
             )
             .filter(PR.id.in_(completed_pr_ids))
             .filter(SkuPRBifurcation.mrid.is_(None))
+            .filter(SkuPRBifurcation.rfqid.isnot(None))
+            .filter(SkuPRBifurcation.rfqid != 0)
             .order_by(PR.id.asc())
             .all()
         )
