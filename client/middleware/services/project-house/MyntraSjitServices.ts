@@ -145,6 +145,25 @@ export class MyntraSjitServices {
         });
     }
 
+    public static uploadMyntraSjitVinculumFile(
+        fileId: string,
+        file: File
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/myntra-sjit/upload-vinculum-file/${fileId}`,
+            formData: {
+                file: file,
+            },
+            mediaType: "multipart/form-data",
+            errors: {
+                500: "Internal Server Error",
+                404: "File not found",
+                400: "Bad Request",
+            },
+        });
+    }
+
     public static deleteMyntraSjitCartoonLabel(
         labelId: string
     ): CancelablePromise<any> {
