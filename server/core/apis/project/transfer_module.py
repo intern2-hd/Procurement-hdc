@@ -528,7 +528,16 @@ def receive_transfer(user_id, user_role, transfer_id):
 @check_jwt
 def list_transfers(user_id, user_role):
     try:
-        transfers = db.session.query(Transfer).order_by(Transfer.id.desc()).all()
+        status_filter = request.args.get('status')
+        query = db.session.query(Transfer)
+        
+        if status_filter:
+            if status_filter == 'Active':
+                query = query.filter(Transfer.status != 'Completed')
+            else:
+                query = query.filter(Transfer.status == status_filter)
+                
+        transfers = query.order_by(Transfer.id.desc()).all()
         results = []
         for t in transfers:
             ticket_ids = [tt.ticket_id for tt in t.transfer_tickets]
@@ -679,3 +688,25 @@ def direct_update_status():
     except Exception as e:
         db.session.rollback()
         return f"Error: {str(e)}", 500
+
+@project_transfer_bp.route("/<int:transfer_id>", methods=["DELETE"])
+@check_jwt
+def delete_transfer(user_id, user_role, transfer_id):
+    try:
+        transfer = db.session.query(Transfer).get(transfer_id)
+        if not transfer:
+            raise HDCoError(message="Transfer not found", status_code=404)
+            
+        if transfer.status != "Draft":
+            raise HDCoError(message="Only Draft transfers can be deleted.", status_code=400)
+            
+        # Delete associated transfer_tickets
+        for tt in transfer.transfer_tickets:
+            db.session.delete(tt)
+            
+        db.session.delete(transfer)
+        db.session.commit()
+        return APIResponse.respond({"message": "Transfer deleted successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        raise HDCoError(message=str(e), status_code=500)

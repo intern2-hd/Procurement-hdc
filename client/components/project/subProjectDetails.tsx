@@ -110,6 +110,15 @@ const MyntraSjitPOSection = dynamic(
   },
 );
 
+const CartonPackagingSection = dynamic(
+  () => import("@/components/project/CartonPackagingSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Carton Packaging section...</p>,
+    ssr: false,
+  },
+);
+
+
 // --- Interfaces ---
 interface TicketAndSubTickets {
   project_id: number;
@@ -729,6 +738,23 @@ export default function SubProjectDetails({
     }
   };
 
+  const handleExportVinculumAdj = async (ticketId: number) => {
+    try {
+      const response = await TicketServices.exportVinculumAdj(ticketId); // force reload
+      console.log("chekcing api",response)
+      const url = window.URL.createObjectURL(response);
+      // Open the object URL in a new tab. The browser will handle the download.
+      window.open(url, "_blank");
+      
+      // Revoke the object URL after a short delay
+      setTimeout(() => window.URL.revokeObjectURL(url), 5000);
+      toast.success("Vinculum Adj. downloaded successfully!");
+    } catch (error) {
+      console.error("Vinculum Adj download failed:", error);
+      toast.error("Failed to download Vinculum Adj file");
+    }
+  };
+
   // ✅ Fetch export order form data when ticket is export-orders
   useEffect(() => {
     if (!hasExportsOrder || !mainTicket.project_id) return;
@@ -752,6 +778,17 @@ export default function SubProjectDetails({
           Project Details: {mainTicket.project_name} (#{mainTicket.project_id})
         </h1>
         <div className="flex space-x-3">
+          {mainTicket.ticket_type === "Bulk" &&
+            ["Blinkit", "Hamleys", "Amazon-Fba"].includes(
+              mainTicket.channel || "",
+            ) && (
+              <Button
+                onClick={() => handleExportVinculumAdj(mainTicket.project_id)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white flex items-center"
+              >
+                <FileDown className="h-4 w-4 mr-1" /> Export Vinculum Adj.
+              </Button>
+            )}
           <Button
             onClick={() => handleDownloadExcel(mainTicket.project_id)}
             className="bg-emerald-600 hover:bg-emerald-700 text-white flex items-center"
@@ -1317,11 +1354,15 @@ export default function SubProjectDetails({
         allUsers={allUsers}
       />
       {hasBlinkit && (
-        <div className="mt-10">
+        <div className="mt-10 space-y-10">
           <BlinkitSection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
+          />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            allSkus={mainTicket.skus}
           />
         </div>
       )}

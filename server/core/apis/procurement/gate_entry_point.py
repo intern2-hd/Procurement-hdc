@@ -272,10 +272,20 @@ def serialize_gate_entry(g):
             # User 4: QC Finish/GRN -> Booking (Final Step)
             "booking": (
                 get_duration_text(
-                    (qc_finish_time if g.is_qc_required else grn_time), pb_time
+                    (g.is_received_by_owner_at if g.is_received_by_owner_at else (qc_finish_time if g.is_qc_required else grn_time)), 
+                    pb_time
                 )
-                if (qc_finish_time or (not g.is_qc_required and grn_time))
+                if (g.status in ["pending_pb", "closed"] or g.purchase_booking_number)
                 else "Waiting"
+            ),
+            # User 5: Owner Receipt Time (QC Finish/GRN -> Owner Receipt)
+            "owner_receipt": (
+                get_duration_text(
+                    (qc_finish_time if g.is_qc_required else grn_time), 
+                    g.is_received_by_owner_at
+                )
+                if (g.is_received_by_owner_at or g.status in ["qc_receipient_pending", "pending_receipt_approval"]) and (qc_finish_time or (not g.is_qc_required and grn_time))
+                else "N/A"
             ),
         },
         "location": g.location,
@@ -2850,9 +2860,9 @@ def save_batch_items(user_id, user_role):
             entry = GateEntry.query.get(batch.gate_entry_id)
             if entry and entry.material_type:
                 email_mapping = {
-                    "1": ["utsav@hairdramacompany.com"],
+                    "1": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
                     "2": ["inv.ahmd@hairdramacompany.com"],
-                    "3": ["utsav@hairdramacompany.com"],
+                    "3": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
                     "4": ["inv.ahmd@hairdramacompany.com"],
                     "5": ["nagji@hairdramacompany.com"]
                 }
@@ -2976,6 +2986,8 @@ def mark_qc_batch_received(batch_id):
             all_received = all([b.is_received_by_owner for b in entry.qc_batches if b.status == "completed"])
             if all_received:
                 entry.status = "pending_pb"
+                entry.is_received_by_owner = True
+                entry.is_received_by_owner_at = helpers.get_ist_now()
                 message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Purchase Booking.</b>"
 
         db.session.commit()
@@ -3331,6 +3343,8 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         
         if all_received:
             entry.status = "pending_pb"  # Move straight to Purchase Booking
+            entry.is_received_by_owner = True
+            entry.is_received_by_owner_at = helpers.get_ist_now()
         else:
             entry.status = "qc_receipient_pending"  # Wait for owner to approve batches
             db.session.commit()
@@ -3620,6 +3634,8 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
             
             if all_received:
                 entry.status = "pending_pb"  # Move straight to Purchase Booking
+                entry.is_received_by_owner = True
+                entry.is_received_by_owner_at = helpers.get_ist_now()
                 message = "QC Review approved successfully. Gate Entry moved to Purchase Booking."
             else:
                 entry.status = "qc_receipient_pending"

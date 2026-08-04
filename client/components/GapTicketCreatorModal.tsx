@@ -63,6 +63,11 @@ const DepartmentsTypes = [
   { label: "procurement", value: "procurement" },
 ];
 
+const Locations = [
+  { label: "Ahmedabad", value: "Ahmedabad" },
+  { label: "Delhi", value: "Delhi" },
+];
+
 const TICKET_TYPES = [
   { label: "Pendency", value: "Pendency" },
   // Only one option for fixed field
@@ -77,6 +82,7 @@ const HeaderSchema = z.object({
   deadline_date: z.string().min(1, "Deadline is required"),
   remarks: z.string().optional(),
   Assigned_department: z.string().min(1, "Department is required"),
+  location: z.string().min(1, "Location is required"),
   // ticket_type field is NOT in schema as it's fixed, but we add it to defaults below
   ticket_type: z.string().min(1),
 });
@@ -109,6 +115,7 @@ export default function GapTicketCreatorModal({
       project_name: "",
       deadline_date: "",
       Assigned_department: "",
+      location: "Ahmedabad",
       remarks: "",
       // 💡 FIX 1: Add ticket_type to default values for Controller binding
       ticket_type: ticketType,
@@ -126,6 +133,7 @@ export default function GapTicketCreatorModal({
         project_name: "",
         deadline_date: "",
         Assigned_department: "",
+        location: "Ahmedabad",
         remarks: "",
         ticket_type: ticketType, // 💡 Ensure reset sets the fixed value
       });
@@ -460,7 +468,29 @@ const handleBatchPlanSync = async () => {
                   )}
                 </div>
 
-                {/* 5. Remarks */}
+                {/* 5. Location */}
+                <div>
+                  <Label htmlFor="location">Location *</Label>
+                  <Controller
+                    name="location"
+                    control={form.control}
+                    render={({ field }) => (
+                      <Combobox
+                        options={Locations}
+                        value={field.value || ""}
+                        onChange={field.onChange}
+                        placeholder="Select Location"
+                      />
+                    )}
+                  />
+                  {form.formState.errors.location && (
+                    <p className="text-red-500 text-xs mt-1">
+                      {form.formState.errors.location.message}
+                    </p>
+                  )}
+                </div>
+
+                {/* 6. Remarks */}
                 <div className="sm:col-span-2 lg:col-span-1">
                   <Label htmlFor="remarks">Remarks</Label>
                   <textarea

@@ -933,6 +933,7 @@ def create_pendency_ticket_batch(user_id, user_role):
             deadline_date=header["deadline_date"],
             remarks=header.get("remarks"),
             assigned_department=header["Assigned_department"],
+            location=header.get("location", "Ahmedabad"),
         )
 
         db.session.add(ticket)
@@ -4222,9 +4223,108 @@ def get_my_overdue_tickets(user_id, user_role):
                     "ticket_type": t.ticket_type,
                 }
             )
-
         return APIResponse.respond(
             {"is_bypassed": user_role == 7, "overdue_tickets": results}, 200
         )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@ticket_resources.route("/export-vinculum-adj/<int:ticket_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+def export_vinculum_adj(user_id, user_role, ticket_id):
+    try:
+        from core.models.product.BOMMaterial import BOMMaterial
+        
+        ticket = Ticket.query.get(ticket_id)
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+        
+        # Group quantities by SKU so duplicates are summed
+        component_aggregates = {}
+        for ticket_sku in ticket.skus:
+            prod = ticket_sku.sku
+            if not prod:
+                continue
+                
+            from core.models.product.category.category import productCategory
+            cat = None
+            if prod.category:
+                cat = productCategory.query.get(prod.category)
+                
+            is_sets = cat and cat.code and cat.code.lower() == 'sets'
+            
+            if prod.is_bundle or is_sets:
+                boms = BOMMaterial.query.filter_by(parent_id=prod.id).all()
+                for bom in boms:
+                    comp = bom.component
+                    # Only add if the component is Finished Goods
+                    if comp and getattr(comp, 'type', None):
+                        comp_type_val = getattr(comp.type, 'value', str(comp.type)).lower()
+                        if comp_type_val == "finished goods":
+                            sku_str = comp.sku if comp else ""
+                            qty = bom.qty_per_unit * ticket_sku.qty
+                            
+                            if sku_str in component_aggregates:
+                                component_aggregates[sku_str]["Qty"] += qty
+                            else:
+                                component_aggregates[sku_str] = {
+                                    "SKU": sku_str,
+                                    "Adjusted Bin": comp.bin if comp else "",
+                                    "Qty": qty
+                                }
+            else:
+                # If it's a regular product (not bundle/sets), add it if it is a Finished Good
+                if getattr(prod, 'type', None):
+                    prod_type_val = getattr(prod.type, 'value', str(prod.type)).lower()
+                    if prod_type_val == "finished goods":
+                        sku_str = prod.sku
+                        qty = ticket_sku.qty
+                        if sku_str in component_aggregates:
+                            component_aggregates[sku_str]["Qty"] += qty
+                        else:
+                            component_aggregates[sku_str] = {
+                                "SKU": sku_str,
+                                "Adjusted Bin": prod.bin if prod.bin else "",
+                                "Qty": qty
+                            }
+                                
+        rows = list(component_aggregates.values())
+        
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Vinculum Adj"
+        
+        headers = [
+            "Stock adj Mode", "SKU", "Adjusted Bin", "ID", "Qty", 
+            "Reason", "Remarks", "IMEI No", "Lottable01", "Lottable02", 
+            "Lottable03", "Lottable04", "Lottable05", "Lottable06", "Lot", "LocCode"
+        ]
+        ws.append(headers)
+        
+        for row in rows:
+            ws.append([
+                "Inventory Reduce",
+                row.get("SKU"),
+                row.get("Adjusted Bin"),
+                "",
+                row.get("Qty"),
+                "misc",
+                "", "", "", "", "", "", "", "", "", ""
+            ])
+            
+        output = BytesIO()
+        wb.save(output)
+        output.seek(0)
+        
+        filename = f"Vinculum_Adj_Ticket_{ticket_id}.xlsx"
+        
+        return send_file(
+            output,
+            as_attachment=True,
+            download_name=filename,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
