@@ -149,9 +149,9 @@ export default function TVDisplayBoard({ data }: TVProps) {
       <div className="flex flex-col h-[calc(100vh-180px)] overflow-hidden">
         <ColumnHeader title="Today Done" count={data.completed.length} color="green" icon={Trophy} />
         <div className="relative flex-1 overflow-hidden opacity-70 no-scrollbar">
-          <div className={`flex flex-col gap-6 ${data.completed.length > 5 ? 'animate-scroll-vertical' : ''}`}>
+          <div className={`flex flex-col gap-6 ${data.completed.length > 3 ? 'animate-scroll-vertical' : ''}`}>
             {data.completed.map((t, i) => renderCard(t, 'completed', i))}
-            {data.completed.length > 5 && data.completed.map((t, i) => renderCard(t, 'completed-dup', i))}
+            {data.completed.length > 4 && data.completed.map((t, i) => renderCard(t, 'completed-dup', i))}
           </div>
         </div>
       </div>

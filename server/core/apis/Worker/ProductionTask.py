@@ -992,8 +992,10 @@ def get_tv_dashboard_data(user_id, user_role):
         location = current_user.location if current_user else None
 
         # 1. Get Today's Boundary in IST (UTC + 5:30)
-        now = datetime.utcnow() + timedelta(hours=5, minutes=30)
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        utc_now = datetime.utcnow()
+        now_ist = utc_now + timedelta(hours=5, minutes=30)
+        today_start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = today_start_ist - timedelta(hours=5, minutes=30)
 
         # ---------------------------------------------------------
         # 1. BATCH: ASSIGNED (Waiting to start)
@@ -1048,15 +1050,17 @@ def get_tv_dashboard_data(user_id, user_role):
             if isinstance(st, str):
                 st = datetime.fromisoformat(st.replace('Z', ''))
             
-            live_seconds = (now - st).total_seconds()
+            live_seconds = (utc_now - st).total_seconds()
             acc_seconds = accumulated_map.get(r.id, 0)
             total_seconds = int(acc_seconds + live_seconds)
+            
+            st_ist = st + timedelta(hours=5, minutes=30)
             
             in_progress_results.append({
                 "id": r.id,
                 "worker": r.name,
                 "sku": r.sku,
-                "started_at": st.strftime("%I:%M %p"),
+                "started_at": st_ist.strftime("%I:%M %p"),
                 "image": r.image_url,
                 "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds)
             })
@@ -1077,7 +1081,7 @@ def get_tv_dashboard_data(user_id, user_role):
          .join(Product, ProductionTask.sku_id == Product.id)\
          .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
          .filter(ProductionTask.status == 'completed')\
-         .filter(TaskSession.end_time >= today_start)
+         .filter(TaskSession.end_time >= today_start_utc)
          
         if location and location.lower() != 'all':
             completed_base_query = completed_base_query.filter(User.location.ilike(f"%{location}%"))
@@ -1086,28 +1090,38 @@ def get_tv_dashboard_data(user_id, user_role):
          .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
          .order_by(func.max(TaskSession.end_time).desc()).all()
 
-        return jsonify({
+        response_payload = {
             "status": "success",
             "data": {
-                "server_time": now.strftime("%I:%M %p"),
+                "server_time": now_ist.strftime("%I:%M %p"),
                 "assigned": [
                     {"id": r[0], "worker": r[1], "sku": r[2], "qty": r[3], "image": r[4]} 
                     for r in assigned_data
                 ],
                 "in_progress": in_progress_results,
-                "completed": [
-                    {
-                        "id": r.id, 
-                        "worker": r.name, 
-                        "sku": r.sku, 
-                        "image": r.image_url,
-                        "finished_at": r.finished_at.strftime("%I:%M %p") if r.finished_at else "Today",
-                        "total_effort_formatted": helpers.format_seconds_to_hms(int(r.total_seconds or 0))
-                    } 
-                    for r in completed_data
-                ]
+                "completed": []
             }
-        }), 200
+        }
+        
+        for r in completed_data:
+            f_at = r.finished_at
+            if f_at:
+                if isinstance(f_at, str):
+                    f_at = datetime.fromisoformat(f_at.replace('Z', ''))
+                f_at = (f_at + timedelta(hours=5, minutes=30)).strftime("%I:%M %p")
+            else:
+                f_at = "Today"
+                
+            response_payload["data"]["completed"].append({
+                "id": r.id, 
+                "worker": r.name, 
+                "sku": r.sku, 
+                "image": r.image_url,
+                "finished_at": f_at,
+                "total_effort_formatted": helpers.format_seconds_to_hms(int(r.total_seconds or 0))
+            })
+
+        return jsonify(response_payload), 200
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
