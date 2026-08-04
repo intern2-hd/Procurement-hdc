@@ -828,7 +828,7 @@ def update_plan_items(user_id, user_role, plan_id):
                 # If coming from Edit Page, we probably want to OVERWRITE
                 # If coming from Ticket Sync (ticket_id exists), we probably want to ADD
                 if ticket_id:
-                    item.raw_qty_requested += raw_qty
+                    item.raw_qty_requested = (item.raw_qty_requested or 0) + raw_qty
                 else:
                     item.raw_qty_requested = raw_qty
             else:
@@ -860,7 +860,7 @@ def update_plan_items(user_id, user_role, plan_id):
                     plan_id=plan_id, ticket_id=ticket_id, sku_id=sku_id, daily_plan_id=None
                 ).first()
                 if link:
-                    link.qty += raw_qty
+                    link.qty = (link.qty or 0) + raw_qty
                     link.Adjusted_batch_qty = math.ceil(link.qty / batch_size) * batch_size
                 else:
                     new_link = ManufacturingTicketLink(

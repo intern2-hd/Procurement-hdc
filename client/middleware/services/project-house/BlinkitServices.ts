@@ -243,4 +243,39 @@ public static verifySecurityOtp(
 }
 
 
-}    
+public static getCartons(ticket_id: number): CancelablePromise<{ data: any[] }> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/blinkit/cartons/${ticket_id}`,
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static createCarton(ticket_id: number, items: any[]): CancelablePromise<{ message: string, barcode: string, carton_id: number }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/blinkit/cartons/${ticket_id}`,
+        body: { items },
+        errors: {
+            400: "Bad Request",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static scanCarton(ticket_id: number, barcode: string): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/blinkit/cartons/scan/${ticket_id}`,
+        body: { barcode },
+        errors: {
+            400: "Already scanned",
+            404: "Invalid barcode",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+}
