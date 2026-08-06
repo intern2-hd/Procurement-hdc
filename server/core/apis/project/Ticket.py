@@ -537,6 +537,12 @@ def ticket_creation(user_id, user_role):
 def list_all(user_id, user_role):
     try:
         ticket_type = request.args.get("type", "active")
+        location = request.args.get("location")
+        search = request.args.get("search")
+
+        # Pagination params (only meaningful for closed tickets)
+        page = request.args.get("page", 1, type=int)
+        per_page = request.args.get("per_page", 25, type=int)  # 0 means "All"
 
         query = (
             db.select(Ticket)
@@ -544,8 +550,33 @@ def list_all(user_id, user_role):
             .filter(Ticket.parent_id == None)
         )
 
+        if location and location != "All":
+            query = query.filter(Ticket.location == location)
+
+        if search:
+            search_term = f"%{search.lower()}%"
+            owner_alias = aliased(User)
+            requester_alias = aliased(User)
+
+            query = (
+                query
+                .outerjoin(owner_alias, Ticket.owner_id == owner_alias.id)
+                .outerjoin(requester_alias, Ticket.requester_id == requester_alias.id)
+                .filter(
+                    or_(
+                        Ticket.project_name.ilike(search_term),
+                        cast(Ticket.project_id, db.String).ilike(search_term),
+                        owner_alias.name.ilike(search_term),
+                        owner_alias.email.ilike(search_term),
+                        requester_alias.name.ilike(search_term),
+                        requester_alias.email.ilike(search_term),
+                    )
+                )
+            )
+
         if ticket_type == "closed":
             query = query.filter(Ticket.status.in_(["Completed", "Cancelled"]))
+            query = query.order_by(Ticket.project_id.desc())
         else:
             query = query.filter(
                 or_(
@@ -553,12 +584,27 @@ def list_all(user_id, user_role):
                     Ticket.status == None,
                 )
             )
+            query = query.order_by(Ticket.created_at.desc())
 
-        query = query.order_by(Ticket.created_at.desc())
+        # ── For closed tickets: paginate; for active: return all ─────────────
+        if ticket_type == "closed":
+            # Count total matching rows (cheap scalar query)
+            count_query = db.select(func.count()).select_from(query.subquery())
+            total_items = db.session.execute(count_query).scalar()
+
+            if per_page and per_page > 0:
+                total_pages = math.ceil(total_items / per_page) if total_items else 1
+                page = max(1, min(page, total_pages))
+                offset = (page - 1) * per_page
+                query = query.limit(per_page).offset(offset)
+            else:
+                # per_page == 0 means "All"
+                total_pages = 1
+                page = 1
 
         root_tickets = db.session.execute(query).scalars().all()
 
-        if not root_tickets:
+        if not root_tickets and ticket_type == "active":
             return APIResponse.respond({"message": "No Tickets in the database"}, 204)
 
         sub_counts = dict(
@@ -584,7 +630,6 @@ def list_all(user_id, user_role):
                 .all()
             )
 
-            # Bulk query to find which files have new carton labels (O(1) query)
             file_ids = [mf.id for mf in myntra_files]
             carton_labels = (
                 db.session.query(MyntraSjitCartonLabel.file_id)
@@ -645,8 +690,7 @@ def list_all(user_id, user_role):
                     if t.channel == "Myntra-Sjit"
                     else None
                 ),
-                "parent_id": t.parent_id,  # Must include for recursion logic
-                # 🌟 NEW: Check if this ticket has any children
+                "parent_id": t.parent_id,
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
                 "sub_ticket_count": sub_counts.get(t.project_id, 0),
                 "skus": [
@@ -664,6 +708,24 @@ def list_all(user_id, user_role):
 
         serialized_tickets = [serialize_ticket_for_list(t) for t in root_tickets]
 
+        # For closed tickets, return a standard pagination envelope
+        if ticket_type == "closed":
+            effective_per_page = per_page if per_page and per_page > 0 else total_items
+            return APIResponse.respond(
+                {
+                    "tickets": serialized_tickets,
+                    "pagination": {
+                        "total_items": total_items,
+                        "total_pages": total_pages,
+                        "current_page": page,
+                        "per_page": effective_per_page,
+                        "has_next": page < total_pages,
+                        "has_prev": page > 1,
+                    },
+                },
+                200,
+            )
+
         return APIResponse.respond(serialized_tickets, 200)
 
     except Exception as e:
@@ -671,6 +733,7 @@ def list_all(user_id, user_role):
 
 
 # Assuming get_available_sku_qty helper function is available and correct
+
 
 
 @ticket_resources.route(
