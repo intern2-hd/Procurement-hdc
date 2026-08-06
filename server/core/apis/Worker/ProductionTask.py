@@ -1089,16 +1089,23 @@ def get_karigar_productivity_report(user_id, user_role):
 @Production_Task_Routes.route(
     "/tv-production-summary", methods=["GET"], strict_slashes=False
 )
-def get_tv_dashboard_data():
+@check_jwt
+def get_tv_dashboard_data(user_id, user_role):
     try:
-        # 1. Get Today's Boundary in IST
-        now = datetime.utcnow()
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        current_user = User.query.get(user_id)
+
+        location = current_user.location if current_user else None
+
+        # 1. Get Today's Boundary in IST (UTC + 5:30)
+        utc_now = datetime.utcnow()
+        now_ist = utc_now + timedelta(hours=5, minutes=30)
+        today_start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = today_start_ist - timedelta(hours=5, minutes=30)
 
         # ---------------------------------------------------------
         # 1. BATCH: ASSIGNED (Waiting to start)
         # ---------------------------------------------------------
-        assigned_data = (
+        assigned_query = (
             db.session.query(
                 ProductionTask.id,
                 User.name,
@@ -1109,14 +1116,18 @@ def get_tv_dashboard_data():
             .join(User, ProductionTask.worker_id == User.id)
             .join(Product, ProductionTask.sku_id == Product.id)
             .filter(ProductionTask.status == "assigned")
-            .all()
         )
+
+        if location and location.lower() != "all":
+            assigned_query = assigned_query.filter(User.location.ilike(f"%{location}%"))
+
+        assigned_data = assigned_query.all()
 
         # ---------------------------------------------------------
         # 2. BATCH: IN PROGRESS (Optimized)
         # ---------------------------------------------------------
         # First get all active sessions
-        in_progress_query = (
+        in_progress_base_query = (
             db.session.query(
                 ProductionTask.id,
                 User.name,
@@ -1128,8 +1139,14 @@ def get_tv_dashboard_data():
             .join(User, ProductionTask.worker_id == User.id)
             .join(Product, ProductionTask.sku_id == Product.id)
             .filter(TaskSession.status == "active")
-            .all()
         )
+
+        if location and location.lower() != "all":
+            in_progress_base_query = in_progress_base_query.filter(
+                User.location.ilike(f"%{location}%")
+            )
+
+        in_progress_query = in_progress_base_query.all()
 
         active_task_ids = [r.id for r in in_progress_query]
 
@@ -1152,21 +1169,19 @@ def get_tv_dashboard_data():
             if isinstance(st, str):
                 st = datetime.fromisoformat(st.replace("Z", ""))
 
-            live_seconds = (now - st).total_seconds()
+            live_seconds = (utc_now - st).total_seconds()
             acc_seconds = accumulated_map.get(r.id, 0)
             total_seconds = int(acc_seconds + live_seconds)
+
+            st_ist = st + timedelta(hours=5, minutes=30)
 
             in_progress_results.append(
                 {
                     "id": r.id,
                     "worker": r.name,
                     "sku": r.sku,
-                    "started_at": st.strftime("%I:%M %p"),
-                    "image": (
-                        safe_image_url(r.image_url)
-                        if hasattr(r, "image_url")
-                        else safe_image_url(r[4])
-                    ),
+                    "started_at": st_ist.strftime("%I:%M %p"),
+                    "image": safe_image_url(r.image_url),
                     "total_effort_formatted": helpers.format_seconds_to_hms(
                         total_seconds
                     ),
@@ -1178,60 +1193,77 @@ def get_tv_dashboard_data():
         # ---------------------------------------------------------
         # We look for tasks where the status is 'completed' AND
         # the session actually ended today. Filtering BEFORE group_by is critical.
-        completed_data = (
+        completed_base_query = (
             db.session.query(
                 ProductionTask.id,
                 User.name,
                 Product.sku,
                 Product.image_url,
                 func.max(TaskSession.end_time).label("finished_at"),
+                func.sum(TaskSession.total_seconds).label("total_seconds"),
             )
             .join(User, ProductionTask.worker_id == User.id)
             .join(Product, ProductionTask.sku_id == Product.id)
             .join(TaskSession, ProductionTask.id == TaskSession.task_id)
             .filter(ProductionTask.status == "completed")
-            .filter(TaskSession.end_time >= today_start)
-            .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)
+            .filter(TaskSession.end_time >= today_start_utc)
+        )
+
+        if location and location.lower() != "all":
+            completed_base_query = completed_base_query.filter(
+                User.location.ilike(f"%{location}%")
+            )
+
+        completed_data = (
+            completed_base_query.group_by(
+                ProductionTask.id, User.name, Product.sku, Product.image_url
+            )
             .order_by(func.max(TaskSession.end_time).desc())
             .all()
         )
 
-        return (
-            jsonify(
+        response_payload = {
+            "status": "success",
+            "data": {
+                "server_time": now_ist.strftime("%I:%M %p"),
+                "assigned": [
+                    {
+                        "id": r[0],
+                        "worker": r[1],
+                        "sku": r[2],
+                        "qty": r[3],
+                        "image": safe_image_url(r[4]),
+                    }
+                    for r in assigned_data
+                ],
+                "in_progress": in_progress_results,
+                "completed": [],
+            },
+        }
+
+        for r in completed_data:
+            f_at = r.finished_at
+            if f_at:
+                if isinstance(f_at, str):
+                    f_at = datetime.fromisoformat(f_at.replace("Z", ""))
+                f_at = (f_at + timedelta(hours=5, minutes=30)).strftime("%I:%M %p")
+            else:
+                f_at = "Today"
+
+            response_payload["data"]["completed"].append(
                 {
-                    "status": "success",
-                    "server_time": now.strftime("%I:%M %p"),
-                    "data": {
-                        "assigned": [
-                            {
-                                "id": r[0],
-                                "worker": r[1],
-                                "sku": r[2],
-                                "qty": r[3],
-                                "image": safe_image_url(r[4]),
-                            }
-                            for r in assigned_data
-                        ],
-                        "in_progress": in_progress_results,
-                        "completed": [
-                            {
-                                "id": r.id,
-                                "worker": r.name,
-                                "sku": r.sku,
-                                "image": safe_image_url(r.image_url),
-                                "finished_at": (
-                                    r.finished_at.strftime("%I:%M %p")
-                                    if r.finished_at
-                                    else "Today"
-                                ),
-                            }
-                            for r in completed_data
-                        ],
-                    },
+                    "id": r.id,
+                    "worker": r.name,
+                    "sku": r.sku,
+                    "image": safe_image_url(r.image_url),
+                    "finished_at": f_at,
+                    "total_effort_formatted": helpers.format_seconds_to_hms(
+                        int(r.total_seconds or 0)
+                    ),
                 }
-            ),
-            200,
-        )
+            )
+
+        return jsonify(response_payload), 200
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

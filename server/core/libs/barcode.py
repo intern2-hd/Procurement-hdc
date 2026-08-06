@@ -30,8 +30,8 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         x_offset = 14
 
     for _ in range(copies):
-        # 1. TOP ROW - Shifted up to use top space and prevent bottom stickiness
-        top_y = height - y_offset - 3 
+        # 1. TOP ROW - Shifted down significantly to clear the top margin
+        top_y = height - y_offset - 20 
         
         mrp_text = f"MRP: Rs. {mrp}/-"
         c.setFont("Helvetica-Bold", 10)
@@ -39,7 +39,7 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         
         # Draw "(Incl. of all taxes)" dynamically after the MRP text to prevent overlapping
         mrp_width = stringWidth(mrp_text, "Helvetica-Bold", 10)
-        c.setFont("Helvetica", 6.5)
+        c.setFont("Helvetica-Bold", 6.5)
         c.drawString(x_offset + mrp_width + 5, top_y, "(Incl. of all taxes)")
         
         c.setFont("Helvetica-Bold", 9)
@@ -52,37 +52,34 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         barcode.drawOn(c, bc_x, bc_y)
 
         # Barcode number text
-        c.setFont("Helvetica-Bold", 6.5)
+        c.setFont("Helvetica-Bold", 7)
         bc_text_y = bc_y - 7
         c.drawCentredString(width / 2, bc_text_y, barcode_data)
 
-        # 3. CONTENT BLOCK - Increased line gaps to use the extra bottom space
-        y_line = bc_text_y - 10
+        # 3. CONTENT BLOCK - Increased line gaps and font sizes for clarity
+        y_line = bc_text_y - 12
         
-        c.setFont("Helvetica-Bold", 6.5)
-        c.drawString(x_offset, y_line, "HANDCRAFTED PREMIUM HAIR ACCESSORIES")
-        
-        y_line -= 7 
-        c.setFont("Helvetica-Bold", 6.5)
+        c.setFont("Helvetica-Bold", 8.25)
         c.drawString(x_offset, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
         
-        c.setFont("Helvetica-Bold", 5.5) 
-        y_line -= 6.5
+        c.setFont("Helvetica-Bold", 7.25) 
+        y_line -= 9.5
         c.drawString(x_offset, y_line, "10th Floor, Kataria Arcade, Makarba, Ahmedabad, GJ 380051")
         
-        y_line -= 6.5
+        y_line -= 9.5
         contact_combined = f"Web: hairdramacompany.com | Ph: +91 7228956411"
         c.drawString(x_offset, y_line, contact_combined)
         
-        y_line -= 6.5
+        y_line -= 9.5
         c.drawString(x_offset, y_line, "Mail: contact@hairdramacompany.com")
 
         # 4. FOOTER - Pushed further down
-        y_line -= 7.5
-        c.setFont("Helvetica-Bold", 7)
+        y_line -= 10.5
+        c.setFont("Helvetica-Bold", 8.0)
         c.drawString(x_offset, y_line, f"Category: {category}")
         
-        c.setFont("Helvetica-Bold", 6)
+        y_line -= 8.5
+        c.setFont("Helvetica-Bold", 7.5)
         c.drawRightString(width - x_offset, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
 
         c.showPage()
@@ -211,33 +208,37 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 
 
 
+# Nilesh -MFD: chnage barcode ...
 
-
-# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copies=1, x_offset=6, y_offset=4):
+# def draw_general_label(c, width, height, mrp, sku, barcode_data, category, mfd=None, copies=1, x_offset=6, y_offset=4):
 #     """
 #     Minimal Label with adjusted barcode text spacing.
 #     Increases the gap between the bars and the human-readable digits.
 #     """
 #     for _ in range(int(copies)):
-#         # 1. TOP ROW - Keep this at the top
-#         top_y = height - y_offset - 10 
+
+#         mfd = "JULY 2026"
+#         # 1. TOP ROW - Moved up to make room
+#         top_y = height - y_offset - 2.5 
         
-#         c.setFont("Helvetica-Bold", 10)
-#         c.drawString(x_offset, top_y, f"MRP: Rs. {mrp}/-")
+#         mrp_text = f"MRP: Rs. {mrp}/-"
+#         c.setFont("Helvetica-Bold", 14)  # Increased font size for MRP
+#         c.drawString(x_offset, top_y, mrp_text)
         
-#         c.setFont("Helvetica", 7)
-#         c.drawCentredString(width / 2, top_y, "(Incl. of all taxes)")
-        
-#         c.setFont("Helvetica-Bold", 9)
+#         c.setFont("Helvetica-Bold", 13)  # Increased font size for SKU
 #         c.drawRightString(width - x_offset, top_y, f"{sku}")
+
+#         # Place taxes text below the MRP and SKU, centered
+#         c.setFont("Helvetica-Bold", 7)
+#         c.drawCentredString(width / 2, top_y - 12, "(Incl. of all taxes)")
 
 #         # 2. BARCODE SECTION
 #         # barHeight=30 ensures it stays within the label height
 #         barcode = code128.Code128(barcode_data, barHeight=30, barWidth=1.1)
         
 #         bc_x = (width - barcode.width) / 2
-#         # Bars start 38 points below the top text line
-#         bc_y = top_y - 38  
+#         # Bars start 46 points below the top text line to preserve barcode position
+#         bc_y = top_y - 46  
         
 #         barcode.drawOn(c, bc_x, bc_y)
 
@@ -246,7 +247,13 @@ def draw_simple_label(c, width, height, mrp, sku, barcode_data, copies=1, x_offs
 #         # CHANGED: Increased offset to -15 to move text more below the bars
 #         c.drawCentredString(width / 2, bc_y - 15, str(barcode_data))
 
+#         if mfd:
+#             # 4. MFD TEXT
+#             c.setFont("Helvetica-Bold", 11)
+#             c.drawString(x_offset, bc_y - 26, f"MFD: {mfd}")
+
 #         c.showPage()
+
 
 # custom draw label set-0348
 
@@ -1486,6 +1493,210 @@ def draw_ean_code_label(
             width / 2,
             bc_y - 28,
             str(sku)
+        )
+
+        c.showPage()
+
+
+def draw_blinkit_master_carton(
+    c,
+    width,
+    height,
+    product_name,
+    mrp,
+    sku,
+    item_code,
+    barcode_data,
+    qty,
+    carton_barcode,
+    copies=1,
+    x_offset=10,
+    y_offset=10,
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
+
+    for _ in range(int(copies)):
+
+        left_x = x_offset
+        colon_x = 118
+        value_x = 140
+
+        y = height - 26
+
+        # SKU
+        c.setFont("Helvetica-Bold", 18)
+
+        c.drawString(left_x, y, "SKU")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(sku))
+
+        # ITEM ID
+        y -= 26
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "ITEM ID")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(item_code))
+
+        # MRP
+        y -= 24
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "MRP")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, f"Rs. {mrp}/-")
+
+        # Inclusive tax text
+        y -= 12
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            value_x,
+            y,
+            "(Inclusive of all taxes)"
+        )
+
+        # QTY (Pack Qty)
+        y -= 24
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y, "QTY")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(qty))
+
+        # EAN LABEL
+        y -= 36
+
+        c.setFont("Helvetica-Bold", 14)
+
+        c.drawString(left_x, y + 10, "EAN barcode")
+        c.drawString(colon_x, y + 10, ":")
+
+        # BARCODE
+        barcode_value = clean_barcode(barcode_data)
+
+        barcode = code128.Code128(
+            barcode_value,
+            barHeight=28,
+            barWidth=0.82,
+        )
+
+        barcode_x = value_x
+        barcode_y = y
+
+        barcode.drawOn(
+            c,
+            barcode_x,
+            barcode_y,
+        )
+
+        c.setFont("Helvetica", 10)
+
+        c.drawCentredString(
+            barcode_x + (barcode.width / 2),
+            barcode_y - 10,
+            barcode_value,
+        )
+
+        # MONTH YEAR
+        y -= 36
+
+        c.setFont("Helvetica-Bold", 11)
+
+        month_text = datetime.now().strftime("%b %Y").upper()
+
+        c.drawString(
+            left_x,
+            y,
+            f"MONTH & YEAR OF MANUFACTURE: {month_text}",
+        )
+
+        # MARKETED BY
+        y -= 32
+
+        c.setFont("Helvetica-Bold", 12)
+
+        c.drawString(left_x, y, "MARKETED BY:")
+
+        marketed_by = "HAIRDRAMACO INDIA PVT. LTD."
+
+        marketed_x = 110
+
+        c.setFont("Helvetica-Bold", 11)
+
+        c.drawString(marketed_x, y, marketed_by)
+
+        # ADDRESS
+        y -= 18
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "1001-1002, 10th floor, Kataria Arcade,"
+        )
+
+        y -= 14
+
+        c.drawString(
+            left_x,
+            y,
+            "Makarba, Ahmedabad, Gujarat India-380051"
+        )
+
+        # CONSUMER CARE
+        y -= 22
+
+        c.setFont("Helvetica-Bold", 10)
+
+        c.drawString(left_x, y, "CONSUMER CARE:")
+
+        # PHONE
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "PH: 7228956411"
+        )
+
+        # EMAIL
+        y -= 20
+
+        c.setFont("Helvetica-Bold", 9)
+
+        c.drawString(
+            left_x,
+            y,
+            "E-mail: contact@hairdramacompany.com"
+        )
+
+        # COUNTRY
+        y -= 18
+
+        c.drawString(
+            left_x,
+            y,
+            "Country of origin: INDIA"
+        )
+
+        # ========================================================
+        # NEW CARTON BARCODE (BOX-...)
+        # ========================================================
+        y -= 30
+        carton_val = clean_barcode(carton_barcode)
+
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(
+            width / 2,
+            y - 12,
+            carton_val,
         )
 
         c.showPage()

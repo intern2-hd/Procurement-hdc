@@ -86,6 +86,11 @@ def print_barcode(user, role):
             []
         )
 
+        mfd = data.get(
+            "mfd",
+            []
+        )
+
         # =========================================================
         # SWIGGY FINAL LABEL DATA
         # =========================================================
@@ -209,10 +214,17 @@ def print_barcode(user, role):
                 width_mm = 100
                 height_mm = 150
 
-            if btype == "blinkit_final_label":
+            if btype == "blinkit_final_label" or btype == "blinkit_master_carton":
 
                 width_mm = 100
                 height_mm = 150
+                
+            if btype == "general":
+                
+                # Default was 30. Increased to 35 to give more vertical room for text.
+                # You can change this number (e.g. to 40) if your physical label is taller.
+                width_mm = 80
+                height_mm = 40
 
 
             # =====================================================
@@ -287,6 +299,8 @@ def print_barcode(user, role):
                     barcode_data=barcode[i],
 
                     category=category[i],
+                    
+                    # mfd=(mfd[i] if mfd and i < len(mfd) else None),
 
                     copies=quantity[i],
 
@@ -465,6 +479,24 @@ def print_barcode(user, role):
                     y_offset = margin_y,
 
                 )
+
+            elif btype == "blinkit_master_carton":
+                from core.libs.barcode import draw_blinkit_master_carton
+                draw_blinkit_master_carton(
+                    c,
+                    width,
+                    height,
+                    product_name=productName[i] if i < len(productName) else "",
+                    mrp=price[i] if i < len(price) else "",
+                    sku=sku[i] if i < len(sku) else "",
+                    item_code=swiggy_item_code[i] if i < len(swiggy_item_code) else "",
+                    barcode_data=barcode[i] if i < len(barcode) else "",
+                    qty=quantity[i] if i < len(quantity) else 1,
+                    carton_barcode=category[i] if i < len(category) else "",
+                    copies=1,
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
                   
 
             elif btype in ["myntra-sjit-label", "myntra_sjit_label"]:
@@ -558,7 +590,9 @@ def print_barcode(user, role):
         )
 
     except Exception as e:
-
+        import traceback
+        with open('debug_error.log', 'w') as f:
+            traceback.print_exc(file=f)
         return HDCoError.server_error(
             rollback_db=False,
             error=e

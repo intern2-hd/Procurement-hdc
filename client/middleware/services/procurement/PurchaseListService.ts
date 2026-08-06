@@ -69,6 +69,16 @@ export class PurchaseListService {
     });
   }
 
+  public static canCreateList(): CancelablePromise<{ can_create: boolean; blocking_lists: Array<{ id: number; title: string; deadline: string; status: string }> }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/purchase-list/can-create",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
   public static getListDetails(id: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -85,6 +95,19 @@ export class PurchaseListService {
       method: "PATCH",
       url: `/purchase-list/approve/${id}`,
       errors: {
+        404: "List Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static extendDeadline(id: number, deadline: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/purchase-list/${id}/deadline`,
+      body: { deadline },
+      errors: {
+        400: "Invalid Request",
         404: "List Not Found",
         500: "Internal Server Error",
       },

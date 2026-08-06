@@ -138,6 +138,7 @@ def parse_myntra_sjit_excel(file_path):
             landed_price = get_float("landed price") or get_float("landed_price")
             igst_rate = get_float("igst rate") or get_float("igst_rate")
             igst_amount = get_float("igst amount") or get_float("igst_amount")
+            unit_cost = get_float("unit cost") or get_float("unit_cost")
 
             if style_id or sku_code:
                 items.append(
@@ -159,6 +160,7 @@ def parse_myntra_sjit_excel(file_path):
                         "landed_price": landed_price,
                         "igst_rate": igst_rate,
                         "igst_amount": igst_amount,
+                        "unit_cost": unit_cost,
                     }
                 )
         return items
@@ -281,6 +283,7 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
                 landed_price=r["landed_price"],
                 igst_rate=r["igst_rate"],
                 igst_amount=r["igst_amount"],
+                unit_cost=r["unit_cost"],
             )
             db.session.add(item)
 
@@ -356,6 +359,8 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
                     "vinculum_invoice_number": f.vinculum_invoice_number,
+                    "vinculum_file_path": f.vinculum_file_path,
+                    "vinculum_file_filename": f.vinculum_file_filename,
                     "cartoon_label_path": f.cartoon_label_path,
                     "cartoon_label_filename": f.cartoon_label_filename,
                     "carton_labels": carton_labels,
@@ -439,6 +444,8 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             "uploaded_at": file.uploaded_at.isoformat() if file.uploaded_at else None,
             "items": items_response,
             "vinculum_invoice_number": file.vinculum_invoice_number,
+            "vinculum_file_path": file.vinculum_file_path,
+            "vinculum_file_filename": file.vinculum_file_filename,
             "cartoon_label_path": file.cartoon_label_path,
             "cartoon_label_filename": file.cartoon_label_filename,
             "carton_labels": carton_labels,
@@ -640,10 +647,10 @@ def generate_myntra_sjit_excel(user_id, user_role, file_id):
                     "",  # Alternate SKU Code
                     item.quantity or 0,  # Order Qty
                     "01",  # UOM
-                    item.mrp or 0.0,  # Unit Cost
+                    item.unit_cost or 0.0,  # Unit Cost
                     "",  # Tax Percent
                     "",  # Discount Amount
-                    "",  # MRP
+                    item.mrp or 0.0,  # MRP
                     "",  # MFG Date
                     "",  # lineLevelUdf3
                     "",  # lineLevelUdf4
@@ -760,6 +767,7 @@ def update_myntra_sjit_file(user_id, user_role, file_id):
                 landed_price=r["landed_price"],
                 igst_rate=r["igst_rate"],
                 igst_amount=r["igst_amount"],
+                unit_cost=r["unit_cost"],
             )
             db.session.add(item)
 
@@ -798,6 +806,8 @@ def ensure_schema():
         # Columns to verify
         new_cols = {
             "vinculum_invoice_number": "VARCHAR(100) NULL",
+            "vinculum_file_path": "VARCHAR(500) NULL",
+            "vinculum_file_filename": "VARCHAR(300) NULL",
             "cartoon_label_path": "VARCHAR(500) NULL",
             "cartoon_label_filename": "VARCHAR(300) NULL",
             "packing_list_path": "VARCHAR(500) NULL",
@@ -1014,6 +1024,74 @@ def upload_myntra_sjit_packing_list(user_id, user_role, file_id):
                 "message": "Packing list uploaded successfully",
                 "packing_list_path": view_url,
                 "packing_list_filename": original_filename,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        if "temp_path" in locals() and os.path.exists(temp_path):
+            os.remove(temp_path)
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@MyntraSjit_file_processing_resources.route(
+    "/upload-vinculum-file/<int:file_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
+    file = request.files.get("file")
+    if not file:
+        return APIResponse.respond({"message": "File not found"}, 400)
+
+    try:
+        file_rec = MyntraSjitFile.query.get(file_id)
+        if not file_rec:
+            return APIResponse.respond({"message": "Record not found"}, 404)
+
+        token = get_token()
+        folder_id = ensure_nested_folder(
+            token, "myntra_sjit_vinculum_files", f"ticket_{file_rec.ticket_id}"
+        )
+
+        original_filename = secure_filename(file.filename)
+        ext = (
+            original_filename.rsplit(".", 1)[1].lower()
+            if "." in original_filename
+            else "xlsx"
+        )
+        clean_name = (
+            original_filename.rsplit(".", 1)[0]
+            if "." in original_filename
+            else "vinculum_file"
+        )
+        unique_name = f"{clean_name}_{uuid4().hex[:6]}.{ext}"
+
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_path = os.path.join(temp_dir, unique_name)
+        file.save(temp_path)
+
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=unique_name,
+        )
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+
+        file_rec.vinculum_file_path = view_url
+        file_rec.vinculum_file_filename = original_filename
+        db.session.commit()
+
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        return APIResponse.respond(
+            {
+                "message": "Vinculum file uploaded successfully",
+                "vinculum_file_path": view_url,
+                "vinculum_file_filename": original_filename,
             },
             200,
         )

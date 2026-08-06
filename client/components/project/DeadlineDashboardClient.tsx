@@ -34,6 +34,10 @@ import {
   type DashboardPendencyItem,
   type DashboardTicketItem,
 } from "@/middleware/services/project-house/deadlineDashboardService";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
+import { DatePicker } from "@/components/ui/date-picker";
+import { Input } from "@/components/ui/input";
+import { format } from "date-fns";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 type FilterTab = "all" | "pendency" | "pmn" | "customization";
@@ -149,38 +153,43 @@ function RemarkInput({
 function PendencyCard({
   item,
   onAddRemark,
+  onUpdateActionable,
   isSubmitting,
   isHighlighted = false,
 }: {
   item: DashboardPendencyItem;
   onAddRemark: (remark: string) => void;
+  onUpdateActionable: (date?: Date, transporter?: string) => void;
   isSubmitting: boolean;
   isHighlighted?: boolean;
 }) {
   const [showRemarks, setShowRemarks] = useState(isHighlighted || false);
+  const [showSkus, setShowSkus] = useState(false);
   const hasRemarks = !!item.remarks;
+
+  const [updateDate, setUpdateDate] = useState<Date | undefined>(
+    item.actionable_date ? new Date(item.actionable_date) : undefined
+  );
+  const [updateTransporter, setUpdateTransporter] = useState(item.transporter || "");
+  const [isUpdatingDate, setIsUpdatingDate] = useState(false);
 
   useEffect(() => {
     if (isHighlighted) setShowRemarks(true);
   }, [isHighlighted]);
 
+  const handleUpdate = async () => {
+    setIsUpdatingDate(true);
+    await onUpdateActionable(updateDate, updateTransporter);
+    setIsUpdatingDate(false);
+  };
+
+  const totalQty = item.skus.reduce((sum, s) => sum + (s.total_qty || 0), 0);
+  const openQty = item.skus.reduce((sum, s) => sum + (s.open_qty || 0), 0);
+
   return (
     <div className="rounded-lg border bg-card p-4 hover:shadow-md transition-shadow">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-3 flex-1 min-w-0">
-          {/* Image */}
-          {item.image_url ? (
-            <img
-              src={item.image_url}
-              alt={item.product_name || item.sku}
-              className="h-12 w-12 rounded-md object-cover border flex-shrink-0"
-            />
-          ) : (
-            <div className="h-12 w-12 rounded-md bg-muted flex items-center justify-center flex-shrink-0">
-              <Package className="h-5 w-5 text-muted-foreground" />
-            </div>
-          )}
-
           <div className="flex-1 min-w-0">
             {/* Header row */}
             <div className="flex items-center gap-2 flex-wrap">
@@ -188,7 +197,7 @@ function PendencyCard({
                 variant="outline"
                 className="bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300 border-blue-200 text-[10px]"
               >
-                📦 PENDENCY
+                📦 PENDENCY GROUP
               </Badge>
               {item.priority_flag && (
                 <Badge className="bg-amber-500 text-white text-[10px]">
@@ -203,45 +212,122 @@ function PendencyCard({
               )}
             </div>
 
-            {/* Order + SKU */}
+            {/* Order info */}
             <p className="font-semibold text-sm mt-1 truncate">
               {item.extern_order_no}
-              <span className="text-muted-foreground font-normal"> → </span>
-              {item.sku}
             </p>
-            {item.product_name && (
+            {item.customer_name && (
               <p className="text-xs text-muted-foreground truncate">
-                {item.product_name}
+                {item.customer_name}
               </p>
             )}
 
             {/* Qty info */}
             <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground">
               <span>
-                Open: <strong className="text-foreground">{item.open_qty ?? 0}</strong>
+                Open: <strong className="text-foreground">{openQty}</strong>
               </span>
               <span>
-                Total: <strong className="text-foreground">{item.total_qty ?? 0}</strong>
+                Total: <strong className="text-foreground">{totalQty}</strong>
               </span>
-              {item.customer_name && (
-                <span className="truncate">
-                  Customer: <strong className="text-foreground">{item.customer_name}</strong>
-                </span>
-              )}
+              <span>
+                SKUs: <strong className="text-foreground">{item.skus.length}</strong>
+              </span>
             </div>
 
             {/* Actionable date */}
             {item.actionable_date && (
-              <div className="flex items-center gap-1 mt-1 text-xs text-muted-foreground">
+              <div className="flex items-center gap-1 mt-1.5 text-xs text-muted-foreground">
                 <Calendar className="h-3 w-3" />
-                Action Date: {new Date(item.actionable_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                <span>
+                  Action Date: {new Date(item.actionable_date).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                  {item.actionable_date_updated_at && (
+                    <span className="opacity-80 ml-1">
+                      (Set at: {new Date(item.actionable_date_updated_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })})
+                    </span>
+                  )}
+                </span>
               </div>
             )}
+
+            {/* Update Actionable Date & Transporter */}
+            <div className="mt-3 p-3 bg-muted/30 rounded-md border text-xs">
+              <p className="font-medium mb-2 text-muted-foreground">Update Priority</p>
+              <div className="grid gap-2">
+                <div className="grid grid-cols-3 items-center gap-2">
+                  <span>Action Date:</span>
+                  <div className="col-span-2">
+                    <DatePicker
+                      value={updateDate}
+                      onChange={setUpdateDate}
+                      className="w-full text-xs h-7"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-3 items-center gap-2">
+                  <span>Transporter:</span>
+                  <div className="col-span-2">
+                    <Input
+                      value={updateTransporter}
+                      onChange={(e) => setUpdateTransporter(e.target.value)}
+                      placeholder="e.g. Blue Dart"
+                      className="h-7 text-xs w-full"
+                    />
+                  </div>
+                </div>
+                <Button
+                  onClick={handleUpdate}
+                  disabled={isUpdatingDate}
+                  size="sm"
+                  className="h-7 w-full mt-1"
+                >
+                  {isUpdatingDate ? <Loader2 className="w-3 h-3 animate-spin" /> : "Save"}
+                </Button>
+                {item.actionable_date_updated_at && (
+                  <p className="text-[10px] text-muted-foreground mt-1 text-right">
+                    Last updated: {new Date(item.actionable_date_updated_at).toLocaleString("en-IN", {
+                      day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"
+                    })}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            {/* SKUs List */}
+            <Collapsible open={showSkus} onOpenChange={setShowSkus} className="mt-3 border rounded-md">
+              <CollapsibleTrigger className="flex w-full items-center justify-between p-2 text-xs font-medium bg-muted/30 hover:bg-muted/50 rounded-md">
+                <span>View SKUs ({item.skus.length})</span>
+                {showSkus ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <div className="p-2 space-y-2 border-t max-h-48 overflow-y-auto">
+                  {item.skus.map(sku => (
+                    <div key={sku.sku} className="flex gap-2 items-center text-xs p-1.5 hover:bg-muted/30 rounded">
+                      {sku.image_url ? (
+                        <img src={sku.image_url} alt={sku.sku} className="h-8 w-8 rounded border object-cover flex-shrink-0" />
+                      ) : (
+                        <div className="h-8 w-8 rounded border bg-muted flex items-center justify-center flex-shrink-0">
+                          <Package className="h-3 w-3 text-muted-foreground" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold truncate">{sku.sku}</p>
+                        <p className="text-muted-foreground text-[10px] truncate">{sku.product_name}</p>
+                      </div>
+                      <div className="text-right flex-shrink-0">
+                        <p>Open: {sku.open_qty ?? 0}</p>
+                        <p className="text-muted-foreground text-[10px]">Total: {sku.total_qty ?? 0}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
 
             {/* Existing remarks */}
             {hasRemarks && (
               <Collapsible open={showRemarks} onOpenChange={setShowRemarks}>
-                <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mt-1.5 cursor-pointer">
+                <CollapsibleTrigger className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground mt-2 cursor-pointer">
                   {showRemarks ? (
                     <ChevronUp className="h-3 w-3" />
                   ) : (
@@ -250,11 +336,10 @@ function PendencyCard({
                   View Remarks
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <div className={`mt-1.5 p-2 rounded text-xs whitespace-pre-wrap border-l-2 transition-colors duration-1000 ${
-                    isHighlighted 
-                      ? "bg-green-50 border-green-400 dark:bg-green-900/30 dark:border-green-600" 
+                  <div className={`mt-1.5 p-2 rounded text-xs whitespace-pre-wrap border-l-2 transition-colors duration-1000 ${isHighlighted
+                      ? "bg-green-50 border-green-400 dark:bg-green-900/30 dark:border-green-600"
                       : "bg-muted/50 border-muted-foreground/30"
-                  }`}>
+                    }`}>
                     {item.remarks}
                   </div>
                 </CollapsibleContent>
@@ -262,7 +347,9 @@ function PendencyCard({
             )}
 
             {/* Add remark */}
-            <RemarkInput onSubmit={onAddRemark} isSubmitting={isSubmitting} />
+            <div className="mt-2">
+              <RemarkInput onSubmit={onAddRemark} isSubmitting={isSubmitting} />
+            </div>
           </div>
         </div>
       </div>
@@ -423,10 +510,9 @@ function TicketCard({
                 View Comments ({item.follow_on_remarks!.split("\n").length})
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <div className={`mt-1.5 p-2 rounded text-xs whitespace-pre-wrap border-l-2 max-h-40 overflow-y-auto transition-colors duration-1000 ${
-                    isHighlighted 
-                      ? "bg-green-50 border-green-400 dark:bg-green-900/30 dark:border-green-600" 
-                      : "bg-muted/50 border-muted-foreground/30"
+                <div className={`mt-1.5 p-2 rounded text-xs whitespace-pre-wrap border-l-2 max-h-40 overflow-y-auto transition-colors duration-1000 ${isHighlighted
+                    ? "bg-green-50 border-green-400 dark:bg-green-900/30 dark:border-green-600"
+                    : "bg-muted/50 border-muted-foreground/30"
                   }`}>
                   {item.follow_on_remarks}
                 </div>
@@ -464,6 +550,7 @@ function DashboardSection({
   ticketItems: DashboardTicketItem[];
   onAddPendencyRemark: (item: DashboardPendencyItem, remark: string) => void;
   onAddTicketRemark: (item: DashboardTicketItem, remark: string) => void;
+  onUpdatePendencyActionable: (item: DashboardPendencyItem, date?: Date, transporter?: string) => void;
   submittingKey: string | null;
   highlightedKeys: Set<string>;
   defaultOpen?: boolean;
@@ -508,12 +595,13 @@ function DashboardSection({
         <div className="grid gap-3 mt-3 md:grid-cols-2 xl:grid-cols-3">
           {/* Pendency items first */}
           {pendencyItems.map((item) => {
-            const key = `p-${item.extern_order_no}-${item.sku}`;
+            const key = `p-${item.extern_order_no}`;
             return (
               <PendencyCard
                 key={key}
                 item={item}
                 onAddRemark={(remark) => onAddPendencyRemark(item, remark)}
+                onUpdateActionable={(date, transporter) => onUpdatePendencyActionable(item, date, transporter)}
                 isSubmitting={submittingKey === key}
                 isHighlighted={highlightedKeys.has(key)}
               />
@@ -634,13 +722,12 @@ export default function DeadlineDashboardClient() {
   // ── Remark handlers ────────────────────────────────────────────────────
   const handleAddPendencyRemark = useCallback(
     async (item: DashboardPendencyItem, remark: string) => {
-      const key = `p-${item.extern_order_no}-${item.sku}`;
+      const key = `p-${item.extern_order_no}`;
       setSubmittingKey(key);
       try {
         const res = await DeadlineDashboardService.addRemark({
           type: "pendency",
           extern_order_no: item.extern_order_no,
-          sku: item.sku,
           remark,
         });
         toast.success(res.message);
@@ -656,8 +743,7 @@ export default function DeadlineDashboardClient() {
           if (!prev) return prev;
           const updateItem = (p: DashboardPendencyItem) => {
             if (
-              p.extern_order_no === item.extern_order_no &&
-              p.sku === item.sku
+              p.extern_order_no === item.extern_order_no
             ) {
               return { ...p, remarks: res.remarks ?? p.remarks };
             }
@@ -727,6 +813,33 @@ export default function DeadlineDashboardClient() {
       }
     },
     [],
+  );
+
+  const handleUpdatePendencyActionable = useCallback(
+    async (item: DashboardPendencyItem, date?: Date, transporter?: string) => {
+      try {
+        const formattedDate = date ? format(date, "yyyy-MM-dd") : undefined;
+        // Update all SKUs in this pendency group
+        const itemsToUpdate = item.skus.map((s) => ({
+          extern_order_no: item.extern_order_no,
+          sku: s.sku,
+        }));
+
+        await OrderSkuService.updatePriority({
+          items: itemsToUpdate,
+          priority_flag: item.priority_flag, // retain existing priority flag
+          actionable_date: formattedDate,
+          transporter: transporter || undefined,
+        });
+
+        toast.success(`Priority updated for ${item.extern_order_no}`);
+        // Refresh the dashboard to bucket correctly
+        loadData();
+      } catch (err: any) {
+        toast.error("Failed to update priority", { description: err.message });
+      }
+    },
+    [loadData]
   );
 
   // ── Loading state ──────────────────────────────────────────────────────
@@ -819,6 +932,7 @@ export default function DeadlineDashboardClient() {
           ticketItems={filteredData.tickets.overdue}
           onAddPendencyRemark={handleAddPendencyRemark}
           onAddTicketRemark={handleAddTicketRemark}
+          onUpdatePendencyActionable={handleUpdatePendencyActionable}
           submittingKey={submittingKey}
           highlightedKeys={highlightedKeys}
           defaultOpen={true}
@@ -834,6 +948,7 @@ export default function DeadlineDashboardClient() {
           ticketItems={filteredData.tickets.today}
           onAddPendencyRemark={handleAddPendencyRemark}
           onAddTicketRemark={handleAddTicketRemark}
+          onUpdatePendencyActionable={handleUpdatePendencyActionable}
           submittingKey={submittingKey}
           highlightedKeys={highlightedKeys}
           defaultOpen={true}
@@ -849,6 +964,7 @@ export default function DeadlineDashboardClient() {
           ticketItems={filteredData.tickets.upcoming}
           onAddPendencyRemark={handleAddPendencyRemark}
           onAddTicketRemark={handleAddTicketRemark}
+          onUpdatePendencyActionable={handleUpdatePendencyActionable}
           submittingKey={submittingKey}
           highlightedKeys={highlightedKeys}
           defaultOpen={false}

@@ -98,6 +98,9 @@ function PurchaseListDetailPage() {
   };
   const [reviewFilter, setReviewFilter] = useState("all");
   const [isRaisingPR, setIsRaisingPR] = useState(false);
+  const [extendDeadlineDate, setExtendDeadlineDate] = useState("");
+  const [isExtendingDeadline, setIsExtendingDeadline] = useState(false);
+  const [isDeadlinePopoverOpen, setIsDeadlinePopoverOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<any | null>(null);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
 
@@ -157,6 +160,21 @@ function PurchaseListDetailPage() {
       // It's okay if not all fetch perfectly
     } finally {
       setIsFetchingTransactions(false);
+    }
+  };
+
+  const handleExtendDeadline = async () => {
+    if (!extendDeadlineDate) return;
+    setIsExtendingDeadline(true);
+    try {
+      await PurchaseListService.extendDeadline(purchaseListId, extendDeadlineDate);
+      toast.success("Deadline extended successfully!");
+      setIsDeadlinePopoverOpen(false);
+      await fetchDetails();
+    } catch (error: any) {
+      toast.error(error?.body?.message || "Failed to extend deadline.");
+    } finally {
+      setIsExtendingDeadline(false);
     }
   };
 
@@ -827,9 +845,40 @@ function PurchaseListDetailPage() {
             </div>
           </div>
           <div className="p-4 rounded-xl border bg-card shadow-sm flex items-start gap-3">
-            <div className="p-2 rounded-lg bg-red-500/10 text-red-600">
-              <Calendar className="h-5 w-5" />
-            </div>
+            {!isEditing ? (
+              <Popover open={isDeadlinePopoverOpen} onOpenChange={(open) => {
+                setIsDeadlinePopoverOpen(open);
+                if (open && list?.deadline) setExtendDeadlineDate(list.deadline);
+              }}>
+                <PopoverTrigger asChild>
+                  <div className="p-2 rounded-lg bg-red-500/10 text-red-600 cursor-pointer hover:bg-red-500/20 transition-colors" title="Extend Deadline">
+                    <Calendar className="h-5 w-5" />
+                  </div>
+                </PopoverTrigger>
+                <PopoverContent className="w-80">
+                  <div className="space-y-4">
+                    <h4 className="font-semibold text-sm flex items-center gap-2"><Calendar className="w-4 h-4 text-red-500"/> Extend Deadline</h4>
+                    <p className="text-xs text-muted-foreground">Select a new deadline for this purchase list. Past dates are not allowed.</p>
+                    <Input
+                      type="date"
+                      min={new Date().toISOString().split("T")[0]}
+                      value={extendDeadlineDate}
+                      onChange={(e) => setExtendDeadlineDate(e.target.value)}
+                    />
+                    <div className="flex justify-end gap-2">
+                      <Button variant="outline" size="sm" onClick={() => setIsDeadlinePopoverOpen(false)}>Cancel</Button>
+                      <Button size="sm" disabled={!extendDeadlineDate || isExtendingDeadline} onClick={handleExtendDeadline}>
+                        {isExtendingDeadline ? <Loader2 className="w-4 h-4 animate-spin" /> : "Save"}
+                      </Button>
+                    </div>
+                  </div>
+                </PopoverContent>
+              </Popover>
+            ) : (
+              <div className="p-2 rounded-lg bg-red-500/10 text-red-600">
+                <Calendar className="h-5 w-5" />
+              </div>
+            )}
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold text-muted-foreground uppercase">
                 Deadline

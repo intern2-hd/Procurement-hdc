@@ -107,6 +107,7 @@ const PROCESS_TYPES = [
   "Hand Stitching",
   "Assembling",
   "Puff Band Finishing",
+  "Cutting",
   "Packaging",
   "Fabric Printing",
 ];

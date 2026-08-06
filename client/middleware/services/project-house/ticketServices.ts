@@ -44,6 +44,7 @@ export type AtomicTicketPayload = {
     deadline_date: string;
     remarks?: string;
     Assigned_department: string;
+    location?: string;
     // ticket_type is explicitly added by the frontend modal as 'Pendency'
   };
   skuLineItems: SkuLineItem[];
@@ -502,4 +503,15 @@ export class TicketServices {
       },
     });
   }
+
+  public static exportVinculumAdj(
+    ticketId: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/export-vinculum-adj/${ticketId}`,
+      responseType: "blob",
+    });
+  } // forces nextjs cache clear
+
 }

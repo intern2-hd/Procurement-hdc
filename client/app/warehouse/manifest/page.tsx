@@ -68,6 +68,9 @@ function WarehouseUploadPage() {
   const [markAllPicklistDate, setMarkAllPicklistDate] = useState<string>("");
   const [markAllPicklistLoading, setMarkAllPicklistLoading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  
+  // Disable present and future dates (max date is yesterday)
+  const maxDate = new Date(Date.now() - 86400000).toISOString().split("T")[0];
   const [transporters, setTransporters] = useState<any[]>([]);
   const [transporterLoading, setTransporterLoading] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState<number | "All">(10);
@@ -615,6 +618,7 @@ function WarehouseUploadPage() {
                 </label>
                 <input
                   type="date"
+                  max={maxDate}
                   value={markAllPicklistDate}
                   onChange={(e) => setMarkAllPicklistDate(e.target.value)}
                   className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"
@@ -798,6 +802,7 @@ function WarehouseUploadPage() {
                 </label>
                 <input
                   type="date"
+                  max={maxDate}
                   value={markAllPackedDate}
                   onChange={(e) => setMarkAllPackedDate(e.target.value)}
                   className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"
@@ -1051,6 +1056,7 @@ function WarehouseUploadPage() {
                 </label>
                 <input
                   type="date"
+                  max={maxDate}
                   value={markAllPickedDate}
                   onChange={(e) => setMarkAllPickedDate(e.target.value)}
                   className="text-sm font-semibold bg-transparent border-none outline-none text-foreground cursor-pointer"

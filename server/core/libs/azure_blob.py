@@ -125,8 +125,8 @@ def delete_folder(prefix):
 def get_sas_url(blob_name, expiry_hours=1, is_image=False):
     """
     Generates a SAS URL for a specific blob.
-    If is_image is True, generates a 10-year SAS token so that frontend disk caching works perfectly.
-    Otherwise, generates a short-lived token (default 1 hour).
+    If blob_name contains comma-separated URLs, it processes each and returns a comma-separated string.
+    If blob_name is an absolute Azure URL, it extracts the blob path.
     """
     if not blob_name:
         return None
@@ -135,22 +135,39 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
         raise ValueError("Azure Account Name or Key is missing. Cannot generate SAS.")
 
     if is_image:
-        # For cacheable images, use a 10-year expiry to keep the URL stable
         expiry_time = datetime.utcnow() + timedelta(days=365 * 10)
     else:
-        # For sensitive files (invoices, POs), use short expiry
         expiry_time = datetime.utcnow() + timedelta(hours=expiry_hours)
 
-    sas_token = generate_blob_sas(
-        account_name=ACCOUNT_NAME,
-        container_name=CONTAINER_NAME,
-        blob_name=blob_name,
-        account_key=ACCOUNT_KEY,
-        permission=BlobSasPermissions(read=True),
-        expiry=expiry_time,
-    )
+    def process_single(name):
+        name = name.strip()
+        if not name:
+            return ""
+        # Extract blob path if it's a full Azure URL
+        prefix = f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
+        if name.startswith(prefix):
+            name = name[len(prefix) :]
+            # Some URLs might have a query string (e.g. old SAS token), strip it
+            if "?" in name:
+                name = name.split("?")[0]
 
-    base_url = (
-        f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/{blob_name}"
-    )
-    return f"{base_url}?{sas_token}"
+        # If it's a SharePoint/OneDrive URL or something else, we might just return it as is if it doesn't belong to this blob container?
+        # Assuming all images are migrated and are either raw blob names or Azure URLs.
+        if "sharepoint.com" in name or "onedrive" in name:
+            return name
+
+        sas_token = generate_blob_sas(
+            account_name=ACCOUNT_NAME,
+            container_name=CONTAINER_NAME,
+            blob_name=name,
+            account_key=ACCOUNT_KEY,
+            permission=BlobSasPermissions(read=True),
+            expiry=expiry_time,
+        )
+        return f"{prefix}{name}?{sas_token}"
+
+    if "," in blob_name:
+        urls = [process_single(u) for u in blob_name.split(",")]
+        return ",".join(u for u in urls if u)
+
+    return process_single(blob_name)

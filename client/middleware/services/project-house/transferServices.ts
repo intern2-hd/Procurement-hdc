@@ -3,10 +3,13 @@ import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
 export class TransferServices {
-  public static listTransfers(): CancelablePromise<any> {
+  public static listTransfers(status?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/project/transfer/list",
+      query: {
+        status: status,
+      },
       errors: {
         500: `Internal server error.`,
       },
@@ -103,6 +106,18 @@ export class TransferServices {
       errors: {
         400: `Bad Request.`,
         404: `Transfer or ticket not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  public static deleteTransfer(transferId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/project/transfer/${transferId}`,
+      errors: {
+        400: `Bad Request.`,
+        404: `Transfer not found.`,
         500: `Internal server error.`,
       },
     });

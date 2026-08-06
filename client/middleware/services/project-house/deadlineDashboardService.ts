@@ -3,25 +3,30 @@ import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
 // ── Pendency item shape ─────────────────────────────────────────────────────
-export type DashboardPendencyItem = {
-  item_type: "pendency";
-  extern_order_no: string;
+export type DashboardPendencySku = {
   sku: string;
   total_qty: number | null;
   open_qty: number | null;
   allocated_qty: number | null;
   pending_qty: number | null;
+  product_name: string | null;
+  image_url: string | null;
+};
+
+export type DashboardPendencyItem = {
+  item_type: "pendency";
+  extern_order_no: string;
+  customer_name: string | null;
+  order_date: string | null;
+  order_status: string | null;
   priority_flag: boolean;
   actionable_date: string | null;
   actionable_date_updated_at: string | null;
   remarks: string | null;
   remarks_updated_at: string | null;
-  order_date: string | null;
-  order_status: string | null;
-  customer_name: string | null;
-  product_name: string | null;
-  image_url: string | null;
+  transporter?: string | null;
   days_overdue: number;
+  skus: DashboardPendencySku[];
   // Sensitive (may not be present)
   phone_number?: string | null;
   order_type?: string | null;
@@ -91,7 +96,7 @@ export type AddRemarkPayload =
   | {
       type: "pendency";
       extern_order_no: string;
-      sku: string;
+      sku?: string;
       remark: string;
     };
 

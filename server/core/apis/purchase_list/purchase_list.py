@@ -57,6 +57,63 @@ from .schemas import (
 purchase_list_resources = Blueprint("purchase_list_resources", __name__)
 
 
+@purchase_list_resources.route("/can-create", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def can_create_list(user_id, user_role):
+    """
+    Lightweight check: returns whether a new purchase list can be created.
+    Blocked if any list in PENDING or ACTIVE (APPROVED/SHOPPING) status
+    has a deadline that has already passed.
+    Only fetches the 4 necessary columns — no joins, no serialization.
+    """
+    today = get_ist_now_datetime().date()
+    blocking_statuses = [
+        PurchaseListStatusEnum.PENDING,
+        PurchaseListStatusEnum.APPROVED,
+        PurchaseListStatusEnum.SHOPPING,
+    ]
+
+    # Use db.session.query with load_only so SQLAlchemy fetches only 4 columns
+    from sqlalchemy.orm import load_only
+
+    overdue_lists = (
+        db.session.query(PurchaseList)
+        .options(
+            load_only(
+                PurchaseList.id,
+                PurchaseList.title,
+                PurchaseList.deadline,
+                PurchaseList.status,
+            )
+        )
+        .filter(
+            PurchaseList.status.in_(blocking_statuses),
+            PurchaseList.deadline != None,
+            PurchaseList.deadline < today,
+        )
+        .all()
+    )
+
+    can_create = len(overdue_lists) == 0
+    blocking = [
+        {
+            "id": lst.id,
+            "title": lst.title,
+            "deadline": str(lst.deadline),
+            "status": (
+                lst.status.value if hasattr(lst.status, "value") else str(lst.status)
+            ),
+        }
+        for lst in overdue_lists
+    ]
+
+    return APIResponse.respond(
+        {"can_create": can_create, "blocking_lists": blocking},
+        200,
+    )
+
+
 @purchase_list_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])  # Admin, SCM, Procurement, etc.
@@ -159,6 +216,11 @@ def get_paginated_lists(user_id, user_role):
     # Filter for active tab
     if tab == "pending":
         query = query.filter_by(status=PurchaseListStatusEnum.PENDING)
+        if review_filter == "overdue":
+            from core.libs.helpers import get_ist_now_datetime
+
+            now = get_ist_now_datetime().date()
+            query = query.filter(PurchaseList.deadline < now)
     elif tab == "active":
         query = query.filter(
             PurchaseList.status.in_(
@@ -463,6 +525,39 @@ def update_list(user_id, user_role, id):
     except Exception as e:
         db.session.rollback()
         logging.error(f"Error updating purchase list: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)
+
+
+@purchase_list_resources.route(
+    "/<int:id>/deadline", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def extend_deadline(user_id, user_role, id):
+    data = request.get_json()
+    try:
+        purchase_list = PurchaseList.query.get(id)
+        if not purchase_list:
+            return APIResponse.respond({"message": "List not found"}, 404)
+
+        if not data.get("deadline"):
+            return APIResponse.respond({"message": "Deadline is required"}, 400)
+
+        new_deadline = datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+
+        from core.libs.helpers import get_ist_now_datetime
+
+        now_datetime = get_ist_now_datetime()
+        if new_deadline < now_datetime.date():
+            return APIResponse.respond({"message": "Cannot select a past date"}, 400)
+
+        purchase_list.deadline = new_deadline
+        purchase_list.updated_at = now_datetime
+        db.session.commit()
+        return APIResponse.respond(purchase_list_schema.dump(purchase_list), 200)
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error extending deadline: {e}")
         return APIResponse.respond({"message": str(e)}, 500)
 
 
