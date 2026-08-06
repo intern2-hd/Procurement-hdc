@@ -11,6 +11,9 @@ import TransferReceiving from "@/components/project/TransferReceiving";
 import { Skeleton } from "@/components/ui/skeleton";
 import useStore from "@/stores/authStore";
 
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Trash2 } from "lucide-react";
+
 export default function TransfersPage() {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -18,6 +21,8 @@ export default function TransfersPage() {
   const [selectedTransfer, setSelectedTransfer] = useState<number | null>(null);
   const [showBuilder, setShowBuilder] = useState(false);
   const [showReceiving, setShowReceiving] = useState(false);
+  
+  const [activeTab, setActiveTab] = useState("active");
 
   const { user } = useStore();
   // Simplified check, normally depends on roles or department
@@ -25,13 +30,13 @@ export default function TransfersPage() {
   const isWarehouse = user?.department === "Warehouse" || user?.role === 7;
 
   useEffect(() => {
-    fetchTransfers();
-  }, []);
+    fetchTransfers(activeTab);
+  }, [activeTab]);
 
-  const fetchTransfers = async () => {
+  const fetchTransfers = async (tab: string) => {
     try {
       setLoading(true);
-      const res = await TransferServices.listTransfers();
+      const res = await TransferServices.listTransfers(tab === "active" ? "Active" : "Completed");
       console.log(res);
       setTransfers(res);
     } catch (e: any) {
@@ -66,8 +71,80 @@ export default function TransfersPage() {
     setShowBuilder(false);
     setShowReceiving(false);
     setSelectedTransfer(null);
-    fetchTransfers();
+    fetchTransfers(activeTab);
   };
+
+  const handleDeleteTransfer = async (transferId: number) => {
+    if (!confirm("Are you sure you want to delete this Draft transfer?")) return;
+    try {
+      await TransferServices.deleteTransfer(transferId);
+      toast.success("Transfer deleted successfully");
+      fetchTransfers(activeTab);
+    } catch (e: any) {
+      toast.error("Failed to delete transfer");
+    }
+  };
+
+  const renderTable = (data: Transfer[]) => (
+    <div className="bg-white dark:bg-gray-800 rounded-lg shadow border border-gray-200 dark:border-gray-700">
+      <table className="w-full text-left text-sm text-gray-500 dark:text-gray-400">
+        <thead className="bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300">
+          <tr>
+            <th className="px-4 py-3 font-semibold">ID</th>
+            <th className="px-4 py-3 font-semibold">Status</th>
+            <th className="px-4 py-3 font-semibold">Tickets</th>
+            <th className="px-4 py-3 font-semibold">Created By</th>
+            <th className="px-4 py-3 font-semibold">Created At</th>
+            <th className="px-4 py-3 font-semibold text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((t) => (
+            <tr key={t.id} className="border-t border-gray-200 dark:border-gray-700">
+              <td className="px-4 py-3 font-medium">#{t.id}</td>
+              <td className="px-4 py-3">
+                <span
+                  className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                    t.status === "Draft"
+                      ? "bg-gray-100 text-gray-700"
+                      : t.status === "Sent"
+                      ? "bg-blue-100 text-blue-700"
+                      : "bg-green-100 text-green-700"
+                  }`}
+                >
+                  {t.status}
+                </span>
+              </td>
+              <td className="px-4 py-3">
+                {t.ticket_count} ticket(s) ({t.ticket_ids.join(", ")})
+              </td>
+              <td className="px-4 py-3">{t.created_by_name}</td>
+              <td className="px-4 py-3">{formatDateGlobal(t.created_at)}</td>
+              <td className="px-4 py-3 text-right">
+                <div className="flex justify-end items-center gap-2">
+                  <Button variant="outline" size="sm" onClick={() => handleOpenTransfer(t)}>
+                    {t.status === "Draft" ? "Edit" : "View / Receive"}
+                  </Button>
+                  {t.status === "Draft" && (
+                    <Button variant="destructive" size="sm" onClick={() => handleDeleteTransfer(t.id)}>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+          {data.length === 0 && (
+            <tr>
+              <td colSpan={6} className="text-center py-6">
+                No transfers found.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
     <div className="p-6">
@@ -106,57 +183,14 @@ export default function TransfersPage() {
           </table>
         </div>
       ) : (
-        <div className="bg-white dark:bg-gray-800 rounded-lg shadow border border-gray-200 dark:border-gray-700">
-          <table className="w-full text-left text-sm text-gray-500 dark:text-gray-400">
-            <thead className="bg-gray-50 dark:bg-gray-700/50 text-gray-700 dark:text-gray-300">
-              <tr>
-                <th className="px-4 py-3 font-semibold">ID</th>
-                <th className="px-4 py-3 font-semibold">Status</th>
-                <th className="px-4 py-3 font-semibold">Tickets</th>
-                <th className="px-4 py-3 font-semibold">Created By</th>
-                <th className="px-4 py-3 font-semibold">Created At</th>
-                <th className="px-4 py-3 font-semibold text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transfers.map((t) => (
-                <tr key={t.id} className="border-t border-gray-200 dark:border-gray-700">
-                  <td className="px-4 py-3 font-medium">#{t.id}</td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                        t.status === "Draft"
-                          ? "bg-gray-100 text-gray-700"
-                          : t.status === "Sent"
-                          ? "bg-blue-100 text-blue-700"
-                          : "bg-green-100 text-green-700"
-                      }`}
-                    >
-                      {t.status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    {t.ticket_count} ticket(s) ({t.ticket_ids.join(", ")})
-                  </td>
-                  <td className="px-4 py-3">{t.created_by_name}</td>
-                  <td className="px-4 py-3">{formatDateGlobal(t.created_at)}</td>
-                  <td className="px-4 py-3 text-right">
-                    <Button variant="outline" size="sm" onClick={() => handleOpenTransfer(t)}>
-                      {t.status === "Draft" ? "Edit" : "View / Receive"}
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-              {transfers.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="text-center py-6">
-                    No transfers found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+          <TabsList className="mb-4">
+            <TabsTrigger value="active">Active</TabsTrigger>
+            <TabsTrigger value="completed">Completed</TabsTrigger>
+          </TabsList>
+          <TabsContent value="active">{renderTable(transfers)}</TabsContent>
+          <TabsContent value="completed">{renderTable(transfers)}</TabsContent>
+        </Tabs>
       )}
 
       {showBuilder && selectedTransfer && (

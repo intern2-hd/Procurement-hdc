@@ -1559,7 +1559,11 @@ def get_ready_for_security(user_id, user_role):
         ).all()
 
         results = []
+        from core.models.Project.Ticket_carton import TicketCarton
         for f in files:
+            cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
             results.append({
                 "file_id": f.id,
                 "ticket_id": f.ticket_id,
@@ -1567,6 +1571,8 @@ def get_ready_for_security(user_id, user_role):
                 "courier_charges": f.courier_charges,
                 "otp_generated_at": f.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.otp_generated_at else None,
                 "approved_by": f.dispatched_approved_by,
+                "total_cartons_count": total_cartons_count,
+                "unscanned_cartons_count": unscanned_cartons_count,
             })
 
         return APIResponse.respond({"data": results}, 200)
@@ -1591,6 +1597,14 @@ def verify_security_otp(user_id, user_role, file_id):
 
         if blinkit_file.security_otp != str(otp):
             return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Validate that all cartons (if any) have been scanned
+        from core.models.Project.Ticket_carton import TicketCarton
+        cartons = TicketCarton.query.filter_by(ticket_id=blinkit_file.ticket_id).all()
+        if cartons:
+            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
+            if unscanned_count > 0:
+                return APIResponse.respond({"message": f"{unscanned_count} carton(s) have not been scanned by security."}, 400)
 
         # Mark ticket as dispatched
         ticket = Ticket.query.get(blinkit_file.ticket_id)
@@ -1699,3 +1713,124 @@ def get_courier_allocation_report():
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+from core.models.Project.Ticket_carton import TicketCarton
+from core.models.Project.Ticket_carton_item import TicketCartonItem
+import random
+import string
+
+@Blinkit_file_processing_resources.route("/cartons/<int:ticket_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def create_carton(user_id, user_role, ticket_id):
+    try:
+        data = request.get_json()
+        items = data.get("items", [])
+        print("items", items)
+        
+        if not items:
+            return APIResponse.respond({"message": "Items are required to create a carton"}, 400)
+            
+        existing_count = TicketCarton.query.filter_by(ticket_id=ticket_id).count()
+        next_num = existing_count + 1
+        barcode_str = f"BOX-{ticket_id}-{next_num:04d}"
+        
+        new_carton = TicketCarton(
+            ticket_id=ticket_id,
+            barcode=barcode_str,
+            created_by=user_id
+        )
+        db.session.add(new_carton)
+        db.session.flush()
+        
+        for item in items:
+            ticket_sku_id = item.get("ticket_sku_id")
+            sku_id = item.get("sku_id")
+            qty = item.get("qty", 0)
+
+            if not ticket_sku_id and sku_id:
+                from core.models.Project.Ticket_sku import TicketSku
+                tsku = TicketSku.query.filter_by(ticket_id=ticket_id, sku_id=sku_id).first()
+                if not tsku:
+                    tsku = TicketSku(ticket_id=ticket_id, sku_id=sku_id, qty=0)
+                    db.session.add(tsku)
+                    db.session.flush()
+                ticket_sku_id = tsku.id
+
+            if not ticket_sku_id:
+                return APIResponse.respond({"message": "Invalid item mapping, missing SKU ID"}, 400)
+
+            carton_item = TicketCartonItem(
+                carton_id=new_carton.id,
+                ticket_sku_id=ticket_sku_id,
+                qty=qty
+            )
+            db.session.add(carton_item)
+            
+        db.session.commit()
+        return APIResponse.respond({"message": "Carton created", "barcode": barcode_str, "carton_id": new_carton.id}, 201)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Blinkit_file_processing_resources.route("/cartons/<int:ticket_id>", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+def get_cartons(user_id, user_role, ticket_id):
+    try:
+        from sqlalchemy.orm import joinedload
+        from core.models.Project.Ticket_sku import TicketSku
+        cartons = TicketCarton.query.filter_by(ticket_id=ticket_id).options(
+            joinedload(TicketCarton.items).joinedload(TicketCartonItem.ticket_sku).joinedload(TicketSku.sku)
+        ).all()
+        result = []
+        for c in cartons:
+            items_data = []
+            for i in c.items:
+                items_data.append({
+                    "id": i.id,
+                    "ticket_sku_id": i.ticket_sku_id,
+                    "qty": i.qty,
+                    "sku_name": i.ticket_sku.sku.sku if i.ticket_sku and i.ticket_sku.sku else None,
+                    "product_name": i.ticket_sku.sku.name if i.ticket_sku and i.ticket_sku.sku else "",
+                    "mrp": i.ticket_sku.sku.mrp if i.ticket_sku and i.ticket_sku.sku else "",
+                    "barcode": i.ticket_sku.sku.barcode if i.ticket_sku and i.ticket_sku.sku else "",
+                    "item_code": i.ticket_sku.sku.blinkit_item_code if i.ticket_sku and i.ticket_sku.sku else ""
+                })
+            result.append({
+                "id": c.id,
+                "barcode": c.barcode,
+                "is_scanned": c.is_scanned,
+                "scanned_at": c.scanned_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if c.scanned_at else None,
+                "created_at": c.created_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if c.created_at else None,
+                "items": items_data
+            })
+        return APIResponse.respond({"data": result}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+@Blinkit_file_processing_resources.route("/cartons/scan/<int:ticket_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 7, 12])
+def scan_carton(user_id, user_role, ticket_id):
+    try:
+        data = request.get_json()
+        barcode = data.get("barcode", "").strip()
+        if not barcode:
+            return APIResponse.respond({"message": "Barcode is required"}, 400)
+            
+        carton = TicketCarton.query.filter_by(ticket_id=ticket_id, barcode=barcode).first()
+        if not carton:
+            return APIResponse.respond({"message": "Invalid barcode or carton does not belong to this ticket"}, 404)
+            
+        if carton.is_scanned:
+            return APIResponse.respond({"message": "Carton is already scanned"}, 400)
+            
+        carton.is_scanned = True
+        carton.scanned_at = get_ist_now()
+        carton.scanned_by = user_id
+        
+        db.session.commit()
+        return APIResponse.respond({"message": "Carton scanned successfully"}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

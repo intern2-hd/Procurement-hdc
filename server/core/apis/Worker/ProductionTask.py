@@ -7,6 +7,13 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, jsonify, request, send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -15,9 +22,9 @@ from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
 from sqlalchemy.orm import joinedload
-from datetime import datetime,timedelta
+from datetime import datetime, timedelta
 from core.models.Worker.TaskSession import TaskSession
-from sqlalchemy import func,Date, cast,case, or_
+from sqlalchemy import func, Date, cast, case, or_
 from core.models.Worker.ProductionRemarks import ProductionRemark
 from core.models.product.bombing import ProductBombing
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
@@ -33,6 +40,7 @@ Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
 
 from core.libs.helpers import send_rm_request_email
 
+
 @Production_Task_Routes.route("/task-created", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -40,19 +48,15 @@ def task_creation(user_id, user_role):
     try:
         data = request.get_json()
         # 🚀 Now accepting a list of workers from the UI
-        worker_ids = data.get("worker_ids", [])  
+        worker_ids = data.get("worker_ids", [])
         tasks_input = data.get("tasks", [])
         priority = data.get("priority", "medium")
         work_type = data.get("work_type", "production")
 
-        
         # 🚀 NEW: Capture the Magic Link ID from the UI
-        
 
-        
-        
         # 🚀 UI passes 'parallel' or 'sequential'
-        flow_type = data.get("flow_type", "parallel") 
+        flow_type = data.get("flow_type", "parallel")
 
         if not worker_ids or not tasks_input:
             return APIResponse.respond({"error": "worker_ids and tasks required"}, 400)
@@ -82,18 +86,28 @@ def task_creation(user_id, user_role):
             task_work_type = work_type
             # Check allocation if ticket exists
             if ticket_id:
-                ticket_sku = db.session.query(TicketSku).filter_by(
-                    ticket_id=ticket_id, sku_id=sku_id
-                ).first()
+                ticket_sku = (
+                    db.session.query(TicketSku)
+                    .filter_by(ticket_id=ticket_id, sku_id=sku_id)
+                    .first()
+                )
                 if not ticket_sku:
-                    return APIResponse.respond({"error": f"SKU {product.sku} not in ticket"}, 400)
+                    return APIResponse.respond(
+                        {"error": f"SKU {product.sku} not in ticket"}, 400
+                    )
 
-                total_assigned = db.session.query(
-                    db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
-                ).filter_by(ticket_id=ticket_id, sku_id=sku_id).scalar()
+                total_assigned = (
+                    db.session.query(
+                        db.func.coalesce(db.func.sum(ProductionTask.assigned_qty), 0)
+                    )
+                    .filter_by(ticket_id=ticket_id, sku_id=sku_id)
+                    .scalar()
+                )
 
                 if qty > (ticket_sku.qty - total_assigned):
-                    return APIResponse.respond({"error": f"Over allocation for {product.sku}"}, 400)
+                    return APIResponse.respond(
+                        {"error": f"Over allocation for {product.sku}"}, 400
+                    )
 
                 ticket_obj = db.session.get(Ticket, ticket_id)
                 if ticket_obj and ticket_obj.ticket_type == "Repair-Maintenance":
@@ -101,12 +115,15 @@ def task_creation(user_id, user_role):
 
             # Get BOM Recipe
             bombing_records = ProductBombing.get_by_product(sku_id)
-            task_bom_list = [{
-                "material_sku": b.sku,
-                "total_required": round(b.quantity * qty, 4),
-                "uom": b.unit_of_measure or "pcs",
-                "material_image": b.image_url 
-            } for b in bombing_records]
+            task_bom_list = [
+                {
+                    "material_sku": b.sku,
+                    "total_required": round(b.quantity * qty, 4),
+                    "uom": b.unit_of_measure or "pcs",
+                    "material_image": safe_image_url(b.image_url),
+                }
+                for b in bombing_records
+            ]
 
             # 🚀 Logic to link tasks together using the first Task ID
             current_group_reference = None
@@ -116,27 +133,31 @@ def task_creation(user_id, user_role):
                 if not worker_obj:
                     continue
 
-                # Parallel: Everyone is a final stage. 
+                # Parallel: Everyone is a final stage.
                 # Sequential: Only the last worker in the list is the final stage.
-                is_last = True if flow_type == "parallel" else (index == len(worker_ids) - 1)
+                is_last = (
+                    True if flow_type == "parallel" else (index == len(worker_ids) - 1)
+                )
 
                 new_task = ProductionTask(
                     ticket_id=ticket_id,
                     sku_id=sku_id,
                     worker_id=w_id,
-                    mfg_link_id=mfg_link_id if mfg_link_id else None,  # 🚀 Link to the Magic Link ID
+                    mfg_link_id=(
+                        mfg_link_id if mfg_link_id else None
+                    ),  # 🚀 Link to the Magic Link ID
                     assigned_qty=qty,
                     status="assigned",
                     priority=priority,
                     work_type=task_work_type,
                     flow_type=flow_type,
                     step_number=index + 1 if flow_type == "sequential" else 0,
-                    is_last_stage=is_last
+                    is_last_stage=is_last,
                 )
-                
+
                 db.session.add(new_task)
                 # 🚀 Flush to generate the ID for the current_group_reference
-                db.session.flush() 
+                db.session.flush()
 
                 if flow_type == "sequential":
                     if index == 0:
@@ -150,33 +171,39 @@ def task_creation(user_id, user_role):
 
                 worker_name = worker_obj.name if worker_obj else "Unknown"
 
-                # 🚀 Add to Mail Payload (Usually only for the first person in sequential 
+                # 🚀 Add to Mail Payload (Usually only for the first person in sequential
                 # or everyone in parallel)
                 if flow_type == "parallel" or index == 0:
-                    mail_payload.append({
-                       "sku_code": product.sku,
-    "product_name": product.name,
-    "image_url": product.image_url, # 🚀 Ensure this matches the email function
-    "qty": qty,
-    "components": task_bom_list
-                    })
+                    mail_payload.append(
+                        {
+                            "sku_code": product.sku,
+                            "product_name": product.name,
+                            "image_url": safe_image_url(
+                                product.image_url
+                            ),  # 🚀 Ensure this matches the email function
+                            "qty": qty,
+                            "components": task_bom_list,
+                        }
+                    )
 
         db.session.commit()
-        
+
         # Notify warehouse
         if mail_payload:
             # You can loop through or send a bulk email depending on your helper
-            send_rm_request_email(worker_name,mail_payload)
+            send_rm_request_email(worker_name, mail_payload)
 
-        return APIResponse.respond({
-            "message": f"Successfully created {created_tasks_count} tasks ({flow_type})",
-            "count": created_tasks_count
-        }, 201)
+        return APIResponse.respond(
+            {
+                "message": f"Successfully created {created_tasks_count} tasks ({flow_type})",
+                "count": created_tasks_count,
+            },
+            201,
+        )
 
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-
 
 
 @Production_Task_Routes.route("/my-tasks", methods=["GET"], strict_slashes=False)
@@ -189,10 +216,7 @@ def get_my_tasks(user_id, user_role):
 
         tasks = (
             db.session.query(ProductionTask)
-            .options(
-                joinedload(ProductionTask.sku),
-                joinedload(ProductionTask.worker)
-            )
+            .options(joinedload(ProductionTask.sku), joinedload(ProductionTask.worker))
             .filter(ProductionTask.worker_id == user_id)
             .filter(ProductionTask.status != "completed")
             .order_by(ProductionTask.created_at.desc())
@@ -206,26 +230,40 @@ def get_my_tasks(user_id, user_role):
         # 🚀 BATCH FETCHING FOR OPTIMIZATION (O(1) lookups)
         # =====================================================
         task_ids = [t.id for t in tasks]
-        
+
         # 1. Fetch all active sessions
-        active_sessions = db.session.query(TaskSession).filter(
-            TaskSession.task_id.in_(task_ids),
-            TaskSession.worker_id == user_id,
-            TaskSession.status == "active"
-        ).all()
+        active_sessions = (
+            db.session.query(TaskSession)
+            .filter(
+                TaskSession.task_id.in_(task_ids),
+                TaskSession.worker_id == user_id,
+                TaskSession.status == "active",
+            )
+            .all()
+        )
         active_session_map = {s.task_id: s for s in active_sessions}
 
         # 2. Fetch all accumulated seconds
-        accumulated_data = db.session.query(
-            TaskSession.task_id,
-            func.sum(TaskSession.total_seconds).label("total")
-        ).filter(
-            TaskSession.task_id.in_(task_ids)
-        ).group_by(TaskSession.task_id).all()
+        accumulated_data = (
+            db.session.query(
+                TaskSession.task_id, func.sum(TaskSession.total_seconds).label("total")
+            )
+            .filter(TaskSession.task_id.in_(task_ids))
+            .group_by(TaskSession.task_id)
+            .all()
+        )
         accumulated_map = {row.task_id: (row.total or 0) for row in accumulated_data}
 
         # 3. Fetch all sequence steps
-        group_ids = list(set([t.group_id for t in tasks if t.flow_type == "sequential" and t.group_id]))
+        group_ids = list(
+            set(
+                [
+                    t.group_id
+                    for t in tasks
+                    if t.flow_type == "sequential" and t.group_id
+                ]
+            )
+        )
         group_steps_map = {}
         if group_ids:
             all_group_steps = (
@@ -259,15 +297,11 @@ def get_my_tasks(user_id, user_role):
             live_effort_seconds = 0
 
             if active_session:
-                live_diff = (
-                    now - active_session.start_time
-                ).total_seconds()
+                live_diff = (now - active_session.start_time).total_seconds()
 
                 live_effort_seconds = int(live_diff)
 
-            total_seconds = int(
-                accumulated_seconds + live_effort_seconds
-            )
+            total_seconds = int(accumulated_seconds + live_effort_seconds)
 
             # =====================================================
             # 🟢 SEQUENTIAL FLOW INFORMATION
@@ -282,159 +316,98 @@ def get_my_tasks(user_id, user_role):
                 total_steps = len(all_steps)
 
                 previous_task = next(
-                    (
-                        x for x in all_steps
-                        if x.step_number == task.step_number - 1
-                    ),
-                    None
+                    (x for x in all_steps if x.step_number == task.step_number - 1),
+                    None,
                 )
 
                 next_task = next(
-                    (
-                        x for x in all_steps
-                        if x.step_number == task.step_number + 1
-                    ),
-                    None
+                    (x for x in all_steps if x.step_number == task.step_number + 1),
+                    None,
                 )
 
                 sequence_info = {
-
                     "group_id": task.group_id,
-
                     "current_step": task.step_number,
-
                     "total_steps": total_steps,
-
                     "is_last_stage": task.is_last_stage,
-
                     # ===================================
                     # PREVIOUS STEP
                     # ===================================
-
-                    "previous_step": {
-
-                        "task_id": previous_task.id,
-
-                        "worker_id": previous_task.worker_id,
-
-                        "worker_name":
-                            previous_task.worker.name
-                            if previous_task.worker
-                            else "Unknown",
-
-                        "status": previous_task.status,
-
-                        "completed_qty":
-                            previous_task.completed_qty or 0,
-
-                        "assigned_qty":
-                            previous_task.assigned_qty or 0,
-
-                    } if previous_task else None,
-
+                    "previous_step": (
+                        {
+                            "task_id": previous_task.id,
+                            "worker_id": previous_task.worker_id,
+                            "worker_name": (
+                                previous_task.worker.name
+                                if previous_task.worker
+                                else "Unknown"
+                            ),
+                            "status": previous_task.status,
+                            "completed_qty": previous_task.completed_qty or 0,
+                            "assigned_qty": previous_task.assigned_qty or 0,
+                        }
+                        if previous_task
+                        else None
+                    ),
                     # ===================================
                     # NEXT STEP
                     # ===================================
-
-                    "next_step": {
-
-                        "task_id": next_task.id,
-
-                        "worker_id": next_task.worker_id,
-
-                        "worker_name":
-                            next_task.worker.name 
-                            if next_task.worker
-                            else "Unknown",
-
-                        "status": next_task.status,
-
-                        "completed_qty":
-                            next_task.completed_qty or 0,
-
-                        "assigned_qty":
-                            next_task.assigned_qty or 0,
-
-                    } if next_task else None,
+                    "next_step": (
+                        {
+                            "task_id": next_task.id,
+                            "worker_id": next_task.worker_id,
+                            "worker_name": (
+                                next_task.worker.name if next_task.worker else "Unknown"
+                            ),
+                            "status": next_task.status,
+                            "completed_qty": next_task.completed_qty or 0,
+                            "assigned_qty": next_task.assigned_qty or 0,
+                        }
+                        if next_task
+                        else None
+                    ),
                 }
 
             # =====================================================
             # 🟢 RESPONSE
             # =====================================================
 
-            result.append({
-
-                "task_id": task.id,
-
-                "ticket_id": task.ticket_id,
-
-                "sku_id": task.sku_id,
-
-                "sku_code":
-                    task.sku.sku
-                    if task.sku
-                    else "N/A",
-
-                "product_name":
-                    task.sku.name
-                    if task.sku
-                    else "Unknown",
-
-                "image_url":
-                    task.sku.image_url
-                    if task.sku
-                    else None,
-
-                "assigned_qty": task.assigned_qty,
-
-                "completed_qty": task.completed_qty or 0,
-
-                "status": task.status,
-
-                "priority":
-                    task.priority
-                    if task.priority
-                    else "medium",
-
-                "work_type":
-                    task.work_type
-                    if task.work_type
-                    else "production",
-
-                "flow_type":
-                    task.flow_type
-                    if task.flow_type
-                    else "parallel",
-
-                "group_id": task.group_id,
-
-                "step_number": task.step_number,
-
-                "is_last_stage": task.is_last_stage,
-
-                "uom":
-                    task.sku.unit_of_measure
-                    if task.sku
-                    else "Nos",
-
-                "created_at":
-                    task.created_at.isoformat()
-                    if task.created_at
-                    else None,
-
-                "current_session_start":
-                    active_session.start_time.isoformat()
-                    if active_session
-                    else None,
-
-                "total_effort_seconds": total_seconds,
-
-                "total_effort_formatted":
-                    helpers.format_seconds_to_hms(total_seconds),
-
-                # 🟢 NEW SEQUENCE DATA
-                "sequence_info": sequence_info
-            })
+            result.append(
+                {
+                    "task_id": task.id,
+                    "ticket_id": task.ticket_id,
+                    "sku_id": task.sku_id,
+                    "sku_code": task.sku.sku if task.sku else "N/A",
+                    "product_name": task.sku.name if task.sku else "Unknown",
+                    "image_url": (
+                        safe_image_url(task.sku.image_url) if task.sku else None
+                    ),
+                    "assigned_qty": task.assigned_qty,
+                    "completed_qty": task.completed_qty or 0,
+                    "status": task.status,
+                    "priority": task.priority if task.priority else "medium",
+                    "work_type": task.work_type if task.work_type else "production",
+                    "flow_type": task.flow_type if task.flow_type else "parallel",
+                    "group_id": task.group_id,
+                    "step_number": task.step_number,
+                    "is_last_stage": task.is_last_stage,
+                    "uom": task.sku.unit_of_measure if task.sku else "Nos",
+                    "created_at": (
+                        task.created_at.isoformat() if task.created_at else None
+                    ),
+                    "current_session_start": (
+                        active_session.start_time.isoformat()
+                        if active_session
+                        else None
+                    ),
+                    "total_effort_seconds": total_seconds,
+                    "total_effort_formatted": helpers.format_seconds_to_hms(
+                        total_seconds
+                    ),
+                    # 🟢 NEW SEQUENCE DATA
+                    "sequence_info": sequence_info,
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
@@ -442,14 +415,12 @@ def get_my_tasks(user_id, user_role):
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-    
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@Production_Task_Routes.route("/update-status/<int:task_id>", methods=["PATCH"], strict_slashes=False)
+@Production_Task_Routes.route(
+    "/update-status/<int:task_id>", methods=["PATCH"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def update_task_status(user_id, user_role, task_id):
@@ -457,7 +428,7 @@ def update_task_status(user_id, user_role, task_id):
         data = request.get_json()
         new_status = data.get("status")
         remarks = data.get("remarks", "")
-        
+
         # 🛠️ FIX: Ensure 'now' is a datetime object, not a string
         # If your helper returns a string, parse it or use datetime.now()
         now = datetime.utcnow()
@@ -468,7 +439,9 @@ def update_task_status(user_id, user_role, task_id):
 
         if new_status == "in_progress":
             # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
-            active_sessions = TaskSession.query.filter_by(worker_id=user_id, status='active').all()
+            active_sessions = TaskSession.query.filter_by(
+                worker_id=user_id, status="active"
+            ).all()
             for old_session in active_sessions:
                 old_session.status = "paused"
                 old_session.end_time = now
@@ -477,66 +450,68 @@ def update_task_status(user_id, user_role, task_id):
                 old_session.total_seconds = int(duration.total_seconds())
 
             # Start new session
-            db.session.add(TaskSession(
-                task_id=task_id, 
-                worker_id=user_id, 
-                start_time=now, 
-                status='active'
-            ))
+            db.session.add(
+                TaskSession(
+                    task_id=task_id, worker_id=user_id, start_time=now, status="active"
+                )
+            )
             task.status = "in_progress"
 
         elif new_status in ["paused", "completed"]:
             session = TaskSession.query.filter_by(
-                task_id=task_id, 
-                worker_id=user_id, 
-                status='active',
-                 
+                task_id=task_id,
+                worker_id=user_id,
+                status="active",
             ).first()
-            
+
             if session:
                 session.end_time = now
                 session.status = new_status
                 session.worker_remarks = remarks
-                
+
                 # Calculate duration
                 duration = now - session.start_time
                 session.total_seconds = int(duration.total_seconds())
 
             if new_status == "completed":
                 # Ensure the quantity is transferred
-                task.completed_qty = task.assigned_qty 
+                task.completed_qty = task.assigned_qty
 
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
 
                     if link:
                         if task.flow_type == "parallel" or task.is_last_stage:
-                          
-                          # Add this worker's work to the total dashboard qty
-                           link.completed_qty = (link.completed_qty or 0) + task.completed_qty
 
+                            # Add this worker's work to the total dashboard qty
+                            link.completed_qty = (
+                                link.completed_qty or 0
+                            ) + task.completed_qty
 
                         # Auto-check the "Production Complete" checkbox
-                        if link.completed_qty >= (link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)):
-                           link.is_production_complete = True  
-                
+                        if link.completed_qty >= (
+                            link.qty
+                            if link.qty is not None
+                            else (link.Adjusted_batch_qty or 0)
+                        ):
+                            link.is_production_complete = True
+
                 if task.work_type == "qc_rework":
                     qc_line = (
-                        ProductionQcLine.query
-                        .filter(
+                        ProductionQcLine.query.filter(
                             db.or_(
                                 ProductionQcLine.component_id == task.sku_id,
-                                ProductionQcLine.product_id == task.sku_id
+                                ProductionQcLine.product_id == task.sku_id,
                             ),
                             ProductionQcLine.status.in_(["open", "rework_created"]),
-                            ProductionQcLine.action_required == "rework"
+                            ProductionQcLine.action_required == "rework",
                         )
                         .order_by(ProductionQcLine.created_at.asc())
                         .first()
                     )
                     if qc_line:
                         qc_line.status = "completed"
-            
+
             task.status = new_status
 
         db.session.commit()
@@ -556,43 +531,68 @@ def get_admin_tasks(user_id, user_role):
         now = datetime.utcnow()
 
         # 1. Subquery for Time Stats & Active Session
-        stats_query = db.session.query(
-            TaskSession.task_id,
-            func.sum(TaskSession.total_seconds).label("total_seconds"),
-            func.max(case((TaskSession.status == 'active', TaskSession.start_time), else_=None)).label("active_start")
-        ).group_by(TaskSession.task_id).subquery()
+        stats_query = (
+            db.session.query(
+                TaskSession.task_id,
+                func.sum(TaskSession.total_seconds).label("total_seconds"),
+                func.max(
+                    case(
+                        (TaskSession.status == "active", TaskSession.start_time),
+                        else_=None,
+                    )
+                ).label("active_start"),
+            )
+            .group_by(TaskSession.task_id)
+            .subquery()
+        )
 
         # 2. Correlated Subquery for Latest Worker Remark
         # This looks for the newest remark in ProductionRemark matching this task's SKU and Ticket
-        latest_remark_subquery = db.session.query(
-            ProductionRemark.remark
-        ).filter(
-            ProductionRemark.sku_id == ProductionTask.sku_id,
-            # Handle null ticket_id if it's a general task
-            or_(ProductionRemark.ticket_id == ProductionTask.ticket_id, 
-                and_(ProductionRemark.ticket_id == None, ProductionTask.ticket_id == None))
-        ).order_by(ProductionRemark.created_at.desc()).limit(1).correlate(ProductionTask).as_scalar()
+        latest_remark_subquery = (
+            db.session.query(ProductionRemark.remark)
+            .filter(
+                ProductionRemark.sku_id == ProductionTask.sku_id,
+                # Handle null ticket_id if it's a general task
+                or_(
+                    ProductionRemark.ticket_id == ProductionTask.ticket_id,
+                    and_(
+                        ProductionRemark.ticket_id == None,
+                        ProductionTask.ticket_id == None,
+                    ),
+                ),
+            )
+            .order_by(ProductionRemark.created_at.desc())
+            .limit(1)
+            .correlate(ProductionTask)
+            .as_scalar()
+        )
 
         # 3. Main Query with joins and the new Remark subquery
-        query = db.session.query(
-            ProductionTask,
-            stats_query.c.total_seconds,
-            stats_query.c.active_start,
-            latest_remark_subquery.label("latest_remark") # ✅ Added this
-        ).outerjoin(stats_query, ProductionTask.id == stats_query.c.task_id)\
-         .join(User, ProductionTask.worker_id == User.id)\
-         .options(
-            joinedload(ProductionTask.sku), 
-            joinedload(ProductionTask.worker)
+        query = (
+            db.session.query(
+                ProductionTask,
+                stats_query.c.total_seconds,
+                stats_query.c.active_start,
+                latest_remark_subquery.label("latest_remark"),  # ✅ Added this
+            )
+            .outerjoin(stats_query, ProductionTask.id == stats_query.c.task_id)
+            .join(User, ProductionTask.worker_id == User.id)
+            .options(joinedload(ProductionTask.sku), joinedload(ProductionTask.worker))
         )
-        
+
         req_user = User.get_by_id(user_id)
         location = request.args.get("location")
         if user_role not in [1, 7] or not location:
-            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
-            
-        if location == 'Ahmedabad':
-            query = query.filter(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+            location = (
+                req_user.location
+                if getattr(req_user, "location", None)
+                else "Ahmedabad"
+            )
+
+        if location == "Ahmedabad":
+            query = query.filter(
+                or_(User.location == "Ahmedabad", User.location.is_(None))
+            )
         elif location:
             query = query.filter(User.location == location)
 
@@ -609,92 +609,118 @@ def get_admin_tasks(user_id, user_role):
             if is_active:
                 start_time = active_start
                 if isinstance(start_time, str):
-                    start_time = datetime.fromisoformat(start_time.replace('Z', ''))
-                
+                    start_time = datetime.fromisoformat(start_time.replace("Z", ""))
+
                 live_diff = (now - start_time).total_seconds()
                 total_time += int(live_diff)
 
-            result.append({
-                "id": task.id,
-                "worker_id": task.worker_id,
-                "worker_name": task.worker.name if task.worker else "Unknown",
-                "sku_code": task.sku.sku if task.sku else "N/A",
-                "product_name": task.sku.name if task.sku else "N/A",
-                "image_url": task.sku.image_url if task.sku else None,
-                "assigned_qty": task.assigned_qty,
-                "completed_qty": task.completed_qty or 0,
-                "status": task.status,
-                "total_time_formatted": helpers.format_seconds_to_hms(total_time),
-                "work_type": task.work_type if task.work_type else "production",
-                "priority":task.priority if task.priority else "medium",
-                "is_currently_active": is_active,
-                "latest_worker_remark": latest_remark or "", # ✅ Added this
-                "created_at": task.created_at.isoformat() if task.created_at else None
-            })
+            result.append(
+                {
+                    "id": task.id,
+                    "worker_id": task.worker_id,
+                    "worker_name": task.worker.name if task.worker else "Unknown",
+                    "sku_code": task.sku.sku if task.sku else "N/A",
+                    "product_name": task.sku.name if task.sku else "N/A",
+                    "image_url": (
+                        safe_image_url(task.sku.image_url) if task.sku else None
+                    ),
+                    "assigned_qty": task.assigned_qty,
+                    "completed_qty": task.completed_qty or 0,
+                    "status": task.status,
+                    "total_time_formatted": helpers.format_seconds_to_hms(total_time),
+                    "work_type": task.work_type if task.work_type else "production",
+                    "priority": task.priority if task.priority else "medium",
+                    "is_currently_active": is_active,
+                    "latest_worker_remark": latest_remark or "",  # ✅ Added this
+                    "created_at": (
+                        task.created_at.isoformat() if task.created_at else None
+                    ),
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
-@Production_Task_Routes.route("/admin/production-summary", methods=["GET"], strict_slashes=False)
+
+@Production_Task_Routes.route(
+    "/admin/production-summary", methods=["GET"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2, 7, 10, 4]) 
+@role_required([1, 2, 7, 10, 4])
 def get_production_summary(user_id, user_role):
     try:
         now = helpers.get_ist_now_datetime()
-        time_range = request.args.get('range', 'week')
+        time_range = request.args.get("range", "week")
         today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        
-        if time_range == 'today':
+
+        if time_range == "today":
             start_date = today_midnight
-        elif time_range == 'week':
+        elif time_range == "week":
             start_date = today_midnight - timedelta(days=7)
-        elif time_range == 'month':
-            start_date = start_date = today_midnight - timedelta(days=30) 
+        elif time_range == "month":
+            start_date = start_date = today_midnight - timedelta(days=30)
         else:
-            start_date = today_midnight - timedelta(days=90)    
+            start_date = today_midnight - timedelta(days=90)
 
         req_user = User.get_by_id(user_id)
         location = request.args.get("location")
         if user_role not in [1, 7] or not location:
-            location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+            location = (
+                req_user.location
+                if getattr(req_user, "location", None)
+                else "Ahmedabad"
+            )
 
         # 🚀 1. SUBQUERY: Sum seconds per task first to avoid duplicating 'assigned_qty' in joins
-        time_subquery = db.session.query(
-            TaskSession.task_id,
-            func.sum(func.coalesce(TaskSession.total_seconds, 0)).label("task_total_seconds")
-        ).group_by(TaskSession.task_id).subquery()
+        time_subquery = (
+            db.session.query(
+                TaskSession.task_id,
+                func.sum(func.coalesce(TaskSession.total_seconds, 0)).label(
+                    "task_total_seconds"
+                ),
+            )
+            .group_by(TaskSession.task_id)
+            .subquery()
+        )
 
         # 🚀 2. MAIN QUERY: Fetch tasks (Excluding Maintenance)
-        
+
         filter_conditions = [
-             User.department.isnot(None),
-             User.department != '',
-             ProductionTask.created_at >= start_date,
-             ProductionTask.work_type != 'maintenance'  # 👈 NO MAINTENANCE SKUS
+            User.department.isnot(None),
+            User.department != "",
+            ProductionTask.created_at >= start_date,
+            ProductionTask.work_type != "maintenance",  # 👈 NO MAINTENANCE SKUS
         ]
-        
-        if location == 'Ahmedabad':
-            filter_conditions.append(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+
+        if location == "Ahmedabad":
+            filter_conditions.append(
+                or_(User.location == "Ahmedabad", User.location.is_(None))
+            )
         elif location:
             filter_conditions.append(User.location == location)
 
-        summary_query = db.session.query(
-            User.department.label("dept"),
-            Product.sku.label("sku_code"),
-            Product.name.label("sku_name"),
-            Product.image_url.label("image"),
-            ProductionTask.status.label("task_status"),
-            ProductionTask.assigned_qty.label("units_volume"),
-            func.coalesce(time_subquery.c.task_total_seconds, 0).label("total_seconds_spent")
-        ).select_from(ProductionTask)\
-         .join(Product, ProductionTask.sku_id == Product.id)\
-         .join(User, ProductionTask.worker_id == User.id)\
-         .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)\
-         .filter(*filter_conditions).all()
+        summary_query = (
+            db.session.query(
+                User.department.label("dept"),
+                Product.sku.label("sku_code"),
+                Product.name.label("sku_name"),
+                Product.image_url.label("image"),
+                ProductionTask.status.label("task_status"),
+                ProductionTask.assigned_qty.label("units_volume"),
+                func.coalesce(time_subquery.c.task_total_seconds, 0).label(
+                    "total_seconds_spent"
+                ),
+            )
+            .select_from(ProductionTask)
+            .join(Product, ProductionTask.sku_id == Product.id)
+            .join(User, ProductionTask.worker_id == User.id)
+            .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)
+            .filter(*filter_conditions)
+            .all()
+        )
 
         dept_data = {}
         sku_details = {}
@@ -708,12 +734,16 @@ def get_production_summary(user_id, user_role):
             seconds = int(row.total_seconds_spent or 0)
 
             if dept not in dept_data:
-                dept_data[dept] = {"total_units": 0, "completed_units": 0, "completed_seconds": 0}
-            
+                dept_data[dept] = {
+                    "total_units": 0,
+                    "completed_units": 0,
+                    "completed_seconds": 0,
+                }
+
             # Department Goal (Total assigned)
             dept_data[dept]["total_units"] += volume
-            
-            if status == 'completed':
+
+            if status == "completed":
                 dept_data[dept]["completed_units"] += volume
                 dept_data[dept]["completed_seconds"] += seconds
 
@@ -721,11 +751,11 @@ def get_production_summary(user_id, user_role):
                 sku_key = f"{dept}_{sku_code}"
                 if sku_key not in sku_details:
                     sku_details[sku_key] = {
-                        "name": row.sku_name, 
-                        "code": sku_code, 
-                        "image": row.image, 
-                        "volume": 0, 
-                        "department": dept
+                        "name": row.sku_name,
+                        "code": sku_code,
+                        "image": safe_image_url(row.image),
+                        "volume": 0,
+                        "department": dept,
                     }
                 sku_details[sku_key]["volume"] += volume
 
@@ -734,51 +764,94 @@ def get_production_summary(user_id, user_role):
         for d_name, d_val in dept_data.items():
             # Get unique workers and their stats for this period
             # We use distinct sum logic here too to prevent duplication
-            dept_workers = db.session.query(
-                User.name,
-                func.sum(ProductionTask.assigned_qty).label("worker_total_units"),
-                func.sum(case((ProductionTask.status == 'completed', func.coalesce(time_subquery.c.task_total_seconds, 0)), else_=0)).label("worker_completed_seconds"),
-                func.sum(case((ProductionTask.status == 'completed', ProductionTask.assigned_qty), else_=0)).label("worker_completed_units")
-            ).select_from(User)\
-             .join(ProductionTask, User.id == ProductionTask.worker_id)\
-             .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)\
-             .filter(
-                 User.department == d_name, 
-                 ProductionTask.created_at >= start_date,
-                 ProductionTask.work_type != 'maintenance' # 👈 NO MAINTENANCE
-             )\
-             .group_by(User.name).all()
+            dept_workers = (
+                db.session.query(
+                    User.name,
+                    func.sum(ProductionTask.assigned_qty).label("worker_total_units"),
+                    func.sum(
+                        case(
+                            (
+                                ProductionTask.status == "completed",
+                                func.coalesce(time_subquery.c.task_total_seconds, 0),
+                            ),
+                            else_=0,
+                        )
+                    ).label("worker_completed_seconds"),
+                    func.sum(
+                        case(
+                            (
+                                ProductionTask.status == "completed",
+                                ProductionTask.assigned_qty,
+                            ),
+                            else_=0,
+                        )
+                    ).label("worker_completed_units"),
+                )
+                .select_from(User)
+                .join(ProductionTask, User.id == ProductionTask.worker_id)
+                .outerjoin(time_subquery, ProductionTask.id == time_subquery.c.task_id)
+                .filter(
+                    User.department == d_name,
+                    ProductionTask.created_at >= start_date,
+                    ProductionTask.work_type != "maintenance",  # 👈 NO MAINTENANCE
+                )
+                .group_by(User.name)
+                .all()
+            )
 
             comp_units = d_val["completed_units"]
             comp_seconds = d_val["completed_seconds"]
             avg_speed_dept = int(comp_seconds / comp_units) if comp_units > 0 else 0
 
-            formatted_depts.append({
-                "department": d_name,
-                "total_units": d_val["total_units"],
-                "avg_time_per_unit": helpers.format_seconds_to_hms(avg_speed_dept) if avg_speed_dept > 0 else "N/A",
-                "efficiency_score": round((comp_units / d_val["total_units"] * 100), 1) if d_val["total_units"] > 0 else 0,
-                "workers": [
-                    {
-                        "name": w.name, 
-                        "units": int(w.worker_total_units or 0), 
-                        "speed": helpers.format_seconds_to_hms(int(w.worker_completed_seconds / w.worker_completed_units)) 
-                                 if (w.worker_completed_units or 0) > 0 else "Counting..."
-                    } for w in dept_workers
-                ]
-            })
+            formatted_depts.append(
+                {
+                    "department": d_name,
+                    "total_units": d_val["total_units"],
+                    "avg_time_per_unit": (
+                        helpers.format_seconds_to_hms(avg_speed_dept)
+                        if avg_speed_dept > 0
+                        else "N/A"
+                    ),
+                    "efficiency_score": (
+                        round((comp_units / d_val["total_units"] * 100), 1)
+                        if d_val["total_units"] > 0
+                        else 0
+                    ),
+                    "workers": [
+                        {
+                            "name": w.name,
+                            "units": int(w.worker_total_units or 0),
+                            "speed": (
+                                helpers.format_seconds_to_hms(
+                                    int(
+                                        w.worker_completed_seconds
+                                        / w.worker_completed_units
+                                    )
+                                )
+                                if (w.worker_completed_units or 0) > 0
+                                else "Counting..."
+                            ),
+                        }
+                        for w in dept_workers
+                    ],
+                }
+            )
 
-        sorted_skus = sorted(sku_details.values(), key=lambda x: x["volume"], reverse=True)
+        sorted_skus = sorted(
+            sku_details.values(), key=lambda x: x["volume"], reverse=True
+        )
 
-        return APIResponse.respond({
-            "department_metrics": formatted_depts,
-            "top_skus": sorted_skus, 
-            "last_updated": now.isoformat()
-        }, 200)
+        return APIResponse.respond(
+            {
+                "department_metrics": formatted_depts,
+                "top_skus": sorted_skus,
+                "last_updated": now.isoformat(),
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(error=e)
-
 
 
 @Production_Task_Routes.route("/sku-remarks/<int:sku_id>", methods=["GET", "POST"])
@@ -789,31 +862,41 @@ def handle_remarks(user_id, user_role, sku_id):
         # Check if the SKU exists before proceeding
         product = Product.query.get(sku_id)
         if not product:
-            return APIResponse.respond({"message": f"SKU with ID {sku_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"SKU with ID {sku_id} not found"}, 404
+            )
 
         if request.method == "GET":
             t_id = request.args.get("ticket_id")
-            
+
             # Using joinedload for 'author' to make the query faster (avoids N+1)
-            query = ProductionRemark.query.options(joinedload(ProductionRemark.author)).filter_by(sku_id=sku_id)
-            
+            query = ProductionRemark.query.options(
+                joinedload(ProductionRemark.author)
+            ).filter_by(sku_id=sku_id)
+
             if t_id:
                 # Filter for ticket-specific OR general remarks
-                query = query.filter((ProductionRemark.ticket_id == t_id) | (ProductionRemark.ticket_id == None))
-            
-            remarks = query.order_by(ProductionRemark.created_at.desc()).all()
-            
-            result = [{
-                "id": r.id,
-                "remark": r.remark,
-                "is_general": r.ticket_id is None,
-                "ticket_id": r.ticket_id,
-                "author": r.author.name or r.author.email if r.author else "System",
-                "created_at": r.created_at.strftime("%b %d, %Y %H:%M") # Full date for clarity
-            } for r in remarks]
+                query = query.filter(
+                    (ProductionRemark.ticket_id == t_id)
+                    | (ProductionRemark.ticket_id == None)
+                )
 
-            
-            
+            remarks = query.order_by(ProductionRemark.created_at.desc()).all()
+
+            result = [
+                {
+                    "id": r.id,
+                    "remark": r.remark,
+                    "is_general": r.ticket_id is None,
+                    "ticket_id": r.ticket_id,
+                    "author": r.author.name or r.author.email if r.author else "System",
+                    "created_at": r.created_at.strftime(
+                        "%b %d, %Y %H:%M"
+                    ),  # Full date for clarity
+                }
+                for r in remarks
+            ]
+
             return APIResponse.respond(result, 200)
 
         if request.method == "POST":
@@ -822,29 +905,35 @@ def handle_remarks(user_id, user_role, sku_id):
                 return APIResponse.respond({"message": "No input data provided"}, 400)
 
             remark_text = data.get("remark", "").strip()
-            target_ticket = data.get("ticket_id") 
+            target_ticket = data.get("ticket_id")
 
             if not remark_text:
-                return APIResponse.respond({"message": "Remark text is required and cannot be empty"}, 400)
+                return APIResponse.respond(
+                    {"message": "Remark text is required and cannot be empty"}, 400
+                )
 
             # Optional: Validate Ticket existence if target_ticket is provided
             if target_ticket:
                 ticket_exists = Ticket.query.filter_by(project_id=target_ticket).first()
                 if not ticket_exists:
-                    return APIResponse.respond({"message": f"Ticket ID {target_ticket} not found"}, 404)
+                    return APIResponse.respond(
+                        {"message": f"Ticket ID {target_ticket} not found"}, 404
+                    )
 
             new_entry = ProductionRemark(
                 sku_id=sku_id,
                 ticket_id=target_ticket,
                 created_by=user_id,
-                remark=remark_text
+                remark=remark_text,
             )
-            
+
             db.session.add(new_entry)
             print(f"Adding new remark: {new_entry.created_by}")
             db.session.commit()
-            
-            return APIResponse.respond({"message": "Remark saved successfully"}, 201) # 201 Created
+
+            return APIResponse.respond(
+                {"message": "Remark saved successfully"}, 201
+            )  # 201 Created
 
     except Exception as e:
         db.session.rollback()
@@ -853,10 +942,9 @@ def handle_remarks(user_id, user_role, sku_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
 @Production_Task_Routes.route("/worker/add-task-remark/<int:task_id>", methods=["POST"])
 @check_jwt
-@role_required([13]) 
+@role_required([13])
 def add_worker_task_remark(user_id, user_role, task_id):
     try:
         data = request.get_json()
@@ -869,24 +957,24 @@ def add_worker_task_remark(user_id, user_role, task_id):
         # 1. Verify the task belongs to this worker and get SKU/Ticket details
         task = ProductionTask.query.filter_by(id=task_id, worker_id=user_id).first()
         if not task:
-            return APIResponse.respond({"message": "Task not found or access denied"}, 404)
+            return APIResponse.respond(
+                {"message": "Task not found or access denied"}, 404
+            )
 
         # 2. Add to the central ProductionRemark table for Manager visibility
         new_remark = ProductionRemark(
             sku_id=task.sku_id,
             ticket_id=task.ticket_id,
             created_by=user_id,
-            remark=f"[Worker Note]: {remark_text}"
+            remark=f"[Worker Note]: {remark_text}",
         )
         db.session.add(new_remark)
 
         # 3. Update the latest active session with this note (Optional/Traceability)
         active_session = TaskSession.query.filter_by(
-            task_id=task_id, 
-            worker_id=user_id, 
-            status='active'
+            task_id=task_id, worker_id=user_id, status="active"
         ).first()
-        
+
         if active_session:
             active_session.worker_remarks = remark_text
 
@@ -899,43 +987,53 @@ def add_worker_task_remark(user_id, user_role, task_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-
-@Production_Task_Routes.route("/sku-allocation-details/<int:sku_id>", methods=["GET"], strict_slashes=False)
+@Production_Task_Routes.route(
+    "/sku-allocation-details/<int:sku_id>", methods=["GET"], strict_slashes=False
+)
 @check_jwt
-@role_required([1, 2, 7, 10, 4]) # Admin / Dev / Production Manager
+@role_required([1, 2, 7, 10, 4])  # Admin / Dev / Production Manager
 def get_sku_allocation_details(user_id, user_role, sku_id):
     try:
         # 1. Fetch all production tasks for this specific SKU
         # We include 'worker' and 'ticket' to show full context in the hover popup
-        tasks = ProductionTask.query.filter_by(sku_id=sku_id).options(
-            joinedload(ProductionTask.worker),
-            joinedload(ProductionTask.ticket)
-        ).order_by(ProductionTask.created_at.desc()).all()
+        tasks = (
+            ProductionTask.query.filter_by(sku_id=sku_id)
+            .options(
+                joinedload(ProductionTask.worker), joinedload(ProductionTask.ticket)
+            )
+            .order_by(ProductionTask.created_at.desc())
+            .all()
+        )
 
         if not tasks:
             return APIResponse.respond([], 200)
 
         result = []
         for task in tasks:
-            result.append({
-                "task_id": task.id,
-                "worker_name": task.worker.name if task.worker else "Unknown",
-                "ticket_id": task.ticket_id,
-                "ticket_name": task.ticket.project_name if task.ticket else "General",
-                "assigned_qty": task.assigned_qty,
-                "completed_qty": task.completed_qty or 0,
-                "status": task.status,
-                "assigned_date": task.created_at.strftime("%d %b, %Y"), # e.g., 27 Feb, 2026
-                "is_active": task.status in ['assigned', 'in_progress']
-            })
+            result.append(
+                {
+                    "task_id": task.id,
+                    "worker_name": task.worker.name if task.worker else "Unknown",
+                    "ticket_id": task.ticket_id,
+                    "ticket_name": (
+                        task.ticket.project_name if task.ticket else "General"
+                    ),
+                    "assigned_qty": task.assigned_qty,
+                    "completed_qty": task.completed_qty or 0,
+                    "status": task.status,
+                    "assigned_date": task.created_at.strftime(
+                        "%d %b, %Y"
+                    ),  # e.g., 27 Feb, 2026
+                    "is_active": task.status in ["assigned", "in_progress"],
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
         db.session.rollback()
         print(f"Worker Remark Error: {str(e)}")
-        return HDCoError.server_error(rollback_db=True, error=e)      
-
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Production_Task_Routes.route("/admin/karigar-productivity-report", methods=["GET"])
@@ -945,14 +1043,14 @@ def get_karigar_productivity_report(user_id, user_role):
     try:
         # Get optional filters from query params
         target_worker = request.args.get("worker_id")
-        target_date = request.args.get("date") # Format: YYYY-MM-DD
+        target_date = request.args.get("date")  # Format: YYYY-MM-DD
 
         # Core Query: Sum seconds and count tasks per worker per day
         query = db.session.query(
             User.name.label("karigar_name"),
             cast(TaskSession.start_time, Date).label("work_date"),
             func.sum(TaskSession.total_seconds).label("total_seconds"),
-            func.count(func.distinct(TaskSession.task_id)).label("tasks_started")
+            func.count(func.distinct(TaskSession.task_id)).label("tasks_started"),
         ).join(User, TaskSession.worker_id == User.id)
 
         if target_worker:
@@ -961,136 +1059,214 @@ def get_karigar_productivity_report(user_id, user_role):
             query = query.filter(cast(TaskSession.start_time, Date) == target_date)
 
         # Group by Date and Worker
-        report_data = query.group_by("work_date", "karigar_name")\
-                           .order_by(db.desc("work_date")).all()
+        report_data = (
+            query.group_by("work_date", "karigar_name")
+            .order_by(db.desc("work_date"))
+            .all()
+        )
 
         result = []
         for r in report_data:
-            result.append({
-                "karigar": r.karigar_name,
-                "date": r.work_date.isoformat(),
-                "tasks_count": r.tasks_started,
-                "total_seconds": r.total_seconds or 0,
-                "formatted_hours": helpers.format_seconds_to_hms(r.total_seconds or 0)
-            })
+            result.append(
+                {
+                    "karigar": r.karigar_name,
+                    "date": r.work_date.isoformat(),
+                    "tasks_count": r.tasks_started,
+                    "total_seconds": r.total_seconds or 0,
+                    "formatted_hours": helpers.format_seconds_to_hms(
+                        r.total_seconds or 0
+                    ),
+                }
+            )
 
         return APIResponse.respond(result, 200)
 
     except Exception as e:
-        
+
         return HDCoError.server_error(error=e)
 
 
-
-
-@Production_Task_Routes.route("/tv-production-summary", methods=["GET"], strict_slashes=False)
-def get_tv_dashboard_data():
+@Production_Task_Routes.route(
+    "/tv-production-summary", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_tv_dashboard_data(user_id, user_role):
     try:
-        # 1. Get Today's Boundary in IST
-        now = datetime.utcnow()
-        today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        current_user = User.query.get(user_id)
+
+        location = current_user.location if current_user else None
+
+        # 1. Get Today's Boundary in IST (UTC + 5:30)
+        utc_now = datetime.utcnow()
+        now_ist = utc_now + timedelta(hours=5, minutes=30)
+        today_start_ist = now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_start_utc = today_start_ist - timedelta(hours=5, minutes=30)
 
         # ---------------------------------------------------------
         # 1. BATCH: ASSIGNED (Waiting to start)
         # ---------------------------------------------------------
-        assigned_data = db.session.query(
-            ProductionTask.id, User.name, Product.sku, 
-            ProductionTask.assigned_qty, Product.image_url
-        ).join(User, ProductionTask.worker_id == User.id)\
-         .join(Product, ProductionTask.sku_id == Product.id)\
-         .filter(ProductionTask.status == 'assigned').all()
+        assigned_query = (
+            db.session.query(
+                ProductionTask.id,
+                User.name,
+                Product.sku,
+                ProductionTask.assigned_qty,
+                Product.image_url,
+            )
+            .join(User, ProductionTask.worker_id == User.id)
+            .join(Product, ProductionTask.sku_id == Product.id)
+            .filter(ProductionTask.status == "assigned")
+        )
+
+        if location and location.lower() != "all":
+            assigned_query = assigned_query.filter(User.location.ilike(f"%{location}%"))
+
+        assigned_data = assigned_query.all()
 
         # ---------------------------------------------------------
         # 2. BATCH: IN PROGRESS (Optimized)
         # ---------------------------------------------------------
         # First get all active sessions
-        in_progress_query = db.session.query(
-            ProductionTask.id, 
-            User.name, 
-            Product.sku, 
-            TaskSession.start_time, 
-            Product.image_url
-        ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
-         .join(User, ProductionTask.worker_id == User.id)\
-         .join(Product, ProductionTask.sku_id == Product.id)\
-         .filter(TaskSession.status == 'active').all()
+        in_progress_base_query = (
+            db.session.query(
+                ProductionTask.id,
+                User.name,
+                Product.sku,
+                TaskSession.start_time,
+                Product.image_url,
+            )
+            .join(TaskSession, ProductionTask.id == TaskSession.task_id)
+            .join(User, ProductionTask.worker_id == User.id)
+            .join(Product, ProductionTask.sku_id == Product.id)
+            .filter(TaskSession.status == "active")
+        )
+
+        if location and location.lower() != "all":
+            in_progress_base_query = in_progress_base_query.filter(
+                User.location.ilike(f"%{location}%")
+            )
+
+        in_progress_query = in_progress_base_query.all()
 
         active_task_ids = [r.id for r in in_progress_query]
 
         # Bulk fetch accumulated seconds
         accumulated_map = {}
         if active_task_ids:
-            acc_data = db.session.query(
-                TaskSession.task_id, 
-                func.sum(TaskSession.total_seconds)
-            ).filter(TaskSession.task_id.in_(active_task_ids))\
-             .group_by(TaskSession.task_id).all()
+            acc_data = (
+                db.session.query(
+                    TaskSession.task_id, func.sum(TaskSession.total_seconds)
+                )
+                .filter(TaskSession.task_id.in_(active_task_ids))
+                .group_by(TaskSession.task_id)
+                .all()
+            )
             accumulated_map = {r[0]: (r[1] or 0) for r in acc_data}
 
         in_progress_results = []
         for r in in_progress_query:
             st = r.start_time
             if isinstance(st, str):
-                st = datetime.fromisoformat(st.replace('Z', ''))
-            
-            live_seconds = (now - st).total_seconds()
+                st = datetime.fromisoformat(st.replace("Z", ""))
+
+            live_seconds = (utc_now - st).total_seconds()
             acc_seconds = accumulated_map.get(r.id, 0)
             total_seconds = int(acc_seconds + live_seconds)
-            
-            in_progress_results.append({
-                "id": r.id,
-                "worker": r.name,
-                "sku": r.sku,
-                "started_at": st.strftime("%I:%M %p"),
-                "image": r.image_url,
-                "total_effort_formatted": helpers.format_seconds_to_hms(total_seconds)
-            })
+
+            st_ist = st + timedelta(hours=5, minutes=30)
+
+            in_progress_results.append(
+                {
+                    "id": r.id,
+                    "worker": r.name,
+                    "sku": r.sku,
+                    "started_at": st_ist.strftime("%I:%M %p"),
+                    "image": safe_image_url(r.image_url),
+                    "total_effort_formatted": helpers.format_seconds_to_hms(
+                        total_seconds
+                    ),
+                }
+            )
 
         # ---------------------------------------------------------
         # 3. BATCH: COMPLETED TODAY (Optimized Filter)
         # ---------------------------------------------------------
-        # We look for tasks where the status is 'completed' AND 
+        # We look for tasks where the status is 'completed' AND
         # the session actually ended today. Filtering BEFORE group_by is critical.
-        completed_data = db.session.query(
-            ProductionTask.id, 
-            User.name, 
-            Product.sku, 
-            Product.image_url,
-            func.max(TaskSession.end_time).label("finished_at")
-        ).join(User, ProductionTask.worker_id == User.id)\
-         .join(Product, ProductionTask.sku_id == Product.id)\
-         .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
-         .filter(ProductionTask.status == 'completed')\
-         .filter(TaskSession.end_time >= today_start)\
-         .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
-         .order_by(func.max(TaskSession.end_time).desc()).all()
+        completed_base_query = (
+            db.session.query(
+                ProductionTask.id,
+                User.name,
+                Product.sku,
+                Product.image_url,
+                func.max(TaskSession.end_time).label("finished_at"),
+                func.sum(TaskSession.total_seconds).label("total_seconds"),
+            )
+            .join(User, ProductionTask.worker_id == User.id)
+            .join(Product, ProductionTask.sku_id == Product.id)
+            .join(TaskSession, ProductionTask.id == TaskSession.task_id)
+            .filter(ProductionTask.status == "completed")
+            .filter(TaskSession.end_time >= today_start_utc)
+        )
 
-        return jsonify({
+        if location and location.lower() != "all":
+            completed_base_query = completed_base_query.filter(
+                User.location.ilike(f"%{location}%")
+            )
+
+        completed_data = (
+            completed_base_query.group_by(
+                ProductionTask.id, User.name, Product.sku, Product.image_url
+            )
+            .order_by(func.max(TaskSession.end_time).desc())
+            .all()
+        )
+
+        response_payload = {
             "status": "success",
-            "server_time": now.strftime("%I:%M %p"),
             "data": {
+                "server_time": now_ist.strftime("%I:%M %p"),
                 "assigned": [
-                    {"id": r[0], "worker": r[1], "sku": r[2], "qty": r[3], "image": r[4]} 
+                    {
+                        "id": r[0],
+                        "worker": r[1],
+                        "sku": r[2],
+                        "qty": r[3],
+                        "image": safe_image_url(r[4]),
+                    }
                     for r in assigned_data
                 ],
                 "in_progress": in_progress_results,
-                "completed": [
-                    {
-                        "id": r.id, 
-                        "worker": r.name, 
-                        "sku": r.sku, 
-                        "image": r.image_url,
-                        "finished_at": r.finished_at.strftime("%I:%M %p") if r.finished_at else "Today"
-                    } 
-                    for r in completed_data
-                ]
-            }
-        }), 200
+                "completed": [],
+            },
+        }
+
+        for r in completed_data:
+            f_at = r.finished_at
+            if f_at:
+                if isinstance(f_at, str):
+                    f_at = datetime.fromisoformat(f_at.replace("Z", ""))
+                f_at = (f_at + timedelta(hours=5, minutes=30)).strftime("%I:%M %p")
+            else:
+                f_at = "Today"
+
+            response_payload["data"]["completed"].append(
+                {
+                    "id": r.id,
+                    "worker": r.name,
+                    "sku": r.sku,
+                    "image": safe_image_url(r.image_url),
+                    "finished_at": f_at,
+                    "total_effort_formatted": helpers.format_seconds_to_hms(
+                        int(r.total_seconds or 0)
+                    ),
+                }
+            )
+
+        return jsonify(response_payload), 200
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
-
 
 
 @Production_Task_Routes.route("/admin/export-productivity-excel", methods=["GET"])
@@ -1101,46 +1277,53 @@ def export_productivity_excel():
 
         # 1. Define the live seconds calculation (Handles 'active' tasks)
         live_seconds = case(
-            (TaskSession.status == 'active', 
-             func.extract('epoch', func.now() - TaskSession.start_time)),
-            else_=func.coalesce(TaskSession.total_seconds, 0)
+            (
+                TaskSession.status == "active",
+                func.extract("epoch", func.now() - TaskSession.start_time),
+            ),
+            else_=func.coalesce(TaskSession.total_seconds, 0),
         )
 
         # 2. Query the data
-        query_results = db.session.query(
-            User.name.label("Worker Name"),
-            cast(TaskSession.start_time, Date).label("Work Date"),
-            func.count(func.distinct(TaskSession.task_id)).label("Tasks Count"),
-            func.sum(live_seconds).label("total_secs")
-        ).join(User, TaskSession.worker_id == User.id)\
-         .filter(cast(TaskSession.start_time, Date).between(start_date, end_date))\
-         .group_by("Work Date", "Worker Name")\
-         .order_by("Work Date")\
-         .all()
+        query_results = (
+            db.session.query(
+                User.name.label("Worker Name"),
+                cast(TaskSession.start_time, Date).label("Work Date"),
+                func.count(func.distinct(TaskSession.task_id)).label("Tasks Count"),
+                func.sum(live_seconds).label("total_secs"),
+            )
+            .join(User, TaskSession.worker_id == User.id)
+            .filter(cast(TaskSession.start_time, Date).between(start_date, end_date))
+            .group_by("Work Date", "Worker Name")
+            .order_by("Work Date")
+            .all()
+        )
 
         # 3. Process data into a List of Dicts for Pandas
         data = []
         for r in query_results:
             # Calculate hours from the result object using dot notation
-            # Note: SQLAlchemy labels with spaces usually become underscores or stay as is 
+            # Note: SQLAlchemy labels with spaces usually become underscores or stay as is
             # depending on the driver, but dot notation is the safest.
             total_secs = r.total_secs or 0
             hours = round(total_secs / 3600, 2)
-            
-            data.append({
-                "Worker Name": r[0],         # Access by index 0 (Worker Name)
-                "Date": r[1],                # Access by index 1 (Work Date)
-                "Tasks Completed": r[2],     # Access by index 2 (Tasks Count)
-                "Total Hours": hours,
-                "Status": "Shift Complete" if hours >= 8 else "Short Hours"
-            })
+
+            data.append(
+                {
+                    "Worker Name": r[0],  # Access by index 0 (Worker Name)
+                    "Date": r[1],  # Access by index 1 (Work Date)
+                    "Tasks Completed": r[2],  # Access by index 2 (Tasks Count)
+                    "Total Hours": hours,
+                    "Status": "Shift Complete" if hours >= 8 else "Short Hours",
+                }
+            )
 
         # 4. Create Excel file in memory
         df = pd.DataFrame(data)
         output = BytesIO()
-        with pd.ExcelWriter(output, engine='openpyxl') as writer:
-            df.to_excel(writer, index=False, sheet_name='Productivity_Report')
-        
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Productivity_Report")
+
         output.seek(0)
 
         # 5. Send file to browser
@@ -1149,56 +1332,73 @@ def export_productivity_excel():
             output,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             as_attachment=True,
-            download_name=filename
+            download_name=filename,
         )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
-@Production_Task_Routes.route("/sku-efficiency-benchmark/<int:sku_id>", methods=["GET"], strict_slashes=False)
+
+@Production_Task_Routes.route(
+    "/sku-efficiency-benchmark/<int:sku_id>", methods=["GET"], strict_slashes=False
+)
 def get_sku_efficiency_benchmark(sku_id):
     try:
         # We calculate the average time it takes for 1 unit (1 / units_per_second)
         # Using the data from ProductionTask and TaskSession
-        efficiency_data = db.session.query(
-            User.name.label("worker_name"),
-            # Average of (total_seconds / completed_qty) gives us "Seconds per Unit"
-            func.avg(TaskSession.total_seconds / ProductionTask.assigned_qty).label("seconds_per_unit")
-        ).join(ProductionTask, ProductionTask.id == TaskSession.task_id)\
-         .join(User, ProductionTask.worker_id == User.id)\
-         .filter(
-             ProductionTask.sku_id == sku_id,
-             ProductionTask.status == 'completed',
-             ProductionTask.assigned_qty > 0,
-             TaskSession.total_seconds > 0
-         )\
-         .group_by(User.id, User.name)\
-         .order_by(func.avg(TaskSession.total_seconds / ProductionTask.assigned_qty).asc())\
-         .all()
+        efficiency_data = (
+            db.session.query(
+                User.name.label("worker_name"),
+                # Average of (total_seconds / completed_qty) gives us "Seconds per Unit"
+                func.avg(TaskSession.total_seconds / ProductionTask.assigned_qty).label(
+                    "seconds_per_unit"
+                ),
+            )
+            .join(ProductionTask, ProductionTask.id == TaskSession.task_id)
+            .join(User, ProductionTask.worker_id == User.id)
+            .filter(
+                ProductionTask.sku_id == sku_id,
+                ProductionTask.status == "completed",
+                ProductionTask.assigned_qty > 0,
+                TaskSession.total_seconds > 0,
+            )
+            .group_by(User.id, User.name)
+            .order_by(
+                func.avg(TaskSession.total_seconds / ProductionTask.assigned_qty).asc()
+            )
+            .all()
+        )
 
         rankings = []
         for row in efficiency_data:
             sec_per_unit = float(row.seconds_per_unit)
-            
-            rankings.append({
-                "worker": row.worker_name,
-                "seconds_per_unit": round(sec_per_unit, 2),
-                "formatted_time_per_unit": helpers.format_seconds_to_hms(int(sec_per_unit)),
-                "units_per_hour": round(3600 / sec_per_unit, 2)
-            })
 
-        return jsonify({
-            "status": "success",
-            "sku_id": sku_id,
-            "benchmark_qty": 1,
-            "best_option": rankings[0] if rankings else None,
-            "rankings": rankings
-        }), 200
+            rankings.append(
+                {
+                    "worker": row.worker_name,
+                    "seconds_per_unit": round(sec_per_unit, 2),
+                    "formatted_time_per_unit": helpers.format_seconds_to_hms(
+                        int(sec_per_unit)
+                    ),
+                    "units_per_hour": round(3600 / sec_per_unit, 2),
+                }
+            )
+
+        return (
+            jsonify(
+                {
+                    "status": "success",
+                    "sku_id": sku_id,
+                    "benchmark_qty": 1,
+                    "best_option": rankings[0] if rankings else None,
+                    "rankings": rankings,
+                }
+            ),
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
 
 @Production_Task_Routes.route("/sku-completion-analysis", methods=["GET"])
@@ -1206,17 +1406,20 @@ def get_sku_completion_analysis():
     try:
         # We want to see all COMPLETED tasks grouped by SKU
         # Joining Tasks -> Sessions -> Users (to get department)
-        query = db.session.query(
-            Product.sku.label("sku_code"),
-            User.name.label("worker_name"),
-            User.department.label("department"),
-            TaskSession.total_seconds,
-            ProductionTask.assigned_qty
-        ).join(TaskSession, ProductionTask.id == TaskSession.task_id)\
-         .join(User, ProductionTask.worker_id == User.id)\
-         .join(Product, ProductionTask.sku_id == Product.id)\
-         .filter(ProductionTask.status == 'completed')\
-         .all()
+        query = (
+            db.session.query(
+                Product.sku.label("sku_code"),
+                User.name.label("worker_name"),
+                User.department.label("department"),
+                TaskSession.total_seconds,
+                ProductionTask.assigned_qty,
+            )
+            .join(TaskSession, ProductionTask.id == TaskSession.task_id)
+            .join(User, ProductionTask.worker_id == User.id)
+            .join(Product, ProductionTask.sku_id == Product.id)
+            .filter(ProductionTask.status == "completed")
+            .all()
+        )
 
         # Grouping in Python for the UI
         analysis = {}
@@ -1227,33 +1430,39 @@ def get_sku_completion_analysis():
                     "departments": {
                         "Embroidery": [],
                         "Stitching": [],
-                        "Handladies": []
+                        "Handladies": [],
                     },
-                    "total_time": 0
+                    "total_time": 0,
                 }
-            
+
             entry = {
                 "worker": r.worker_name,
-                "time": helpers.format_seconds_to_hms(r.total_seconds or 0), # Safety here
-                "seconds": r.total_seconds or 0,                            # Safety here
-                "qty": r.assigned_qty or 0                                # Safety here
-                }
-            
+                "time": helpers.format_seconds_to_hms(
+                    r.total_seconds or 0
+                ),  # Safety here
+                "seconds": r.total_seconds or 0,  # Safety here
+                "qty": r.assigned_qty or 0,  # Safety here
+            }
+
             if r.department in analysis[r.sku_code]["departments"]:
                 analysis[r.sku_code]["departments"][r.department].append(entry)
                 # Use (r.total_seconds or 0) to handle NoneType values safely
-                analysis[r.sku_code]["total_time"] += (r.total_seconds or 0)
+                analysis[r.sku_code]["total_time"] += r.total_seconds or 0
 
         return jsonify({"status": "success", "data": list(analysis.values())}), 200
-    
+
     except Exception as e:
-        
+
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@Production_Task_Routes.route("/admin/manage-task/<int:task_id>", methods=["PATCH", "DELETE"], strict_slashes=False)
+@Production_Task_Routes.route(
+    "/admin/manage-task/<int:task_id>",
+    methods=["PATCH", "DELETE"],
+    strict_slashes=False,
+)
 @check_jwt
-@role_required([1, 2, 4, 7, 10]) # Restricted to Admin/Management roles
+@role_required([1, 2, 4, 7, 10])  # Restricted to Admin/Management roles
 def admin_manage_task(user_id, user_role, task_id):
     try:
         # 1. Fetch the target task
@@ -1268,10 +1477,13 @@ def admin_manage_task(user_id, user_role, task_id):
             # Delete the parent task
             db.session.delete(task)
             db.session.commit()
-            return APIResponse.respond({
-                "status": "success", 
-                "message": f"Task {task_id} and all related history deleted successfully."
-            }, 200)
+            return APIResponse.respond(
+                {
+                    "status": "success",
+                    "message": f"Task {task_id} and all related history deleted successfully.",
+                },
+                200,
+            )
 
         # 📝 HANDLE PATCH REQUEST (Update Qty or Status)
         if request.method == "PATCH":
@@ -1283,19 +1495,23 @@ def admin_manage_task(user_id, user_role, task_id):
             # Update Quantities if provided (with basic type validation)
             if new_assigned_qty is not None:
                 task.assigned_qty = int(new_assigned_qty)
-            
+
             if new_completed_qty is not None:
                 task.completed_qty = int(new_completed_qty)
 
             # Handle Status Change & Session Management
             if new_status and new_status != task.status:
                 now = datetime.utcnow()
-                
+
                 # If an Admin forces a status change, we must close any "active" sessions
                 if new_status in ["completed", "paused", "raised"]:
-                    active_session = TaskSession.query.filter_by(task_id=task_id, status='active').first()
+                    active_session = TaskSession.query.filter_by(
+                        task_id=task_id, status="active"
+                    ).first()
                     if active_session:
-                        active_session.status = "completed" if new_status == "completed" else "paused"
+                        active_session.status = (
+                            "completed" if new_status == "completed" else "paused"
+                        )
                         active_session.end_time = now
                         # Calculate time elapsed before closing
                         duration = now - active_session.start_time
@@ -1304,41 +1520,52 @@ def admin_manage_task(user_id, user_role, task_id):
                     # If admin completes task, perform finalization logic (mirror worker route)
                     if new_status == "completed":
                         # Ensure the quantity is transferred
-                        task.completed_qty = task.assigned_qty 
+                        task.completed_qty = task.assigned_qty
 
                         if task.mfg_link_id:
-                            link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
+                            link = db.session.get(
+                                ManufacturingTicketLink, task.mfg_link_id
+                            )
 
                             if link:
                                 if task.flow_type == "parallel" or task.is_last_stage:
-                                   # Add this worker's work to the total dashboard qty
-                                   link.completed_qty = (link.completed_qty or 0) + task.completed_qty
+                                    # Add this worker's work to the total dashboard qty
+                                    link.completed_qty = (
+                                        link.completed_qty or 0
+                                    ) + task.completed_qty
 
                                 # Auto-check the "Production Complete" checkbox
-                                if link.completed_qty >= (link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)):
-                                   link.is_production_complete = True  
-                        
+                                if link.completed_qty >= (
+                                    link.qty
+                                    if link.qty is not None
+                                    else (link.Adjusted_batch_qty or 0)
+                                ):
+                                    link.is_production_complete = True
+
                         if task.work_type == "qc_rework":
                             qc_line = (
-                                ProductionQcLine.query
-                                .filter(
+                                ProductionQcLine.query.filter(
                                     db.or_(
                                         ProductionQcLine.component_id == task.sku_id,
-                                        ProductionQcLine.product_id == task.sku_id
+                                        ProductionQcLine.product_id == task.sku_id,
                                     ),
-                                    ProductionQcLine.status.in_(["open", "rework_created"]),
-                                    ProductionQcLine.action_required == "rework"
+                                    ProductionQcLine.status.in_(
+                                        ["open", "rework_created"]
+                                    ),
+                                    ProductionQcLine.action_required == "rework",
                                 )
                                 .order_by(ProductionQcLine.created_at.asc())
                                 .first()
                             )
                             if qc_line:
                                 qc_line.status = "completed"
-                
+
                 # If Admin changes status to in_progress, start the session
                 elif new_status == "in_progress" and task.worker_id:
                     # First, pause any other active sessions for this worker
-                    active_sessions = TaskSession.query.filter_by(worker_id=task.worker_id, status='active').all()
+                    active_sessions = TaskSession.query.filter_by(
+                        worker_id=task.worker_id, status="active"
+                    ).all()
                     for old_session in active_sessions:
                         old_session.status = "paused"
                         old_session.end_time = now
@@ -1346,39 +1573,43 @@ def admin_manage_task(user_id, user_role, task_id):
                         old_session.total_seconds = int(duration.total_seconds())
 
                     # Start new session for this task and worker
-                    existing_active = TaskSession.query.filter_by(task_id=task_id, worker_id=task.worker_id, status='active').first()
+                    existing_active = TaskSession.query.filter_by(
+                        task_id=task_id, worker_id=task.worker_id, status="active"
+                    ).first()
                     if not existing_active:
-                        db.session.add(TaskSession(
-                            task_id=task_id,
-                            worker_id=task.worker_id,
-                            start_time=now,
-                            status='active'
-                        ))
-                
+                        db.session.add(
+                            TaskSession(
+                                task_id=task_id,
+                                worker_id=task.worker_id,
+                                start_time=now,
+                                status="active",
+                            )
+                        )
+
                 task.status = new_status
 
             db.session.commit()
-            return APIResponse.respond({
-                "status": "success",
-                "message": "Task updated successfully",
-                "data": {
-                    "id": task.id,
-                    "status": task.status,
-                    "assigned_qty": task.assigned_qty,
-                    "completed_qty": task.completed_qty
-                }
-            }, 200)
+            return APIResponse.respond(
+                {
+                    "status": "success",
+                    "message": "Task updated successfully",
+                    "data": {
+                        "id": task.id,
+                        "status": task.status,
+                        "assigned_qty": task.assigned_qty,
+                        "completed_qty": task.completed_qty,
+                    },
+                },
+                200,
+            )
 
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-    
 
 
 @Production_Task_Routes.route(
-    "/worker/update-progress-qty/<int:task_id>",
-    methods=["PATCH"],
-    strict_slashes=False
+    "/worker/update-progress-qty/<int:task_id>", methods=["PATCH"], strict_slashes=False
 )
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
@@ -1395,56 +1626,35 @@ def update_progress_qty(user_id, user_role, task_id):
         # =====================================================
 
         if progress_qty is None:
-            return APIResponse.respond(
-                {"error": "Progress qty required"},
-                400
-            )
+            return APIResponse.respond({"error": "Progress qty required"}, 400)
 
         try:
             progress_qty = int(progress_qty)
         except:
-            return APIResponse.respond(
-                {"error": "Progress qty must be number"},
-                400
-            )
+            return APIResponse.respond({"error": "Progress qty must be number"}, 400)
 
         # =====================================================
         # FETCH TASK
         # =====================================================
 
-        task = db.session.get(
-            ProductionTask,
-            task_id
-        )
+        task = db.session.get(ProductionTask, task_id)
 
         if not task or task.worker_id != user_id:
-            return APIResponse.respond(
-                {"error": "Task not found"},
-                404
-            )
+            return APIResponse.respond({"error": "Task not found"}, 404)
 
         # =====================================================
         # VALIDATIONS
         # =====================================================
 
         if progress_qty < 0:
-            return APIResponse.respond(
-                {"error": "Qty cannot be negative"},
-                400
-            )
+            return APIResponse.respond({"error": "Qty cannot be negative"}, 400)
 
         if progress_qty > (task.assigned_qty or 0):
-            return APIResponse.respond(
-                {"error": "Qty exceeds assigned quantity"},
-                400
-            )
+            return APIResponse.respond({"error": "Qty exceeds assigned quantity"}, 400)
 
         # Prevent rollback
         if progress_qty < (task.completed_qty or 0):
-            return APIResponse.respond(
-                {"error": "Qty cannot decrease"},
-                400
-            )
+            return APIResponse.respond({"error": "Qty cannot decrease"}, 400)
 
         # =====================================================
         # UPDATE PROGRESS
@@ -1455,30 +1665,21 @@ def update_progress_qty(user_id, user_role, task_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {
-                "message": "Progress updated",
-                "completed_qty": task.completed_qty
-            },
-            200
+            {"message": "Progress updated", "completed_qty": task.completed_qty}, 200
         )
 
     except Exception as e:
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Production_Task_Routes.route(
-    "/worker-dashboard",
-    methods=["GET"],
-    strict_slashes=False
+    "/worker-dashboard", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,7,9,10,13])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def worker_dashboard(user_id, user_role):
 
     try:
@@ -1489,26 +1690,14 @@ def worker_dashboard(user_id, user_role):
         to_date = request.args.get("to_date")
 
         if not worker_id:
-            return APIResponse.respond(
-                {"error": "worker_id required"},
-                400
-            )
+            return APIResponse.respond({"error": "worker_id required"}, 400)
 
         if not from_date or not to_date:
-            return APIResponse.respond(
-                {"error": "from_date and to_date required"},
-                400
-            )
+            return APIResponse.respond({"error": "from_date and to_date required"}, 400)
 
-        from_date = datetime.strptime(
-            from_date,
-            "%Y-%m-%d"
-        )
+        from_date = datetime.strptime(from_date, "%Y-%m-%d")
 
-        to_date = datetime.strptime(
-            to_date,
-            "%Y-%m-%d"
-        ) + timedelta(days=1)
+        to_date = datetime.strptime(to_date, "%Y-%m-%d") + timedelta(days=1)
 
         from_date_utc = from_date - timedelta(hours=5, minutes=30)
         to_date_utc = to_date - timedelta(hours=5, minutes=30)
@@ -1516,35 +1705,30 @@ def worker_dashboard(user_id, user_role):
         worker = db.session.get(User, worker_id)
 
         if not worker:
-            return APIResponse.respond(
-                {"error": "Worker not found"},
-                404
-            )
+            return APIResponse.respond({"error": "Worker not found"}, 404)
 
         # --------------------------------------------------
         # FETCH SESSIONS
         # --------------------------------------------------
-        sessions = (
-            TaskSession.query
-            .filter(
-                TaskSession.worker_id == worker_id,
-                TaskSession.start_time >= from_date_utc,
-                TaskSession.start_time < to_date_utc
-            )
-            .all()
-        )
+        sessions = TaskSession.query.filter(
+            TaskSession.worker_id == worker_id,
+            TaskSession.start_time >= from_date_utc,
+            TaskSession.start_time < to_date_utc,
+        ).all()
 
         # Group by IST date
-        daily_groups = {} # maps d_str -> {"first_start": datetime, "last_end": datetime, "worked_seconds": float, "has_active": bool}
+        daily_groups = (
+            {}
+        )  # maps d_str -> {"first_start": datetime, "last_end": datetime, "worked_seconds": float, "has_active": bool}
         now_utc = datetime.utcnow()
 
         for s in sessions:
             # Shift to IST day
             ist_start = s.start_time + timedelta(hours=5, minutes=30)
             d_str = ist_start.strftime("%Y-%m-%d")
-            
+
             # Calculate duration
-            if s.status == 'active' or s.end_time is None:
+            if s.status == "active" or s.end_time is None:
                 duration = (now_utc - s.start_time).total_seconds()
                 if duration < 0:
                     duration = 0
@@ -1552,26 +1736,28 @@ def worker_dashboard(user_id, user_role):
             else:
                 duration = s.total_seconds or 0
                 is_active = False
-            
+
             if d_str not in daily_groups:
                 daily_groups[d_str] = {
                     "first_start": s.start_time,
                     "last_end": s.end_time if not is_active else None,
                     "worked_seconds": duration,
-                    "has_active": is_active
+                    "has_active": is_active,
                 }
             else:
                 group = daily_groups[d_str]
                 if s.start_time < group["first_start"]:
                     group["first_start"] = s.start_time
-                
+
                 if is_active:
                     group["has_active"] = True
                     group["last_end"] = None
                 elif not group["has_active"]:
-                    if s.end_time and (group["last_end"] is None or s.end_time > group["last_end"]):
+                    if s.end_time and (
+                        group["last_end"] is None or s.end_time > group["last_end"]
+                    ):
                         group["last_end"] = s.end_time
-                
+
                 group["worked_seconds"] += duration
 
         # --------------------------------------------------
@@ -1579,10 +1765,10 @@ def worker_dashboard(user_id, user_role):
         # --------------------------------------------------
         actual_end_date = to_date - timedelta(days=1)
         delta_days = (actual_end_date - from_date).days + 1
-        
+
         daily_timesheet = []
         daily_hours_chart = []
-        
+
         sla_met_days = 0
         sla_missed_days = 0
 
@@ -1594,13 +1780,21 @@ def worker_dashboard(user_id, user_role):
             if group:
                 worked_seconds = int(group["worked_seconds"])
                 worked_hours = round(worked_seconds / 3600, 2)
-                first_start = group["first_start"].strftime("%Y-%m-%dT%H:%M:%SZ") if group["first_start"] else None
-                
+                first_start = (
+                    group["first_start"].strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if group["first_start"]
+                    else None
+                )
+
                 if group["has_active"]:
                     last_end = None
                 else:
-                    last_end = group["last_end"].strftime("%Y-%m-%dT%H:%M:%SZ") if group["last_end"] else None
-                
+                    last_end = (
+                        group["last_end"].strftime("%Y-%m-%dT%H:%M:%SZ")
+                        if group["last_end"]
+                        else None
+                    )
+
                 sla_status = "met" if worked_seconds >= 28800 else "missed"
 
                 if sla_status == "met":
@@ -1614,19 +1808,18 @@ def worker_dashboard(user_id, user_role):
                 last_end = None
                 sla_status = "absent"
 
-            daily_timesheet.append({
-                "date": d_str,
-                "first_start": first_start,
-                "last_end": last_end,
-                "worked_seconds": worked_seconds,
-                "worked_hours": worked_hours,
-                "sla_status": sla_status
-            })
+            daily_timesheet.append(
+                {
+                    "date": d_str,
+                    "first_start": first_start,
+                    "last_end": last_end,
+                    "worked_seconds": worked_seconds,
+                    "worked_hours": worked_hours,
+                    "sla_status": sla_status,
+                }
+            )
 
-            daily_hours_chart.append({
-                "date": d_str,
-                "hours": worked_hours
-            })
+            daily_hours_chart.append({"date": d_str, "hours": worked_hours})
 
         total_seconds = int(sum(day["worked_seconds"] for day in daily_timesheet))
 
@@ -1634,29 +1827,17 @@ def worker_dashboard(user_id, user_role):
         # TASK STATS
         # --------------------------------------------------
 
-        tasks = (
-            ProductionTask.query
-            .filter(
-                ProductionTask.worker_id == worker_id,
-                ProductionTask.created_at >= from_date_utc,
-                ProductionTask.created_at < to_date_utc
-            )
-            .all()
-        )
+        tasks = ProductionTask.query.filter(
+            ProductionTask.worker_id == worker_id,
+            ProductionTask.created_at >= from_date_utc,
+            ProductionTask.created_at < to_date_utc,
+        ).all()
 
-        tasks_completed = len(
-            [x for x in tasks if x.status == "completed"]
-        )
+        tasks_completed = len([x for x in tasks if x.status == "completed"])
 
-        assigned_qty = sum(
-            x.assigned_qty or 0
-            for x in tasks
-        )
+        assigned_qty = sum(x.assigned_qty or 0 for x in tasks)
 
-        completed_qty = sum(
-            x.completed_qty or 0
-            for x in tasks
-        )
+        completed_qty = sum(x.completed_qty or 0 for x in tasks)
 
         # --------------------------------------------------
         # PRODUCTIVITY
@@ -1665,11 +1846,7 @@ def worker_dashboard(user_id, user_role):
         units_per_hour = 0
 
         if total_seconds > 0:
-            units_per_hour = round(
-                completed_qty /
-                (total_seconds / 3600),
-                2
-            )
+            units_per_hour = round(completed_qty / (total_seconds / 3600), 2)
 
         # --------------------------------------------------
         # TASK HISTORY
@@ -1680,126 +1857,72 @@ def worker_dashboard(user_id, user_role):
         for task in tasks:
 
             task_seconds = (
-                db.session.query(
-                    func.sum(TaskSession.total_seconds)
-                )
-                .filter(
-                    TaskSession.task_id == task.id
-                )
+                db.session.query(func.sum(TaskSession.total_seconds))
+                .filter(TaskSession.task_id == task.id)
                 .scalar()
             ) or 0
 
-            task_history.append({
-
-                "task_id": task.id,
-
-                "ticket_id": task.ticket_id,
-
-                "sku_id": task.sku_id,
-
-                "sku_code":
-                    task.sku.sku
-                    if task.sku else None,
-
-                "product_name":
-                    task.sku.name
-                    if task.sku else None,
-
-                "assigned_qty":
-                    task.assigned_qty,
-
-                "completed_qty":
-                    task.completed_qty,
-
-                "status":
-                    task.status,
-
-                "time_spent_seconds":
-                    task_seconds,
-
-                "created_at":
-                    task.created_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
-                    if task.created_at else None
-            })
+            task_history.append(
+                {
+                    "task_id": task.id,
+                    "ticket_id": task.ticket_id,
+                    "sku_id": task.sku_id,
+                    "sku_code": task.sku.sku if task.sku else None,
+                    "product_name": task.sku.name if task.sku else None,
+                    "assigned_qty": task.assigned_qty,
+                    "completed_qty": task.completed_qty,
+                    "status": task.status,
+                    "time_spent_seconds": task_seconds,
+                    "created_at": (
+                        task.created_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if task.created_at
+                        else None
+                    ),
+                }
+            )
 
         # --------------------------------------------------
         # RESPONSE
         # --------------------------------------------------
 
-        return APIResponse.respond({
-
-            "summary": {
-
-                "worker_id":
-                    worker.id,
-
-                "worker_name":
-                    worker.name,
-
-                "total_seconds":
-                    total_seconds,
-
-                "total_hours":
-                    round(
-                        total_seconds / 3600,
-                        2
-                    ),
-
-                "tasks_completed":
-                    tasks_completed,
-
-                "assigned_qty":
-                    assigned_qty,
-
-                "completed_qty":
-                    completed_qty,
-
-                "units_per_hour":
-                    units_per_hour,
-
-                "sla_hours":
-                    8,
-
-                "sla_met_days":
-                    sla_met_days,
-
-                "sla_missed_days":
-                    sla_missed_days
+        return APIResponse.respond(
+            {
+                "summary": {
+                    "worker_id": worker.id,
+                    "worker_name": worker.name,
+                    "total_seconds": total_seconds,
+                    "total_hours": round(total_seconds / 3600, 2),
+                    "tasks_completed": tasks_completed,
+                    "assigned_qty": assigned_qty,
+                    "completed_qty": completed_qty,
+                    "units_per_hour": units_per_hour,
+                    "sla_hours": 8,
+                    "sla_met_days": sla_met_days,
+                    "sla_missed_days": sla_missed_days,
+                },
+                # Timesheet shows newest first (descending)
+                "daily_timesheet": list(reversed(daily_timesheet)),
+                "task_history": task_history,
+                "charts": {
+                    # Chart shows oldest first (ascending chronological)
+                    "daily_hours": daily_hours_chart
+                },
             },
-
-            # Timesheet shows newest first (descending)
-            "daily_timesheet":
-                list(reversed(daily_timesheet)),
-
-            "task_history":
-                task_history,
-
-            "charts": {
-                # Chart shows oldest first (ascending chronological)
-                "daily_hours":
-                    daily_hours_chart
-            }
-
-        }, 200)
+            200,
+        )
 
     except Exception as e:
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
-
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Production_Task_Routes.route(
-    "/worker-performance-summary",
-    methods=["GET"],
-    strict_slashes=False
+    "/worker-performance-summary", methods=["GET"], strict_slashes=False
 )
 @check_jwt
-@role_required([1,2,3,4,5,7,9,10,13])
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 13])
 def worker_performance_summary(user_id, user_role):
 
     try:
@@ -1809,26 +1932,11 @@ def worker_performance_summary(user_id, user_role):
 
         if not from_date or not to_date:
 
-            return APIResponse.respond(
-                {
-                    "error":
-                    "from_date and to_date required"
-                },
-                400
-            )
+            return APIResponse.respond({"error": "from_date and to_date required"}, 400)
 
-        from_date = datetime.strptime(
-            from_date,
-            "%Y-%m-%d"
-        )
+        from_date = datetime.strptime(from_date, "%Y-%m-%d")
 
-        to_date = (
-            datetime.strptime(
-                to_date,
-                "%Y-%m-%d"
-            )
-            + timedelta(days=1)
-        )
+        to_date = datetime.strptime(to_date, "%Y-%m-%d") + timedelta(days=1)
 
         from_date_utc = from_date - timedelta(hours=5, minutes=30)
         to_date_utc = to_date - timedelta(hours=5, minutes=30)
@@ -1838,17 +1946,11 @@ def worker_performance_summary(user_id, user_role):
         # ==========================================
 
         workers = (
-            db.session.query(
-                User.id,
-                User.name
-            )
-            .join(
-                TaskSession,
-                TaskSession.worker_id == User.id
-            )
+            db.session.query(User.id, User.name)
+            .join(TaskSession, TaskSession.worker_id == User.id)
             .filter(
                 TaskSession.start_time >= from_date_utc,
-                TaskSession.start_time < to_date_utc
+                TaskSession.start_time < to_date_utc,
             )
             .distinct()
             .all()
@@ -1857,16 +1959,13 @@ def worker_performance_summary(user_id, user_role):
         # ==========================================
         # FETCH ALL SESSIONS IN RANGE TO PROCESS
         # ==========================================
-        sessions = (
-            TaskSession.query
-            .filter(
-                TaskSession.start_time >= from_date_utc,
-                TaskSession.start_time < to_date_utc
-            )
-            .all()
-        )
+        sessions = TaskSession.query.filter(
+            TaskSession.start_time >= from_date_utc,
+            TaskSession.start_time < to_date_utc,
+        ).all()
 
         from collections import defaultdict
+
         worker_sessions = defaultdict(list)
         for s in sessions:
             worker_sessions[s.worker_id].append(s)
@@ -1881,53 +1980,49 @@ def worker_performance_summary(user_id, user_role):
             for s in worker_sessions[worker.id]:
                 ist_start = s.start_time + timedelta(hours=5, minutes=30)
                 d_str = ist_start.strftime("%Y-%m-%d")
-                
-                if s.status == 'active' or s.end_time is None:
+
+                if s.status == "active" or s.end_time is None:
                     duration = (now_utc - s.start_time).total_seconds()
                     if duration < 0:
                         duration = 0
                 else:
                     duration = s.total_seconds or 0
-                
+
                 daily_seconds[d_str] += duration
 
             total_seconds = int(sum(daily_seconds.values()))
             total_hours = round(total_seconds / 3600, 2)
             working_days = len(daily_seconds)
-            avg_hours_per_day = round(total_hours / working_days, 2) if working_days else 0
+            avg_hours_per_day = (
+                round(total_hours / working_days, 2) if working_days else 0
+            )
 
-            sla_met_days = sum(1 for seconds in daily_seconds.values() if seconds >= 28800)
+            sla_met_days = sum(
+                1 for seconds in daily_seconds.values() if seconds >= 28800
+            )
             sla_missed_days = working_days - sla_met_days
 
             # ======================================
             # COMPLETED TASKS
             # ======================================
 
-            tasks_completed = (
-                ProductionTask.query
-                .filter(
-                    ProductionTask.worker_id == worker.id,
-                    ProductionTask.status == "completed",
-                    ProductionTask.created_at >= from_date_utc,
-                    ProductionTask.created_at < to_date_utc
-                )
-                .count()
-            )
+            tasks_completed = ProductionTask.query.filter(
+                ProductionTask.worker_id == worker.id,
+                ProductionTask.status == "completed",
+                ProductionTask.created_at >= from_date_utc,
+                ProductionTask.created_at < to_date_utc,
+            ).count()
 
             # ======================================
             # UNITS PRODUCED
             # ======================================
 
             units_produced = (
-                db.session.query(
-                    func.sum(
-                        ProductionTask.completed_qty
-                    )
-                )
+                db.session.query(func.sum(ProductionTask.completed_qty))
                 .filter(
                     ProductionTask.worker_id == worker.id,
                     ProductionTask.created_at >= from_date_utc,
-                    ProductionTask.created_at < to_date_utc
+                    ProductionTask.created_at < to_date_utc,
                 )
                 .scalar()
             ) or 0
@@ -1940,58 +2035,28 @@ def worker_performance_summary(user_id, user_role):
 
             if total_seconds > 0:
 
-                units_per_hour = round(
-                    units_produced /
-                    (total_seconds / 3600),
-                    2
-                )
+                units_per_hour = round(units_produced / (total_seconds / 3600), 2)
 
-            results.append({
-
-                "worker_id":
-                    worker.id,
-
-                "worker_name":
-                    worker.name,
-
-                "total_hours":
-                    total_hours,
-
-                "total_seconds":
-                    total_seconds,
-
-                "working_days":
-                    working_days,
-
-                "avg_hours_per_day":
-                    avg_hours_per_day,
-
-                "tasks_completed":
-                    tasks_completed,
-
-                "units_produced":
-                    units_produced,
-
-                "units_per_hour":
-                    units_per_hour,
-
-                "sla_met_days":
-                    sla_met_days,
-
-                "sla_missed_days":
-                    sla_missed_days,
-
-                "sla_percentage":
-                    round(
-                        (
-                            sla_met_days /
-                            working_days
-                        ) * 100,
-                        2
-                    )
-                    if working_days
-                    else 0
-            })
+            results.append(
+                {
+                    "worker_id": worker.id,
+                    "worker_name": worker.name,
+                    "total_hours": total_hours,
+                    "total_seconds": total_seconds,
+                    "working_days": working_days,
+                    "avg_hours_per_day": avg_hours_per_day,
+                    "tasks_completed": tasks_completed,
+                    "units_produced": units_produced,
+                    "units_per_hour": units_per_hour,
+                    "sla_met_days": sla_met_days,
+                    "sla_missed_days": sla_missed_days,
+                    "sla_percentage": (
+                        round((sla_met_days / working_days) * 100, 2)
+                        if working_days
+                        else 0
+                    ),
+                }
+            )
 
         # ==========================================
         # SORT BEST TO WORST
@@ -2002,26 +2067,14 @@ def worker_performance_summary(user_id, user_role):
         # ==========================================
 
         results.sort(
-            key=lambda x: (
-                x["sla_percentage"],
-                x["working_days"],
-                x["total_hours"]
-            ),
-            reverse=True
+            key=lambda x: (x["sla_percentage"], x["working_days"], x["total_hours"]),
+            reverse=True,
         )
 
-        return APIResponse.respond(
-            {
-                "workers": results
-            },
-            200
-        )
+        return APIResponse.respond({"workers": results}, 200)
 
     except Exception as e:
 
         db.session.rollback()
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)

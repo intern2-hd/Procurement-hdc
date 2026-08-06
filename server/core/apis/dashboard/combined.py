@@ -1,4 +1,11 @@
 import datetime
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from sqlalchemy import func, case, Float, cast, and_, or_, distinct, select
 from core import db, ma, cache
@@ -355,7 +362,7 @@ def get_combined_items(user_id, user_role):
                 "id": p_id,
                 "sku": p_sku,
                 "name": p_name or "N/A",
-                "image_url": p_img,
+                "image_url": safe_image_url(p_img),
                 "collection_name": col_name or "N/A",
                 "procurement_types": proc_list,
                 "live_stock": avail_stock if avail_stock is not None else 0,

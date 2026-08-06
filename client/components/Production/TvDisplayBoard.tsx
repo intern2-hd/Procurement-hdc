@@ -66,19 +66,26 @@ export default function TVDisplayBoard({ data }: TVProps) {
         </div>
 
         <div className="flex-1 min-w-0 text-left">
-          <div className="flex justify-between items-center mb-2">
-            <span className={`text-3xl font-black uppercase truncate ${isCompleted ? 'text-emerald-400' : 'text-white'}`}>
+          <div className="flex flex-col mb-1">
+            <span className={`text-3xl font-black uppercase leading-tight ${isCompleted ? 'text-emerald-400' : 'text-white'}`}>
               {task.worker}
             </span>
             {type.includes('assigned') && (
-              <span className="bg-blue-600 text-white px-4 py-1 rounded-xl text-xl font-black shrink-0">
+              <span className="bg-blue-600 text-white px-4 py-1 rounded-xl text-xl font-black w-max mt-2">
                 QTY: {task.qty}
               </span>
             )}
           </div>
-          <p className="text-2xl text-slate-400 font-bold truncate italic flex items-center gap-2">
-            <Package size={20} className={isCompleted ? "text-emerald-500" : "text-blue-500"} /> {task.sku}
-          </p>
+          <div className="flex flex-col items-start mt-2 gap-2 pr-2 w-full">
+            <p className="text-2xl text-slate-400 font-bold italic flex items-center gap-2 max-w-full leading-tight">
+              <Package size={20} className={isCompleted ? "text-emerald-500" : "text-blue-500"} shrink-0 /> <span>{task.sku}</span>
+            </p>
+            {isCompleted && task.total_effort_formatted && (
+              <span className="bg-emerald-900/50 text-emerald-300 px-3 py-1 rounded-xl text-sm font-bold shrink-0 flex items-center gap-1 w-max">
+                <Timer size={14} /> {task.total_effort_formatted}
+              </span>
+            )}
+          </div>
         </div>
         
         {isCompleted && <CheckCircle2 className="text-emerald-500 shrink-0" size={60} />}
@@ -142,9 +149,9 @@ export default function TVDisplayBoard({ data }: TVProps) {
       <div className="flex flex-col h-[calc(100vh-180px)] overflow-hidden">
         <ColumnHeader title="Today Done" count={data.completed.length} color="green" icon={Trophy} />
         <div className="relative flex-1 overflow-hidden opacity-70 no-scrollbar">
-          <div className={`flex flex-col gap-6 ${data.completed.length > 5 ? 'animate-scroll-vertical' : ''}`}>
+          <div className={`flex flex-col gap-6 ${data.completed.length > 3 ? 'animate-scroll-vertical' : ''}`}>
             {data.completed.map((t, i) => renderCard(t, 'completed', i))}
-            {data.completed.length > 5 && data.completed.map((t, i) => renderCard(t, 'completed-dup', i))}
+            {data.completed.length > 4 && data.completed.map((t, i) => renderCard(t, 'completed-dup', i))}
           </div>
         </div>
       </div>

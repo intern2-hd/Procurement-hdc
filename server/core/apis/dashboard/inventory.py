@@ -1,3 +1,10 @@
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from sqlalchemy import func, case, Float, cast, and_, or_, select, text, exists
 from sqlalchemy.orm import aliased, subqueryload
@@ -713,7 +720,7 @@ def get_inventory_items(user_id, user_role):
                 "id": p_id,
                 "sku": p_sku,
                 "name": p_name,  # HoverCard needs this
-                "image_url": p_img,
+                "image_url": safe_image_url(p_img),
                 "value": p_val.value if p_val else None,
                 "utilization": p_util.value if p_util else None,
                 "owner_name": owner_name,
@@ -892,7 +899,7 @@ def get_inventory_items_by_status(user_id, user_role):
             {
                 "sku": row.sku,
                 "name": row.name,
-                "image_url": row.image_url,
+                "image_url": safe_image_url(row.image_url),
                 # Live stock
                 "live_available_stock": row.live_available_stock or 0,
                 # Historic stock
@@ -1205,7 +1212,7 @@ def get_bundle_inventory(user_id, user_role):
                         "component_name": comp_prod.name,
                         "required_qty": req,
                         "available_qty": avail,
-                        "image_url": comp_prod.image_url,
+                        "image_url": safe_image_url(comp_prod.image_url),
                     }
                 )
                 if req > 0:
@@ -1221,7 +1228,7 @@ def get_bundle_inventory(user_id, user_role):
                 "id": b.id,
                 "sku": b.sku,
                 "name": b.name,
-                "image_url": b.image_url,
+                "image_url": safe_image_url(b.image_url),
                 "available_qty": b.available_stock or 0,
                 "calculated_available_qty": calculated_qty,
                 "bom_components": bom_components,
@@ -1267,7 +1274,7 @@ def get_individual_skus(user_id, user_role):
                 "component_name": row.name,
                 "required_qty": 1.0,
                 "available_qty": available_qty,
-                "image_url": row.image_url,
+                "image_url": safe_image_url(row.image_url),
             }
         ]
 
@@ -1276,7 +1283,7 @@ def get_individual_skus(user_id, user_role):
                 "id": row.id,
                 "sku": row.sku,
                 "name": row.name,
-                "image_url": row.image_url,
+                "image_url": safe_image_url(row.image_url),
                 "available_qty": available_qty,
                 "calculated_available_qty": available_qty,
                 "bom_components": bom_components,
@@ -1626,7 +1633,7 @@ def sku_planning_view(user_id, user_role):
             {
                 "sku": r.sku,
                 "name": r.name,
-                "image_url": r.image_url,
+                "image_url": safe_image_url(r.image_url),
                 "is_inhouse": r.is_inhouse,
                 "has_bom": r.has_bom,
                 "planning_demand": demand,
@@ -1730,7 +1737,7 @@ def build_bom_tree_list(
             {
                 "sku": comp_prod.sku,
                 "name": comp_prod.name,
-                "image_url": comp_prod.image_url,
+                "image_url": safe_image_url(comp_prod.image_url),
                 "level": f"L-{depth}",
                 "uom": comp_prod.unit_of_measure,
                 "qty_per_unit": qty_per_unit,
@@ -1820,7 +1827,7 @@ def raw_material_view(user_id, user_role):
                 {
                     "sku": comp_prod.sku,
                     "name": comp_prod.name,
-                    "image_url": comp_prod.image_url,
+                    "image_url": safe_image_url(comp_prod.image_url),
                     "uom": comp_prod.unit_of_measure,
                     "total_required": round(total_req, 2),
                     "available_stock": comp_prod.available_stock or 0,

@@ -458,8 +458,15 @@ export default function GateEntryList({
                           : "Pending Review"}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right" onClick={(event) => { event.stopPropagation(); handleOpenReview(e); }}>
-                      <Button size="sm" className="bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-wider px-4">
+                    <TableCell className="text-right">
+                      <Button 
+                        size="sm" 
+                        className="bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-wider px-4"
+                        onClick={(event) => { 
+                          event.stopPropagation(); 
+                          handleOpenReview(e); 
+                        }}
+                      >
                         Review
                       </Button>
                     </TableCell>
@@ -478,7 +485,11 @@ export default function GateEntryList({
                 {filteredEntries.map((e) => (
                   <TableRow
                     key={e.id}
-                    className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
+                    className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${
+                      e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                        ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
+                        : ""
+                    }`}
                     onClick={() => router.push(`/procurement/process/${e.id}`)}
                   >
                     <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
@@ -525,13 +536,37 @@ export default function GateEntryList({
                       </div>
                     </TableCell>
                     <TableCell
-                      title={e.qc_completed ? "QC Completed" : "QC Pending"}
+                      title={
+                        e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                          ? "Pending Batch Approval"
+                          : e.qc_completed
+                          ? "QC Completed"
+                          : "QC Pending"
+                      }
                     >
                       <div className="flex flex-col items-center gap-1">
-                        {!e.is_qc_required ? (
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
-                            Skipped
-                          </span>
+                        {(e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval") ? (
+                           <>
+                             <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
+                               WAITING OWNER
+                             </span>
+                             {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && (
+                               <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Time taken for owner receipt">
+                                 {e.timing.owner_receipt}
+                               </span>
+                             )}
+                           </>
+                        ) : !e.is_qc_required ? (
+                          <>
+                            <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
+                              Skipped
+                            </span>
+                            {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && e.timing.owner_receipt !== "Waiting" && (
+                              <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Owner Receipt SLA">
+                                {e.timing.owner_receipt}
+                              </span>
+                            )}
+                          </>
                         ) : (
                           <>
                             <span
@@ -543,9 +578,14 @@ export default function GateEntryList({
                             >
                               {e.qc_completed ? "✔" : "✖"}
                             </span>
-                            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded">
+                            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded" title="QC SLA">
                               {e.timing?.qc}
                             </span>
+                            {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && e.timing.owner_receipt !== "Waiting" && (
+                              <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Owner Receipt SLA">
+                                {e.timing.owner_receipt}
+                              </span>
+                            )}
                           </>
                         )}
                       </div>
@@ -654,7 +694,7 @@ export default function GateEntryList({
 
         {/* QC Review Dialog */}
         <Dialog open={isReviewModalOpen} onOpenChange={setIsReviewModalOpen}>
-          <DialogContent className="max-w-2xl bg-white p-6 rounded-[2.5rem] shadow-2xl">
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-white p-6 rounded-[2.5rem] shadow-2xl">
             <DialogHeader className="mb-4">
               <DialogTitle className="text-2xl font-black text-slate-900 uppercase tracking-tighter">QC Review Details</DialogTitle>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">

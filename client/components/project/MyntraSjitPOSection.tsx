@@ -46,6 +46,9 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
   const [packingListFile, setPackingListFile] = useState<File | null>(null);
   const [uploadingPackingList, setUploadingPackingList] = useState(false);
 
+  const [vinculumFile, setVinculumFile] = useState<File | null>(null);
+  const [uploadingVinculum, setUploadingVinculum] = useState(false);
+
   useEffect(() => {
     loadUploadedFiles();
   }, []);
@@ -157,6 +160,22 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
       toast.error("Failed to upload Packing list");
     } finally {
       setUploadingPackingList(false);
+    }
+  };
+
+  const handleUploadVinculumFile = async () => {
+    if (!existingFile?.file_id || !vinculumFile) return;
+    try {
+      setUploadingVinculum(true);
+      await MyntraSjitServices.uploadMyntraSjitVinculumFile(String(existingFile.file_id), vinculumFile);
+      toast.success("Vinculum file uploaded successfully");
+      setVinculumFile(null);
+      loadUploadedFiles();
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to upload Vinculum file");
+    } finally {
+      setUploadingVinculum(false);
     }
   };
 
@@ -635,6 +654,50 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
                           </Button>
                         )}
                       </div>
+                    </div>
+
+                    {/* Vinculum File Upload */}
+                    <div className="p-4 border border-dashed border-gray-200 dark:border-gray-800 rounded-2xl space-y-3 bg-gray-50/50 dark:bg-gray-800/10">
+                      <div className="flex justify-between items-center gap-2">
+                        <label className="block text-xs font-black uppercase text-gray-600 dark:text-gray-300">
+                          Vinculum File
+                        </label>
+                      </div>
+                      {existingFile?.vinculum_file_path ? (
+                        <div className="flex items-center justify-between p-2.5 bg-green-50 dark:bg-green-950/20 border border-green-200 dark:border-green-800 rounded-xl">
+                          <div className="flex items-center gap-2 text-xs text-green-700 dark:text-green-400 font-medium truncate max-w-[200px]">
+                            <span className="text-sm">✓</span>
+                            <span className="truncate">{existingFile.vinculum_file_filename || "Vinculum File Uploaded"}</span>
+                          </div>
+                          <a
+                            href={existingFile.vinculum_file_path}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs bg-white dark:bg-gray-900 border border-green-200 dark:border-green-800 hover:bg-green-50 dark:hover:bg-green-950/50 text-green-700 dark:text-green-400 font-bold px-3 py-1.5 rounded-lg transition-colors shadow-sm"
+                          >
+                            Open File
+                          </a>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2">
+                          <Input
+                            type="file"
+                            accept=".xlsx, .xls, .csv, .pdf"
+                            onChange={(e) => {
+                              if (e.target.files?.[0]) setVinculumFile(e.target.files[0]);
+                            }}
+                            className="bg-white dark:bg-gray-800 text-xs text-gray-900 dark:text-white"
+                          />
+                          <Button
+                            variant="secondary"
+                            onClick={handleUploadVinculumFile}
+                            disabled={uploadingVinculum || !vinculumFile}
+                            className="text-xs px-3 whitespace-nowrap font-bold"
+                          >
+                            {uploadingVinculum ? "Uploading..." : "Upload File"}
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

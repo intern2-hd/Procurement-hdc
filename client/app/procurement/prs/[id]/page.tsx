@@ -198,6 +198,14 @@ function PRViewPage() {
     );
   }
 
+  if (!prData) {
+    return (
+      <div className="flex items-center justify-center h-[50vh] text-red-500 font-medium">
+        Failed to load PR Data or PR not found.
+      </div>
+    );
+  }
+
   return (
     <EditPRForm
       allVendors={allVendors}

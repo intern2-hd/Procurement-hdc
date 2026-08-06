@@ -44,6 +44,7 @@ export type AtomicTicketPayload = {
     deadline_date: string;
     remarks?: string;
     Assigned_department: string;
+    location?: string;
     // ticket_type is explicitly added by the frontend modal as 'Pendency'
   };
   skuLineItems: SkuLineItem[];
@@ -82,11 +83,26 @@ export class TicketServices {
 
   public static getTickets(
     type: "active" | "closed" = "active",
+    location?: string,
+    search?: string,
+    page?: number,
+    per_page?: number,
   ): CancelablePromise<any> {
+    const query: Record<string, string> = { type };
+    if (location && location !== "All") {
+      query.location = location;
+    }
+    if (search) {
+      query.search = search;
+    }
+    if (type === "closed") {
+      if (page !== undefined) query.page = String(page);
+      if (per_page !== undefined) query.per_page = String(per_page);
+    }
     return __request(OpenAPI, {
       method: "GET",
-      url: `/project/ticket/all?type=${type}`,
-
+      url: `/project/ticket/all`,
+      query,
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         500: `Internal server error.`,
@@ -502,4 +518,15 @@ export class TicketServices {
       },
     });
   }
+
+  public static exportVinculumAdj(
+    ticketId: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/ticket/export-vinculum-adj/${ticketId}`,
+      responseType: "blob",
+    });
+  } // forces nextjs cache clear
+
 }

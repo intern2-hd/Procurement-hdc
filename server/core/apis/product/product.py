@@ -440,7 +440,7 @@ def edit(user_id, user_role):
         return APIResponse.respond(product_schema.dump(product), 200)
 
     except Exception as e:
-        HDCoError.server_error(rollback_db=True, error=e)
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
@@ -460,7 +460,7 @@ def delete(user_id, user_role):
             {"message": f"product: {product.name} is deleted"}, 200
         )
     except Exception as e:
-        HDCoError.server_error(rollback_db=True, error=e)
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @product_resources.route("/get", methods=["GET"], strict_slashes=False)

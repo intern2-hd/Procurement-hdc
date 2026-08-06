@@ -1,5 +1,12 @@
 # File: server/core/apis/dashboard/reliability.py
 
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from sqlalchemy import func, case, Float, cast, and_, or_
 from sqlalchemy.orm import joinedload, subqueryload
@@ -298,7 +305,7 @@ def get_reliability_items(user_id, user_role):
             {
                 "id": p_id,
                 "sku": p_sku,
-                "image_url": p_img,
+                "image_url": safe_image_url(p_img),
                 "value": p_val.value or "N/A",
                 "utilization": (p_util.value or "N/A"),
                 "owner_name": owner_name or "N/A",

@@ -1,27 +1,18 @@
 from core import db
 import os
 from uuid import uuid4
-import requests
+from PIL import Image
 
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
-from core.libs.one_drive import (
-    ensure_nested_folder,
-    get_public_link,
-    get_token,
-    delete_folder,
-    upload_file_by_id,
-)
+from core.libs.azure_blob import upload_file, delete_folder, delete_blob
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
 from flask import Blueprint, current_app, request
-from werkzeug.utils import secure_filename
 from .schemas import product_schema
 
 product_image_resources = Blueprint("product_image_resources", __name__)
-
-USER_ID = os.getenv("ONEDRIVE_USER_ID")
 
 
 @product_image_resources.route(
@@ -30,68 +21,104 @@ USER_ID = os.getenv("ONEDRIVE_USER_ID")
 @check_jwt
 @role_required([1, 2, 7])
 def upload_product_images(user_id, user_role, skuid):
-    """Upload images for a specific SKU to OneDrive and update DB with public links."""
+    """Upload images for a specific SKU to Azure Blob Storage and update DB with 1+2 logic."""
     files = request.files.getlist("images")
-    image_type = request.args.get("type", "normal")
-    max_images = 2 if image_type == "final" else 5
-    if len(files) > max_images:
-        return APIResponse.respond(
-            {"error": f"You can upload up to {max_images} images for this type"}, 400
-        )
+    if not files:
+        return APIResponse.respond({"error": "No images provided"}, 400)
 
     try:
-        token = get_token()
-        sku_raw = product_schema.dump(Product.get_by_id(skuid))["sku"]
-        # FIX: Strip any leading or trailing spaces from the SKU
+        product = Product.query.filter_by(id=skuid).first()
+        if not product:
+            return APIResponse.respond({"error": f"Product not found"}, 404)
+
+        sku_raw = product_schema.dump(product)["sku"]
         sku = sku_raw.strip()
 
-        # Ensure /product_images/{sku} folder exists and get folder ID
-        sku_folder_id = ensure_nested_folder(token, "product_images", sku)
-
-        # Ensure the upload folder exists
         UPLOAD_FOLDER = os.path.join(os.getcwd(), "upload")
         os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-        public_urls = []
+        # Collect existing images from DB
+        current_images = []
+        if product.image_url:
+            current_images.extend(
+                [url.strip() for url in product.image_url.split(",") if url.strip()]
+            )
+        if product.final_image_url:
+            current_images.extend(
+                [
+                    url.strip()
+                    for url in product.final_image_url.split(",")
+                    if url.strip()
+                ]
+            )
+
+        new_blobs = []
         for file in files:
             if file and allowed_file(file.filename):
-                ext = file.filename.rsplit(".", 1)[1].lower()
-                unique_name = f"{uuid4().hex}.{ext}"
-                temp_path = os.path.join(os.getcwd(), "upload", unique_name)
-                file.save(temp_path)
+                # Process Image
+                unique_name = f"{uuid4().hex}.webp"
+                temp_path = os.path.join(UPLOAD_FOLDER, unique_name)
 
-                # Upload file by folder ID
-                item_id = upload_file_by_id(
-                    access_token=token,
-                    folder_id=sku_folder_id,
-                    file_path=temp_path,
-                    file_name=unique_name,
-                )
+                img = Image.open(file).convert("RGB")
 
-                # Get public link
-                public_url = (
-                    get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
-                    + "?download=1"
-                )
-                public_urls.append(public_url)
+                # Resize if width is larger than 1200px
+                max_width = 1200
+                if img.width > max_width:
+                    # Calculate new height to maintain aspect ratio
+                    w_percent = max_width / float(img.width)
+                    new_height = int((float(img.height) * float(w_percent)))
+                    img = img.resize((max_width, new_height), Image.Resampling.LANCZOS)
+
+                # Save as optimized WebP (lower quality slightly for smaller size)
+                img.save(temp_path, "WEBP", quality=75, optimize=True)
+
+                blob_name = f"product-images/{sku}/{unique_name}"
+
+                # Upload to Azure
+                uploaded_blob = upload_file(blob_name, temp_path)
+                new_blobs.append(uploaded_blob)
 
                 os.remove(temp_path)
 
-        # Save URLs to DB
-        product = Product.query.filter_by(id=skuid).first()
-        if not product:
-            return APIResponse.respond(
-                {"error": f"Product with SKU {sku} not found"}, 404
-            )
+        if not new_blobs:
+            return APIResponse.respond({"error": "No valid images processed"}, 400)
 
-        if image_type == "final":
-            product.final_image_url = ",".join(public_urls)
+        # Add new blobs to the front (latest first)
+        all_images = new_blobs + current_images
+
+        # Keep only the newest 3 images
+        images_to_keep = all_images[:3]
+        images_to_delete = all_images[3:]
+
+        # Delete the older blobs from Azure
+        for old_blob in images_to_delete:
+            delete_blob(old_blob)
+
+        # Update DB: 1 latest in image_url, next 2 in final_image_url
+        if len(images_to_keep) > 0:
+            product.image_url = images_to_keep[0]
         else:
-            product.image_url = ",".join(public_urls)
+            product.image_url = None
+
+        if len(images_to_keep) > 1:
+            product.final_image_url = ",".join(images_to_keep[1:])
+        else:
+            product.final_image_url = None
 
         db.session.commit()
 
-        return APIResponse.respond({"image_urls": public_urls}, 201)
+        from core.libs.azure_blob import get_sas_url
+
+        sas_urls = [get_sas_url(blob, is_image=True) for blob in new_blobs]
+
+        return APIResponse.respond(
+            {
+                "image_urls": sas_urls,
+                "message": "Images uploaded successfully",
+                "latest_image": product.image_url,
+            },
+            201,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -103,20 +130,31 @@ def upload_product_images(user_id, user_role, skuid):
 @check_jwt
 @role_required([1, 7])
 def delete_product_images(user_id, user_role, skuid):
-    """Delete all Product Images after Product is deleted."""
+    """Delete all Product Images from Azure Blob after Product is deleted."""
     try:
-        token = get_token()
-        sku = product_schema.dump(Product.get_by_id(skuid))["sku"]
+        product = Product.query.filter_by(id=skuid).first()
+        if not product:
+            return APIResponse.respond({"error": "Product not found"}, 404)
 
-        product_images_folder_id = os.getenv("ONEDRIVE_PRODUCT_IMAGES_FOLDER_ID")
-        if not product_images_folder_id:
-            product_images_folder_id = ensure_nested_folder(token, "product_images")
+        sku = product_schema.dump(product)["sku"].strip()
+        prefix = f"product-images/{sku}/"
 
-        delete_folder(token, sku, product_images_folder_id)
+        # 1. Delete blobs from Azure
+        deleted_count = delete_folder(prefix)
+
+        # 2. Clear the DB columns so they don't point to deleted blobs
+        product.image_url = None
+        product.final_image_url = None
+        db.session.commit()
+
         return APIResponse.respond(
-            {"message": "Images Folder deleted Successfully!"}, 200
+            {
+                "message": f"All images deleted. Removed {deleted_count} files from storage."
+            },
+            200,
         )
     except Exception as e:
+        db.session.rollback()
         return HDCoError.server_error(rollback_db=False, error=e)
 
 

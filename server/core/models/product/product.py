@@ -12,6 +12,12 @@ from .classification import Classification
 from .size import Size
 
 
+def _safe_image_url(url):
+    from core.libs.azure_blob import get_sas_url
+
+    return get_sas_url(url, is_image=True) if url else None
+
+
 class ProductStatusEnum(enum.Enum):
     active = "Active"
     inactive = "Inactive"
@@ -473,7 +479,7 @@ class Product(db.Model):
                 "id": r.id,
                 "sku": r.sku,
                 "unit_of_measure": r.unit_of_measure,
-                "image_url": r.image_url,
+                "image_url": _safe_image_url(r.image_url),
                 "available_stock": r.available_stock,
                 "drr": float(r.daily_run_rate or 0),
                 "max_stock": r.max_stock or 0,
@@ -531,7 +537,7 @@ class Product(db.Model):
                     "sku": r.sku,
                     "name": r.name,
                     "unit_of_measure": r.unit_of_measure,
-                    "image_url": r.image_url,
+                    "image_url": _safe_image_url(r.image_url),
                     "cop": r.cop or 0,
                     "color": r.color,
                     "available_stock": r.available_stock or 0,
