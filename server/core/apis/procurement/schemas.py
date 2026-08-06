@@ -592,6 +592,7 @@ class SkuPRBifurcation(ma.SQLAlchemyAutoSchema):
     prid = ma.auto_field()
     skuid = ma.auto_field()
     rfqid = ma.auto_field()
+    mrid = ma.auto_field()
     qty = ma.auto_field()
     delivery_date = ma.auto_field()
     remarks = ma.auto_field()

@@ -1,4 +1,11 @@
 from core import db, cache
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request, jsonify
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -659,7 +666,7 @@ def process_sku_excel(temp_file_path, file_name, from_date, to_date):
 
         missing_keys = db_keys - all_file_keys
         keys_to_close = []
-        
+
         today_date = datetime.now(pytz.timezone("Asia/Kolkata")).date()
 
         for k in missing_keys:
@@ -973,7 +980,7 @@ def get_all_order_skus(user_id, user_role):
                     if sku.actionable_date_updated_at
                     else None
                 ),
-                "image_url": image_url,
+                "image_url": safe_image_url(image_url),
                 "product_name": product_name,
                 "transporter": sku.transporter,
             }
@@ -1098,7 +1105,7 @@ def get_closed_orders(user_id, user_role):
                     if sku.actionable_date_updated_at
                     else None
                 ),
-                "image_url": image_url,
+                "image_url": safe_image_url(image_url),
                 "product_name": product_name,
                 "transporter": sku.transporter,
             }
@@ -1258,7 +1265,12 @@ ORDER BY
         result = db.session.execute(sql_query).fetchall()
 
         # Convert list of RowProxy objects to a list of dictionaries
-        summary_data = [row._asdict() for row in result]
+        summary_data = []
+        for row in result:
+            d = row._asdict()
+            if "image_url" in d:
+                d["image_url"] = safe_image_url(d["image_url"])
+            summary_data.append(d)
 
         return APIResponse.respond(summary_data, 200)
 
@@ -1449,8 +1461,8 @@ def update_priority(user_id, user_role):
                 {"message": "Actionable date required for priority"}, 400
             )
         try:
-            if actionable_date_str.endswith('Z'):
-                actionable_date_str = actionable_date_str[:-1] + '+00:00'
+            if actionable_date_str.endswith("Z"):
+                actionable_date_str = actionable_date_str[:-1] + "+00:00"
             actionable_date_obj = datetime.fromisoformat(actionable_date_str)
         except ValueError:
             try:
@@ -1562,8 +1574,8 @@ def update_remarks(user_id, user_role):
 
     if actionable_date_str:
         try:
-            if actionable_date_str.endswith('Z'):
-                actionable_date_str = actionable_date_str[:-1] + '+00:00'
+            if actionable_date_str.endswith("Z"):
+                actionable_date_str = actionable_date_str[:-1] + "+00:00"
             actionable_date_obj = datetime.fromisoformat(actionable_date_str)
         except ValueError:
             try:
@@ -1572,7 +1584,10 @@ def update_remarks(user_id, user_role):
                 ).replace(tzinfo=pytz.utc)
             except ValueError:
                 return APIResponse.respond(
-                    {"message": "Invalid date format. Use YYYY-MM-DD or ISO 8601 string"}, 400
+                    {
+                        "message": "Invalid date format. Use YYYY-MM-DD or ISO 8601 string"
+                    },
+                    400,
                 )
     # Get the current time in IST
     # We set this *once* so all updated rows get the same timestamp
@@ -1733,7 +1748,7 @@ def get_actionable_orders(user_id, user_role):
                     if sku.actionable_date_updated_at
                     else None
                 ),
-                "image_url": image_url,
+                "image_url": safe_image_url(image_url),
                 "product_name": product_name,
             }
 

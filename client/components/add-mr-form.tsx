@@ -44,6 +44,11 @@ import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product, UsersService } from "@/middleware";
 import { MrSkuBifurcationRow } from "./MrSkuBifurcationRow";
 import { TooltipProvider } from "./ui/tooltip";
+import {
+  getClipboard,
+  useClipboard,
+  clearClipboard,
+} from "@/lib/procurementClipboard";
 
 import {
   Select,
@@ -686,6 +691,9 @@ export default function AddMRForm({
 
   const [baseAmount, setBaseAmount] = useState(0);
 
+  // Real-time clipboard hook
+  const { clipboardExists, clipboardData } = useClipboard("mr");
+
   useEffect(() => {
     const subscription = form.watch((values) => {
       const skus = values.sku_bifurcation || [];
@@ -1143,10 +1151,94 @@ export default function AddMRForm({
               ))}
             </div>
           )}
-          {/* SKU Bifurcation Section */}       {" "}
+          {/* SKU Bifurcation Section */}
           <div className="space-y-4">
-                      <h3 className="text-lg font-medium">SKU Bifurcation</h3>     
-               {" "}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+              {clipboardExists && clipboardData && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    const clipboard = clipboardData;
+                    if (!clipboard || clipboard.targetType !== "mr") return;
+
+                    const validItems = [];
+
+                    for (const item of clipboard.items) {
+                      const pr = pendingMRs.find(
+                        (p) => p.prid === clipboard.sourcePrId,
+                      );
+                      const validPrItem = pr?.skus.find(
+                        (s) => s.id === item.pr_line_item_id,
+                      );
+
+                      if (validPrItem) {
+                        validItems.push({
+                          prid: clipboard.sourcePrId,
+                          rfqid: validPrItem.rfqid,
+                          pr_line_item_id: item.pr_line_item_id,
+                          sku: validPrItem.sku,
+                          uom: skuLookup[validPrItem.sku]?.unit_of_measure ?? "",
+                          qty: validPrItem.qty,
+                          rate: validPrItem.rate_suggested ?? 0,
+                          amount_before_tax:
+                            (validPrItem.rate_suggested ?? 0) *
+                            (validPrItem.qty ?? 0),
+                          tax: 0,
+                          amount_after_tax:
+                            (validPrItem.rate_suggested ?? 0) *
+                            (validPrItem.qty ?? 0),
+                          delivery_date: validPrItem.delivery_date
+                            ? new Date(validPrItem.delivery_date)
+                            : undefined,
+                          payment_terms: "",
+                        });
+                      }
+                    }
+
+                    if (validItems.length > 0) {
+                      const currentItems = form.getValues("sku_bifurcation") || [];
+                      let newItems = [];
+                      if (
+                        currentItems.length === 1 &&
+                        (!currentItems[0].sku || currentItems[0].sku === "")
+                      ) {
+                        newItems = validItems;
+                      } else {
+                        newItems = [...currentItems, ...validItems];
+                      }
+                      form.setValue("sku_bifurcation", newItems, {
+                        shouldValidate: true,
+                      });
+                      toast.success(
+                        `Pasted ${validItems.length} items from PR ${clipboard.sourcePrId}`,
+                      );
+
+                      // Auto-fill header fields (Type, Dept, Reason, Location) from this PR
+                      handlePrSelected(clipboard.sourcePrId);
+
+                      // We must recalculate the base amount
+                      setTimeout(() => {
+                        const total = newItems.reduce(
+                          (sum, item) => sum + (item.amount_before_tax || 0),
+                          0,
+                        );
+                        setBaseAmount(total);
+                      }, 100);
+                    } else {
+                      toast.error(
+                        "No valid pending items found in clipboard. They may have already been processed.",
+                      );
+                    }
+
+                    clearClipboard();
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 h-9"
+                >
+                  Paste from PR {clipboardData?.sourcePrId}
+                </Button>
+              )}
+            </div>
             {fieldsSku.map((field, index) => (
               <MrSkuBifurcationRow
                 key={field.id}

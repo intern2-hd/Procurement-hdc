@@ -13,6 +13,7 @@ from core.models.product.product import Product
 from core.models.product.BOMMaterial import BOMMaterial
 
 from core.libs.helpers import get_ist_now
+from core.libs.azure_blob import get_sas_url
 
 product_bombing_resource = Blueprint("product_bombing_resource", __name__)
 
@@ -235,7 +236,11 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                         # product info
                         "sku": component.sku,
                         "name": component.name,
-                        "image_url": component.image_url,
+                        "image_url": (
+                            get_sas_url(component.image_url, is_image=True)
+                            if component.image_url
+                            else None
+                        ),
                         "type": (component.type.value if component.type else None),
                         # bom info
                         "quantity": row.qty_per_unit,
@@ -282,7 +287,13 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                         # IMPORTANT
                         # fetch image from products table
                         "image_url": (
-                            component.image_url if component else row.image_url
+                            get_sas_url(component.image_url, is_image=True)
+                            if component and component.image_url
+                            else (
+                                get_sas_url(row.image_url, is_image=True)
+                                if row.image_url
+                                else None
+                            )
                         ),
                         "type": (
                             component.type.value
@@ -729,7 +740,9 @@ def get_bombing_skus(user_id, user_role):
                 "id": r.id,
                 "sku": r.sku,
                 "unit_of_measure": r.unit_of_measure,
-                "image_url": r.image_url,
+                "image_url": (
+                    get_sas_url(r.image_url, is_image=True) if r.image_url else None
+                ),
                 "type": r.type.name if r.type else None,
             }
             for r in records

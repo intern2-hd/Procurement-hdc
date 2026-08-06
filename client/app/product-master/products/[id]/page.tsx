@@ -2775,8 +2775,8 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                               Danger Zone
                             </h5>
                             <p className="text-xs text-muted-foreground">
-                              This will delete all current product images from
-                              OneDrive
+                              This will delete all current product images from Cloud
+                              Storage
                             </p>
                           </div>
                           <Button
@@ -2852,7 +2852,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                   <div className="flex justify-center mt-2">
                     <span className="text-sm text-muted-foreground">
                       {imageUrls.length} image{imageUrls.length > 1 ? "s" : ""}{" "}
-                      stored in OneDrive
+                      stored in Cloud Storage
                     </span>
                   </div>
                 </div>
@@ -2970,7 +2970,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{file.filename}</p>
                     <p className="text-xs text-muted-foreground">
-                      Stored in OneDrive
+                      Stored in Cloud Storage
                     </p>
                   </div>
                 </div>
