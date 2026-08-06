@@ -109,3 +109,4 @@ wsproto==1.2.0
 xlsxwriter==3.2.5
 zope.event==5.0
 zope.interface==7.2
+azure-storage-blob==12.19.0

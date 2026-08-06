@@ -18,6 +18,13 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, current_app, request, jsonify
 from werkzeug.utils import secure_filename
 
@@ -334,7 +341,9 @@ def get_swiggy_files(user_id, user_role, ticket_id):
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
                     "is_dispatched_approved": f.is_dispatch_approved,
-                    "dispatched_approved_at": f.approved_at.isoformat() if f.approved_at else None,
+                    "dispatched_approved_at": (
+                        f.approved_at.isoformat() if f.approved_at else None
+                    ),
                     "approval_remarks": f.approval_remarks,
                 }
             )
@@ -399,7 +408,9 @@ def get_swiggy_file_details(user_id, user_role, file_id):
                     "sku_id": (product.id if product else None),
                     "sku_name": (product.sku if product else None),
                     "barcode": (product.barcode if product else None),
-                    "image_url": (product.image_url if product else None),
+                    "image_url": (
+                        safe_image_url(product.image_url) if product else None
+                    ),
                     "category": (product.category if product else None),
                 }
             )
@@ -456,7 +467,9 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "mapping_status": file.mapping_status,
             "generated_excel_url": (file.generated_excel_url),
             "is_dispatched_approved": file.is_dispatch_approved,
-            "dispatched_approved_at": file.approved_at.isoformat() if file.approved_at else None,
+            "dispatched_approved_at": (
+                file.approved_at.isoformat() if file.approved_at else None
+            ),
             "approval_remarks": file.approval_remarks,
             "items": items_response,
             "vinculum_invoice": vinculum_response,
@@ -660,140 +673,79 @@ def generate_swiggy_excel(user_id, user_role, file_id):
             # APPEND ROW
             # -------------------------------------------
 
-            ws.append([
-
-                # -----------------------------------
-                # ORDER INFO
-                # -----------------------------------
-
-                file.po_number or "",
-
-                "Prepaid",
-
-                "HAIR",
-
-                "INR",
-
-                customer_code or "",
-
-                "Offline Orders",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                # -----------------------------------
-                # SHIPPING
-                # -----------------------------------
-
-                "SCOOTSY LOGISTICS PRIVATE LIMITED",
-
-                ship_address_1,
-
-                ship_address_2,
-
-                ship_phone,
-
-                "Podsproc.blr@swiggy.in",
-
-                "India",
-
-                item.ship_state or "",
-
-                item.ship_city or "",
-
-                item.ship_pincode or "",
-
-                "YES",
-
-                # -----------------------------------
-                # BILLING
-                # -----------------------------------
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                # -----------------------------------
-                # EXTRA
-                # -----------------------------------
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Gujarat-Bulk",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Confirmed",
-
-                order_date,
-
-                # -----------------------------------
-                # PRODUCT
-                # -----------------------------------
-
-                (
-                    product.sku
-                    if product else ""
-                ),
-
-                "",
-
-                item.qty or 0,
-
-                "01",
-
-                item.unit_base_cost or "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "",
-
-                "Normal",
-
-            ])
+            ws.append(
+                [
+                    # -----------------------------------
+                    # ORDER INFO
+                    # -----------------------------------
+                    file.po_number or "",
+                    "Prepaid",
+                    "HAIR",
+                    "INR",
+                    customer_code or "",
+                    "Offline Orders",
+                    "",
+                    "",
+                    "",
+                    "",
+                    # -----------------------------------
+                    # SHIPPING
+                    # -----------------------------------
+                    "SCOOTSY LOGISTICS PRIVATE LIMITED",
+                    ship_address_1,
+                    ship_address_2,
+                    ship_phone,
+                    "Podsproc.blr@swiggy.in",
+                    "India",
+                    item.ship_state or "",
+                    item.ship_city or "",
+                    item.ship_pincode or "",
+                    "YES",
+                    # -----------------------------------
+                    # BILLING
+                    # -----------------------------------
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    # -----------------------------------
+                    # EXTRA
+                    # -----------------------------------
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Gujarat-Bulk",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Confirmed",
+                    order_date,
+                    # -----------------------------------
+                    # PRODUCT
+                    # -----------------------------------
+                    (product.sku if product else ""),
+                    "",
+                    item.qty or 0,
+                    "01",
+                    item.unit_base_cost or "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "Normal",
+                ]
+            )
 
         # ---------------------------------------------------
         # SAVE LOCAL
@@ -1310,7 +1262,9 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 
         invoice_total_val = 0
         try:
-            invoice_total_val = float(str(extracted.get("grand_total") or 0).replace(",", ""))
+            invoice_total_val = float(
+                str(extracted.get("grand_total") or 0).replace(",", "")
+            )
         except:
             invoice_total_val = 0
 
@@ -1331,7 +1285,9 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
                 email_subject = f"🚚 Action Required: Invoice Approval (E-Way Not Required) | Ticket #{t_id}"
 
                 email_html = send_Vinculum_dispatch_approval_mail(
-                    user_name=recipient_user.name if recipient_user else recipient_email,
+                    user_name=(
+                        recipient_user.name if recipient_user else recipient_email
+                    ),
                     ticket_id=t_id,
                     project_name=t_name,
                     eway_bill_no="N/A (Below Threshold)",
@@ -1604,10 +1560,10 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 def compare_eway_with_swiggy(swiggy_item, swiggy_file, eway_data):
     # GSTIN of recipient (only the number before comma)
     raw_swiggy_gst = swiggy_item.delivered_to_gst_no or swiggy_item.gst_no or ""
-    swiggy_recipient_gstin = normalize_gstin(raw_swiggy_gst.split(',')[0].strip())
+    swiggy_recipient_gstin = normalize_gstin(raw_swiggy_gst.split(",")[0].strip())
 
     raw_eway_recipient_gst = eway_data.gstin_of_recipient or ""
-    eway_recipient_gstin = normalize_gstin(raw_eway_recipient_gst.split(',')[0].strip())
+    eway_recipient_gstin = normalize_gstin(raw_eway_recipient_gst.split(",")[0].strip())
 
     # Doc Date
     date_match = False
@@ -1628,23 +1584,27 @@ def compare_eway_with_swiggy(swiggy_item, swiggy_file, eway_data):
         "value_of_goods": {
             "swiggy": po_total,
             "eway": eway_total,
-            "match": amount_match
+            "match": amount_match,
         },
         "doc_date": {
             "swiggy": swiggy_file.po_date.isoformat() if swiggy_file.po_date else None,
             "eway": eway_data.doc_date.isoformat() if eway_data.doc_date else None,
-            "match": date_match
+            "match": date_match,
         },
         "gstin_of_recipient": {
             "swiggy": swiggy_recipient_gstin,
             "eway": eway_recipient_gstin,
-            "match": bool(swiggy_recipient_gstin and eway_recipient_gstin and swiggy_recipient_gstin == eway_recipient_gstin)
+            "match": bool(
+                swiggy_recipient_gstin
+                and eway_recipient_gstin
+                and swiggy_recipient_gstin == eway_recipient_gstin
+            ),
         },
         "place_of_delivery": {
             "swiggy": swiggy_item.ship_address,
             "eway": eway_data.place_of_delivery,
-            "match": address_match_ok
-        }
+            "match": address_match_ok,
+        },
     }
 
 
@@ -1764,9 +1724,7 @@ def upload_swiggy_ewaybill_pdf(user_id, user_role, file_id):
             comparison = compare_eway_with_swiggy(swiggy_item, swiggy_file, eway_data)
             eway_data.comparison_result = comparison
 
-        email_subject = (
-            f"🚚 Action Required: Swiggy E-Way Bill Approval | Ticket #{ticket_id} - {t_name}"
-        )
+        email_subject = f"🚚 Action Required: Swiggy E-Way Bill Approval | Ticket #{ticket_id} - {t_name}"
 
         email_html = send_ewaybill_dispatch_approval_mail(
             user_name=recipient_name,
@@ -1836,7 +1794,9 @@ def get_swiggy_ewaybill_comparison(user_id, user_role, file_id):
                 "file_id": file_id,
                 "eway_bill_no": eway_bill.eway_bill_no,
                 "comparison": eway_data.comparison_result,
-                "uploaded_at": eway_bill.uploaded_at.isoformat() if eway_bill.uploaded_at else None,
+                "uploaded_at": (
+                    eway_bill.uploaded_at.isoformat() if eway_bill.uploaded_at else None
+                ),
                 "file": {
                     "view_url": eway_bill.bill_url,
                     "filename": eway_bill.bill_filename,
@@ -1943,6 +1903,7 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
         ticket.status_remarks = final_status_remark
 
         from core.models.user.user import User
+
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
         ticket.add_log(

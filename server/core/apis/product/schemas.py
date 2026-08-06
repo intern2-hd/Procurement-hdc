@@ -51,7 +51,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     myntra_style_id = ma.auto_field()
     nykaa_style_id = ma.auto_field()
     nykaa_fashion_style_id = ma.auto_field()
-    image_url = ma.auto_field()
+    image_url = ma.Method("get_image_url")
     techpack_pdf_url = ma.auto_field()
     techpack_pdf_filename = ma.auto_field()
     techpack_pdf_onedrive_id = ma.auto_field()
@@ -112,7 +112,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     approved_by_id = ma.auto_field()
     approved_at = ma.auto_field()
 
-    final_image_url = ma.auto_field()
+    final_image_url = ma.Method("get_final_image_url")
     created_in_vinculum = ma.auto_field()
     created_in_tally = ma.auto_field()
     requires_barcode_sku = ma.auto_field()
@@ -125,6 +125,31 @@ class ProductSchema(ma.SQLAlchemySchema):
 
         has_new_bom = BOMMaterial.query.filter_by(parent_id=obj.id).first() is not None
         return has_new_bom
+
+    def get_image_url(self, obj):
+        if not obj.image_url:
+            return obj.image_url
+        if obj.image_url.startswith("http"):
+            return obj.image_url
+        from core.libs.azure_blob import get_sas_url
+
+        return get_sas_url(obj.image_url, is_image=True)
+
+    def get_final_image_url(self, obj):
+        if not obj.final_image_url:
+            return obj.final_image_url
+        from core.libs.azure_blob import get_sas_url
+
+        urls = []
+        for url in obj.final_image_url.split(","):
+            url = url.strip()
+            if not url:
+                continue
+            if url.startswith("http"):
+                urls.append(url)
+            else:
+                urls.append(get_sas_url(url, is_image=True))
+        return ",".join(urls) if urls else None
 
 
 # import these for creating db dumps

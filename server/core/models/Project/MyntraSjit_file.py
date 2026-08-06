@@ -20,6 +20,8 @@ class MyntraSjitFile(db.Model):
 
     # New Carton label, Packing List, Invoice, and Notes fields
     vinculum_invoice_number = db.Column(db.String(100), nullable=True)
+    vinculum_file_path = db.Column(db.String(500), nullable=True)
+    vinculum_file_filename = db.Column(db.String(300), nullable=True)
     cartoon_label_path = db.Column(db.String(500), nullable=True)
     cartoon_label_filename = db.Column(db.String(300), nullable=True)
     packing_list_path = db.Column(db.String(500), nullable=True)
@@ -78,6 +80,7 @@ class MyntraSjitFileItem(db.Model):
     source_wh = db.Column(db.String(300), nullable=True)
     destination_wh = db.Column(db.String(300), nullable=True)
     mrp = db.Column(db.Float, nullable=True)
+    unit_cost = db.Column(db.Float, nullable=True)
     list_price = db.Column(db.Float, nullable=True)
     landed_price = db.Column(db.Float, nullable=True)
     igst_rate = db.Column(db.Float, nullable=True)

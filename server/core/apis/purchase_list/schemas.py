@@ -24,8 +24,15 @@ class PurchaseListItemSchema(ma.SQLAlchemyAutoSchema):
 
     product_name = fields.String(attribute="product.name", dump_only=True)
     sku = fields.String(attribute="product.sku", dump_only=True)
-    image_url = fields.String(attribute="product.image_url", dump_only=True)
+    image_url = fields.Method("get_image_url")
     uom = fields.String(attribute="product.unit_of_measure", dump_only=True)
+
+    def get_image_url(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if obj.product and obj.product.image_url:
+            return get_sas_url(obj.product.image_url, is_image=True)
+        return None
 
 
 class PurchaseListSchema(ma.SQLAlchemyAutoSchema):
@@ -90,9 +97,18 @@ class PurchaseListTransactionItemSchema(ma.SQLAlchemyAutoSchema):
     product_name = fields.String(
         attribute="purchase_list_item.product.name", dump_only=True
     )
-    image_url = fields.String(
-        attribute="purchase_list_item.product.image_url", dump_only=True
-    )
+    image_url = fields.Method("get_image_url")
+
+    def get_image_url(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if (
+            obj.purchase_list_item
+            and obj.purchase_list_item.product
+            and obj.purchase_list_item.product.image_url
+        ):
+            return get_sas_url(obj.purchase_list_item.product.image_url, is_image=True)
+        return None
 
 
 class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
@@ -105,7 +121,7 @@ class PurchaseListTransactionSchema(ma.SQLAlchemyAutoSchema):
     pr_id = fields.Integer(dump_only=True)
 
     def get_vendor_name(self, obj):
-        if hasattr(obj, '_preloaded_vendor_name'):
+        if hasattr(obj, "_preloaded_vendor_name"):
             return obj._preloaded_vendor_name
 
         if obj.is_provisional_vendor:
