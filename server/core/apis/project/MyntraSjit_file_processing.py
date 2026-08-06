@@ -1100,3 +1100,59 @@ def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
         if "temp_path" in locals() and os.path.exists(temp_path):
             os.remove(temp_path)
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@MyntraSjit_file_processing_resources.route(
+    "/upload-vinculum-file/<int:file_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
+    file = request.files.get("file")
+    if not file:
+        return APIResponse.respond({"message": "File not found"}, 400)
+        
+    try:
+        file_rec = MyntraSjitFile.query.get(file_id)
+        if not file_rec:
+            return APIResponse.respond({"message": "Record not found"}, 404)
+            
+        token = get_token()
+        folder_id = ensure_nested_folder(token, "myntra_sjit_vinculum_files", f"ticket_{file_rec.ticket_id}")
+        
+        original_filename = secure_filename(file.filename)
+        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else "xlsx"
+        clean_name = original_filename.rsplit(".", 1)[0] if "." in original_filename else "vinculum_file"
+        unique_name = f"{clean_name}_{uuid4().hex[:6]}.{ext}"
+        
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        temp_path = os.path.join(temp_dir, unique_name)
+        file.save(temp_path)
+        
+        item_id = upload_file_by_id(
+            access_token=token,
+            folder_id=folder_id,
+            file_path=temp_path,
+            file_name=unique_name,
+        )
+        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        
+        file_rec.vinculum_file_path = view_url
+        file_rec.vinculum_file_filename = original_filename
+        db.session.commit()
+        
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+            
+        return APIResponse.respond({
+            "message": "Vinculum file uploaded successfully",
+            "vinculum_file_path": view_url,
+            "vinculum_file_filename": original_filename
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        if 'temp_path' in locals() and os.path.exists(temp_path):
+            os.remove(temp_path)
+        return HDCoError.server_error(rollback_db=True, error=e)
+
