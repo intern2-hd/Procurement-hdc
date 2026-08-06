@@ -44,6 +44,11 @@ import { RFQService } from "@/middleware/services/procurement/RFQService";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product } from "@/middleware";
 import { SkuBifurcationRow } from "./SkuBifurcationRow";
+import {
+  getClipboard,
+  useClipboard,
+  clearClipboard,
+} from "@/lib/procurementClipboard";
 
 const rfqFormSchema = z.object({
   due_date: z.date({
@@ -102,6 +107,9 @@ export default function AddRFQForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
+
+  // Real-time clipboard hook
+  const { clipboardExists, clipboardData } = useClipboard("rfq");
 
   // Helper for default form state
   const defaultSkuItem = {
@@ -262,30 +270,6 @@ export default function AddRFQForm({
     });
   }, [pendingPRs, usedPrSkus]);
 
-  // Function to get filtered SKU options based on selected PR ID for a specific row
-  // const getFilteredSkuOptions = (prid: number | undefined, currentIndex: number) => {
-  //   if (!prid) return skuOptions;
-
-  //   const selectedPr = pendingPRs.find(pr => pr.prid === prid);
-  //   if (!selectedPr) return skuOptions;
-
-  //   const allSkusForPr = selectedPr.skus.map(s => s.sku);
-
-  //   const used = getUsedSkuEntries()
-  //     .filter(u => u.prid === prid)
-  //     .map(u => u.sku);
-
-  //   // Get the current row's selected SKU (if any)
-  //   const currentRowSku = form.watch(`sku_bifurcation.${currentIndex}.sku`);
-
-  //   return allSkusForPr.map(sku => ({
-  //     label: sku,
-  //     value: sku,
-  //     // Disable if the SKU is in the used list and it's NOT the SKU currently selected in this row
-  //     disabled: used.includes(sku) && sku !== currentRowSku,
-  //   }));
-  // };
-
   // Inventory Lookup for fast access
   const inventoryLookup = useMemo(
     () =>
@@ -383,7 +367,72 @@ export default function AddRFQForm({
 
         {/* SKU Bifurcation Section */}
         <div className="space-y-4">
-          <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <h3 className="text-lg font-medium">SKU Bifurcation</h3>
+            {clipboardExists && clipboardData && (
+              <Button
+                type="button"
+                onClick={() => {
+                  const clipboard = clipboardData;
+                  if (!clipboard || clipboard.targetType !== "rfq") return;
+
+                  const validItems = [];
+
+                  for (const item of clipboard.items) {
+                    const pr = pendingPRs.find(
+                      (p) => p.prid === clipboard.sourcePrId,
+                    );
+                    const validPrItem = pr?.skus.find(
+                      (s) => s.id === item.pr_line_item_id,
+                    );
+
+                    if (validPrItem) {
+                      validItems.push({
+                        prid: clipboard.sourcePrId,
+                        pr_line_item_id: item.pr_line_item_id,
+                        sku: validPrItem.sku,
+                        uom: skuLookup[validPrItem.sku]?.unit_of_measure ?? "",
+                        qty: validPrItem.qty,
+                        rate: 0,
+                        delivery_date: validPrItem.delivery_date
+                          ? new Date(validPrItem.delivery_date)
+                          : undefined,
+                        payment_terms: "",
+                      });
+                    }
+                  }
+
+                  if (validItems.length > 0) {
+                    const currentItems = form.getValues("sku_bifurcation") || [];
+                    let newItems = [];
+                    if (
+                      currentItems.length === 1 &&
+                      (!currentItems[0].sku || currentItems[0].sku === "")
+                    ) {
+                      newItems = validItems;
+                    } else {
+                      newItems = [...currentItems, ...validItems];
+                    }
+                    form.setValue("sku_bifurcation", newItems, {
+                      shouldValidate: true,
+                    });
+                    toast.success(
+                      `Pasted ${validItems.length} items from PR ${clipboard.sourcePrId}`,
+                    );
+                  } else {
+                    toast.error(
+                      "No valid pending items found in clipboard. They may have already been processed.",
+                    );
+                  }
+
+                  clearClipboard();
+                }}
+                className="bg-blue-600 hover:bg-blue-700 h-9"
+              >
+                Paste from PR {clipboardData?.sourcePrId}
+              </Button>
+            )}
+          </div>
 
           {fieldsSku.map((field, index) => (
             <SkuBifurcationRow
