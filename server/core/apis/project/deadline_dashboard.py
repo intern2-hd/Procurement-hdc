@@ -1,4 +1,11 @@
 from core import db
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -44,7 +51,7 @@ def _serialize_pendency(sku, image_url, product_name, today):
         "order_status": sku.order_status,
         "customer_name": sku.customer_name,
         "product_name": product_name,
-        "image_url": image_url,
+        "image_url": safe_image_url(image_url),
         "days_overdue": days_overdue,
     }
 
@@ -302,9 +309,7 @@ def add_dashboard_remark(user_id, user_role):
 
             order_sku = OrderSku.get_by_key(extern_order_no, sku)
             if not order_sku:
-                return APIResponse.respond(
-                    {"message": "Pendency item not found"}, 404
-                )
+                return APIResponse.respond({"message": "Pendency item not found"}, 404)
 
             # Append to existing remarks with timestamp and user
             from datetime import datetime

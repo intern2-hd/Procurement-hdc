@@ -26,6 +26,13 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request, send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -3385,7 +3392,9 @@ def get_production_tickets(user_id, user_role):
                             "sku_id": ts.sku_id,
                             "sku_code": ts.sku.sku if ts.sku else "N/A",
                             "product_name": ts.sku.name if ts.sku else "Unknown",
-                            "image_url": ts.sku.image_url if ts.sku else None,
+                            "image_url": (
+                                safe_image_url(ts.sku.image_url) if ts.sku else None
+                            ),
                             "uom": ts.uom
                             or (ts.sku.unit_of_measure if ts.sku else "Nos"),
                             "qty": ts.qty,
@@ -3453,7 +3462,7 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
                     "sku_id": ts.sku_id,
                     "sku_code": ts.sku.sku if ts.sku else "N/A",
                     "product_name": ts.sku.name if ts.sku else "Unknown",
-                    "image_url": ts.sku.image_url if ts.sku else None,
+                    "image_url": safe_image_url(ts.sku.image_url) if ts.sku else None,
                     "description": ts.sku.description if ts.sku else None,
                     "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
                     "qty": ts.qty,
@@ -3813,7 +3822,7 @@ def get_unallocated_production_skus(user_id, user_role):
         req_user = User.get_by_id(user_id)
         location = request.args.get("location")
         if user_role not in [1, 7] or not location:
-            location = getattr(req_user, 'location', 'Ahmedabad')
+            location = getattr(req_user, "location", "Ahmedabad")
 
         stmt = (
             db.session.query(
@@ -3909,7 +3918,9 @@ def get_unallocated_production_skus(user_id, user_role):
                     "sku_id": ticket_sku.sku_id,
                     "sku_code": (product.sku if product else "N/A"),
                     "product_name": (product.name if product else "Unknown"),
-                    "image_url": (product.image_url if product else None),
+                    "image_url": (
+                        safe_image_url(product.image_url) if product else None
+                    ),
                     "description": (product.description if product else None),
                     "uom": (
                         ticket_sku.uom

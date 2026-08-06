@@ -1,3 +1,10 @@
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required, api_key_required
@@ -247,7 +254,7 @@ def get_sales_items(user_id, user_role):
     #         {
     #             "id": p_id,
     #             "sku": p_sku,
-    #             "image_url": p_img,
+    #             "image_url": safe_image_url(p_img),
     #             "value": p_val.value if p_val else None,
     #             "utilization": p_util.value if p_util else None,
     #             "owner_name": tag.owners if tag else "N/A",
@@ -481,7 +488,7 @@ def get_top_80_matrix(user_id, user_role):
         prod_metrics = {
             "sku": top.product_id,
             "name": top.product_name,
-            "image": row.image_url,
+            "image": safe_image_url(row.image_url),
             "tags": row.tag_names if row.tag_names else "",
             "live_inv": row.available_stock,
             "min_max": f"{row.min_stock}/{row.max_stock}",
@@ -668,7 +675,7 @@ def get_risk_dashboard(user_id, user_role):
                 {
                     "sku": sku,  # Use variable, not p.sku
                     "name": name,
-                    "image_url": img,
+                    "image_url": safe_image_url(img),
                     "owner": owner,
                     "tags": tags or "",
                     "value_tag": v_tag,
@@ -689,7 +696,7 @@ def get_risk_dashboard(user_id, user_role):
                 {
                     "sku": sku,
                     "name": name,
-                    "image_url": img,
+                    "image_url": safe_image_url(img),
                     "owner": owner,
                     "tags": tags or "",
                     "value_tag": v_tag,
@@ -717,7 +724,7 @@ def get_risk_dashboard(user_id, user_role):
         #             {
         #                 "sku": sku,
         #                 "name": name,
-        #                 "image_url": img,
+        #                 "image_url": safe_image_url(img),
         #                 "owner": owner,
         #                 "tags": tags or "",
         #                 "value_tag": v_tag,
@@ -863,7 +870,7 @@ def get_mtd_matrix(user_id, user_role):
             sku_map[sku] = {
                 "sku": sku,
                 "product_name": p_name if p_name else f"New SKU: {sku}",
-                "image_url": p_img,
+                "image_url": safe_image_url(p_img),
                 "sales_owner": final_owner,
                 "value_tag": v_tag,
                 "utilization_tag": u_tag,

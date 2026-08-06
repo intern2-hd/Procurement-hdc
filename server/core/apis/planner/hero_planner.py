@@ -1,3 +1,10 @@
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request, g, has_request_context
 from core import db, cache
 from core.models.planner.hero_sku_targets import (
@@ -335,7 +342,7 @@ def get_hero_sku_candidates(user_id, user_role):
                     "sku": r.sku,
                     "name": r.name,
                     "asp": float(r.asp or 0),
-                    "image_url": r.image_url,
+                    "image_url": safe_image_url(r.image_url),
                 }
                 for r in rows
             ]
@@ -539,7 +546,7 @@ def get_hero_targets(user_id, user_role):
                 "sku": sku,
                 "name": p.name if p else sku,
                 "asp": float(p.asp or 0) if p else 0,
-                "image_url": p.image_url if p else None,
+                "image_url": safe_image_url(p.image_url) if p else None,
                 "channels": channels,
             }
         )
@@ -1540,7 +1547,7 @@ def get_hero_planning(user_id, user_role):
             "product_id": p.id,
             "sku": sku,
             "name": p.name,
-            "image_url": p.image_url,
+            "image_url": safe_image_url(p.image_url),
             "moq": p.moq or 0,
             "total_target": total_target,
             "available_stock": live_stock,
@@ -1635,7 +1642,7 @@ def get_hero_planning(user_id, user_role):
                 "product_id": rm_prod.id,
                 "sku": rm_prod.sku,
                 "name": rm_prod.name,
-                "image_url": rm_prod.image_url,
+                "image_url": safe_image_url(rm_prod.image_url),
                 "uom": rm_prod.unit_of_measure,
                 "moq": rm_prod.moq or 0,
                 "available_stock": rm_prod.available_stock or 0,
@@ -1794,7 +1801,7 @@ def _build_bom_tree_optimized(
                 "path": current_path,
                 "sku": comp_prod.sku,
                 "name": comp_prod.name,
-                "image_url": comp_prod.image_url,
+                "image_url": safe_image_url(comp_prod.image_url),
                 "level": comp_level_str,
                 "uom": comp_prod.unit_of_measure,
                 "qty_per_unit": round(qty_per_unit, 4),
@@ -1956,7 +1963,7 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 "product_id": rm_prod.id,
                 "sku": rm_prod.sku,
                 "name": rm_prod.name,
-                "image_url": rm_prod.image_url,
+                "image_url": safe_image_url(rm_prod.image_url),
                 "uom": rm_prod.unit_of_measure,
                 "moq": rm_prod.moq or 0,
                 "available_stock": rm_prod.available_stock or 0,
@@ -2190,7 +2197,9 @@ def get_locked_hero_planning(user_id, user_role):
                     {
                         "sku": i.sku,
                         "name": i.product.name if i.product else "",
-                        "image_url": i.product.image_url if i.product else "",
+                        "image_url": (
+                            safe_image_url(i.product.image_url) if i.product else ""
+                        ),
                         "moq": i.product.moq if i.product else 0,
                         "calculated_net_required": i.net_required_qty,
                         "planned_qty": i.planned_qty,
@@ -2531,7 +2540,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
             "product_id": p.id,
             "sku": sku,
             "name": p.name,
-            "image_url": p.image_url,
+            "image_url": safe_image_url(p.image_url),
             "moq": p.moq or 0,
             "total_target": (
                 sku_data["snapshot_total_target"]
@@ -2660,7 +2669,7 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                     "product_id": comp_prod.id,
                     "sku": comp_prod.sku,
                     "name": comp_prod.name,
-                    "image_url": comp_prod.image_url,
+                    "image_url": safe_image_url(comp_prod.image_url),
                     "uom": comp_prod.unit_of_measure,
                     "moq": comp_prod.moq or 0,
                     "total_required": round(total_req, 2),
