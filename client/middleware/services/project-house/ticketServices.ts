@@ -83,11 +83,26 @@ export class TicketServices {
 
   public static getTickets(
     type: "active" | "closed" = "active",
+    location?: string,
+    search?: string,
+    page?: number,
+    per_page?: number,
   ): CancelablePromise<any> {
+    const query: Record<string, string> = { type };
+    if (location && location !== "All") {
+      query.location = location;
+    }
+    if (search) {
+      query.search = search;
+    }
+    if (type === "closed") {
+      if (page !== undefined) query.page = String(page);
+      if (per_page !== undefined) query.per_page = String(per_page);
+    }
     return __request(OpenAPI, {
       method: "GET",
-      url: `/project/ticket/all?type=${type}`,
-
+      url: `/project/ticket/all`,
+      query,
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         500: `Internal server error.`,
