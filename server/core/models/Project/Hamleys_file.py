@@ -35,10 +35,21 @@ class HamleysFile(db.Model):
     dispatched_approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     approval_remarks = db.Column(db.String(500), nullable=True)
 
+    # Courier Charges & OTP
+    courier_charges = db.Column(db.Float, nullable=True)
+    is_courier_charge_available = db.Column(db.Boolean, nullable=True)  # True = available, False = not available
+    courier_charges_added_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    courier_charges_added_at = db.Column(db.DateTime, nullable=True)
+    security_otp = db.Column(db.String(20), nullable=True)
+    otp_generated_at = db.Column(db.DateTime, nullable=True)
+    total_qty = db.Column(db.Integer, nullable=True)
+    charge_per_qty = db.Column(db.Float, nullable=True)
+
     # Relationships
     ticket = db.relationship("Ticket", backref="hamleys_files")
     user = db.relationship("User", foreign_keys=[uploaded_by])
     approver = db.relationship("User", foreign_keys=[dispatched_approved_by])
+    courier_user = db.relationship("User", foreign_keys=[courier_charges_added_by])
     
     items = db.relationship(
         "HamleysFileItem",
@@ -84,7 +95,8 @@ class HamleysFileItem(db.Model):
     tax_amount = db.Column(db.Float, nullable=True)
     gst_no = db.Column(db.String(50), nullable=True) 
 
-    final_unit_price = db.Column(db.Float,nullable=True)
-    igst_rate = db.Column(db.Float,nullable=True)
+    final_unit_price = db.Column(db.Float, nullable=True)
+    igst_rate = db.Column(db.Float, nullable=True)
 
-    
+    # Courier charge allocation per item
+    allocated_courier_charge = db.Column(db.Float, nullable=True)

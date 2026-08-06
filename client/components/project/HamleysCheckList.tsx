@@ -19,16 +19,26 @@ const TICKET_REMARKS = [
 
 export default function HamleysChecklist({ 
   fileId, 
+  ticketId,
+  items,
   approval, 
   approvalRemarks, 
   ticketDeadline,
-  approvalAt 
+  approvalAt,
+  courierCharges,
+  securityOtp,
+  warehouseName
 }: { 
   fileId: number, 
+  ticketId?: number,
+  items?: any[],
   approval: boolean, 
   approvalRemarks: string, 
   ticketDeadline: string | Date,
-  approvalAt: string | Date
+  approvalAt: string | Date,
+  courierCharges?: number | null,
+  securityOtp?: string | null,
+  warehouseName?: string | null
 }) {
   const [comparison, setComparison] = useState<any>(null);
   const [ewayComparison, setEwayComparison] = useState<any>(null);
@@ -43,6 +53,36 @@ export default function HamleysChecklist({
   const [delayRemark, setDelayRemark] = useState("");
   const [forceApprove, setForceApprove] = useState(false);
   const [showForceOption, setShowForceOption] = useState(false);
+
+  const [courierChargeInput, setCourierChargeInput] = useState<string>("");
+  const [savedCourierCharges, setSavedCourierCharges] = useState<number | null>(courierCharges || null);
+  const [savedSecurityOtp, setSavedSecurityOtp] = useState<string | null>(securityOtp || null);
+  const [savingCourierCharges, setSavingCourierCharges] = useState(false);
+  // null = not yet chosen, true = available, false = not available
+  const [courierAvailable, setCourierAvailable] = useState<boolean | null>(null);
+
+  const handleAddCourierCharges = async () => {
+    if (courierAvailable === null) {
+      toast.error("Please select whether courier charges are available.");
+      return;
+    }
+    if (courierAvailable && (!courierChargeInput || isNaN(parseFloat(courierChargeInput)))) {
+      toast.error("Please enter a valid courier charge amount.");
+      return;
+    }
+    setSavingCourierCharges(true);
+    try {
+      const chargeValue = courierAvailable ? parseFloat(courierChargeInput) : 0;
+      const res = await HamleysServices.addCourierCharges(fileId, chargeValue, courierAvailable);
+      setSavedSecurityOtp(res.security_otp);
+      setSavedCourierCharges(courierAvailable ? chargeValue : null);
+      toast.success(courierAvailable ? "Courier charges saved and OTP generated!" : "OTP generated without courier charges.");
+    } catch (err: any) {
+      toast.error(err.body?.message || "Failed to save and generate OTP");
+    } finally {
+      setSavingCourierCharges(false);
+    }
+  };
 
   // Determine if the deadline has passed
   const isPastDeadline = useMemo(() => {
@@ -202,6 +242,130 @@ export default function HamleysChecklist({
                             <p className="text-sm font-medium text-rose-600">{delayRemark || "Deadline was exceeded"}</p>
                         </div>
                     )}
+                </div>
+
+                {/* Courier Charges & OTP Section */}
+                <div className="mt-6 pt-4 border-t border-blue-200">
+                  {savedSecurityOtp ? (
+                    <div className="bg-white text-blue-900 p-4 rounded-xl shadow-inner text-left">
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="text-sm font-bold opacity-70">Courier Charges Added</span>
+                        <span className="font-black text-lg">₹{savedCourierCharges}</span>
+                      </div>
+
+                      {warehouseName && (
+                        <div className="flex justify-between items-center mb-4">
+                          <span className="text-sm font-bold opacity-70">Warehouse</span>
+                          <span className="font-bold text-sm bg-blue-100 px-2 py-0.5 rounded text-blue-800">{warehouseName}</span>
+                        </div>
+                      )}
+
+                      {/* Courier Charges Allocation Report */}
+                      {items && items.length > 0 && (
+                        <div className="mt-4 mb-6 bg-blue-50/50 border border-blue-100 rounded-lg overflow-hidden">
+                          <div className="px-3 py-2 bg-blue-100/50 border-b border-blue-100 text-xs font-bold text-blue-800 flex justify-between items-center">
+                            <span className="uppercase">Courier Allocation Report</span>
+                            <div className="flex gap-4 text-right">
+                              <span>Total Qty: <span className="font-black">{items.reduce((acc, i) => acc + (i.qty || 0), 0)}</span></span>
+                              <span>Per Qty Charge: <span className="font-black">₹{((savedCourierCharges || 0) / (items.reduce((acc, i) => acc + (i.qty || 0), 0) || 1)).toFixed(2)}</span></span>
+                            </div>
+                          </div>
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left text-xs">
+                              <thead className="bg-blue-50 text-blue-700/70 border-b border-blue-100">
+                                <tr>
+                                  <th className="px-3 py-2 font-bold">SKU Name</th>
+                                  <th className="px-3 py-2 font-bold text-center">Qty</th>
+                                  <th className="px-3 py-2 font-bold text-right">Allocated Charge</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-blue-50">
+                                {items.map((item, idx) => (
+                                  <tr key={idx} className="hover:bg-blue-50/50 transition-colors">
+                                    <td className="px-3 py-2 font-mono font-medium text-blue-900">{item.article_no || item.sku_name || item.item_code}</td>
+                                    <td className="px-3 py-2 text-center font-bold text-blue-800">{item.qty || 0}</td>
+                                    <td className="px-3 py-2 text-right font-black text-blue-900">
+                                      ₹{item.allocated_courier_charge ? Number(item.allocated_courier_charge).toFixed(2) : "0.00"}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col items-center mt-4 bg-blue-50 p-3 rounded-lg border border-blue-100">
+                        <span className="text-xs font-bold uppercase text-blue-600 mb-1">Security Gate OTP</span>
+                        <span className="text-3xl font-black tracking-widest text-blue-800">{savedSecurityOtp}</span>
+                        <p className="text-[10px] text-blue-600 mt-2 font-medium">Share this OTP with the security guard</p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-white/50 p-4 rounded-xl text-left space-y-4">
+                      <div>
+                        <p className="text-sm font-bold text-blue-900 mb-1">Courier Charges</p>
+                        <p className="text-xs text-blue-700/80 mb-3">Are courier charges available for this dispatch?</p>
+                        
+                        {/* Yes / No Toggle */}
+                        <div className="flex gap-2 mb-4">
+                          <button
+                            onClick={() => { setCourierAvailable(true); setCourierChargeInput(""); }}
+                            className={`flex-1 py-2 rounded-lg text-sm font-bold border-2 transition-all ${
+                              courierAvailable === true
+                                ? "bg-green-600 border-green-600 text-white shadow-md"
+                                : "bg-white border-gray-200 text-gray-600 hover:border-green-400"
+                            }`}
+                          >
+                            ✓ Yes, Available
+                          </button>
+                          <button
+                            onClick={() => { setCourierAvailable(false); setCourierChargeInput(""); }}
+                            className={`flex-1 py-2 rounded-lg text-sm font-bold border-2 transition-all ${
+                              courierAvailable === false
+                                ? "bg-rose-500 border-rose-500 text-white shadow-md"
+                                : "bg-white border-gray-200 text-gray-600 hover:border-rose-400"
+                            }`}
+                          >
+                            ✗ Not Available
+                          </button>
+                        </div>
+
+                        {/* Courier amount input — only shown when available */}
+                        {courierAvailable === true && (
+                          <div className="flex gap-2 mb-3">
+                            <div className="relative flex-1">
+                              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-blue-900 font-bold opacity-50">₹</span>
+                              <input 
+                                type="number" 
+                                placeholder="0.00"
+                                value={courierChargeInput}
+                                onChange={(e) => setCourierChargeInput(e.target.value)}
+                                className="w-full pl-8 pr-3 py-2 rounded-lg text-blue-900 font-bold outline-none ring-2 ring-blue-300 focus:ring-blue-500 transition-all placeholder:font-normal placeholder:text-blue-900/30"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {courierAvailable === false && (
+                          <p className="text-xs text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2 font-medium mb-3">
+                            OTP will be generated without courier charges. The amount will be recorded as not available.
+                          </p>
+                        )}
+
+                        {/* Save & Get OTP button — shown once an option is selected */}
+                        {courierAvailable !== null && (
+                          <button 
+                            onClick={handleAddCourierCharges}
+                            disabled={savingCourierCharges || (courierAvailable && !courierChargeInput)}
+                            className="w-full bg-blue-600 text-white px-4 py-2.5 rounded-lg font-bold hover:bg-blue-700 active:scale-95 transition-all disabled:opacity-50 disabled:active:scale-100 shadow-md flex items-center justify-center gap-2"
+                          >
+                            {savingCourierCharges ? <Loader2 size={16} className="animate-spin" /> : "Save & Get OTP"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
             </div>
         )}
