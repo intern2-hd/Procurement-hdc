@@ -2,20 +2,34 @@
 
 import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
+import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
 import { toast } from "sonner";
 import { ShieldCheck, Truck, Clock, ShieldAlert, KeyRound, Loader2, RefreshCw } from "lucide-react";
 
 export default function SecurityDashboard() {
   const [loading, setLoading] = useState(true);
   const [tickets, setTickets] = useState<any[]>([]);
-  const [otpInputs, setOtpInputs] = useState<{ [key: number]: string }>({});
-  const [verifying, setVerifying] = useState<{ [key: number]: boolean }>({});
+  const [otpInputs, setOtpInputs] = useState<{ [key: string]: string }>({});
+  const [verifying, setVerifying] = useState<{ [key: string]: boolean }>({});
 
   const loadTickets = async () => {
     setLoading(true);
-    try {
-      const res = await BlinkitServices.getReadyForSecurity();
-      setTickets(res.data || []);
+    try {-``
+      const [blinkitRes, hamleysRes] = await Promise.all([
+        BlinkitServices.getReadyForSecurity(),
+        HamleysServices.getReadyForSecurity().catch(() => ({ data: [] }))
+      ]);
+      
+      const combined = [
+        ...(blinkitRes.data || []).map((t: any) => ({ ...t, source: "blinkit" })),
+        ...(hamleysRes.data || []).map((t: any) => ({ ...t, source: "hamleys" })),
+      ];
+
+      console.log("New things added .",combined)
+      
+      combined.sort((a, b) => b.ticket_id - a.ticket_id);
+      
+      setTickets(combined);
     } catch (err: any) {
       toast.error("Failed to load security tickets");
     } finally {
@@ -27,23 +41,28 @@ export default function SecurityDashboard() {
     loadTickets();
   }, []);
 
-  const handleVerify = async (fileId: number) => {
-    const otp = otpInputs[fileId];
+  const handleVerify = async (fileId: number, source: string) => {
+    const key = `${source}_${fileId}`;
+    const otp = otpInputs[key];
     if (!otp) {
       toast.error("Please enter an OTP");
       return;
     }
 
-    setVerifying((prev) => ({ ...prev, [fileId]: true }));
+    setVerifying((prev) => ({ ...prev, [key]: true }));
     try {
-      await BlinkitServices.verifySecurityOtp(fileId, otp);
+      if (source === "hamleys") {
+        await HamleysServices.verifySecurityOtp(fileId, otp);
+      } else {
+        await BlinkitServices.verifySecurityOtp(fileId, otp);
+      }
       toast.success("Ticket Dispatched Successfully!");
-      setOtpInputs((prev) => ({ ...prev, [fileId]: "" }));
+      setOtpInputs((prev) => ({ ...prev, [key]: "" }));
       loadTickets(); // Refresh list
     } catch (err: any) {
       toast.error(err.body?.message || "Invalid OTP");
     } finally {
-      setVerifying((prev) => ({ ...prev, [fileId]: false }));
+      setVerifying((prev) => ({ ...prev, [key]: false }));
     }
   };
 
@@ -86,13 +105,18 @@ export default function SecurityDashboard() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
-            {tickets.map((t) => (
-              <div key={t.file_id} className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm overflow-hidden flex flex-col hover:shadow-md transition-shadow">
+            {tickets.map((t) => {
+              const itemKey = `${t.source}_${t.file_id}`;
+              return (
+              <div key={itemKey} className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm overflow-hidden flex flex-col hover:shadow-md transition-shadow">
                 
                 {/* Card Header */}
                 <div className="p-5 border-b border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-800/30">
                   <div className="flex justify-between items-start mb-2">
-                    <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 text-[10px] font-black uppercase px-2 py-1 rounded">Pending Dispatch</span>
+                    <div className="flex items-center gap-2">
+                      <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 text-[10px] font-black uppercase px-2 py-1 rounded">Pending Dispatch</span>
+                      <span className="bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 text-[10px] font-black uppercase px-2 py-1 rounded">{t.source}</span>
+                    </div>
                     <span className="text-xs font-mono font-bold text-gray-400">TKT #{t.ticket_id}</span>
                   </div>
                   <h3 className="font-bold text-lg text-gray-900 dark:text-white line-clamp-1">{t.project_name || "Unknown Project"}</h3>
@@ -128,17 +152,17 @@ export default function SecurityDashboard() {
                             type="text" 
                             maxLength={6}
                             placeholder="000000"
-                            value={otpInputs[t.file_id] || ""}
-                            onChange={(e) => setOtpInputs(prev => ({ ...prev, [t.file_id]: e.target.value.replace(/\D/g, "") }))}
+                            value={otpInputs[itemKey] || ""}
+                            onChange={(e) => setOtpInputs(prev => ({ ...prev, [itemKey]: e.target.value.replace(/\D/g, "") }))}
                             className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
                           />
                         </div>
                         <button 
-                          onClick={() => handleVerify(t.file_id)}
-                          disabled={verifying[t.file_id] || (otpInputs[t.file_id] || "").length < 6}
+                          onClick={() => handleVerify(t.file_id, t.source)}
+                          disabled={verifying[itemKey] || (otpInputs[itemKey] || "").length < 6}
                           className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white px-5 rounded-xl font-bold transition-all shadow-md active:scale-95 disabled:active:scale-100 flex items-center justify-center min-w-[100px]"
                         >
-                          {verifying[t.file_id] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
+                          {verifying[itemKey] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
                         </button>
                       </div>
                     </div>
@@ -156,7 +180,8 @@ export default function SecurityDashboard() {
                 )}
 
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
