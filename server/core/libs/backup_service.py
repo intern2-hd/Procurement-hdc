@@ -267,13 +267,13 @@ def upload_to_azure(files_to_upload):
     from core.libs.azure_blob import upload_file
 
     all_successful = True
+
     for file_info in files_to_upload:
         file_path = file_info["path"]
         file_name = file_info["name"]
 
-        # Add timestamp to filename to prevent overwriting
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        blob_name = f"backups/{timestamp}_{file_name}"
+        # Use exactly the same filename to overwrite the previous backup
+        blob_name = f"backups/{file_name}"
 
         try:
             logging.info(f"Uploading '{file_name}' to Azure Blob Storage...")
@@ -333,7 +333,6 @@ def restore_from_azure():
 
     # Normally, you would use azure-storage-blob to list the blobs and find the latest.
     # Since this is a specialized backup restore, we use the BlobServiceClient directly.
-    import os
     from azure.storage.blob import BlobServiceClient
 
     conn_str = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
@@ -346,33 +345,12 @@ def restore_from_azure():
         blob_service_client = BlobServiceClient.from_connection_string(conn_str)
         container_client = blob_service_client.get_container_client(container_name)
 
-        # Find the latest backup timestamp prefix by listing blobs
-        blobs = list(container_client.list_blobs(name_starts_with="backups/"))
-        if not blobs:
-            raise FileNotFoundError("No backups found in Azure Blob Storage.")
-
-        # Group by timestamp (format: backups/YYYYMMDD_HHMMSS_filename)
-        prefixes = set()
-        for b in blobs:
-            parts = b.name.split("_")
-            if len(parts) >= 3:
-                # e.g., backups/20260807, 120000 -> backups/20260807_120000
-                prefix = f"{parts[0]}_{parts[1]}"
-                prefixes.add(prefix)
-
-        if not prefixes:
-            raise ValueError(
-                "Found blobs but could not extract valid timestamp prefix."
-            )
-
-        latest_prefix = sorted(list(prefixes))[-1]
-        logging.info(f"Using latest backup prefix: {latest_prefix}")
-
         for filename in backup_files:
             logging.info(f"Downloading '{filename}' from Azure...")
-            blob_name = f"{latest_prefix}_{filename}"
+            blob_name = f"backups/{filename}"
 
             blob_client = container_client.get_blob_client(blob_name)
+
             if not blob_client.exists():
                 logging.warning(
                     f"Backup file {blob_name} does not exist in Azure. Skipping."
