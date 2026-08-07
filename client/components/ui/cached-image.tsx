@@ -61,9 +61,14 @@ export const CachedImage: React.FC<CachedImageProps> = ({
       alt={alt}
       className={className}
       onError={(e) => {
-        // If blob URL fails for any reason, fall back to original src
+        // If blob URL or original URL fails, prevent infinite loops
         const target = e.currentTarget;
-        if (src && target.src !== src) {
+        if (
+          src &&
+          target.src !== src &&
+          !target.hasAttribute("data-fallback-attempted")
+        ) {
+          target.setAttribute("data-fallback-attempted", "true");
           target.src = src;
         }
         onError?.(e);

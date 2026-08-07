@@ -516,6 +516,7 @@ def list_all_products(user_id, user_role):
 
 
 from core.libs.product_email import get_pending_stage_info
+from core.libs.azure_blob import get_sas_url
 
 
 @product_resources.route(
@@ -1621,8 +1622,8 @@ def upload_product_file(user_id, user_role, product_id):
                 "message": "Product file uploaded successfully",
                 "product_id": product_id,
                 "file": {
-                    "view_url": view_url,
-                    "download_url": download_url,
+                    "view_url": get_sas_url(view_url),
+                    "download_url": get_sas_url(download_url),
                     "filename": file.filename,
                     "onedrive_id": uploaded_item_id,
                 },

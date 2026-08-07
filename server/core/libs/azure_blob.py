@@ -7,6 +7,9 @@ from azure.storage.blob import (
     ContentSettings,
 )
 import mimetypes
+import io
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
 
 # Load settings from env (fallback for testing if env not loaded yet)
 CONN_STR = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
@@ -47,7 +50,9 @@ def get_container_client():
     return client.get_container_client(CONTAINER_NAME)
 
 
-def upload_file(blob_name, file_path):
+def upload_file(
+    blob_name, file_path, cache_control="public, max-age=31536000, immutable"
+):
     """
     Uploads a local file to Azure Blob Storage.
     Returns the blob_name on success.
@@ -62,17 +67,21 @@ def upload_file(blob_name, file_path):
 
     with open(file_path, "rb") as data:
         # Overwrite=True so we can replace blobs if needed
-        # Set Cache-Control to 1 year so browsers cache it locally and save Azure costs
         settings = ContentSettings(
             content_type=content_type,
-            cache_control="public, max-age=31536000, immutable",
+            cache_control=cache_control,
         )
         blob_client.upload_blob(data, overwrite=True, content_settings=settings)
 
     return blob_name
 
 
-def upload_file_bytes(blob_name, file_bytes, content_type=None):
+def upload_file_bytes(
+    blob_name,
+    file_bytes,
+    content_type=None,
+    cache_control="public, max-age=31536000, immutable",
+):
     """
     Uploads raw bytes to Azure Blob Storage.
     """
@@ -80,13 +89,87 @@ def upload_file_bytes(blob_name, file_bytes, content_type=None):
     blob_client = container_client.get_blob_client(blob_name)
 
     if not content_type:
-        content_type = "application/octet-stream"
+        import mimetypes
 
-    settings = ContentSettings(
-        content_type=content_type, cache_control="public, max-age=31536000, immutable"
-    )
+        content_type, _ = mimetypes.guess_type(blob_name)
+        if not content_type:
+            if blob_name.lower().endswith(".pdf"):
+                content_type = "application/pdf"
+            elif blob_name.lower().endswith(".xlsx"):
+                content_type = (
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                )
+            elif blob_name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                content_type = f"image/{blob_name.split('.')[-1].lower()}"
+                if content_type == "image/jpg":
+                    content_type = "image/jpeg"
+            else:
+                content_type = "application/octet-stream"
+
+    settings = ContentSettings(content_type=content_type, cache_control=cache_control)
     blob_client.upload_blob(file_bytes, overwrite=True, content_settings=settings)
     return blob_name
+
+
+def optimize_and_upload(blob_name, file_path, cache_control="public, max-age=36000"):
+    """
+    Optimizes the file (if applicable) and uploads to Azure.
+    Default cache is 10 hours for documents.
+    """
+    ext = os.path.splitext(file_path)[1].lower()
+
+    if ext in [".jpg", ".jpeg", ".png"]:
+        try:
+            with Image.open(file_path) as img:
+                # Convert to RGB if it has transparency (to save as webp or jpeg properly)
+                if img.mode in ("RGBA", "P"):
+                    img = img.convert("RGB")
+
+                # Resize if extremely large
+                if img.width > 1920 or img.height > 1080:
+                    img.thumbnail((1920, 1080), Image.Resampling.LANCZOS)
+
+                out_io = io.BytesIO()
+                # Use WebP for better compression, but we keep original extension in blob name if desired,
+                # or just save as JPEG with 85 quality
+                img.save(out_io, format="JPEG", quality=85, optimize=True)
+                out_io.seek(0)
+
+                return upload_file_bytes(
+                    blob_name,
+                    out_io.read(),
+                    content_type="image/jpeg",
+                    cache_control=cache_control,
+                )
+        except Exception as e:
+            print(f"Image optimization failed: {e}. Uploading raw.")
+            return upload_file(blob_name, file_path, cache_control=cache_control)
+
+    elif ext == ".pdf":
+        try:
+            reader = PdfReader(file_path)
+            writer = PdfWriter()
+            for page in reader.pages:
+                page.compress_content_streams()  # Lossless compression
+                writer.add_page(page)
+
+            out_io = io.BytesIO()
+            writer.write(out_io)
+            out_io.seek(0)
+
+            return upload_file_bytes(
+                blob_name,
+                out_io.read(),
+                content_type="application/pdf",
+                cache_control=cache_control,
+            )
+        except Exception as e:
+            print(f"PDF optimization failed: {e}. Uploading raw.")
+            return upload_file(blob_name, file_path, cache_control=cache_control)
+
+    else:
+        # Excel sheets (.xlsx, .csv) and others get uploaded directly
+        return upload_file(blob_name, file_path, cache_control=cache_control)
 
 
 def delete_blob(blob_name):
@@ -135,7 +218,10 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
         raise ValueError("Azure Account Name or Key is missing. Cannot generate SAS.")
 
     if is_image:
-        expiry_time = datetime.utcnow() + timedelta(days=365 * 10)
+        now = datetime.utcnow()
+        # Truncate to start of day so the SAS token string is constant for the whole day, allowing caching
+        fixed_now = datetime(now.year, now.month, now.day)
+        expiry_time = fixed_now + timedelta(days=365 * 10)
     else:
         expiry_time = datetime.utcnow() + timedelta(hours=expiry_hours)
 
@@ -150,11 +236,28 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
             # Some URLs might have a query string (e.g. old SAS token), strip it
             if "?" in name:
                 name = name.split("?")[0]
+            import urllib.parse
 
-        # If it's a SharePoint/OneDrive URL or something else, we might just return it as is if it doesn't belong to this blob container?
-        # Assuming all images are migrated and are either raw blob names or Azure URLs.
-        if "sharepoint.com" in name or "onedrive" in name:
+            name = urllib.parse.unquote(name)
+        elif name.startswith("http://") or name.startswith("https://"):
+            # If it doesn't start with the Azure prefix but IS an external URL
+            # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
             return name
+        # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
+
+        import mimetypes
+
+        guessed_type, _ = mimetypes.guess_type(name)
+        if not guessed_type:
+            # Fallback based on common extensions if mimetypes fails
+            if name.lower().endswith(".pdf"):
+                guessed_type = "application/pdf"
+            elif name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                guessed_type = f"image/{name.split('.')[-1].lower()}"
+                if guessed_type == "image/jpg":
+                    guessed_type = "image/jpeg"
+            else:
+                guessed_type = "application/octet-stream"
 
         sas_token = generate_blob_sas(
             account_name=ACCOUNT_NAME,
@@ -163,8 +266,19 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
             account_key=ACCOUNT_KEY,
             permission=BlobSasPermissions(read=True),
             expiry=expiry_time,
+            content_disposition="inline",
+            content_type=guessed_type,
         )
-        return f"{prefix}{name}?{sas_token}"
+
+        raw_sas_url = f"{prefix}{name}?{sas_token}"
+
+        # If it's an Office document and we want to view it, wrap in Microsoft Office Web Viewer
+        if name.lower().endswith((".xlsx", ".xls", ".doc", ".docx", ".ppt", ".pptx")):
+            import urllib.parse
+
+            return f"https://view.officeapps.live.com/op/view.aspx?src={urllib.parse.quote(raw_sas_url)}"
+
+        return raw_sas_url
 
     if "," in blob_name:
         urls = [process_single(u) for u in blob_name.split(",")]

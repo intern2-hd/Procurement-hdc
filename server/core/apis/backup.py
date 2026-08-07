@@ -7,7 +7,7 @@ from core.libs.exceptions import HDCoError
 from core.libs.user_helper import role_required, api_key_required
 
 # Import both the backup and restore functions from the backup service
-from core.libs.backup_service import backup_and_upload, restore_from_onedrive
+from core.libs.backup_service import backup_and_upload, restore_from_azure
 
 # Create a blueprint for the backup API
 backup_resources = Blueprint("backup_resources", __name__)
@@ -37,7 +37,7 @@ def restore_database_api():
     """
     try:
         # Call the restore function and get its result
-        result = restore_from_onedrive()
+        result = restore_from_azure()
 
         # Check the status from the result and respond accordingly
         if result.get("status") == "success":
