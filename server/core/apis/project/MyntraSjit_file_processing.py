@@ -295,7 +295,7 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {
                 "file_id": myntra_file.id,
-                "file_url": view_url,
+                "file_url": get_sas_url(view_url),
                 "rows_inserted": len(rows),
                 "mapped_count": mapped_count,
                 "unmapped_count": unmapped_count,
@@ -353,7 +353,7 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                     "file_id": f.id,
                     "external_order_number": f.external_order_number,
                     "original_filename": f.original_filename,
-                    "file_url": f.file_path,
+                    "file_url": get_sas_url(f.file_path),
                     "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else None,
                     "total_items": total_items,
                     "mapped_items": mapped_items,
@@ -440,7 +440,7 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             "file_id": file.id,
             "external_order_number": file.external_order_number,
             "original_filename": file.original_filename,
-            "file_url": file.file_path,
+            "file_url": get_sas_url(file.file_path),
             "uploaded_at": file.uploaded_at.isoformat() if file.uploaded_at else None,
             "items": items_response,
             "vinculum_invoice_number": file.vinculum_invoice_number,

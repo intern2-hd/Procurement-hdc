@@ -197,11 +197,6 @@ def upload_ticket_attachment_to_onedrive(
     Standardizes the upload process for ticket images and voice notes.
     """
     try:
-        token = get_token()
-        # Create a specific folder for this ticket's attachments
-        folder_id = ensure_nested_folder(token, folder_name, f"ticket_{ticket_id}")
-
-        # Generate unique name to prevent overwriting
         ext = file.filename.rsplit(".", 1)[1].lower() if "." in file.filename else "bin"
         unique_name = f"{uuid4().hex}.{ext}"
 
@@ -211,16 +206,11 @@ def upload_ticket_attachment_to_onedrive(
         temp_path = os.path.join(temp_dir, unique_name)
         file.save(temp_path)
 
-        # Upload using your existing utility
-        item_id = upload_file_by_id(
-            access_token=token,
-            folder_id=folder_id,
-            file_path=temp_path,
-            file_name=unique_name,
-        )
+        from core.libs.azure_blob import optimize_and_upload
 
-        # Get public link
-        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        blob_name = f"{folder_name}/ticket_{ticket_id}/{unique_name}"
+        optimize_and_upload(blob_name, temp_path)
+        view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
 
         # Cleanup local file
         if os.path.exists(temp_path):
