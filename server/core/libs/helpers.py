@@ -1895,9 +1895,12 @@ def extract_amazon_metadata(raw_df):
     return metadata
 
 
-def extract_amazon_fba_rows(file_url):
-    response = requests.get(file_url)
-    raw_df = pd.read_excel(BytesIO(response.content), header=None)
+def extract_amazon_fba_rows(file_path):
+    if file_path.startswith("http"):
+        response = requests.get(file_path)
+        raw_df = pd.read_excel(BytesIO(response.content), header=None)
+    else:
+        raw_df = pd.read_excel(file_path, header=None)
 
     # ✅ Extract metadata
     metadata = extract_amazon_metadata(raw_df)
@@ -1908,7 +1911,10 @@ def extract_amazon_fba_rows(file_url):
         raise ValueError("Merchant SKU header not found")
 
     # ✅ Read actual table
-    df = pd.read_excel(BytesIO(response.content), header=header_row)
+    if file_path.startswith("http"):
+        df = pd.read_excel(BytesIO(response.content), header=header_row)
+    else:
+        df = pd.read_excel(file_path, header=header_row)
 
     # Normalize columns
     df.columns = (

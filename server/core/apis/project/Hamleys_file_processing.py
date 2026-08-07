@@ -60,6 +60,7 @@ from core.models.Project.Hamleys_Vinculam import (
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 
 from difflib import SequenceMatcher
+from core.libs.azure_blob import get_sas_url
 
 
 Hamleys_file_processing_resources = Blueprint(
@@ -261,6 +262,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         "ship_city": item.ship_city,
                         "ship_state": item.ship_state,
                         "gst_no": item.gst_no,
+                        "allocated_courier_charge": item.allocated_courier_charge,
                     }
                 )
 
@@ -275,7 +277,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         else None
                     ),
                     "uploaded_by": file_record.uploaded_by,
-                    "generated_excel_url": file_record.generated_excel_url,
+                    "generated_excel_url": get_sas_url(file_record.generated_excel_url),
                     "generated_excel_filename": file_record.generated_excel_filename,
                     "is_dispatched_approved": file_record.is_dispatched_approved,
                     "approval_remarks": file_record.approval_remarks,
@@ -284,6 +286,15 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         if file_record.dispatched_approved_at
                         else None
                     ),
+                    "courier_charges": file_record.courier_charges,
+                    "security_otp": file_record.security_otp,
+                    "otp_generated_at": (
+                        file_record.otp_generated_at.isoformat()
+                        if file_record.otp_generated_at
+                        else None
+                    ),
+                    "total_qty": file_record.total_qty,
+                    "charge_per_qty": file_record.charge_per_qty,
                     "items_count": len(item_list),
                     "items": item_list,
                 }
@@ -514,7 +525,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Hamleys Excel generated & uploaded successfully",
-                "excel_url": excel_url,
+                "excel_url": get_sas_url(excel_url),
             },
             200,
         )
@@ -676,7 +687,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
                 "message": "Hamleys Vinculum invoice processed successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": view_url},
+                "pdf": {"view_url": get_sas_url(view_url)},
             },
             200,
         )
@@ -715,7 +726,7 @@ def get_hamleys_vinculum_comparison(user_id, user_role, hamleys_file_id):
                 "comparison": invoice_data.comparison_result,
                 "uploaded_at": invoice.uploaded_at,
                 "pdf": {
-                    "view_url": invoice.invoice_url,
+                    "view_url": get_sas_url(invoice.invoice_url),
                     "filename": invoice.invoice_filename,
                 },
             },
@@ -977,7 +988,7 @@ def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
                 "comparison": eway_data.comparison_result,
                 "uploaded_at": eway_bill.uploaded_at,
                 "file": {
-                    "view_url": eway_bill.bill_url,
+                    "view_url": get_sas_url(eway_bill.bill_url),
                     "filename": eway_bill.bill_filename,
                 },
                 "raw_extracted": eway_data.raw_extracted,
@@ -1108,11 +1119,9 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
         hamleys_file.dispatched_approved_by = user_id
         hamleys_file.approval_remarks = user_remarks
 
-        # Update Ticket to Completed
+        # DO NOT change ticket.status here — ticket stays in active tab until the
+        # security gate verifies the OTP (same as Blinkit flow).
         previous_status = ticket.status
-        ticket.status = "Completed"
-        ticket.state = "completed"
-        ticket.completion_date = full_now
 
         # Build combined remark
         final_status_remark = f"Hamleys Dispatch Approved. {user_remarks}"
@@ -1127,7 +1136,7 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
         ticket.add_log(
-            f"Status changed: {previous_status} → Completed (Hamleys Dispatch Approved)",
+            f"Hamleys Dispatch Approved (pending security gate OTP verification)",
             updater_email,
         )
 
@@ -1140,6 +1149,146 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
             },
             200,
         )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+import random
+import string
+
+@Hamleys_file_processing_resources.route("/add-courier-charges/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def add_courier_charges(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        is_courier_charge_available = data.get("is_courier_charge_available", True)
+        courier_charges = data.get("courier_charges")
+
+        hamleys_file = HamleysFile.query.get(file_id)
+        if not hamleys_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        if not hamleys_file.is_dispatched_approved:
+            return APIResponse.respond({"message": "Ticket must be approved before adding courier charges"}, 400)
+
+        # Validate amount only when charges are marked as available
+        if is_courier_charge_available:
+            if courier_charges is None:
+                return APIResponse.respond({"message": "Courier charges amount is required when available"}, 400)
+            charge_value = float(courier_charges)
+        else:
+            charge_value = None  # Explicitly null when not available
+
+        # Generate OTP (always)
+        otp = "".join(random.choices(string.digits, k=6))
+
+        hamleys_file.is_courier_charge_available = is_courier_charge_available
+        hamleys_file.courier_charges = charge_value
+        hamleys_file.courier_charges_added_by = user_id
+        hamleys_file.courier_charges_added_at = get_ist_now()
+        hamleys_file.security_otp = otp
+        hamleys_file.otp_generated_at = get_ist_now()
+
+        # Calculate allocation only when charges are available
+        items = HamleysFileItem.query.filter_by(file_id=file_id).all()
+        total_qty = sum([(item.qty or 0) for item in items])
+        hamleys_file.total_qty = total_qty
+
+        if is_courier_charge_available and charge_value and total_qty > 0:
+            charge_per_qty = charge_value / total_qty
+            hamleys_file.charge_per_qty = charge_per_qty
+            for item in items:
+                item.allocated_courier_charge = round((item.qty or 0) * charge_per_qty, 2)
+        else:
+            hamleys_file.charge_per_qty = None
+            for item in items:
+                item.allocated_courier_charge = None
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "OTP generated successfully",
+            "security_otp": otp,
+            "is_courier_charge_available": is_courier_charge_available,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+@Hamleys_file_processing_resources.route("/ready-for-security", methods=["GET"])
+@check_jwt
+@role_required([1, 7, 12])
+def get_ready_for_security(user_id, user_role):
+    try:
+        # Fetch all Hamleys files with Excel generated but ticket not dispatched
+        files = HamleysFile.query.join(Ticket).filter(
+            HamleysFile.generated_excel_url.isnot(None),
+            Ticket.is_dispatched == False,
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
+        ).all()
+
+        results = []
+        for f in files:
+            results.append({
+                "file_id": f.id,
+                "ticket_id": f.ticket_id,
+                "project_name": f.ticket.project_name,
+                "courier_charges": f.courier_charges,
+                "otp_generated_at": f.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.otp_generated_at else None,
+                "approved_by": f.dispatched_approved_by,
+            })
+
+        return APIResponse.respond({"data": results}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@Hamleys_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 7, 12])
+def verify_security_otp(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        otp = data.get("otp")
+
+        if not otp:
+            return APIResponse.respond({"message": "OTP is required"}, 400)
+
+        hamleys_file = HamleysFile.query.get(file_id)
+        if not hamleys_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        if hamleys_file.security_otp != str(otp):
+            return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Mark ticket as dispatched
+        ticket = Ticket.query.get(hamleys_file.ticket_id)
+        if ticket:
+            ticket.is_dispatched = True
+            ticket.is_dispatched_at = get_ist_now()
+            ticket.is_dispatched_by = user_id
+            
+            # Now set to Completed
+            ticket.status = "Completed"
+            ticket.state = "completed"
+            ticket.completion_date = get_ist_now()
+            
+            # Log the dispatch
+            from core.models.user.user import User
+            updater = User.query.get(user_id)
+            updater_email = updater.email if updater else f"User {user_id}"
+            ticket.add_log(
+                f"Status changed: Ready for Dispatch → Completed (Security Gate Dispatch Verified, OTP matched)",
+                updater_email,
+            )
+
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": "OTP verified successfully. Order marked as dispatched."
+        }, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

@@ -24,7 +24,7 @@ class Invoice(db.Model):
         db.Integer, db.ForeignKey(User.id), nullable=False, index=True
     )
     name = db.Column(db.String(20), nullable=False)
-    image_id = db.Column(db.String(100), nullable=False)
+    image_id = db.Column(db.String(1000), nullable=False)
 
     status = db.Column(
         db.Enum(StatusEnum), default=StatusEnum.pending, nullable=False, index=True

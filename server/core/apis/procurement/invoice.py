@@ -107,12 +107,11 @@ def create(user_id, user_role, mr_id):
             filepath = os.path.join(upload_dir, drive_filename)
             file.save(filepath)
 
-            drive_file_id = upload_file_to_drive(
-                drive_service=drive_service,
-                file_path=filepath,
-                drive_filename=drive_filename,
-                folder_id=folder_id,
-            )
+            blob_name = f"po_invoices/mr_{mr_id}/{unique_name}"
+            from core.libs.azure_blob import optimize_and_upload
+
+            optimize_and_upload(blob_name, filepath)
+            drive_file_id = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
 
             if not drive_file_id:
                 msg = f"Drive upload failed for {original_filename}"
@@ -244,28 +243,10 @@ def get_invoice_preview(po_id, invoice_id):
             )
 
         try:
-            drive_service = get_drive_service()
-            request_drive = drive_service.files().get_media(fileId=drive_file_id)
-            fh = io.BytesIO()
-            downloader = MediaIoBaseDownload(fh, request_drive)
-            done = False
-            while not done:
-                status, done = downloader.next_chunk()
-            fh.seek(0)
+            from core.libs.azure_blob import get_sas_url
+            from flask import redirect
 
-            app.logger.info(
-                f"Invoice file fetched successfully for invoice {invoice_id}."
-            )
-
-            # Determine the appropriate mimetype and filename
-            # You might want to store the original file type in the database
-            # For now, assuming it could be PDF or image
-            return send_file(
-                fh,
-                mimetype="application/octet-stream",  # Generic mimetype
-                as_attachment=False,
-                download_name=f"invoice_{invoice_id}",
-            )
+            return redirect(get_sas_url(drive_file_id))
 
         except Exception as e:
             app.logger.exception(f"Error downloading invoice file: {e}")

@@ -1168,12 +1168,10 @@ def po_upload(user_id, user_role, mrid):
             file_path=po_filepath,
             file_name=descriptive_filename,
         )
-        public_url = (
-            get_public_link(token, po_item_id)["link"]["webUrl"] + "?download=1"
-        )
+        public_url = get_public_link(token, po_item_id)["link"]["webUrl"]
 
         # 2. Update your Database
-        po_drive_id = public_url.split("/")[-1].split("?")[0]
+        po_drive_id = public_url
         challan_drive_id = None
         if mr.type == job_work_type.id:
             if not challan_path or not os.path.exists(challan_path):
@@ -1189,7 +1187,7 @@ def po_upload(user_id, user_role, mrid):
             challan_public_url = get_public_link(token, challan_item_id)["link"][
                 "webUrl"
             ]
-            challan_drive_id = challan_public_url.split("/")[-1].split("?")[0]
+            challan_drive_id = challan_public_url
 
         update_data = {
             "po_drive_id": po_drive_id,
@@ -1755,7 +1753,9 @@ def po_download(user_id, user_role, mrid):
     """Download Released PO."""
     try:
         po_drive_id = MR.query.filter(MR.id == mrid).first().po_drive_id
-        po_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{po_drive_id}?download=1"
+        from core.libs.azure_blob import get_sas_url
+
+        po_download_link = get_sas_url(po_drive_id)
         print(po_download_link)
         return APIResponse.respond({"po_download_link": po_download_link}, 200)
     except Exception as e:
@@ -1775,8 +1775,9 @@ def challan_download(user_id, user_role, mrid):
             return APIResponse.respond({"message": "Challan not found"}, 404)
 
         challan_drive_id = mr.material_out_challan_drive_id
-        # Using the same SharePoint base URL as your PO download
-        challan_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{challan_drive_id}?download=1"
+        from core.libs.azure_blob import get_sas_url
+
+        challan_download_link = get_sas_url(challan_drive_id)
 
         return APIResponse.respond(
             {"challan_download_link": challan_download_link}, 200

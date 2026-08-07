@@ -362,29 +362,29 @@ export default function EditPRForm({
         })) || [],
       extra_charges_bifurcation: extraChargesBifurcation?.length
         ? extraChargesBifurcation.map((c) => ({
-            extra_charges: c.amount,
-            tax: c.tax,
-            extra_charges_remarks: c.remarks || "",
-            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-          }))
+          extra_charges: c.amount,
+          tax: c.tax,
+          extra_charges_remarks: c.remarks || "",
+          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+        }))
         : [defaultExtraChargeItem],
       other_job_work: jobWork?.length
         ? jobWork.map((j) => ({
-            skuid: String(j.skuid || j.id || ""),
-            qty: j.qty,
-            process_type: j.process_type,
-            cop_in_house: j.cop_in_house ?? 0,
-            cop_in_job: j.cop_in_job ?? 0,
-            vendor_code: j.vendor_code,
-            vendor_rate: j.Vendor_rate ?? 0,
-            remarks: j.remarks,
-            bom_data: j.bom_data?.map((b) => ({
-              sku: b.sku || "",
-              quantity: b.quantity || 0,
-              unit_of_measure: b.unit_of_measure || "",
-              image_url: b.image_url || "", // if you have image URL
-            })),
-          }))
+          skuid: String(j.skuid || j.id || ""),
+          qty: j.qty,
+          process_type: j.process_type,
+          cop_in_house: j.cop_in_house ?? 0,
+          cop_in_job: j.cop_in_job ?? 0,
+          vendor_code: j.vendor_code,
+          vendor_rate: j.Vendor_rate ?? 0,
+          remarks: j.remarks,
+          bom_data: j.bom_data?.map((b) => ({
+            sku: b.sku || "",
+            quantity: b.quantity || 0,
+            unit_of_measure: b.unit_of_measure || "",
+            image_url: b.image_url || "", // if you have image URL
+          })),
+        }))
         : [], // <-- always an array, even if empty
     };
 
