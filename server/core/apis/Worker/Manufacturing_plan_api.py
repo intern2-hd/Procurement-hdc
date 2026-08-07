@@ -1042,8 +1042,11 @@ def upload_mra_excel(user_id, user_role, plan_id):
 
         # 4. FINALIZE & SYNC
         if mra_items_to_save:
-            item_id = upload_file_by_id(token, folder_id, temp_path, file.filename)
-            view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+            from core.libs.azure_blob import optimize_and_upload
+
+            blob_name = f"manufacturing_plans/plan_{plan.id}/mra/{file.filename}"
+            optimize_and_upload(blob_name, temp_path)
+            view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
 
             plan.mra_excel_url = view_url
             plan.status = "mra_received"
