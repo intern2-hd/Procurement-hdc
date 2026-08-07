@@ -239,11 +239,11 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
             import urllib.parse
 
             name = urllib.parse.unquote(name)
-        else:
-            # If it doesn't start with the Azure prefix, it's not an Azure blob URL.
-            # It could be a SharePoint link, OneDrive link, or a raw string like "test".
-            # Return it as-is without trying to generate a SAS token.
+        elif name.startswith("http://") or name.startswith("https://"):
+            # If it doesn't start with the Azure prefix but IS an external URL
+            # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
             return name
+        # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
 
         import mimetypes
 
