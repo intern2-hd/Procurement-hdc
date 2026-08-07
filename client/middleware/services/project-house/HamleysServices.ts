@@ -145,4 +145,52 @@ public static approveHamleysDispatch(
     });
 }
 
+public static addCourierCharges(
+    file_id: number,
+    courier_charges: number,
+    is_courier_charge_available: boolean = true
+): CancelablePromise<{ message: string; security_otp: string }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/hamleys/add-courier-charges/${file_id}`,
+        body: {
+            courier_charges: courier_charges,
+            is_courier_charge_available: is_courier_charge_available,
+        },
+        errors: {
+            400: "Courier charges required or Ticket not approved",
+            404: "Record Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static getReadyForSecurity(): CancelablePromise<{ data: any[] }> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/hamleys/ready-for-security`,
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static verifySecurityOtp(
+    file_id: number,
+    otp: string
+): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/hamleys/verify-otp/${file_id}`,
+        body: {
+            otp: otp,
+        },
+        errors: {
+            400: "Invalid OTP",
+            404: "Record Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }
