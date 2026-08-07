@@ -66,11 +66,23 @@ interface SkuCompletionQty {
   // is_final?: boolean;
 }
 
+import type { TicketPagination } from "@/app/project-house/Tickets/page";
+
 interface TicketPreviewProps {
   tickets: TicketBifurcation[];
   allUsers: User[];
   onRefresh: () => void;
   isClosedTab?: boolean;
+  selectedLocation: string;
+  onLocationChange: (loc: string) => void;
+  /** Pagination metadata from the server (closed tab only) */
+  pagination?: TicketPagination | null;
+  currentPage?: number;
+  perPage?: number;
+  onPageChange?: (page: number) => void;
+  onPerPageChange?: (perPage: number) => void;
+  /** True while next page is being fetched from server */
+  isFetchingPage?: boolean;
 }
 interface StatusUpdateBody {
   status: string;
@@ -120,6 +132,14 @@ export default function TicketPreview({
   allUsers,
   onRefresh,
   isClosedTab = false,
+  selectedLocation,
+  onLocationChange,
+  pagination = null,
+  currentPage = 1,
+  perPage = 25,
+  onPageChange,
+  onPerPageChange,
+  isFetchingPage = false,
 }: TicketPreviewProps) {
   const [allSkus, setAllSkus] = useState<Product[]>([]);
   const [assemblingSkus, setAssemblingSkus] = useState<Product[]>([]);
@@ -182,23 +202,6 @@ export default function TicketPreview({
   const [selectedPlanId, setSelectedPlanId] = useState(null);
 
   const [newPlanName, setNewPlanName] = useState("");
-
-  const [selectedLocation, setSelectedLocation] = useState<string>("All");
-  const [isLocationLoaded, setIsLocationLoaded] = useState(false);
-
-  useEffect(() => {
-    const saved = sessionStorage.getItem("ticketPreviewLocation");
-    if (saved) {
-      setSelectedLocation(saved);
-    }
-    setIsLocationLoaded(true);
-  }, []);
-
-  useEffect(() => {
-    if (isLocationLoaded) {
-      sessionStorage.setItem("ticketPreviewLocation", selectedLocation);
-    }
-  }, [selectedLocation, isLocationLoaded]);
 
   useEffect(() => {
     if (skuViewDialogOpen) {
@@ -1035,7 +1038,9 @@ export default function TicketPreview({
     const normalizedSearch = searchTerm.toLowerCase();
 
     let workingTickets = statusTickets.filter((ticket) => {
-      if (!normalizedSearch) return true;
+      // If we are on the closed tab, the backend already applied the search filter.
+      // So we bypass local search.
+      if (!normalizedSearch || isClosedTab) return true;
 
       const requester = ownerLookup(ticket.requester_id, allUsers).toLowerCase();
       const owner = ownerLookup(ticket.owner_id, allUsers).toLowerCase();
@@ -1159,7 +1164,7 @@ export default function TicketPreview({
     });
 
     return workingTickets;
-  }, [statusTickets, allUsers, allSkus, searchTerm, activeFilter, sortConfig]);
+  }, [statusTickets, allUsers, allSkus, searchTerm, activeFilter, sortConfig, selectedLocation, isClosedTab]);
 
   const getSortIcon = (field: SortField) => {
     if (sortConfig.field !== field) return null;
@@ -1631,7 +1636,7 @@ export default function TicketPreview({
             </label>
             <select
               value={selectedLocation}
-              onChange={(e) => setSelectedLocation(e.target.value)}
+              onChange={(e) => onLocationChange(e.target.value)}
               className="bg-transparent text-sm py-1 focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer font-medium appearance-none"
             >
               <option value="All">All Locations</option>
@@ -1640,7 +1645,7 @@ export default function TicketPreview({
             </select>
             {selectedLocation !== "All" && (
               <button
-                onClick={() => setSelectedLocation("All")}
+                onClick={() => onLocationChange("All")}
                 className="ml-2 text-gray-400 hover:text-red-500 transition-colors flex items-center justify-center bg-gray-200 dark:bg-gray-700 rounded-full p-0.5"
                 title="Clear Location Filter"
               >
@@ -1649,8 +1654,27 @@ export default function TicketPreview({
             )}
           </div>
 
+          {/* ✅ Per-page selector (closed tab only) */}
+          {isClosedTab && onPerPageChange && (
+            <div className="flex items-center bg-gray-50 dark:bg-gray-800 rounded-md border border-gray-200 dark:border-gray-700 px-3 py-0.5 shadow-sm gap-2">
+              <label className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                Per page:
+              </label>
+              <select
+                value={perPage}
+                onChange={(e) => onPerPageChange(Number(e.target.value))}
+                className="bg-transparent text-sm py-1 focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer font-medium appearance-none"
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+                <option value={0}>All</option>
+              </select>
+            </div>
+          )}
+
           <div className="text-sm font-medium text-gray-500 dark:text-gray-400 py-2">
-            Total Tickets: {filteredTickets.length}
+            Total Tickets: {isClosedTab && pagination ? pagination.total_items : filteredTickets.length}
           </div>
         </div>
       </div>
@@ -2291,6 +2315,79 @@ export default function TicketPreview({
             </tbody>
           </table>
         </div>
+
+        {/* ── Pagination bar (closed tab only) ─────────────────────────── */}
+        {isClosedTab && pagination && onPageChange && (
+          <div className={`flex items-center justify-between mt-3 px-1 transition-opacity duration-200 ${
+            isFetchingPage ? "opacity-60 pointer-events-none" : ""
+          }`}>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Showing{" "}
+              {pagination.per_page * (pagination.current_page - 1) + 1}–
+              {Math.min(pagination.per_page * pagination.current_page, pagination.total_items)}{" "}
+              of {pagination.total_items} tickets
+              {isFetchingPage && (
+                <span className="ml-2 inline-flex items-center gap-1 text-blue-500">
+                  <span className="w-3 h-3 border-2 border-blue-400 border-t-blue-600 rounded-full animate-spin inline-block" />
+                  Loading…
+                </span>
+              )}
+            </p>
+
+            <div className="flex items-center gap-1">
+              {/* Previous */}
+              <button
+                onClick={() => onPageChange(currentPage - 1)}
+                disabled={!pagination.has_prev}
+                className="px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                ← Prev
+              </button>
+
+              {/* Page number buttons with ellipsis */}
+              {(() => {
+                const total = pagination.total_pages;
+                const cur = pagination.current_page;
+                const pages: (number | "…")[] = [];
+                if (total <= 7) {
+                  for (let i = 1; i <= total; i++) pages.push(i);
+                } else {
+                  pages.push(1);
+                  if (cur > 4) pages.push("…");
+                  for (let i = Math.max(2, cur - 2); i <= Math.min(total - 1, cur + 2); i++) pages.push(i);
+                  if (cur < total - 3) pages.push("…");
+                  pages.push(total);
+                }
+                return pages.map((p, i) =>
+                  p === "…" ? (
+                    <span key={`ellipsis-${i}`} className="px-2 py-1.5 text-sm text-gray-400">…</span>
+                  ) : (
+                    <button
+                      key={p}
+                      onClick={() => onPageChange(p as number)}
+                      className={`px-3 py-1.5 text-sm rounded-md border transition-colors ${
+                        p === cur
+                          ? "bg-blue-600 text-white border-blue-600 font-semibold"
+                          : "border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200"
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  )
+                );
+              })()}
+
+              {/* Next */}
+              <button
+                onClick={() => onPageChange(currentPage + 1)}
+                disabled={!pagination.has_next}
+                className="px-3 py-1.5 text-sm rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                Next →
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>

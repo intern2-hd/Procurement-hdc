@@ -208,6 +208,9 @@ export default function HamleysSection({
           approvalAt = {fileData.approval_at}
           approvalRemarks = {fileData.approval_remarks}
           ticketDeadline={ticketDeadline}
+          courierCharges={fileData.courier_charges}
+          securityOtp={fileData.security_otp}
+          warehouseName={fileData.warehouse?.name}
         />
       )}
 

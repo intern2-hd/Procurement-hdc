@@ -1,4 +1,11 @@
 from core import db
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -18,8 +25,12 @@ deadline_dashboard_bp = Blueprint("deadline_dashboard_bp", __name__)
 
 def _serialize_pendency_group(sku, today):
     actionable = sku.actionable_date
-    actionable_date = actionable.date() if hasattr(actionable, 'date') else actionable
-    days_overdue = (today - actionable_date).days if actionable_date and actionable_date < today else 0
+    actionable_date = actionable.date() if hasattr(actionable, "date") else actionable
+    days_overdue = (
+        (today - actionable_date).days
+        if actionable_date and actionable_date < today
+        else 0
+    )
 
     return {
         "item_type": "pendency",
@@ -38,9 +49,9 @@ def _serialize_pendency_group(sku, today):
         "remarks_updated_at": (
             sku.remarks_updated_at.isoformat() if sku.remarks_updated_at else None
         ),
-        "transporter": getattr(sku, 'transporter', None),
+        "transporter": getattr(sku, "transporter", None),
         "days_overdue": days_overdue,
-        "skus": []
+        "skus": [],
     }
 
 
@@ -120,11 +131,11 @@ def get_deadline_dashboard(user_id, user_role):
                     item["ship_by_date"] = (
                         sku.ship_by_date.isoformat() if sku.ship_by_date else None
                     )
-                
+
                 # Keep the original actionable_date around for bucketing later
                 pendency_grouped[ext_order] = {
                     "item": item,
-                    "action_date_val": sku.actionable_date
+                    "action_date_val": sku.actionable_date,
                 }
             else:
                 # Merge and deduplicate remarks if this SKU has different remarks
@@ -134,7 +145,9 @@ def get_deadline_dashboard(user_id, user_role):
                     if not existing_remarks:
                         pendency_grouped[ext_order]["item"]["remarks"] = new_remarks
                     else:
-                        combined = existing_remarks.split('\n') + new_remarks.split('\n')
+                        combined = existing_remarks.split("\n") + new_remarks.split(
+                            "\n"
+                        )
                         seen = set()
                         deduped = []
                         for line in combined:
@@ -142,18 +155,22 @@ def get_deadline_dashboard(user_id, user_role):
                             if line and line not in seen:
                                 seen.add(line)
                                 deduped.append(line)
-                        pendency_grouped[ext_order]["item"]["remarks"] = '\n'.join(deduped)
+                        pendency_grouped[ext_order]["item"]["remarks"] = "\n".join(
+                            deduped
+                        )
 
             # Append SKU details to the group
-            pendency_grouped[ext_order]["item"]["skus"].append({
-                "sku": sku.sku,
-                "total_qty": sku.total_qty,
-                "open_qty": sku.open_qty,
-                "allocated_qty": sku.allocated_qty,
-                "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
-                "product_name": product_name,
-                "image_url": image_url,
-            })
+            pendency_grouped[ext_order]["item"]["skus"].append(
+                {
+                    "sku": sku.sku,
+                    "total_qty": sku.total_qty,
+                    "open_qty": sku.open_qty,
+                    "allocated_qty": sku.allocated_qty,
+                    "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
+                    "product_name": product_name,
+                    "image_url": image_url,
+                }
+            )
 
         pendency_today = []
         pendency_overdue = []
@@ -166,7 +183,11 @@ def get_deadline_dashboard(user_id, user_role):
             if action_date_val is None:
                 pendency_upcoming.append(item)
             else:
-                action_date = action_date_val.date() if hasattr(action_date_val, 'date') else action_date_val
+                action_date = (
+                    action_date_val.date()
+                    if hasattr(action_date_val, "date")
+                    else action_date_val
+                )
                 if action_date == today:
                     pendency_today.append(item)
                 elif action_date < today:
@@ -338,9 +359,7 @@ def add_dashboard_remark(user_id, user_role):
 
             order_skus = OrderSku.query.filter_by(extern_order_no=extern_order_no).all()
             if not order_skus:
-                return APIResponse.respond(
-                    {"message": "Pendency item not found"}, 404
-                )
+                return APIResponse.respond({"message": "Pendency item not found"}, 404)
 
             # Append to existing remarks with timestamp and user
             from datetime import datetime
@@ -355,7 +374,7 @@ def add_dashboard_remark(user_id, user_role):
                 else:
                     order_sku.remarks = new_entry
                 order_sku.remarks_updated_at = datetime.now(pytz.utc)
-                
+
             db.session.commit()
 
             # Clear pendency caches

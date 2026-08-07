@@ -26,6 +26,13 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.user.user import User
 from core import db
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request, send_file
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -537,6 +544,12 @@ def ticket_creation(user_id, user_role):
 def list_all(user_id, user_role):
     try:
         ticket_type = request.args.get("type", "active")
+        location = request.args.get("location")
+        search = request.args.get("search")
+
+        # Pagination params (only meaningful for closed tickets)
+        page = request.args.get("page", 1, type=int)
+        per_page = request.args.get("per_page", 25, type=int)  # 0 means "All"
 
         query = (
             db.select(Ticket)
@@ -544,8 +557,33 @@ def list_all(user_id, user_role):
             .filter(Ticket.parent_id == None)
         )
 
+        if location and location != "All":
+            query = query.filter(Ticket.location == location)
+
+        if search:
+            search_term = f"%{search.lower()}%"
+            owner_alias = aliased(User)
+            requester_alias = aliased(User)
+
+            query = (
+                query
+                .outerjoin(owner_alias, Ticket.owner_id == owner_alias.id)
+                .outerjoin(requester_alias, Ticket.requester_id == requester_alias.id)
+                .filter(
+                    or_(
+                        Ticket.project_name.ilike(search_term),
+                        cast(Ticket.project_id, db.String).ilike(search_term),
+                        owner_alias.name.ilike(search_term),
+                        owner_alias.email.ilike(search_term),
+                        requester_alias.name.ilike(search_term),
+                        requester_alias.email.ilike(search_term),
+                    )
+                )
+            )
+
         if ticket_type == "closed":
             query = query.filter(Ticket.status.in_(["Completed", "Cancelled"]))
+            query = query.order_by(Ticket.project_id.desc())
         else:
             query = query.filter(
                 or_(
@@ -553,12 +591,27 @@ def list_all(user_id, user_role):
                     Ticket.status == None,
                 )
             )
+            query = query.order_by(Ticket.created_at.desc())
 
-        query = query.order_by(Ticket.created_at.desc())
+        # ── For closed tickets: paginate; for active: return all ─────────────
+        if ticket_type == "closed":
+            # Count total matching rows (cheap scalar query)
+            count_query = db.select(func.count()).select_from(query.subquery())
+            total_items = db.session.execute(count_query).scalar()
+
+            if per_page and per_page > 0:
+                total_pages = math.ceil(total_items / per_page) if total_items else 1
+                page = max(1, min(page, total_pages))
+                offset = (page - 1) * per_page
+                query = query.limit(per_page).offset(offset)
+            else:
+                # per_page == 0 means "All"
+                total_pages = 1
+                page = 1
 
         root_tickets = db.session.execute(query).scalars().all()
 
-        if not root_tickets:
+        if not root_tickets and ticket_type == "active":
             return APIResponse.respond({"message": "No Tickets in the database"}, 204)
 
         sub_counts = dict(
@@ -584,7 +637,6 @@ def list_all(user_id, user_role):
                 .all()
             )
 
-            # Bulk query to find which files have new carton labels (O(1) query)
             file_ids = [mf.id for mf in myntra_files]
             carton_labels = (
                 db.session.query(MyntraSjitCartonLabel.file_id)
@@ -645,8 +697,7 @@ def list_all(user_id, user_role):
                     if t.channel == "Myntra-Sjit"
                     else None
                 ),
-                "parent_id": t.parent_id,  # Must include for recursion logic
-                # 🌟 NEW: Check if this ticket has any children
+                "parent_id": t.parent_id,
                 "has_sub_tickets": sub_counts.get(t.project_id, 0) > 0,
                 "sub_ticket_count": sub_counts.get(t.project_id, 0),
                 "skus": [
@@ -664,6 +715,24 @@ def list_all(user_id, user_role):
 
         serialized_tickets = [serialize_ticket_for_list(t) for t in root_tickets]
 
+        # For closed tickets, return a standard pagination envelope
+        if ticket_type == "closed":
+            effective_per_page = per_page if per_page and per_page > 0 else total_items
+            return APIResponse.respond(
+                {
+                    "tickets": serialized_tickets,
+                    "pagination": {
+                        "total_items": total_items,
+                        "total_pages": total_pages,
+                        "current_page": page,
+                        "per_page": effective_per_page,
+                        "has_next": page < total_pages,
+                        "has_prev": page > 1,
+                    },
+                },
+                200,
+            )
+
         return APIResponse.respond(serialized_tickets, 200)
 
     except Exception as e:
@@ -671,6 +740,7 @@ def list_all(user_id, user_role):
 
 
 # Assuming get_available_sku_qty helper function is available and correct
+
 
 
 @ticket_resources.route(
@@ -3386,7 +3456,9 @@ def get_production_tickets(user_id, user_role):
                             "sku_id": ts.sku_id,
                             "sku_code": ts.sku.sku if ts.sku else "N/A",
                             "product_name": ts.sku.name if ts.sku else "Unknown",
-                            "image_url": ts.sku.image_url if ts.sku else None,
+                            "image_url": (
+                                safe_image_url(ts.sku.image_url) if ts.sku else None
+                            ),
                             "uom": ts.uom
                             or (ts.sku.unit_of_measure if ts.sku else "Nos"),
                             "qty": ts.qty,
@@ -3454,7 +3526,7 @@ def get_production_ticket_detail(user_id, user_role, ticket_id):
                     "sku_id": ts.sku_id,
                     "sku_code": ts.sku.sku if ts.sku else "N/A",
                     "product_name": ts.sku.name if ts.sku else "Unknown",
-                    "image_url": ts.sku.image_url if ts.sku else None,
+                    "image_url": safe_image_url(ts.sku.image_url) if ts.sku else None,
                     "description": ts.sku.description if ts.sku else None,
                     "uom": ts.uom or (ts.sku.unit_of_measure if ts.sku else "Nos"),
                     "qty": ts.qty,
@@ -3814,7 +3886,7 @@ def get_unallocated_production_skus(user_id, user_role):
         req_user = User.get_by_id(user_id)
         location = request.args.get("location")
         if user_role not in [1, 7] or not location:
-            location = getattr(req_user, 'location', 'Ahmedabad')
+            location = getattr(req_user, "location", "Ahmedabad")
 
         stmt = (
             db.session.query(
@@ -3910,7 +3982,9 @@ def get_unallocated_production_skus(user_id, user_role):
                     "sku_id": ticket_sku.sku_id,
                     "sku_code": (product.sku if product else "N/A"),
                     "product_name": (product.name if product else "Unknown"),
-                    "image_url": (product.image_url if product else None),
+                    "image_url": (
+                        safe_image_url(product.image_url) if product else None
+                    ),
                     "description": (product.description if product else None),
                     "uom": (
                         ticket_sku.uom
@@ -4229,54 +4303,58 @@ def get_my_overdue_tickets(user_id, user_role):
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 @ticket_resources.route("/export-vinculum-adj/<int:ticket_id>", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def export_vinculum_adj(user_id, user_role, ticket_id):
     try:
         from core.models.product.BOMMaterial import BOMMaterial
-        
+
         ticket = Ticket.query.get(ticket_id)
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
-        
+
         # Group quantities by SKU so duplicates are summed
         component_aggregates = {}
         for ticket_sku in ticket.skus:
             prod = ticket_sku.sku
             if not prod:
                 continue
-                
+
             from core.models.product.category.category import productCategory
+
             cat = None
             if prod.category:
                 cat = productCategory.query.get(prod.category)
-                
-            is_sets = cat and cat.code and cat.code.lower() == 'sets'
-            
+
+            is_sets = cat and cat.code and cat.code.lower() == "sets"
+
             if prod.is_bundle or is_sets:
                 boms = BOMMaterial.query.filter_by(parent_id=prod.id).all()
                 for bom in boms:
                     comp = bom.component
                     # Only add if the component is Finished Goods
-                    if comp and getattr(comp, 'type', None):
-                        comp_type_val = getattr(comp.type, 'value', str(comp.type)).lower()
+                    if comp and getattr(comp, "type", None):
+                        comp_type_val = getattr(
+                            comp.type, "value", str(comp.type)
+                        ).lower()
                         if comp_type_val == "finished goods":
                             sku_str = comp.sku if comp else ""
                             qty = bom.qty_per_unit * ticket_sku.qty
-                            
+
                             if sku_str in component_aggregates:
                                 component_aggregates[sku_str]["Qty"] += qty
                             else:
                                 component_aggregates[sku_str] = {
                                     "SKU": sku_str,
                                     "Adjusted Bin": comp.bin if comp else "",
-                                    "Qty": qty
+                                    "Qty": qty,
                                 }
             else:
                 # If it's a regular product (not bundle/sets), add it if it is a Finished Good
-                if getattr(prod, 'type', None):
-                    prod_type_val = getattr(prod.type, 'value', str(prod.type)).lower()
+                if getattr(prod, "type", None):
+                    prod_type_val = getattr(prod.type, "value", str(prod.type)).lower()
                     if prod_type_val == "finished goods":
                         sku_str = prod.sku
                         qty = ticket_sku.qty
@@ -4286,45 +4364,69 @@ def export_vinculum_adj(user_id, user_role, ticket_id):
                             component_aggregates[sku_str] = {
                                 "SKU": sku_str,
                                 "Adjusted Bin": prod.bin if prod.bin else "",
-                                "Qty": qty
+                                "Qty": qty,
                             }
-                                
+
         rows = list(component_aggregates.values())
-        
+
         wb = Workbook()
         ws = wb.active
         ws.title = "Vinculum Adj"
-        
+
         headers = [
-            "Stock adj Mode", "SKU", "Adjusted Bin", "ID", "Qty", 
-            "Reason", "Remarks", "IMEI No", "Lottable01", "Lottable02", 
-            "Lottable03", "Lottable04", "Lottable05", "Lottable06", "Lot", "LocCode"
+            "Stock adj Mode",
+            "SKU",
+            "Adjusted Bin",
+            "ID",
+            "Qty",
+            "Reason",
+            "Remarks",
+            "IMEI No",
+            "Lottable01",
+            "Lottable02",
+            "Lottable03",
+            "Lottable04",
+            "Lottable05",
+            "Lottable06",
+            "Lot",
+            "LocCode",
         ]
         ws.append(headers)
-        
+
         for row in rows:
-            ws.append([
-                "Inventory Reduce",
-                row.get("SKU"),
-                row.get("Adjusted Bin"),
-                "",
-                row.get("Qty"),
-                "misc",
-                "", "", "", "", "", "", "", "", "", ""
-            ])
-            
+            ws.append(
+                [
+                    "Inventory Reduce",
+                    row.get("SKU"),
+                    row.get("Adjusted Bin"),
+                    "",
+                    row.get("Qty"),
+                    "misc",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            )
+
         output = BytesIO()
         wb.save(output)
         output.seek(0)
-        
+
         filename = f"Vinculum_Adj_Ticket_{ticket_id}.xlsx"
-        
+
         return send_file(
             output,
             as_attachment=True,
             download_name=filename,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
-        
+
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

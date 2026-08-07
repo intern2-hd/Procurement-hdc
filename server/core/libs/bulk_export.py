@@ -3,6 +3,13 @@ import io
 from flask import Response
 from sqlalchemy import text
 
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 
@@ -225,7 +232,7 @@ def _export_with_single_query():
                 row.asin or "",
                 row.nykaa_style_id or "",
                 row.nykaa_fashion_style_id or "",
-                row.image_url or "",
+                safe_image_url(row.image_url) or "",
                 row.tag_names or "",
                 row.tag_owners or "",
                 row.fabric_names or "",

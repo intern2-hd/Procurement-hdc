@@ -2,6 +2,13 @@ import tempfile
 import os
 import pandas as pd
 from lxml import etree
+from core.libs.azure_blob import get_sas_url
+
+
+def safe_image_url(url):
+    return get_sas_url(url, is_image=True) if url else None
+
+
 from flask import Blueprint, request
 from sqlalchemy import text, case
 from core import db
@@ -499,7 +506,7 @@ def get_order(user_id, user_role, barcode):
                 {
                     "sku": item.product.sku,
                     "name": item.product.name,
-                    "image_url": item.product.image_url,
+                    "image_url": safe_image_url(item.product.image_url),
                 }
             )
 
@@ -583,7 +590,7 @@ def order_enquiry(user_id, user_role, query):
                     {
                         "sku": item.product.sku,
                         "name": item.product.name,
-                        "image": item.product.image_url,
+                        "image": safe_image_url(item.product.image_url),
                         "qty": 1,  # Since each row in packing_order_items is 1 unit
                     }
                 )
@@ -766,7 +773,9 @@ def get_picklist_summary(user_id, user_role):
                 PackingPicklist.status,
                 db.func.sum(PackingPicklistItem.total_qty).label("total"),
                 db.func.sum(PackingPicklistItem.picked_qty).label("picked"),
-                db.func.sum(PackingPicklistItem.label_missing_qty).label("label_issues"),
+                db.func.sum(PackingPicklistItem.label_missing_qty).label(
+                    "label_issues"
+                ),
             )
             .join(PackingPicklistItem)
             .filter(PackingPicklist.status == "pending")
@@ -775,9 +784,12 @@ def get_picklist_summary(user_id, user_role):
         )
 
         # Count total matching records (before pagination)
-        total = db.session.query(db.func.count(PackingPicklist.id)).filter(
-            PackingPicklist.status == "pending"
-        ).scalar() or 0
+        total = (
+            db.session.query(db.func.count(PackingPicklist.id))
+            .filter(PackingPicklist.status == "pending")
+            .scalar()
+            or 0
+        )
 
         # Apply pagination (limit=-1 means fetch all)
         if limit == -1:
@@ -1019,7 +1031,9 @@ def get_manifest_summary(user_id, user_role):
                 manifest_orders.c.total_orders,
                 manifest_orders.c.packed_orders,
                 manifest_orders.c.total_qty,
-                db.func.coalesce(manifest_issues.c.image_issues, 0).label("image_issues"),
+                db.func.coalesce(manifest_issues.c.image_issues, 0).label(
+                    "image_issues"
+                ),
             )
             .outerjoin(
                 manifest_issues,
@@ -1029,9 +1043,12 @@ def get_manifest_summary(user_id, user_role):
         )
 
         # Count total distinct manifests (before pagination)
-        total = db.session.query(
-            db.func.count(db.distinct(PackingOrder.manifest_no))
-        ).filter(PackingOrder.status == "pending").scalar() or 0
+        total = (
+            db.session.query(db.func.count(db.distinct(PackingOrder.manifest_no)))
+            .filter(PackingOrder.status == "pending")
+            .scalar()
+            or 0
+        )
 
         # Apply pagination
         if limit == -1:
@@ -1402,9 +1419,7 @@ def mark_transporter_picked(user_id, user_role):
         return HDCoError.server_error(error=e, rollback_db=True)
 
 
-@packing_resources.route(
-    "/mark-all-packed", methods=["POST"], strict_slashes=False
-)
+@packing_resources.route("/mark-all-packed", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 8, 9, 10, 11])
 def mark_all_packed_by_date(user_id, user_role):
@@ -1541,17 +1556,13 @@ def mark_all_picklists_picked_by_date(user_id, user_role):
                 PackingPicklist.status == PicklistStatusEnum.pending,
                 PackingPicklist.created_at <= cutoff_date,
             )
-            .update(
-                {"status": PicklistStatusEnum.picked}, synchronize_session=False
-            )
+            .update({"status": PicklistStatusEnum.picked}, synchronize_session=False)
         )
 
         db.session.commit()
 
         return APIResponse.respond(
-            {
-                "message": f"{updated} picklist(s) marked as picked up to {date_str}"
-            },
+            {"message": f"{updated} picklist(s) marked as picked up to {date_str}"},
             200,
         )
 
