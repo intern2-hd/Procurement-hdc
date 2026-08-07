@@ -60,6 +60,7 @@ from core.models.Project.Hamleys_Vinculam import (
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
 
 from difflib import SequenceMatcher
+from core.libs.azure_blob import get_sas_url
 
 
 Hamleys_file_processing_resources = Blueprint(
@@ -276,7 +277,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         else None
                     ),
                     "uploaded_by": file_record.uploaded_by,
-                    "generated_excel_url": file_record.generated_excel_url,
+                    "generated_excel_url": get_sas_url(file_record.generated_excel_url),
                     "generated_excel_filename": file_record.generated_excel_filename,
                     "is_dispatched_approved": file_record.is_dispatched_approved,
                     "approval_remarks": file_record.approval_remarks,
@@ -524,7 +525,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Hamleys Excel generated & uploaded successfully",
-                "excel_url": excel_url,
+                "excel_url": get_sas_url(excel_url),
             },
             200,
         )
@@ -686,7 +687,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
                 "message": "Hamleys Vinculum invoice processed successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": view_url},
+                "pdf": {"view_url": get_sas_url(view_url)},
             },
             200,
         )
@@ -725,7 +726,7 @@ def get_hamleys_vinculum_comparison(user_id, user_role, hamleys_file_id):
                 "comparison": invoice_data.comparison_result,
                 "uploaded_at": invoice.uploaded_at,
                 "pdf": {
-                    "view_url": invoice.invoice_url,
+                    "view_url": get_sas_url(invoice.invoice_url),
                     "filename": invoice.invoice_filename,
                 },
             },
@@ -987,7 +988,7 @@ def get_hamleys_ewaybill_comparison(user_id, user_role, file_id):
                 "comparison": eway_data.comparison_result,
                 "uploaded_at": eway_bill.uploaded_at,
                 "file": {
-                    "view_url": eway_bill.bill_url,
+                    "view_url": get_sas_url(eway_bill.bill_url),
                     "filename": eway_bill.bill_filename,
                 },
                 "raw_extracted": eway_data.raw_extracted,

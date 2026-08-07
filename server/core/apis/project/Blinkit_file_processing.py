@@ -71,6 +71,7 @@ def allowed_file(filename):
     )
     return "." in filename and filename.rsplit(".", 1)[1].lower() in allowed
 
+
 @Blinkit_file_processing_resources.route(
     "/upload/<int:ticket_id>", methods=["POST"], strict_slashes=False
 )
@@ -96,9 +97,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # Create OneDrive Folder
         # ---------------------------------------------------
         folder_id = ensure_nested_folder(
-            token,
-            "demo_blinkit_file",
-            f"ticket_{ticket_id}"
+            token, "demo_blinkit_file", f"ticket_{ticket_id}"
         )
 
         # ---------------------------------------------------
@@ -112,11 +111,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
             else ""
         )
 
-        clean_base_name = (
-            original_filename
-            .rsplit(".", 1)[0]
-            .replace(" ", "_")
-        )
+        clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
 
         unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
 
@@ -148,11 +143,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
                 pdf_path = os.path.join(temp_dir, pdf_name)
 
-                img.save(
-                    pdf_path,
-                    "PDF",
-                    resolution=100.0
-                )
+                img.save(pdf_path, "PDF", resolution=100.0)
 
                 # remove old image
                 os.remove(temp_path)
@@ -162,11 +153,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
             except Exception as e:
                 return APIResponse.respond(
-                    {
-                        "message": "Invalid image file",
-                        "error": str(e)
-                    },
-                    400
+                    {"message": "Invalid image file", "error": str(e)}, 400
                 )
 
         # ---------------------------------------------------
@@ -192,10 +179,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
         public_link_data = get_public_link(token, item_id)
 
-        view_url = (
-            public_link_data["link"]["webUrl"]
-            .split("?")[0]
-        )
+        view_url = public_link_data["link"]["webUrl"].split("?")[0]
 
         download_url = view_url + "?download=1"
 
@@ -216,11 +200,15 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # ---------------------------------------------------
         # Save Excel Rows (BULK OPTIMIZED)
         # ---------------------------------------------------
-        item_codes = list(set([row.get("item_code") for row in rows if row.get("item_code")]))
-        
+        item_codes = list(
+            set([row.get("item_code") for row in rows if row.get("item_code")])
+        )
+
         product_map = {}
         if item_codes:
-            products = Product.query.filter(Product.blinkit_item_code.in_(item_codes)).all()
+            products = Product.query.filter(
+                Product.blinkit_item_code.in_(item_codes)
+            ).all()
             product_map = {p.blinkit_item_code: p.id for p in products}
 
         items_to_add = []
@@ -257,8 +245,8 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {
                 "file_id": file_record.id,
-                "file_url": view_url,
-                "download_url": download_url,
+                "file_url": get_sas_url(view_url),
+                "download_url": get_sas_url(download_url),
                 "rows_inserted": len(rows),
             },
             201,
@@ -270,10 +258,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         if temp_path and os.path.exists(temp_path):
             os.remove(temp_path)
 
-        return HDCoError.server_error(
-            rollback_db=True,
-            error=e
-        )
+        return HDCoError.server_error(rollback_db=True, error=e)
 
 
 @Blinkit_file_processing_resources.route("get/<int:ticket_id>", methods=["GET"])
@@ -292,7 +277,12 @@ def get_blinkit_file(user_id, user_role, ticket_id):
 
         # Fetch All Items with Product joined
         from sqlalchemy.orm import joinedload
-        items = BlinkitFileItem.query.options(joinedload(BlinkitFileItem.product)).filter_by(file_id=file_record.id).all()
+
+        items = (
+            BlinkitFileItem.query.options(joinedload(BlinkitFileItem.product))
+            .filter_by(file_id=file_record.id)
+            .all()
+        )
 
         total_qty = sum((i.qty or 0) for i in items)
         charge_per_qty = 0
@@ -301,22 +291,34 @@ def get_blinkit_file(user_id, user_role, ticket_id):
 
         response_data = {
             "file_id": file_record.id,
-            "file_url": file_record.file_path,
+            "file_url": get_sas_url(file_record.file_path),
             "original_filename": file_record.original_filename,
             "uploaded_at": file_record.uploaded_at,
             "uploaded_by": file_record.uploaded_by,
-            "uploaded_pdf_url": file_record.uploaded_pdf_url,
+            "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
             "uploaded_pdf_onedrive_id": file_record.uploaded_pdf_onedrive_id,
             "warehouse_name": file_record.warehouse_name,
             "is_dispatched_approved": file_record.is_dispatched_approved,
-            "dispatched_approved_at": file_record.dispatched_approved_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.dispatched_approved_at else None,
+            "dispatched_approved_at": (
+                file_record.dispatched_approved_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                if file_record.dispatched_approved_at
+                else None
+            ),
             "approval_remarks": file_record.approval_remarks,
             "courier_charges": file_record.courier_charges,
             "courier_charges_added_by": file_record.courier_charges_added_by,
-            "courier_charges_added_at": file_record.courier_charges_added_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.courier_charges_added_at else None,
+            "courier_charges_added_at": (
+                file_record.courier_charges_added_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                if file_record.courier_charges_added_at
+                else None
+            ),
             "security_otp": file_record.security_otp,
-            "otp_generated_at": file_record.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if file_record.otp_generated_at else None,
+            "otp_generated_at": (
+                file_record.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                if file_record.otp_generated_at
+                else None
+            ),
             "total_qty": total_qty,
             "charge_per_qty": round(charge_per_qty, 4),
             "items": [
@@ -331,7 +333,7 @@ def get_blinkit_file(user_id, user_role, ticket_id):
                     "mrp": i.mrp,
                     "barcode": i.barcode,
                     "product_description": i.product_description,
-                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2)
+                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2),
                 }
                 for i in items
             ],
@@ -472,8 +474,8 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
                 "file_id": file_id,
                 "extracted": extracted,
                 "pdf": {
-                    "view_url": view_url,
-                    "download_url": download_url,
+                    "view_url": get_sas_url(view_url),
+                    "download_url": get_sas_url(download_url),
                     "filename": safe_filename,
                     "onedrive_id": uploaded_item_id,
                 },
@@ -760,7 +762,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Excel generated & uploaded successfully",
-                "excel_url": excel_url,
+                "excel_url": get_sas_url(excel_url),
             },
             200,
         )
@@ -790,10 +792,10 @@ def get_generated_excel(user_id, user_role, file_id):
             {
                 "file_id": file.id,
                 "ticket_id": file.ticket_id,
-                "generated_excel_url": file.generated_excel_url,
+                "generated_excel_url": get_sas_url(file.generated_excel_url),
                 "generated_excel_onedrive_id": file.generated_excel_onedrive_id,
                 "generated_excel_filename": file.generated_excel_filename,
-                "uploaded_pdf_url": file.uploaded_pdf_url,
+                "uploaded_pdf_url": get_sas_url(file.uploaded_pdf_url),
                 "uploaded_pdf_filename": file.uploaded_pdf_filename,
                 "uploaded_pdf_onedrive_id": file.uploaded_pdf_onedrive_id,
             },
@@ -916,10 +918,12 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 uploaded_by=user_id,
             )
             db.session.add(invoice)
-            
+
         db.session.flush()
 
-        invoice_data = VinculumInvoiceData.query.filter_by(vinculum_invoice_id=invoice.id).first()
+        invoice_data = VinculumInvoiceData.query.filter_by(
+            vinculum_invoice_id=invoice.id
+        ).first()
         if invoice_data:
             invoice_data.ro_number = extracted.get("ro_number")
             invoice_data.ship_address = extracted.get("ship_address")
@@ -936,7 +940,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 raw_extracted=extracted,
             )
             db.session.add(invoice_data)
-            
+
         db.session.flush()  # Ensure invoice_data is available for comparison save
 
         # ---------------- 4. PERFORM COMPARISON (New Merged Logic) ----------------
@@ -952,7 +956,10 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                     "invoice_id": invoice.id,
                     "extracted": invoice_data.raw_extracted,
                     "comparison": None,
-                    "pdf": {"view_url": view_url, "filename": pdf_file.filename},
+                    "pdf": {
+                        "view_url": get_sas_url(view_url),
+                        "filename": pdf_file.filename,
+                    },
                 },
                 200,
             )
@@ -1039,7 +1046,10 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 "invoice_id": invoice.id,
                 "extracted": invoice_data.raw_extracted,
                 "comparison": comparison,  # Return comparison data directly
-                "pdf": {"view_url": view_url, "filename": pdf_file.filename},
+                "pdf": {
+                    "view_url": get_sas_url(view_url),
+                    "filename": pdf_file.filename,
+                },
             },
             200,
         )
@@ -1081,7 +1091,7 @@ def get_vinculum_comparison(user_id, user_role, file_id):
                 "comparison": invoice_data.comparison_result,
                 "uploaded_at": invoice.uploaded_at,
                 "pdf": {
-                    "view_url": invoice.invoice_url,
+                    "view_url": get_sas_url(invoice.invoice_url),
                     "filename": invoice.invoice_filename,
                 },
             },
@@ -1254,7 +1264,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
                 uploaded_by=user_id,
             )
             db.session.add(eway_bill)
-            
+
         db.session.flush()
 
         # ------------------------------
@@ -1321,7 +1331,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
                 "eway_bill_no": eway_bill.eway_bill_no,
                 "extracted": extracted,
                 "file": {
-                    "view_url": view_url,
+                    "view_url": get_sas_url(view_url),
                     "filename": uploaded_file.filename,
                     "onedrive_id": uploaded_item_id,
                 },
@@ -1363,7 +1373,7 @@ def get_ewaybill_comparison(user_id, user_role, file_id):
                 "comparison": eway_data.comparison_result,
                 "uploaded_at": eway_bill.uploaded_at,
                 "file": {
-                    "view_url": eway_bill.bill_url,
+                    "view_url": get_sas_url(eway_bill.bill_url),
                     "filename": eway_bill.bill_filename,
                 },
             },
@@ -1498,17 +1508,19 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
         )
 
         db.session.commit()
-        return APIResponse.respond(
-            {"message": "Successfully Approved Dispatch"}, 200
-        )
+        return APIResponse.respond({"message": "Successfully Approved Dispatch"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
+
 import random
 import string
 
-@Blinkit_file_processing_resources.route("/add-courier-charges/<int:file_id>", methods=["POST"])
+
+@Blinkit_file_processing_resources.route(
+    "/add-courier-charges/<int:file_id>", methods=["POST"]
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def add_courier_charges(user_id, user_role, file_id):
@@ -1524,11 +1536,14 @@ def add_courier_charges(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
         if not blinkit_file.is_dispatched_approved:
-            return APIResponse.respond({"message": "Ticket must be approved before adding courier charges"}, 400)
+            return APIResponse.respond(
+                {"message": "Ticket must be approved before adding courier charges"},
+                400,
+            )
 
         # Generate OTP
         otp = "".join(random.choices(string.digits, k=6))
-        
+
         blinkit_file.courier_charges = float(courier_charges)
         blinkit_file.courier_charges_added_by = user_id
         blinkit_file.courier_charges_added_at = get_ist_now()
@@ -1537,10 +1552,10 @@ def add_courier_charges(user_id, user_role, file_id):
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "Courier charges added and OTP generated",
-            "security_otp": otp
-        }, 200)
+        return APIResponse.respond(
+            {"message": "Courier charges added and OTP generated", "security_otp": otp},
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -1552,28 +1567,41 @@ def add_courier_charges(user_id, user_role, file_id):
 def get_ready_for_security(user_id, user_role):
     try:
         # Fetch all Blinkit files with Excel generated but ticket not dispatched
-        files = BlinkitFile.query.join(Ticket).filter(
-            BlinkitFile.generated_excel_url.isnot(None),
-            Ticket.is_dispatched == False,
-            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
-        ).all()
+        files = (
+            BlinkitFile.query.join(Ticket)
+            .filter(
+                BlinkitFile.generated_excel_url.isnot(None),
+                Ticket.is_dispatched == False,
+                Ticket.status.notin_(
+                    ["Completed", "Cancelled", "completed", "cancelled"]
+                ),
+            )
+            .all()
+        )
 
         results = []
         from core.models.Project.Ticket_carton import TicketCarton
+
         for f in files:
             cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
             total_cartons_count = len(cartons)
             unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
-            results.append({
-                "file_id": f.id,
-                "ticket_id": f.ticket_id,
-                "project_name": f.ticket.project_name,
-                "courier_charges": f.courier_charges,
-                "otp_generated_at": f.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.otp_generated_at else None,
-                "approved_by": f.dispatched_approved_by,
-                "total_cartons_count": total_cartons_count,
-                "unscanned_cartons_count": unscanned_cartons_count,
-            })
+            results.append(
+                {
+                    "file_id": f.id,
+                    "ticket_id": f.ticket_id,
+                    "project_name": f.ticket.project_name,
+                    "courier_charges": f.courier_charges,
+                    "otp_generated_at": (
+                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if f.otp_generated_at
+                        else None
+                    ),
+                    "approved_by": f.dispatched_approved_by,
+                    "total_cartons_count": total_cartons_count,
+                    "unscanned_cartons_count": unscanned_cartons_count,
+                }
+            )
 
         return APIResponse.respond({"data": results}, 200)
     except Exception as e:
@@ -1600,11 +1628,17 @@ def verify_security_otp(user_id, user_role, file_id):
 
         # Validate that all cartons (if any) have been scanned
         from core.models.Project.Ticket_carton import TicketCarton
+
         cartons = TicketCarton.query.filter_by(ticket_id=blinkit_file.ticket_id).all()
         if cartons:
             unscanned_count = sum(1 for c in cartons if not c.is_scanned)
             if unscanned_count > 0:
-                return APIResponse.respond({"message": f"{unscanned_count} carton(s) have not been scanned by security."}, 400)
+                return APIResponse.respond(
+                    {
+                        "message": f"{unscanned_count} carton(s) have not been scanned by security."
+                    },
+                    400,
+                )
 
         # Mark ticket as dispatched
         ticket = Ticket.query.get(blinkit_file.ticket_id)
@@ -1612,7 +1646,7 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched = True
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
-            
+
             # Mark the ticket as Completed
             ticket.status = "Completed"
             ticket.state = "completed"
@@ -1621,15 +1655,18 @@ def verify_security_otp(user_id, user_role, file_id):
             db.session.query(Ticket).filter(
                 Ticket.parent_id == ticket.project_id
             ).update(
-                {"status": "Completed", "state": "completed"}, 
-                synchronize_session=False
+                {"status": "Completed", "state": "completed"}, synchronize_session=False
             )
-            
+
             # Add to activity log
             from core.models.user.user import User
+
             updater = User.query.get(user_id)
             updater_email = updater.email if updater else f"User {user_id}"
-            ticket.add_log(f"Ticket dispatched from security gate via OTP and marked Completed", updater_email)
+            ticket.add_log(
+                f"Ticket dispatched from security gate via OTP and marked Completed",
+                updater_email,
+            )
 
         db.session.commit()
 
@@ -1638,8 +1675,10 @@ def verify_security_otp(user_id, user_role, file_id):
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
+
 from datetime import datetime
 import os
+
 
 @Blinkit_file_processing_resources.route("/courier-allocation-report", methods=["GET"])
 def get_courier_allocation_report():
@@ -1651,28 +1690,29 @@ def get_courier_allocation_report():
     try:
         api_key = request.headers.get("X-API-KEY")
         expected_key = os.environ.get("DATA_SCIENTIST_API_KEY", "HD_DATA_2026_SECRET")
-        
+
         if not api_key or api_key != expected_key:
             return APIResponse.respond({"message": "Unauthorized API Key"}, 401)
 
-        start_date_str = request.args.get('start_date')
-        end_date_str = request.args.get('end_date')
+        start_date_str = request.args.get("start_date")
+        end_date_str = request.args.get("end_date")
 
         query = BlinkitFile.query.join(Ticket).filter(
-            BlinkitFile.courier_charges.isnot(None),
-            BlinkitFile.courier_charges > 0
+            BlinkitFile.courier_charges.isnot(None), BlinkitFile.courier_charges > 0
         )
 
         if start_date_str:
             try:
-                start_date = datetime.fromisoformat(start_date_str.replace('Z', '+00:00'))
+                start_date = datetime.fromisoformat(
+                    start_date_str.replace("Z", "+00:00")
+                )
                 query = query.filter(BlinkitFile.courier_charges_added_at >= start_date)
             except ValueError:
                 pass
-                
+
         if end_date_str:
             try:
-                end_date = datetime.fromisoformat(end_date_str.replace('Z', '+00:00'))
+                end_date = datetime.fromisoformat(end_date_str.replace("Z", "+00:00"))
                 query = query.filter(BlinkitFile.courier_charges_added_at <= end_date)
             except ValueError:
                 pass
@@ -1680,44 +1720,57 @@ def get_courier_allocation_report():
         # Order by latest first
         query = query.order_by(BlinkitFile.courier_charges_added_at.desc())
         files = query.all()
-        
+
         report_data = []
 
         for f in files:
             items = BlinkitFileItem.query.filter_by(file_id=f.id).all()
             total_qty = sum((i.qty or 0) for i in items)
-            
+
             charge_per_qty = 0
             if total_qty > 0 and f.courier_charges:
                 charge_per_qty = f.courier_charges / total_qty
 
             items_list = []
             for i in items:
-                items_list.append({
-                    "sku_name": i.product.sku if i.product else i.item_code,
-                    "qty": i.qty or 0,
-                    "allocated_courier_charge": round((i.qty or 0) * charge_per_qty, 2)
-                })
+                items_list.append(
+                    {
+                        "sku_name": i.product.sku if i.product else i.item_code,
+                        "qty": i.qty or 0,
+                        "allocated_courier_charge": round(
+                            (i.qty or 0) * charge_per_qty, 2
+                        ),
+                    }
+                )
 
-            report_data.append({
-                "ticket_id": f.ticket_id,
-                "warehouse_name": f.warehouse_name,
-                "total_courier_charges": f.courier_charges,
-                "total_qty": total_qty,
-                "charge_per_qty": round(charge_per_qty, 4),
-                "date_added": f.courier_charges_added_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.courier_charges_added_at else None,
-                "items": items_list
-            })
+            report_data.append(
+                {
+                    "ticket_id": f.ticket_id,
+                    "warehouse_name": f.warehouse_name,
+                    "total_courier_charges": f.courier_charges,
+                    "total_qty": total_qty,
+                    "charge_per_qty": round(charge_per_qty, 4),
+                    "date_added": (
+                        f.courier_charges_added_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if f.courier_charges_added_at
+                        else None
+                    ),
+                    "items": items_list,
+                }
+            )
 
         return APIResponse.respond({"data": report_data}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
 from core.models.Project.Ticket_carton import TicketCarton
 from core.models.Project.Ticket_carton_item import TicketCartonItem
 import random
 import string
+from core.libs.azure_blob import get_sas_url
+
 
 @Blinkit_file_processing_resources.route("/cartons/<int:ticket_id>", methods=["POST"])
 @check_jwt
@@ -1727,22 +1780,22 @@ def create_carton(user_id, user_role, ticket_id):
         data = request.get_json()
         items = data.get("items", [])
         print("items", items)
-        
+
         if not items:
-            return APIResponse.respond({"message": "Items are required to create a carton"}, 400)
-            
+            return APIResponse.respond(
+                {"message": "Items are required to create a carton"}, 400
+            )
+
         existing_count = TicketCarton.query.filter_by(ticket_id=ticket_id).count()
         next_num = existing_count + 1
         barcode_str = f"BOX-{ticket_id}-{next_num:04d}"
-        
+
         new_carton = TicketCarton(
-            ticket_id=ticket_id,
-            barcode=barcode_str,
-            created_by=user_id
+            ticket_id=ticket_id, barcode=barcode_str, created_by=user_id
         )
         db.session.add(new_carton)
         db.session.flush()
-        
+
         for item in items:
             ticket_sku_id = item.get("ticket_sku_id")
             sku_id = item.get("sku_id")
@@ -1750,7 +1803,10 @@ def create_carton(user_id, user_role, ticket_id):
 
             if not ticket_sku_id and sku_id:
                 from core.models.Project.Ticket_sku import TicketSku
-                tsku = TicketSku.query.filter_by(ticket_id=ticket_id, sku_id=sku_id).first()
+
+                tsku = TicketSku.query.filter_by(
+                    ticket_id=ticket_id, sku_id=sku_id
+                ).first()
                 if not tsku:
                     tsku = TicketSku(ticket_id=ticket_id, sku_id=sku_id, qty=0)
                     db.session.add(tsku)
@@ -1758,17 +1814,24 @@ def create_carton(user_id, user_role, ticket_id):
                 ticket_sku_id = tsku.id
 
             if not ticket_sku_id:
-                return APIResponse.respond({"message": "Invalid item mapping, missing SKU ID"}, 400)
+                return APIResponse.respond(
+                    {"message": "Invalid item mapping, missing SKU ID"}, 400
+                )
 
             carton_item = TicketCartonItem(
-                carton_id=new_carton.id,
-                ticket_sku_id=ticket_sku_id,
-                qty=qty
+                carton_id=new_carton.id, ticket_sku_id=ticket_sku_id, qty=qty
             )
             db.session.add(carton_item)
-            
+
         db.session.commit()
-        return APIResponse.respond({"message": "Carton created", "barcode": barcode_str, "carton_id": new_carton.id}, 201)
+        return APIResponse.respond(
+            {
+                "message": "Carton created",
+                "barcode": barcode_str,
+                "carton_id": new_carton.id,
+            },
+            201,
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -1780,36 +1843,78 @@ def get_cartons(user_id, user_role, ticket_id):
     try:
         from sqlalchemy.orm import joinedload
         from core.models.Project.Ticket_sku import TicketSku
-        cartons = TicketCarton.query.filter_by(ticket_id=ticket_id).options(
-            joinedload(TicketCarton.items).joinedload(TicketCartonItem.ticket_sku).joinedload(TicketSku.sku)
-        ).all()
+
+        cartons = (
+            TicketCarton.query.filter_by(ticket_id=ticket_id)
+            .options(
+                joinedload(TicketCarton.items)
+                .joinedload(TicketCartonItem.ticket_sku)
+                .joinedload(TicketSku.sku)
+            )
+            .all()
+        )
         result = []
         for c in cartons:
             items_data = []
             for i in c.items:
-                items_data.append({
-                    "id": i.id,
-                    "ticket_sku_id": i.ticket_sku_id,
-                    "qty": i.qty,
-                    "sku_name": i.ticket_sku.sku.sku if i.ticket_sku and i.ticket_sku.sku else None,
-                    "product_name": i.ticket_sku.sku.name if i.ticket_sku and i.ticket_sku.sku else "",
-                    "mrp": i.ticket_sku.sku.mrp if i.ticket_sku and i.ticket_sku.sku else "",
-                    "barcode": i.ticket_sku.sku.barcode if i.ticket_sku and i.ticket_sku.sku else "",
-                    "item_code": i.ticket_sku.sku.blinkit_item_code if i.ticket_sku and i.ticket_sku.sku else ""
-                })
-            result.append({
-                "id": c.id,
-                "barcode": c.barcode,
-                "is_scanned": c.is_scanned,
-                "scanned_at": c.scanned_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if c.scanned_at else None,
-                "created_at": c.created_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if c.created_at else None,
-                "items": items_data
-            })
+                items_data.append(
+                    {
+                        "id": i.id,
+                        "ticket_sku_id": i.ticket_sku_id,
+                        "qty": i.qty,
+                        "sku_name": (
+                            i.ticket_sku.sku.sku
+                            if i.ticket_sku and i.ticket_sku.sku
+                            else None
+                        ),
+                        "product_name": (
+                            i.ticket_sku.sku.name
+                            if i.ticket_sku and i.ticket_sku.sku
+                            else ""
+                        ),
+                        "mrp": (
+                            i.ticket_sku.sku.mrp
+                            if i.ticket_sku and i.ticket_sku.sku
+                            else ""
+                        ),
+                        "barcode": (
+                            i.ticket_sku.sku.barcode
+                            if i.ticket_sku and i.ticket_sku.sku
+                            else ""
+                        ),
+                        "item_code": (
+                            i.ticket_sku.sku.blinkit_item_code
+                            if i.ticket_sku and i.ticket_sku.sku
+                            else ""
+                        ),
+                    }
+                )
+            result.append(
+                {
+                    "id": c.id,
+                    "barcode": c.barcode,
+                    "is_scanned": c.is_scanned,
+                    "scanned_at": (
+                        c.scanned_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if c.scanned_at
+                        else None
+                    ),
+                    "created_at": (
+                        c.created_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if c.created_at
+                        else None
+                    ),
+                    "items": items_data,
+                }
+            )
         return APIResponse.respond({"data": result}, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
-@Blinkit_file_processing_resources.route("/cartons/scan/<int:ticket_id>", methods=["POST"])
+
+@Blinkit_file_processing_resources.route(
+    "/cartons/scan/<int:ticket_id>", methods=["POST"]
+)
 @check_jwt
 @role_required([1, 7, 12])
 def scan_carton(user_id, user_role, ticket_id):
@@ -1818,18 +1923,23 @@ def scan_carton(user_id, user_role, ticket_id):
         barcode = data.get("barcode", "").strip()
         if not barcode:
             return APIResponse.respond({"message": "Barcode is required"}, 400)
-            
-        carton = TicketCarton.query.filter_by(ticket_id=ticket_id, barcode=barcode).first()
+
+        carton = TicketCarton.query.filter_by(
+            ticket_id=ticket_id, barcode=barcode
+        ).first()
         if not carton:
-            return APIResponse.respond({"message": "Invalid barcode or carton does not belong to this ticket"}, 404)
-            
+            return APIResponse.respond(
+                {"message": "Invalid barcode or carton does not belong to this ticket"},
+                404,
+            )
+
         if carton.is_scanned:
             return APIResponse.respond({"message": "Carton is already scanned"}, 400)
-            
+
         carton.is_scanned = True
         carton.scanned_at = get_ist_now()
         carton.scanned_by = user_id
-        
+
         db.session.commit()
         return APIResponse.respond({"message": "Carton scanned successfully"}, 200)
     except Exception as e:

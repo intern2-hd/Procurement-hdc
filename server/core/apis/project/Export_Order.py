@@ -288,9 +288,9 @@ def get_export_file_info(user_id, user_role, ticket_id):
                 "ticket_id": record.ticket_id,
                 "external_order_number": record.external_order_number,
                 "original_filename": record.file_name,
-                "file_url": record.file_path_url,
+                "file_url": get_sas_url(record.file_path_url),
                 # Added Generated Excel Fields
-                "generated_excel_url": record.generated_excel_url,
+                "generated_excel_url": get_sas_url(record.generated_excel_url),
                 "generated_excel_filename": record.generated_excel_filename,
                 # PDF fields
                 "generated_pdf_file_path": record.generated_pdf_file_path,
@@ -699,7 +699,10 @@ def generate_export_excel(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Export Excel generated successfully", "excel_url": excel_url},
+            {
+                "message": "Export Excel generated successfully",
+                "excel_url": get_sas_url(excel_url),
+            },
             200,
         )
 
@@ -1090,7 +1093,10 @@ def generate_exclusive_excel(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Export Excel generated successfully", "excel_url": excel_url},
+            {
+                "message": "Export Excel generated successfully",
+                "excel_url": get_sas_url(excel_url),
+            },
             200,
         )
 
@@ -1783,7 +1789,7 @@ def generate_pi_pdf(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "PI PDF generated successfully",
-                "pdf_url": pdf_url,
+                "pdf_url": get_sas_url(pdf_url),
             },
             200,
         )
@@ -2591,7 +2597,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Commercial Invoice PDF generated successfully",
-                "pdf_url": pdf_url,
+                "pdf_url": get_sas_url(pdf_url),
             },
             200,
         )
