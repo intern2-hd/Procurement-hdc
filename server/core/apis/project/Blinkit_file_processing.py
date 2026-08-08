@@ -96,9 +96,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # ---------------------------------------------------
         # Create OneDrive Folder
         # ---------------------------------------------------
-        folder_id = ensure_nested_folder(
-            token, "demo_blinkit_file", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "blinkit_files", f"ticket_{ticket_id}")
 
         # ---------------------------------------------------
         # Prepare File Names

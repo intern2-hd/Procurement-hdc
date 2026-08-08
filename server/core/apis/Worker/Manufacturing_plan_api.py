@@ -943,7 +943,9 @@ def upload_mra_excel(user_id, user_role, plan_id):
     try:
         # 1. SAVE FILE
         token = get_token()
-        folder_id = ensure_nested_folder(token, "Manufacturing_MRA", f"plan_{plan_id}")
+        folder_id = ensure_nested_folder(
+            token, "manufacturing_plans", f"plan_{plan_id}"
+        )
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
         temp_path = os.path.join(temp_dir, f"MRA_{plan_id}_{uuid4().hex[:6]}.xlsx")
