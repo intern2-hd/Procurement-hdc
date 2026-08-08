@@ -652,7 +652,7 @@ def get_image_report(user_id, user_role):
             {
                 "sku": r[0],
                 "name": r[1],
-                "image": r[2],
+                "image": get_sas_url(r[2], is_image=True) if r[2] else None,
                 "issue": (
                     r[3].value if hasattr(r[3], "value") else str(r[3])
                 ),  # Fix here
@@ -907,10 +907,20 @@ def get_picklist_details(user_id, user_role, picklist_id):
             .all()
         )
 
+        processed_items = []
+        for row in items:
+            row_dict = dict(row._asdict())
+            row_dict["image"] = (
+                get_sas_url(row_dict.get("image"), is_image=True)
+                if row_dict.get("image")
+                else None
+            )
+            processed_items.append(row_dict)
+
         return APIResponse.respond(
             {
                 "info": {"picklist_no": picklist.picklist_no},
-                "items": [dict(row._asdict()) for row in items],
+                "items": processed_items,
             },
             200,
         )
