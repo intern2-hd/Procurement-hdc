@@ -1,6 +1,5 @@
 # Hair Drama Internal System
 
-
 ## Overview
 
 This repository contains the Hair Drama management system for internal use. The application is built with Flask and supports both Microsoft SQL Server and PostgreSQL databases.
@@ -120,6 +119,45 @@ MAIL_USERNAME=mail_id_to_send_email
    ```
 
 9. Now you can test the website in your local machine at port 3000 and the backend will be running at port 8000.
+
+## Local Development with Azure Blob Storage (Azurite)
+
+To avoid using the production Azure Blob Storage for local testing, we use the **Azurite** local emulator.
+
+### 1. Update your `.env` File
+
+Replace your Azure configuration in your local `.env` with the default Azurite credentials:
+
+```env
+AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+AZURE_STORAGE_ACCOUNT_NAME="devstoreaccount1"
+AZURE_STORAGE_CONTAINER_NAME="hairdrama"
+AZURE_BLOB_BASE_URL="http://127.0.0.1:10000/devstoreaccount1/hairdrama"
+```
+
+### 2. Start Azurite in Docker
+
+Azurite is configured in the project's `docker-compose.yml`. To start it, simply open your terminal and run:
+
+```bash
+docker-compose up -d azurite
+```
+
+_Note: Because it is set to `restart: unless-stopped`, it will automatically start in the background whenever Docker is running on your machine. You only need to run this command once!_
+
+### 3. Sync Production Blobs to Local (One-Time Setup)
+
+To get the existing files/images from production so you can see them locally:
+
+1. Open [Azure Storage Explorer](https://azure.microsoft.com/en-us/products/storage/storage-explorer/).
+2. Navigate to **Emulator & Attached -> Storage Accounts -> (Emulator - Default Ports) -> Blob Containers**.
+3. Right-click and create a container named `hairdrama`.
+4. Run the following command in your terminal to download all production data directly into your local emulator (replace `<SAS-Token>` with a valid token):
+   ```bash
+   azcopy copy 'https://hairdramastorageaccount.blob.core.windows.net/hairdrama?<SAS-Token>' 'http://127.0.0.1:10000/devstoreaccount1/hairdrama' --recursive
+   ```
+
+Once this is done, you simply run your frontend and backend normally (`npm run dev` and `flask run`).
 
 ## Database Configuration
 
