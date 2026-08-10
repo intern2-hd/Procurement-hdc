@@ -95,7 +95,7 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
         token = get_token()
 
         # OneDrive folder
-        folder_id = ensure_nested_folder(token, "hamleys_files", f"ticket_{ticket_id}")
+        folder_id = f"hamleys_files/ticket_{ticket_id}/file_path"
 
         # Save temporarily
         ext = file.filename.rsplit(".", 1)[1].lower()
@@ -500,9 +500,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "Hamleys_Excel_Generations", f"ticket_{ticket_id}"
-        )
+        folder_id = f"hamleys_files/ticket_{ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -567,12 +565,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
 
         # ---------------- 2. UPLOAD TO ONEDRIVE ----------------
         token = get_token()
-        folder_id = ensure_multi_folder(
-            token,
-            "Hamleys_file_upload",
-            f"ticket_{h_file.ticket_id}",
-            "vinculum_invoices",
-        )
+        folder_id = f"hamleys_vinculum_invoices/ticket_{h_file.ticket_id}/invoice_url"
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
@@ -865,9 +858,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
 
         # 2. Storage (OneDrive)
         token = get_token()
-        folder_id = ensure_multi_folder(
-            token, "hamleys_files", f"ticket_{ticket.project_id}", "eway_bills"
-        )
+        folder_id = f"hamleys_eway_bills/ticket_{ticket.project_id}/bill_url"
         uploaded_item_id = upload_file_by_id(
             token, folder_id, temp_path, uploaded_file.filename
         )
