@@ -230,9 +230,21 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
         if not name:
             return ""
         # Extract blob path if it's a full Azure URL
-        prefix = f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
-        if name.startswith(prefix):
-            name = name[len(prefix) :]
+        prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
+        base_url = os.getenv("AZURE_BLOB_BASE_URL")
+        active_prefix = (
+            (base_url if base_url.endswith("/") else base_url + "/")
+            if base_url
+            else f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
+        )
+
+        # Strip production prefix (crucial when restoring prod DB locally)
+        if name.startswith(prod_prefix):
+            name = name[len(prod_prefix) :]
+
+        # Strip active prefix if it matches
+        if name.startswith(active_prefix):
+            name = name[len(active_prefix) :]
             # Some URLs might have a query string (e.g. old SAS token), strip it
             if "?" in name:
                 name = name.split("?")[0]
@@ -270,7 +282,7 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
             content_type=guessed_type,
         )
 
-        raw_sas_url = f"{prefix}{name}?{sas_token}"
+        raw_sas_url = f"{active_prefix}{name}?{sas_token}"
 
         # If it's an Office document and we want to view it, wrap in Microsoft Office Web Viewer
         if name.lower().endswith((".xlsx", ".xls", ".doc", ".docx", ".ppt", ".pptx")):

@@ -78,9 +78,7 @@ def upload_po_invoice(user_id, user_role, order_number):
         token = get_token()
         safe_order_number = order_number.replace("/", "_")
 
-        folder_id = ensure_nested_folder(
-            token, "po_processing_invoice", safe_order_number
-        )
+        folder_id = ensure_nested_folder(token, "po_invoices", safe_order_number)
 
         # -------------------------
         # File Handling
