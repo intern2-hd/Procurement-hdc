@@ -346,6 +346,7 @@ class Product(db.Model):
 
     shape_design = db.Column(db.String(100), nullable=True)
     rm_bin = db.Column(db.String(100), nullable=True)
+    rm_delhi_bin = db.Column(db.String(100), nullable=True)
 
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -521,6 +522,7 @@ class Product(db.Model):
             cls.rawmaterial_type,
             cls.shape_design,
             cls.rm_bin,
+            cls.rm_delhi_bin,
         ).where(
             and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
         )
@@ -545,6 +547,7 @@ class Product(db.Model):
                     "rawmaterial_type": r.rawmaterial_type,
                     "shape_design": r.shape_design,
                     "rm_bin": r.rm_bin,
+                    "rm_delhi_bin": r.rm_delhi_bin,
                 }
             )
 
