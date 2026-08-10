@@ -111,7 +111,7 @@ def create(user_id, user_role, mr_id):
             from core.libs.azure_blob import optimize_and_upload
 
             optimize_and_upload(blob_name, filepath)
-            drive_file_id = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
+            drive_file_id = blob_name
 
             if not drive_file_id:
                 msg = f"Drive upload failed for {original_filename}"
