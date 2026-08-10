@@ -80,7 +80,15 @@ const CustomizationSection = dynamic(
 const HamleysSection = dynamic(
   () => import("@/components/project/HamleysFileSection"),
   {
-    loading: () => <p className="text-gray-400">Loading PMN section</p>,
+    loading: () => <p className="text-gray-400">Loading Hamleys section</p>,
+    ssr: false,
+  },
+);
+
+const BroadwaySection = dynamic(
+  () => import("@/components/project/BroadwayFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Broadway section</p>,
     ssr: false,
   },
 );
@@ -516,6 +524,10 @@ export default function SubProjectDetails({
   const hasHamleys =
     mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
     children.some((t) => t.channel?.toLowerCase() === "hamleys-stores");
+
+  const hasBroadway =
+    mainTicket.channel?.toLowerCase() === "broadway" ||
+    children.some((t) => t.channel?.toLowerCase() === "broadway");
 
   const hasCustomization =
     mainTicket.ticket_type?.toLowerCase() === "customization" ||
@@ -1382,6 +1394,16 @@ export default function SubProjectDetails({
       {hasHamleys && (
         <div className="mt-10">
           <HamleysSection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
+
+      {hasBroadway && (
+        <div className="mt-10">
+          <BroadwaySection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}

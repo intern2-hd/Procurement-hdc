@@ -277,7 +277,7 @@ def ticket_creation(user_id, user_role):
                 "PMN-Customer-Query",
                 "Customization",
                 "Customization-Customer-Query",
-            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy"]
+            ] or channel in ["Blinkit", "Amazon-Fba", "Hamleys-Stores", "Swiggy", "Broadway"]
 
             shipped_to_state_id = (
                 clean_val("shipped_to_state_id") if is_state_required else None
