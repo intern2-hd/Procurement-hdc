@@ -82,7 +82,7 @@ def upload_amazon_file(user_id, user_role, ticket_id):
     try:
         token = get_token()
 
-        folder_id = ensure_nested_folder(token, "amazon_files", f"ticket_{ticket_id}")
+        folder_id = f"amazon_fba_files/ticket_{ticket_id}/file_url"
 
         # 💾 Save temporarily
         ext = file.filename.rsplit(".", 1)[1].lower()
@@ -290,9 +290,7 @@ def upload_amazon_pdf(user_id, user_role, file_id):
         # -------------------------------------------------
         token = get_token()
 
-        pdf_folder_id = ensure_multi_folder(
-            token, "demo_amazon_fba_file", f"ticket_{ticket_id}", "delivery_challan"
-        )
+        folder_id = f"amazon_fba_files/ticket_{ticket_id}/generated_excel_url"
 
         safe_name = safe_filename(pdf_file.filename)
 
@@ -521,9 +519,7 @@ def generate_amazon_excel(user_id, user_role, file_id):
 
         # 6. Upload to OneDrive
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "amazon_fba_files", f"ticket_{ticket_id}"
-        )
+        folder_id = f"amazon_fba_files/ticket_{ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -577,9 +573,7 @@ def upload_amazon_fba_box_pdf(user_id, user_role, file_id):
     try:
         token = get_token()
 
-        folder_id = ensure_multi_folder(
-            token, "amazon_fba_files", f"ticket_{amazon_file.ticket_id}", "fba_box_pdf"
-        )
+        folder_id = f"amazon_fba_files/ticket_{amazon_file.ticket_id}/fba_box_pdf_url"
 
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
@@ -640,12 +634,7 @@ def upload_amazon_fba_label_pdf(user_id, user_role, file_id):
     try:
         token = get_token()
 
-        folder_id = ensure_multi_folder(
-            token,
-            "amazon_fba_files",
-            f"ticket_{amazon_file.ticket_id}",
-            "fba_label_pdf",
-        )
+        folder_id = f"amazon_fba_files/ticket_{amazon_file.ticket_id}/fba_label_pdf_url"
 
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)

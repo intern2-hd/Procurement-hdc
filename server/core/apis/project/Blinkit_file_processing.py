@@ -96,7 +96,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # ---------------------------------------------------
         # Create OneDrive Folder
         # ---------------------------------------------------
-        folder_id = ensure_nested_folder(token, "blinkit_files", f"ticket_{ticket_id}")
+        folder_id = f"blinkit_files/ticket_{ticket_id}/file_path"
 
         # ---------------------------------------------------
         # Prepare File Names
@@ -392,9 +392,7 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         # ------------------------------
         token = get_token()
 
-        pdf_folder_id = ensure_multi_folder(
-            token, "demo_blinkit_file", f"ticket_{ticket_id}", "pdf_uploads"
-        )
+        pdf_folder_id = f"blinkit_files/ticket_{ticket_id}/uploaded_pdf_url"
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,
@@ -736,9 +734,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
 
         # 7. Upload to OneDrive
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "demo_blinkit_file", f"ticket_{ticket_id}"
-        )
+        folder_id = f"blinkit_files/ticket_{ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -880,12 +876,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
         # ---------------- 2. UPLOAD TO DRIVE ----------------
         # (Same logic as original upload_vinculum_invoice)
         token = get_token()
-        folder_id = ensure_multi_folder(
-            token,
-            "demo_blinkit_file",
-            f"ticket_{blinkit_file.ticket_id}",
-            "vinculum_invoices",
-        )
+        folder_id = f"vinculum_invoices/ticket_{blinkit_file.ticket_id}/invoice_url"
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
@@ -1222,9 +1213,7 @@ def upload_ewaybill_pdf(user_id, user_role, file_id):
         # ------------------------------
         token = get_token()
 
-        pdf_folder_id = ensure_multi_folder(
-            token, "demo_blinkit_file", f"ticket_{ticket_id}", "eway_bills"
-        )
+        pdf_folder_id = f"eway_bills/ticket_{ticket_id}/bill_url"
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,
