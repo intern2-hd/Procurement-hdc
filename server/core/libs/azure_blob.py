@@ -256,6 +256,8 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
             # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
             return name
         # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
+        if "?" in name:
+            name = name.split("?")[0]
 
         import mimetypes
 
