@@ -290,7 +290,7 @@ def upload_amazon_pdf(user_id, user_role, file_id):
         # -------------------------------------------------
         token = get_token()
 
-        folder_id = f"amazon_fba_files/ticket_{ticket_id}/generated_excel_url"
+        pdf_folder_id = f"amazon_fba_files/ticket_{ticket_id}/uploaded_pdf_url"
 
         safe_name = safe_filename(pdf_file.filename)
 
