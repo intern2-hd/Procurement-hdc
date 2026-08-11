@@ -14,6 +14,7 @@ import pandas as pd
 from core import app, db, cache
 from core.libs.api import require_api_key
 from core.libs.exceptions import HDCoError
+from core.libs.azure_blob import get_sas_url
 from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.libs.google_drive import get_drive_service
@@ -1159,12 +1160,11 @@ def po_upload(user_id, user_role, mrid):
                 },
                 400,
             )
-        # 1. Upload File to OneDrive
+        # 1. Upload File to Azure (canonical folders: mr/po_files, mr/challan_files)
         token = get_token()
-        purchase_orders_folder_id = os.getenv("ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID")
         po_item_id = upload_file_by_id(
             access_token=token,
-            folder_id=purchase_orders_folder_id,
+            folder_id="mr/po_files",
             file_path=po_filepath,
             file_name=descriptive_filename,
         )
@@ -1177,10 +1177,10 @@ def po_upload(user_id, user_role, mrid):
             if not challan_path or not os.path.exists(challan_path):
                 raise ValueError("Challan missing for Job Work")
 
-            # Upload Challan (No OCR check)
+            # Upload Challan to canonical challan_files folder
             challan_item_id = upload_file_by_id(
                 access_token=token,
-                folder_id=purchase_orders_folder_id,
+                folder_id="mr/challan_files",
                 file_path=challan_path,
                 file_name=os.path.basename(challan_path),
             )
@@ -1263,8 +1263,12 @@ def po_upload(user_id, user_role, mrid):
             "po_number": mr.po_number,
             "mremail": User.get_by_id(mr.owner).email,
             "vendor_code": vendor_name,
-            "public_url": public_url,
-            "challan_url": challan_url,
+            "public_url": (
+                get_sas_url(public_url, is_image=False) if public_url else None
+            ),
+            "challan_url": (
+                get_sas_url(challan_url, is_image=False) if challan_url else None
+            ),
             "is_job_work": (mr.type == job_work_type.id),
             "vendor_email": vendor_data.email,
             "po_filepath": po_filepath,

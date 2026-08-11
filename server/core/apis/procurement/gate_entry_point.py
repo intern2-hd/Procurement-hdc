@@ -3485,11 +3485,12 @@ def upload_qc_review_images(user_id, user_role):
                     file_name=unique_name,
                 )
 
-                public_url = (
-                    get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
-                    + "?download=1"
-                )
-                public_urls.append(public_url)
+                from core.libs.azure_blob import get_sas_url
+
+                raw_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[
+                    0
+                ]
+                public_urls.append(get_sas_url(raw_url, is_image=True))
 
                 os.remove(temp_path)
 

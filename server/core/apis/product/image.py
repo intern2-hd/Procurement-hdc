@@ -115,7 +115,11 @@ def upload_product_images(user_id, user_role, skuid):
             {
                 "image_urls": sas_urls,
                 "message": "Images uploaded successfully",
-                "latest_image": product.image_url,
+                "latest_image": (
+                    get_sas_url(product.image_url, is_image=True)
+                    if product.image_url
+                    else None
+                ),
             },
             201,
         )

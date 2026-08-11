@@ -95,9 +95,7 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
         token = get_token()
 
         # OneDrive folder
-        folder_id = ensure_nested_folder(
-            token, "Hamleys_file_upload", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "hamleys_files", f"ticket_{ticket_id}")
 
         # Save temporarily
         ext = file.filename.rsplit(".", 1)[1].lower()
@@ -126,7 +124,9 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
         )
 
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
-        download_url = view_url + "?download=1"
+
+        # Extract data from the local file BEFORE we remove it
+        extracted_data = extract_hamleys_po_data(temp_path)
 
         os.remove(temp_path)
 
@@ -150,8 +150,6 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
         ticket_store_code = (
             ticket.hamleys_store.store_code if ticket.hamleys_store else None
         )
-
-        extracted_data = extract_hamleys_po_data(download_url)
 
         header_info = extracted_data.get("header", {})
         item_rows = extracted_data.get("items", [])
@@ -270,7 +268,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                 {
                     "file_id": file_record.id,
                     "original_filename": file_record.original_filename,
-                    "file_path": file_record.file_path,
+                    "file_path": get_sas_url(file_record.file_path),
                     "uploaded_at": (
                         file_record.uploaded_at.isoformat()
                         if file_record.uploaded_at
@@ -1157,7 +1155,10 @@ def approve_hamleys_dispatch(user_id, user_role, file_id):
 import random
 import string
 
-@Hamleys_file_processing_resources.route("/add-courier-charges/<int:file_id>", methods=["POST"])
+
+@Hamleys_file_processing_resources.route(
+    "/add-courier-charges/<int:file_id>", methods=["POST"]
+)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def add_courier_charges(user_id, user_role, file_id):
@@ -1171,12 +1172,18 @@ def add_courier_charges(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
         if not hamleys_file.is_dispatched_approved:
-            return APIResponse.respond({"message": "Ticket must be approved before adding courier charges"}, 400)
+            return APIResponse.respond(
+                {"message": "Ticket must be approved before adding courier charges"},
+                400,
+            )
 
         # Validate amount only when charges are marked as available
         if is_courier_charge_available:
             if courier_charges is None:
-                return APIResponse.respond({"message": "Courier charges amount is required when available"}, 400)
+                return APIResponse.respond(
+                    {"message": "Courier charges amount is required when available"},
+                    400,
+                )
             charge_value = float(courier_charges)
         else:
             charge_value = None  # Explicitly null when not available
@@ -1200,7 +1207,9 @@ def add_courier_charges(user_id, user_role, file_id):
             charge_per_qty = charge_value / total_qty
             hamleys_file.charge_per_qty = charge_per_qty
             for item in items:
-                item.allocated_courier_charge = round((item.qty or 0) * charge_per_qty, 2)
+                item.allocated_courier_charge = round(
+                    (item.qty or 0) * charge_per_qty, 2
+                )
         else:
             hamleys_file.charge_per_qty = None
             for item in items:
@@ -1208,14 +1217,18 @@ def add_courier_charges(user_id, user_role, file_id):
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "OTP generated successfully",
-            "security_otp": otp,
-            "is_courier_charge_available": is_courier_charge_available,
-        }, 200)
+        return APIResponse.respond(
+            {
+                "message": "OTP generated successfully",
+                "security_otp": otp,
+                "is_courier_charge_available": is_courier_charge_available,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
 
 @Hamleys_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
@@ -1223,22 +1236,34 @@ def add_courier_charges(user_id, user_role, file_id):
 def get_ready_for_security(user_id, user_role):
     try:
         # Fetch all Hamleys files with Excel generated but ticket not dispatched
-        files = HamleysFile.query.join(Ticket).filter(
-            HamleysFile.generated_excel_url.isnot(None),
-            Ticket.is_dispatched == False,
-            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
-        ).all()
+        files = (
+            HamleysFile.query.join(Ticket)
+            .filter(
+                HamleysFile.generated_excel_url.isnot(None),
+                Ticket.is_dispatched == False,
+                Ticket.status.notin_(
+                    ["Completed", "Cancelled", "completed", "cancelled"]
+                ),
+            )
+            .all()
+        )
 
         results = []
         for f in files:
-            results.append({
-                "file_id": f.id,
-                "ticket_id": f.ticket_id,
-                "project_name": f.ticket.project_name,
-                "courier_charges": f.courier_charges,
-                "otp_generated_at": f.otp_generated_at.strftime('%Y-%m-%dT%H:%M:%S+05:30') if f.otp_generated_at else None,
-                "approved_by": f.dispatched_approved_by,
-            })
+            results.append(
+                {
+                    "file_id": f.id,
+                    "ticket_id": f.ticket_id,
+                    "project_name": f.ticket.project_name,
+                    "courier_charges": f.courier_charges,
+                    "otp_generated_at": (
+                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
+                        if f.otp_generated_at
+                        else None
+                    ),
+                    "approved_by": f.dispatched_approved_by,
+                }
+            )
 
         return APIResponse.respond({"data": results}, 200)
     except Exception as e:
@@ -1269,14 +1294,15 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched = True
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
-            
+
             # Now set to Completed
             ticket.status = "Completed"
             ticket.state = "completed"
             ticket.completion_date = get_ist_now()
-            
+
             # Log the dispatch
             from core.models.user.user import User
+
             updater = User.query.get(user_id)
             updater_email = updater.email if updater else f"User {user_id}"
             ticket.add_log(
@@ -1286,9 +1312,9 @@ def verify_security_otp(user_id, user_role, file_id):
 
         db.session.commit()
 
-        return APIResponse.respond({
-            "message": "OTP verified successfully. Order marked as dispatched."
-        }, 200)
+        return APIResponse.respond(
+            {"message": "OTP verified successfully. Order marked as dispatched."}, 200
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

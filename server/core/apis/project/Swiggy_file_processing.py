@@ -116,9 +116,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_po_files", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "swiggy_files", f"ticket_{ticket_id}")
 
         original_filename = secure_filename(file.filename)
 
@@ -199,9 +197,14 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
         rows = []
 
         if ext in ["xlsx", "csv", "xls"]:
-
-            extracted_data = extract_swiggy_excel_data(download_url)
+            # EXTRACT DATA FROM LOCAL FILE BEFORE WE REMOVE IT (if applicable, but there is no os.remove here in Swiggy? Wait, let's just use temp_path)
+            extracted_data = extract_swiggy_excel_data(temp_path)
             print(f"Extracted Data: {extracted_data}")
+
+        try:
+            os.remove(temp_path)
+        except:
+            pass
 
         rows = extracted_data.get("items", [])
 
@@ -920,7 +923,12 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         if ext in ["xlsx", "xls", "csv"]:
 
-            extracted_data = extract_swiggy_excel_data(download_url)
+            extracted_data = extract_swiggy_excel_data(temp_path)
+
+        try:
+            os.remove(temp_path)
+        except:
+            pass
 
         rows = extracted_data.get("items", [])
 

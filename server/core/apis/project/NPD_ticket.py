@@ -456,7 +456,7 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
             {
                 "message": "Attachment uploaded successfully",
                 "attachment_id": new_image.id,
-                "url": view_url,
+                "url": get_sas_url(view_url),
                 "is_video": video_url is not None,
             },
             201,

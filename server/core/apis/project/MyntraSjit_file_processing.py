@@ -191,9 +191,7 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
     try:
         # OneDrive setup
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "myntra_sjit_po_files", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "myntra_files", f"ticket_{ticket_id}")
 
         original_filename = secure_filename(file.filename)
         ext = original_filename.rsplit(".", 1)[1].lower()
@@ -333,7 +331,7 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                 carton_labels.append(
                     {
                         "id": "legacy",
-                        "path": f.cartoon_label_path,
+                        "path": get_sas_url(f.cartoon_label_path),
                         "filename": f.cartoon_label_filename,
                     }
                 )
@@ -341,7 +339,7 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                 carton_labels.append(
                     {
                         "id": label.id,
-                        "path": label.cartoon_label_path,
+                        "path": get_sas_url(label.cartoon_label_path),
                         "filename": label.cartoon_label_filename,
                     }
                 )
@@ -357,12 +355,12 @@ def get_myntra_sjit_files(user_id, user_role, ticket_id):
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
                     "vinculum_invoice_number": f.vinculum_invoice_number,
-                    "vinculum_file_path": f.vinculum_file_path,
+                    "vinculum_file_path": get_sas_url(f.vinculum_file_path),
                     "vinculum_file_filename": f.vinculum_file_filename,
-                    "cartoon_label_path": f.cartoon_label_path,
+                    "cartoon_label_path": get_sas_url(f.cartoon_label_path),
                     "cartoon_label_filename": f.cartoon_label_filename,
                     "carton_labels": carton_labels,
-                    "packing_list_path": f.packing_list_path,
+                    "packing_list_path": get_sas_url(f.packing_list_path),
                     "packing_list_filename": f.packing_list_filename,
                     "packing_instruction_note": f.packing_instruction_note,
                 }
@@ -421,7 +419,7 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             carton_labels.append(
                 {
                     "id": "legacy",
-                    "path": file.cartoon_label_path,
+                    "path": get_sas_url(file.cartoon_label_path),
                     "filename": file.cartoon_label_filename,
                 }
             )
@@ -429,7 +427,7 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             carton_labels.append(
                 {
                     "id": label.id,
-                    "path": label.cartoon_label_path,
+                    "path": get_sas_url(label.cartoon_label_path),
                     "filename": label.cartoon_label_filename,
                 }
             )
@@ -442,12 +440,12 @@ def get_myntra_sjit_file_details(user_id, user_role, file_id):
             "uploaded_at": file.uploaded_at.isoformat() if file.uploaded_at else None,
             "items": items_response,
             "vinculum_invoice_number": file.vinculum_invoice_number,
-            "vinculum_file_path": file.vinculum_file_path,
+            "vinculum_file_path": get_sas_url(file.vinculum_file_path),
             "vinculum_file_filename": file.vinculum_file_filename,
-            "cartoon_label_path": file.cartoon_label_path,
+            "cartoon_label_path": get_sas_url(file.cartoon_label_path),
             "cartoon_label_filename": file.cartoon_label_filename,
             "carton_labels": carton_labels,
-            "packing_list_path": file.packing_list_path,
+            "packing_list_path": get_sas_url(file.packing_list_path),
             "packing_list_filename": file.packing_list_filename,
             "packing_instruction_note": file.packing_instruction_note,
         }
@@ -925,7 +923,7 @@ def upload_myntra_sjit_cartoon_label(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Carton label uploaded successfully",
-                "cartoon_label_path": view_url,
+                "cartoon_label_path": get_sas_url(view_url),
                 "cartoon_label_filename": original_filename,
             },
             200,
@@ -1014,7 +1012,7 @@ def upload_myntra_sjit_packing_list(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Packing list uploaded successfully",
-                "packing_list_path": view_url,
+                "packing_list_path": get_sas_url(view_url),
                 "packing_list_filename": original_filename,
             },
             200,
@@ -1082,7 +1080,7 @@ def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Vinculum file uploaded successfully",
-                "vinculum_file_path": view_url,
+                "vinculum_file_path": get_sas_url(view_url),
                 "vinculum_file_filename": original_filename,
             },
             200,
