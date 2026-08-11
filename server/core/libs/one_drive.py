@@ -53,10 +53,8 @@ def upload_large_file_by_id(access_token, folder_id, file_path, file_name):
 def get_public_link(access_token, item_id):
     if str(item_id).startswith("azure-blob-migrated/"):
         blob_name = item_id.replace("azure-blob-migrated/", "", 1)
-        from core.libs.azure_blob import get_sas_url
-
-        url = get_sas_url(blob_name, is_image=True)
-        return {"link": {"webUrl": url}}
+        # We deliberately return JUST the blob_name so that when APIs do .split('?')[0], it perfectly preserves the relative blob_name!
+        return {"link": {"webUrl": blob_name}}
 
     # If it's just a raw blob_name or an absolute URL, get_sas_url handles it nicely too
     from core.libs.azure_blob import get_sas_url
