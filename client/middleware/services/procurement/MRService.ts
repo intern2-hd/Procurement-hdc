@@ -11,10 +11,15 @@ export interface UpdateVendorInformedBody {
 
 export class MRService {
   // List All MRs
-  public static getAllMRs(): CancelablePromise<Array<MR>> {
+  public static getAllMRs(page?: number, limit?: number, search?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/mr/all",
+      query: {
+        page: page,
+        limit: limit,
+        search: search,
+      },
       errors: {
         500: "Internal Server Error.",
         204: "No MR Found.",
@@ -23,10 +28,15 @@ export class MRService {
   }
 
   // List New MRs
-  public static getNewMRs(): CancelablePromise<Array<MR>> {
+  public static getNewMRs(page?: number, limit?: number, search?: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/mr/new",
+      query: {
+        page: page,
+        limit: limit,
+        search: search,
+      },
       errors: {
         500: "Internal Server Error.",
         204: "No MR Found.",
