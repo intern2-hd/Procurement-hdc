@@ -25,6 +25,20 @@ export class ManufacturingPlanService {
         });
     }
 
+    public static bulkAutoTransfer(linkIds: number[]): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/worker/manufacturing-plan/bulk-auto-transfer`,
+            body: { link_ids: linkIds },
+            errors: {
+                400: "Bad Request",
+                404: "Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+    
+
     /**
      * Get a list of all manufacturing plans (Fast List).
      */

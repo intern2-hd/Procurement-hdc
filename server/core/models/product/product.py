@@ -346,7 +346,7 @@ class Product(db.Model):
 
     shape_design = db.Column(db.String(100), nullable=True)
     rm_bin = db.Column(db.String(100), nullable=True)
-    rm_delhi_bin = db.Column(db.String(100), nullable=True)
+    rm_delhi_bin = db.Column(db.String(101), nullable=True)
 
     created_at = db.Column(
         db.DateTime(timezone=True),

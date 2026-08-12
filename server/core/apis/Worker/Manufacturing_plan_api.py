@@ -1048,7 +1048,7 @@ def upload_mra_excel(user_id, user_role, plan_id):
 
             blob_name = f"manufacturing_plans/plan_{plan.id}/mra/{file.filename}"
             optimize_and_upload(blob_name, temp_path)
-            view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
+            view_url = blob_name
 
             plan.mra_excel_url = view_url
             plan.status = "mra_received"
@@ -2011,6 +2011,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 Product,
                 ProductionDispatch,
                 DispatchManifest,
+                Ticket,
             )
             .join(
                 ManufacturingPlan,
@@ -2044,7 +2045,15 @@ def get_mfg_plan_ledgers(user_id, user_role):
             .all()
         )
 
-        link_ids = [link.id for link, _, _, _, _ in ledgers]
+        last_auto_transfer = (
+            db.session.query(ManufacturingTicketLink.updated_at)
+            .filter(ManufacturingTicketLink.auto_transfer == True)
+            .order_by(ManufacturingTicketLink.updated_at.desc())
+            .first()
+        )
+        last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
+
+        link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
         ticket_sku_map = {}
         if link_ids:
@@ -2058,8 +2067,8 @@ def get_mfg_plan_ledgers(user_id, user_role):
 
             from core.models.Project.Ticket_sku import TicketSku
 
-            ticket_ids = [link.ticket_id for link, _, _, _, _ in ledgers]
-            sku_ids = [link.sku_id for link, _, _, _, _ in ledgers]
+            ticket_ids = [link.ticket_id for link, _, _, _, _, _ in ledgers]
+            sku_ids = [link.sku_id for link, _, _, _, _, _ in ledgers]
             ticket_skus = (
                 db.session.query(TicketSku)
                 .filter(
@@ -2070,7 +2079,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
             ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
-        for link, plan, product, dispatch, manifest in ledgers:
+        for link, plan, product, dispatch, manifest, ticket in ledgers:
             img = safe_image_url(getattr(product, "image_url", None)) or getattr(
                 product, "main_image", None
             )
@@ -2127,10 +2136,12 @@ def get_mfg_plan_ledgers(user_id, user_role):
                     "is_Bom_Apporved_Procure": product.is_bom_approved,
                     "is_Bom_Apporved_tally": product.is_bom_updated_tally,
                     "has_tasks": link.id in links_with_tasks,
+                    "auto_transfer": link.auto_transfer,
+                    "is_locked": ticket.is_locked,
                 }
             )
 
-        return APIResponse.respond(result, 200)
+        return APIResponse.respond({"data": result, "last_auto_transfer_time": last_auto_transfer_time}, 200)
     except Exception as e:
         return APIResponse.respond(
             {"error": "Internal Server Error", "details": str(e)}, 500
@@ -2163,6 +2174,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 Product,
                 ProductionDispatch,
                 DispatchManifest,
+                Ticket,
             )
             .join(
                 ManufacturingPlan,
@@ -2194,7 +2206,15 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             .all()
         )
 
-        link_ids = [link.id for link, _, _, _, _ in ledgers]
+        last_auto_transfer = (
+            db.session.query(ManufacturingTicketLink.updated_at)
+            .filter(ManufacturingTicketLink.auto_transfer == True)
+            .order_by(ManufacturingTicketLink.updated_at.desc())
+            .first()
+        )
+        last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
+
+        link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
         ticket_sku_map = {}
         if link_ids:
@@ -2208,8 +2228,8 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
 
             from core.models.Project.Ticket_sku import TicketSku
 
-            ticket_ids = [link.ticket_id for link, _, _, _, _ in ledgers]
-            sku_ids = [link.sku_id for link, _, _, _, _ in ledgers]
+            ticket_ids = [link.ticket_id for link, _, _, _, _, _ in ledgers]
+            sku_ids = [link.sku_id for link, _, _, _, _, _ in ledgers]
             ticket_skus = (
                 db.session.query(TicketSku)
                 .filter(
@@ -2220,7 +2240,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
-        for link, plan, product, dispatch, manifest in ledgers:
+        for link, plan, product, dispatch, manifest, ticket in ledgers:
             img = safe_image_url(getattr(product, "image_url", None)) or getattr(
                 product, "main_image", None
             )
@@ -2277,10 +2297,12 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                     "is_Bom_Apporved_Procure": product.is_bom_approved,
                     "is_Bom_Apporved_tally": product.is_bom_updated_tally,
                     "has_tasks": link.id in links_with_tasks,
+                    "auto_transfer": link.auto_transfer,
+                    "is_locked": ticket.is_locked,
                 }
             )
 
-        return APIResponse.respond(result, 200)
+        return APIResponse.respond({"data": result, "last_auto_transfer_time": last_auto_transfer_time}, 200)
     except Exception as e:
         return APIResponse.respond(
             {"error": "Internal Server Error", "details": str(e)}, 500
@@ -2320,6 +2342,112 @@ def update_manifest_status(user_id, user_role):
         db.session.commit()
         return APIResponse.respond({"message": f"Status updated to {new_status}"}, 200)
 
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=str(e))
+
+
+@Manufacturing_Plan_Routes.route("/bulk-auto-transfer", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 8, 7, 3, 4])
+def bulk_auto_transfer(user_id, user_role):
+    try:
+        from core.models.Project.Ticket import Ticket
+        from core.models.Project.Transfer import Transfer, TransferTicket
+
+        data = request.get_json()
+        link_ids = data.get("link_ids", [])
+        
+        if not link_ids:
+            return APIResponse.respond({"error": "No items provided for transfer."}, 400)
+            
+        links = db.session.query(ManufacturingTicketLink).filter(ManufacturingTicketLink.id.in_(link_ids)).all()
+        if not links:
+            return APIResponse.respond({"error": "No valid items found."}, 404)
+            
+        # Group by ticket
+        ticket_map = {}
+        for link in links:
+            if not link.is_production_complete:
+                continue
+            if link.auto_transfer:
+                continue # Already transferred
+                
+            if link.ticket_id not in ticket_map:
+                ticket_map[link.ticket_id] = []
+            ticket_map[link.ticket_id].append(link)
+            
+        if not ticket_map:
+            return APIResponse.respond({"error": "No eligible items for transfer found."}, 400)
+            
+        # Check locks and build payload
+        tickets = db.session.query(Ticket).filter(Ticket.project_id.in_(list(ticket_map.keys()))).all()
+        ticket_obj_map = {t.project_id: t for t in tickets}
+        
+        from core.models.Project.Ticket_sku import TicketSku
+        ticket_skus = db.session.query(TicketSku).filter(TicketSku.ticket_id.in_(list(ticket_map.keys()))).all()
+        ts_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
+        
+        locked_tickets = []
+        payload_by_ticket = {}
+        processed_links = []
+        
+        for ticket_id, mfg_links in ticket_map.items():
+            ticket = ticket_obj_map.get(ticket_id)
+            if not ticket:
+                continue
+                
+            if ticket.is_locked:
+                locked_tickets.append(ticket.project_id)
+                continue
+                
+            for link in mfg_links:
+                ts = ts_map.get((ticket_id, link.sku_id))
+                if not ts:
+                    continue
+                
+                remaining_needed = max(0, ts.qty - (ts.completion_qty or 0))
+                if remaining_needed <= 0:
+                    # Ticket is already completed, skip it
+                    continue
+                    
+                intended_qty = link.completed_qty or link.qty
+                actual_sent_qty = min(intended_qty, remaining_needed)
+                
+                if ticket_id not in payload_by_ticket:
+                    payload_by_ticket[ticket_id] = {}
+                    
+                payload_by_ticket[ticket_id][str(link.sku_id)] = {
+                    "sent_qty": actual_sent_qty
+                }
+                processed_links.append(link)
+                
+        if not payload_by_ticket:
+            return APIResponse.respond({"error": "All selected items belong to locked tickets and cannot be transferred."}, 400)
+            
+        # Generate one Draft Transfer
+        new_transfer = Transfer(status="Draft", created_by=user_id, updated_by=user_id)
+        db.session.add(new_transfer)
+        db.session.flush() # To get ID
+        
+        for ticket_id, skus_payload in payload_by_ticket.items():
+            tt = TransferTicket(
+                transfer_id=new_transfer.id,
+                ticket_id=ticket_id,
+                skus_payload=skus_payload
+            )
+            db.session.add(tt)
+            
+        for link in processed_links:
+            link.auto_transfer = True
+            
+        db.session.commit()
+        
+        message = f"Successfully created 1 Draft Transfer for {len(processed_links)} items."
+        if locked_tickets:
+            message += f" Skipped items from {len(locked_tickets)} locked tickets."
+            
+        return APIResponse.respond({"message": message}, 200)
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(error=str(e))

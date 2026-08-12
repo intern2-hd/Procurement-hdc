@@ -23,6 +23,7 @@ class ManufacturingTicketLink(db.Model):
     is_material_issued = db.Column(db.Boolean, default=False)
     is_production_complete = db.Column(db.Boolean, default=False)
     is_extra_material_submitted = db.Column(db.Boolean, default=False)
+    auto_transfer = db.Column(db.Boolean, default=False)
     
     # Tally / Procurement / QC
     bom_updated_procure = db.Column(db.String(50), default="Pending") # "Pending", "Done", "NA"
