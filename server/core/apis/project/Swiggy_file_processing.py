@@ -116,7 +116,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(token, "swiggy_files", f"ticket_{ticket_id}")
+        folder_id = f"swiggy_po_files/ticket_{ticket_id}/file_url"
 
         original_filename = secure_filename(file.filename)
 
@@ -770,9 +770,7 @@ def generate_swiggy_excel(user_id, user_role, file_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_generated_excel", f"ticket_{file.ticket_id}"
-        )
+        folder_id = f"swiggy_po_files/ticket_{file.ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -856,9 +854,7 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_po_files", f"ticket_{swiggy_file.ticket_id}"
-        )
+        folder_id = f"swiggy_po_files/ticket_{swiggy_file.ticket_id}/original_filename"
 
         original_filename = secure_filename(file.filename)
 
@@ -1128,8 +1124,8 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_vinculum_invoice", f"ticket_{swiggy_file.ticket_id}"
+        folder_id = (
+            f"swiggy_vinculum_invoices/ticket_{swiggy_file.ticket_id}/invoice_url"
         )
 
         onedrive_id = upload_file_by_id(
@@ -1406,8 +1402,8 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_vinculum_invoice", f"ticket_{swiggy_file.ticket_id}"
+        folder_id = (
+            f"swiggy_vinculum_invoices/ticket_{swiggy_file.ticket_id}/invoice_url"
         )
 
         onedrive_id = upload_file_by_id(
@@ -1670,9 +1666,7 @@ def upload_swiggy_ewaybill_pdf(user_id, user_role, file_id):
 
         token = get_token()
 
-        pdf_folder_id = ensure_multi_folder(
-            token, "swiggy_po_files", f"ticket_{ticket_id}", "eway_bills"
-        )
+        pdf_folder_id = f"swiggy_eway_bills/ticket_{ticket_id}/bill_url"
 
         uploaded_item_id = upload_file_by_id(
             access_token=token,

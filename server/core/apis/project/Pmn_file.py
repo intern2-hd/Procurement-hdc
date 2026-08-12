@@ -82,7 +82,7 @@ def upload_pmn_file(user_id, user_role, ticket_id):
 
         # 2. Setup OneDrive & Save File
         token = get_token()
-        folder_id = ensure_nested_folder(token, "pmn_files", f"ticket_{ticket_id}")
+        folder_id = f"pmn_files/ticket_{ticket_id}/file_path"
         filename = secure_filename(file.filename)
         temp_path = os.path.join(os.getcwd(), "upload", f"{uuid4().hex}_{filename}")
         file.save(temp_path)
@@ -492,7 +492,7 @@ def generate_pmn_excel(user_id, user_role, ticket_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(token, "pmn_files", f"ticket_{ticket_id}")
+        folder_id = f"pmn_files/ticket_{ticket_id}/file_path"
 
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
@@ -753,9 +753,7 @@ def generate_customization_excel(user_id, user_role, ticket_id):
 
         token = get_token()
         # Stored in a customization specific folder
-        folder_id = ensure_nested_folder(
-            token, "customization_orders", f"ticket_{ticket_id}"
-        )
+        folder_id = f"pmn_files/ticket_{ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]

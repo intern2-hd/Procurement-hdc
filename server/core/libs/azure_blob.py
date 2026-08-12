@@ -205,7 +205,7 @@ def delete_folder(prefix):
     return deleted_count
 
 
-def get_sas_url(blob_name, expiry_hours=1, is_image=False):
+def get_sas_url(blob_name, expiry_hours=10, is_image=False):
     """
     Generates a SAS URL for a specific blob.
     If blob_name contains comma-separated URLs, it processes each and returns a comma-separated string.
@@ -219,8 +219,8 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
 
     if is_image:
         now = datetime.utcnow()
-        # Truncate to start of day so the SAS token string is constant for the whole day, allowing caching
-        fixed_now = datetime(now.year, now.month, now.day)
+        # Truncate to start of month so the SAS token string is constant for the whole month, maximizing caching
+        fixed_now = datetime(now.year, now.month, 1)
         expiry_time = fixed_now + timedelta(days=365 * 10)
     else:
         expiry_time = datetime.utcnow() + timedelta(hours=expiry_hours)
@@ -256,6 +256,8 @@ def get_sas_url(blob_name, expiry_hours=1, is_image=False):
             # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
             return name
         # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
+        if "?" in name:
+            name = name.split("?")[0]
 
         import mimetypes
 
