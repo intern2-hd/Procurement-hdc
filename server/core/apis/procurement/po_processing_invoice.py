@@ -17,7 +17,7 @@ from core.libs.one_drive import (
 from core.libs.response import APIResponse
 from core.libs.user_helper import role_required
 from core.models.product.product import Product  # Assuming ORM model
-from flask import Blueprint, current_app, request,jsonify
+from flask import Blueprint, current_app, request, jsonify
 from werkzeug.utils import secure_filename
 
 from core.models.procurement.po_invoice import PoInvoice
@@ -34,7 +34,6 @@ from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 import io
-
 
 
 from core.libs.helpers import send_email_on_invoice_creation, send_email_on_Grn_creation
@@ -79,15 +78,17 @@ def upload_po_invoice(user_id, user_role, order_number):
         token = get_token()
         safe_order_number = order_number.replace("/", "_")
 
-        folder_id = ensure_nested_folder(
-            token, "po_processing_invoice", safe_order_number
-        )
+        folder_id = ensure_nested_folder(token, "po_invoices", safe_order_number)
 
         # -------------------------
         # File Handling
         # -------------------------
         original_filename = files.filename
-        ext = original_filename.rsplit(".", 1)[1].lower() if "." in original_filename else ""
+        ext = (
+            original_filename.rsplit(".", 1)[1].lower()
+            if "." in original_filename
+            else ""
+        )
 
         clean_base_name = original_filename.rsplit(".", 1)[0].replace(" ", "_")
         unique_name = f"{clean_base_name}_{uuid4().hex[:6]}.{ext}"
@@ -136,7 +137,7 @@ def upload_po_invoice(user_id, user_role, order_number):
             invoice_uploaded_by=user_id,
             document_type=document_type,
             is_challan=is_challan,
-            gate_entry_id=gateEntryId
+            gate_entry_id=gateEntryId,
         )
 
         db.session.add(invoice)
@@ -145,7 +146,7 @@ def upload_po_invoice(user_id, user_role, order_number):
         # 🚀 CHALLAN → INVOICE FLOW
         # -------------------------
         grn_synced = False
-        
+
         if gateEntryId:
             entry = GateEntry.query.filter_by(id=gateEntryId).first()
             if entry and is_challan:
@@ -155,10 +156,7 @@ def upload_po_invoice(user_id, user_role, order_number):
 
             # Find latest challan
             challan = (
-                PoInvoice.query.filter_by(
-                    gate_entry_id=gateEntryId,
-                    is_challan=True
-                )
+                PoInvoice.query.filter_by(gate_entry_id=gateEntryId, is_challan=True)
                 .order_by(PoInvoice.created_at.desc())
                 .first()
             )
@@ -209,11 +207,11 @@ def upload_po_invoice(user_id, user_role, order_number):
             {
                 "invoice_id": invoice.id,
                 "file_name": invoice.file_name,
-                "file_url": invoice.file_url,
-                "download_url": invoice.download_url,
+                "file_url": get_sas_url(invoice.file_url),
+                "download_url": get_sas_url(invoice.download_url),
                 "is_challan": invoice.is_challan,
                 "document_type": document_type,
-                "grn_synced_from_challan": grn_synced
+                "grn_synced_from_challan": grn_synced,
             },
             201,
         )
@@ -251,8 +249,8 @@ def get_po_invoice(order_number):
             {
                 "invoice_id": inv.PoInvoice.id,
                 "file_name": inv.PoInvoice.file_name,
-                "file_url": inv.PoInvoice.file_url,
-                "download_url": inv.PoInvoice.download_url,
+                "file_url": get_sas_url(inv.PoInvoice.file_url),
+                "download_url": get_sas_url(inv.PoInvoice.download_url),
                 "created_at": inv.PoInvoice.created_at,
                 "grn_number": inv.PoInvoice.grn_number,
                 "grn_date": inv.PoInvoice.grn_date,
@@ -296,6 +294,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
     """Update GRN, Purchase Booking, Debit Note, and Remarks details for an invoice"""
     try:
         from datetime import datetime
+
         data = request.json
         invoice = PoInvoice.query.get(invoice_id)
 
@@ -336,7 +335,7 @@ def update_po_invoice(user_id, user_role, invoice_id):
             # We set the date only if it wasn't already set
             if not invoice.debit_note_date:
                 invoice.debit_note_date = datetime.utcnow()
-        
+
         # === Remarks ===
         new_remarks = data.get("remarks")
         if new_remarks is not None and new_remarks != invoice.remarks:
@@ -352,10 +351,16 @@ def update_po_invoice(user_id, user_role, invoice_id):
                 "grn_number": invoice.grn_number,
                 "grn_date": str(invoice.grn_date) if invoice.grn_date else None,
                 "purchase_booking_number": invoice.purchase_booking_number,
-                "purchase_booking_date": str(invoice.purchase_booking_date) if invoice.purchase_booking_date else None,
+                "purchase_booking_date": (
+                    str(invoice.purchase_booking_date)
+                    if invoice.purchase_booking_date
+                    else None
+                ),
                 # 🚀 Return Debit Note info in response
                 "debit_note_number": invoice.debit_note_number,
-                "debit_note_date": str(invoice.debit_note_date) if invoice.debit_note_date else None,
+                "debit_note_date": (
+                    str(invoice.debit_note_date) if invoice.debit_note_date else None
+                ),
                 "remarks": invoice.remarks,
                 "updated_at": str(invoice.updated_at) if invoice.updated_at else None,
             },
@@ -386,6 +391,7 @@ def delete_po_invoice(user_id, user_role, invoice_id):
 
 
 from sqlalchemy import case
+from core.libs.azure_blob import get_sas_url
 
 
 @po_processing_invoice_resources.route(
@@ -472,7 +478,6 @@ def cron_po_processing():
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-
 @po_processing_invoice_resources.route(
     "/open_orders", methods=["GET"], strict_slashes=False
 )
@@ -491,9 +496,11 @@ def get_open_orders():
                 OpenPurchaseOrder.due_on,
                 PoInvoice.created_at,
                 PoInvoice.grn_date,
-                PoInvoice.purchase_booking_date
+                PoInvoice.purchase_booking_date,
             )
-            .outerjoin(PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number)
+            .outerjoin(
+                PoInvoice, PoInvoice.order_number == OpenPurchaseOrder.order_number
+            )
             .filter(OpenPurchaseOrder.is_open == True)
             .all()
         )
@@ -504,11 +511,15 @@ def get_open_orders():
                 "order_number": r.order_number,
                 "po_date": r.date.isoformat() if r.date else None,
                 "po_due_on": r.due_on.isoformat() if r.due_on else None,
-                "Invoice_created_at": r.created_at.isoformat() if r.created_at else None,
+                "Invoice_created_at": (
+                    r.created_at.isoformat() if r.created_at else None
+                ),
                 "grn_date": r.grn_date.isoformat() if r.grn_date else None,
-                "purchase_booking_date": r.purchase_booking_date.isoformat() if r.purchase_booking_date else None,
-                
-                
+                "purchase_booking_date": (
+                    r.purchase_booking_date.isoformat()
+                    if r.purchase_booking_date
+                    else None
+                ),
             }
             for r in results
         ]

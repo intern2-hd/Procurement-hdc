@@ -47,6 +47,7 @@ from core.libs.helpers import (
 from core.models.Project.Ticket import Ticket
 
 from core.libs.helpers import get_ist_now
+from core.libs.azure_blob import get_sas_url
 
 
 Amazon_file_processing_resources = Blueprint(
@@ -81,9 +82,7 @@ def upload_amazon_file(user_id, user_role, ticket_id):
     try:
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "demo_amazon_fba_file", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "amazon_files", f"ticket_{ticket_id}")
 
         # 💾 Save temporarily
         ext = file.filename.rsplit(".", 1)[1].lower()
@@ -114,6 +113,8 @@ def upload_amazon_file(user_id, user_role, ticket_id):
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
         download_url = view_url + "?download=1"
 
+        data = extract_amazon_fba_rows(temp_path)
+
         os.remove(temp_path)
 
         # 🧾 Create Amazon file record
@@ -126,8 +127,6 @@ def upload_amazon_file(user_id, user_role, ticket_id):
 
         db.session.add(file_record)
         db.session.commit()
-
-        data = extract_amazon_fba_rows(download_url)
         print("Extracted Amazon FBA data:", data)
 
         rows = data["rows"]
@@ -159,8 +158,8 @@ def upload_amazon_file(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {
                 "file_id": file_record.id,
-                "file_url": view_url,
-                "download_url": download_url,
+                "file_url": get_sas_url(view_url),
+                "download_url": get_sas_url(download_url),
                 "rows_inserted": len(rows),
                 "total_skus": file_record.total_skus,
                 "total_units": file_record.total_units,
@@ -189,17 +188,17 @@ def get_amazon_file(user_id, user_role, ticket_id):
 
         response_data = {
             "file_id": file_record.id,
-            "file_url": file_record.file_path,
+            "file_url": get_sas_url(file_record.file_path),
             "original_filename": file_record.original_filename,
             "fba_shipment_id": file_record.fba_shipment_id,
             "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
-            "uploaded_pdf_url": file_record.uploaded_pdf_url,
+            "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
             "generated_excel_filename": file_record.generated_excel_filename,
-            "generated_excel_url": file_record.generated_excel_url,
+            "generated_excel_url": get_sas_url(file_record.generated_excel_url),
             "fba_box_pdf_filename": file_record.fba_box_pdf_filename,
-            "fba_box_pdf_url": file_record.fba_box_pdf_url,
+            "fba_box_pdf_url": get_sas_url(file_record.fba_box_pdf_url),
             "fba_label_pdf_filename": file_record.fba_label_pdf_filename,
-            "fba_label_pdf_url": file_record.fba_label_pdf_url,
+            "fba_label_pdf_url": get_sas_url(file_record.fba_label_pdf_url),
             "uploaded_at": file_record.uploaded_at,
             "uploaded_by": file_record.uploaded_by,
             "total_skus": file_record.total_skus,
@@ -328,8 +327,8 @@ def upload_amazon_pdf(user_id, user_role, file_id):
                 "message": "Amazon delivery challan uploaded successfully",
                 "file_id": file_id,
                 "pdf": {
-                    "view_url": view_url,
-                    "download_url": download_url,
+                    "view_url": get_sas_url(view_url),
+                    "download_url": get_sas_url(download_url),
                     "filename": pdf_file.filename,
                     "onedrive_id": uploaded_item_id,
                 },
@@ -544,7 +543,10 @@ def generate_amazon_excel(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Amazon Excel generated successfully", "excel_url": excel_url},
+            {
+                "message": "Amazon Excel generated successfully",
+                "excel_url": get_sas_url(excel_url),
+            },
             200,
         )
 
@@ -604,7 +606,11 @@ def upload_amazon_fba_box_pdf(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "FBA Box PDF uploaded successfully", "pdf_url": view_url}, 200
+            {
+                "message": "FBA Box PDF uploaded successfully",
+                "pdf_url": get_sas_url(view_url),
+            },
+            200,
         )
 
     except Exception as e:
@@ -666,7 +672,11 @@ def upload_amazon_fba_label_pdf(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "FBA Label PDF uploaded successfully", "pdf_url": view_url}, 200
+            {
+                "message": "FBA Label PDF uploaded successfully",
+                "pdf_url": get_sas_url(view_url),
+            },
+            200,
         )
 
     except Exception as e:

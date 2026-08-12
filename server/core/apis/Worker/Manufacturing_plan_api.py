@@ -943,7 +943,9 @@ def upload_mra_excel(user_id, user_role, plan_id):
     try:
         # 1. SAVE FILE
         token = get_token()
-        folder_id = ensure_nested_folder(token, "Manufacturing_MRA", f"plan_{plan_id}")
+        folder_id = ensure_nested_folder(
+            token, "manufacturing_plans", f"plan_{plan_id}"
+        )
         temp_dir = os.path.join(os.getcwd(), "upload")
         os.makedirs(temp_dir, exist_ok=True)
         temp_path = os.path.join(temp_dir, f"MRA_{plan_id}_{uuid4().hex[:6]}.xlsx")
@@ -1042,8 +1044,11 @@ def upload_mra_excel(user_id, user_role, plan_id):
 
         # 4. FINALIZE & SYNC
         if mra_items_to_save:
-            item_id = upload_file_by_id(token, folder_id, temp_path, file.filename)
-            view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+            from core.libs.azure_blob import optimize_and_upload
+
+            blob_name = f"manufacturing_plans/plan_{plan.id}/mra/{file.filename}"
+            optimize_and_upload(blob_name, temp_path)
+            view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
 
             plan.mra_excel_url = view_url
             plan.status = "mra_received"
@@ -1894,17 +1899,7 @@ def scan_and_issue_material(user_id, user_role):
                 {"message": f"SKU '{sku_to_find}' not recognized in database."}, 404
             )
 
-        if not material.type or material.type.value not in [
-            "Raw Material",
-            "Semi Finished",
-        ]:
-            actual_type = material.type.value if material.type else "None"
-            return APIResponse.respond(
-                {
-                    "message": f"SKU {sku_to_find} cannot be scanned because its type is '{actual_type}'."
-                },
-                400,
-            )
+
 
         # 2. Identify the Finished Good Batch (Manifest)
         manifest = DispatchManifest.query.get(manifest_id)

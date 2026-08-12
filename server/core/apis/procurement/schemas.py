@@ -62,7 +62,8 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     po_number = ma.auto_field()
     jobwork_out_order_no = ma.auto_field()
     material_out_challan_no = ma.auto_field()
-    material_out_challan_drive_id = ma.auto_field()
+    material_out_challan_drive_id = fields.Method("get_material_out_challan_drive_id")
+    po_drive_id = fields.Method("get_po_drive_id")
     vendor_informed_date = ma.auto_field()
     po_released_date = ma.auto_field()
 
@@ -91,6 +92,20 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
     def get_vendor_informed_date_formatted(self, obj):
         return get_view_timestamp(obj.vendor_informed_date)
+
+    def get_po_drive_id(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if not getattr(obj, "po_drive_id", None):
+            return None
+        return get_sas_url(obj.po_drive_id, is_image=False)
+
+    def get_material_out_challan_drive_id(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if not getattr(obj, "material_out_challan_drive_id", None):
+            return None
+        return get_sas_url(obj.material_out_challan_drive_id, is_image=False)
 
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
@@ -135,6 +150,23 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     updated_at = ma.auto_field()
     vendor_informed_date = ma.auto_field()
     po_released_date = ma.auto_field()
+
+    po_drive_id = fields.Method("get_po_drive_id")
+    material_out_challan_drive_id = fields.Method("get_material_out_challan_drive_id")
+
+    def get_po_drive_id(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if not getattr(obj, "po_drive_id", None):
+            return None
+        return get_sas_url(obj.po_drive_id, is_image=False)
+
+    def get_material_out_challan_drive_id(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if not getattr(obj, "material_out_challan_drive_id", None):
+            return None
+        return get_sas_url(obj.material_out_challan_drive_id, is_image=False)
 
     # Formatted fields for frontend
     po_created_date_formatted = fields.Method("get_po_created_date_formatted")
@@ -329,8 +361,15 @@ class InvoiceSchema(ma.SQLAlchemyAutoSchema):
     mr_id = ma.auto_field()
     vendor_code = ma.auto_field()
     name = ma.auto_field()
-    image_id = ma.auto_field()
+    image_id = fields.Method("get_image_id")
     status = ma.auto_field()
+
+    def get_image_id(self, obj):
+        from core.libs.azure_blob import get_sas_url
+
+        if not getattr(obj, "image_id", None):
+            return None
+        return get_sas_url(obj.image_id, is_image=False)
 
 
 # import these for creating dump dbs

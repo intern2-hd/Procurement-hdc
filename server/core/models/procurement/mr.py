@@ -73,10 +73,10 @@ class MR(db.Model):
     po_released_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
-    po_drive_id = db.Column(db.String(100), nullable=True)
+    po_drive_id = db.Column(db.String(1000), nullable=True)
     jobwork_out_order_no = db.Column(db.String(100), nullable=True)
     material_out_challan_no = db.Column(db.String(100), nullable=True)
-    material_out_challan_drive_id = db.Column(db.String(100), nullable=True)
+    material_out_challan_drive_id = db.Column(db.String(1000), nullable=True)
 
     purchase_booking_ref_number = db.Column(db.String(50), nullable=True, index=True)
     purchase_booking_ref_date = db.Column(db.Date(), nullable=True, index=True)
@@ -298,15 +298,27 @@ class MR(db.Model):
         )
 
     @classmethod
-    def get_all_with_priority(cls, only_new=False):
+    def get_all_with_priority(cls, only_new=False, page=None, limit=None, search=None):
         from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
         from core.models.procurement.pr import PR
+        from core.models.user.user import User as UserModel
+        from core.models.procurement.mr_type import MRType
+        from sqlalchemy import or_
+        from sqlalchemy.orm import aliased
+
+        # Alias User table twice: once for vendor, once for owner
+        VendorAlias = aliased(UserModel, name="vendor_alias")
+        OwnerAlias = aliased(UserModel, name="owner_alias")
 
         # Query MR and check if ANY linked PR is marked as priority
+        # Also join vendor (User) and MRType for name-based searching
         query = (
             db.session.query(cls, db.func.bool_or(PR.is_priority).label("is_priority"))
             .outerjoin(SkuPRBifurcation, SkuPRBifurcation.mrid == cls.id)
             .outerjoin(PR, PR.id == SkuPRBifurcation.prid)
+            .outerjoin(VendorAlias, VendorAlias.id == cls.vendor_code)
+            .outerjoin(OwnerAlias, OwnerAlias.id == cls.owner)
+            .outerjoin(MRType, MRType.id == cls.type)
         )
 
         if only_new:
@@ -316,6 +328,21 @@ class MR(db.Model):
             # Matches your get_all filter
             query = query.filter(cls.vendor_informed.is_(True))
 
-        return (
-            query.group_by(cls.id).order_by(db.desc("is_priority"), cls.id.asc()).all()
-        )
+        if search:
+            query = query.filter(or_(
+                db.cast(cls.id, db.String).ilike(f"%{search}%"),
+                cls.details.ilike(f"%{search}%"),
+                MRType.name.ilike(f"%{search}%"),
+                VendorAlias.name.ilike(f"%{search}%"),
+                OwnerAlias.email.ilike(f"%{search}%"),
+                cls.po_number.ilike(f"%{search}%"),
+            ))
+
+        # Order by PO ID descending as requested by user recently for all MRs
+        query = query.group_by(cls.id, VendorAlias.id, OwnerAlias.id, MRType.id).order_by(db.desc("is_priority"), cls.id.desc())
+
+        if page is not None and limit is not None:
+            paginated = query.paginate(page=page, per_page=limit, error_out=False)
+            return paginated.items, paginated.total
+        
+        return query.all(), None

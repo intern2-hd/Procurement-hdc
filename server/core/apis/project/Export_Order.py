@@ -109,9 +109,7 @@ def upload_export_order_file(user_id, user_role, ticket_id):
         token = get_token()
 
         # OneDrive folder for Exports
-        folder_id = ensure_nested_folder(
-            token, "export_orders_files", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
 
         # Save and sanitize filename
         original_filename = file.filename
@@ -139,13 +137,13 @@ def upload_export_order_file(user_id, user_role, ticket_id):
         view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
         download_url = view_url + "?download=1"
 
+        # 1. CALL EXTRACTION HELPER (Logic defined in Step 2)
+        # This helper will return a dict with 'header_data' and 'items'
+        extracted_data = extract_export_order_data(temp_path)
+
         # Cleanup local file
         if os.path.exists(temp_path):
             os.remove(temp_path)
-
-        # 1. CALL EXTRACTION HELPER (Logic defined in Step 2)
-        # This helper will return a dict with 'header_data' and 'items'
-        extracted_data = extract_export_order_data(download_url)
 
         print("Extracted Data:", extracted_data)
 
@@ -288,12 +286,12 @@ def get_export_file_info(user_id, user_role, ticket_id):
                 "ticket_id": record.ticket_id,
                 "external_order_number": record.external_order_number,
                 "original_filename": record.file_name,
-                "file_url": record.file_path_url,
+                "file_url": get_sas_url(record.file_path_url),
                 # Added Generated Excel Fields
-                "generated_excel_url": record.generated_excel_url,
+                "generated_excel_url": get_sas_url(record.generated_excel_url),
                 "generated_excel_filename": record.generated_excel_filename,
                 # PDF fields
-                "generated_pdf_file_path": record.generated_pdf_file_path,
+                "generated_pdf_file_path": get_sas_url(record.generated_pdf_file_path),
                 "pdf_generated_by": record.pdf_generated_by,
                 "pdf_generated_at": (
                     record.pdf_generated_at.strftime("%Y-%m-%d %H:%M:%S")
@@ -312,7 +310,9 @@ def get_export_file_info(user_id, user_role, ticket_id):
                 "total_weight": record.total_weight,
                 "csb_type": record.csb_type,
                 "fedex_ewaybill_no": record.fedex_ewaybill_no,
-                "commercial_invoice_pdf_url": record.commercial_invoice_pdf_url,
+                "commercial_invoice_pdf_url": get_sas_url(
+                    record.commercial_invoice_pdf_url
+                ),
                 "exchange_rate": record.exchange_rate,
             }
             for record in file_records
@@ -679,9 +679,7 @@ def generate_export_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "generated_export_excel", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
@@ -699,7 +697,10 @@ def generate_export_excel(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Export Excel generated successfully", "excel_url": excel_url},
+            {
+                "message": "Export Excel generated successfully",
+                "excel_url": get_sas_url(excel_url),
+            },
             200,
         )
 
@@ -1070,9 +1071,7 @@ def generate_exclusive_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "generated_export_excel", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
@@ -1090,7 +1089,10 @@ def generate_exclusive_excel(user_id, user_role, file_id):
         db.session.commit()
 
         return APIResponse.respond(
-            {"message": "Export Excel generated successfully", "excel_url": excel_url},
+            {
+                "message": "Export Excel generated successfully",
+                "excel_url": get_sas_url(excel_url),
+            },
             200,
         )
 
@@ -1273,7 +1275,9 @@ def get_export_order_items(user_id, user_role, ticket_id):
                 "total_weight": file_record.total_weight,
                 "csb_type": file_record.csb_type,
                 "fedex_ewaybill_no": file_record.fedex_ewaybill_no,
-                "commercial_invoice_pdf_url": file_record.commercial_invoice_pdf_url,
+                "commercial_invoice_pdf_url": get_sas_url(
+                    file_record.commercial_invoice_pdf_url
+                ),
                 "exchange_rate": file_record.exchange_rate,
             },
             200,
@@ -1783,7 +1787,7 @@ def generate_pi_pdf(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "PI PDF generated successfully",
-                "pdf_url": pdf_url,
+                "pdf_url": get_sas_url(pdf_url),
             },
             200,
         )
@@ -2591,7 +2595,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Commercial Invoice PDF generated successfully",
-                "pdf_url": pdf_url,
+                "pdf_url": get_sas_url(pdf_url),
             },
             200,
         )

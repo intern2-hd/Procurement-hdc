@@ -168,7 +168,7 @@ def get_deadline_dashboard(user_id, user_role):
                     "allocated_qty": sku.allocated_qty,
                     "pending_qty": (sku.open_qty or 0) - (sku.allocated_qty or 0),
                     "product_name": product_name,
-                    "image_url": image_url,
+                    "image_url": get_sas_url(image_url),
                 }
             )
 

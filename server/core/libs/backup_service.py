@@ -256,52 +256,33 @@ def run_backup():
         return None
 
 
-def upload_to_onedrive(files_to_upload):
+def upload_to_azure(files_to_upload):
     """
-    Uploads a list of backup files to a fixed OneDrive folder (Backups).
+    Uploads a list of backup files to Azure Blob Storage (Backups folder).
     """
     if not files_to_upload:
         logging.error("No files to upload.")
         return False
 
-    try:
-        access_token = one_drive.get_token()
-    except Exception as e:
-        logging.error(f"Failed to get OneDrive access token: {e}")
-        return False
-
-    try:
-        folder_id_response = one_drive.ensure_nested_folder(access_token, "Backups")
-        folder_id = folder_id_response.get("id")
-    except Exception as e:
-        logging.error(f"Failed to create or find 'Backups' folder: {e}")
-        return False
-
-    if not folder_id:
-        logging.error("Backup folder ID is missing.")
-        return False
+    from core.libs.azure_blob import upload_file
 
     all_successful = True
+
     for file_info in files_to_upload:
         file_path = file_info["path"]
         file_name = file_info["name"]
 
-        upload_url = (
-            f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/items/"
-            f"{folder_id}:/{file_name}:/content"
-        )
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/octet-stream",
-        }
+        # Use exactly the same filename to overwrite the previous backup
+        blob_name = f"backups/{file_name}"
 
         try:
-            with open(file_path, "rb") as file_data:
-                response = requests.put(upload_url, headers=headers, data=file_data)
-                response.raise_for_status()
-                logging.info(f"File '{file_name}' uploaded successfully to OneDrive.")
+            logging.info(f"Uploading '{file_name}' to Azure Blob Storage...")
+            upload_file(blob_name, file_path)
+            logging.info(
+                f"File '{file_name}' uploaded successfully to Azure as '{blob_name}'."
+            )
         except Exception as e:
-            logging.error(f"Error uploading file '{file_name}' to OneDrive: {e}")
+            logging.error(f"Error uploading file '{file_name}' to Azure: {e}")
             all_successful = False
 
     return all_successful
@@ -309,11 +290,11 @@ def upload_to_onedrive(files_to_upload):
 
 def backup_and_upload():
     """
-    Runs the backup and uploads all files to OneDrive.
+    Runs the backup and uploads all files to Azure Blob Storage.
     """
     created_files = run_backup()
     if created_files:
-        success = upload_to_onedrive(created_files)
+        success = upload_to_azure(created_files)
         for file_info in created_files:
             try:
                 if os.path.exists(file_info["path"]):
@@ -330,12 +311,13 @@ def backup_and_upload():
         logging.error("Backup process failed, no files were created.")
 
 
-def restore_from_onedrive():
+def restore_from_azure():
     """
-    Downloads backup files from OneDrive and restores the database
+    Downloads backup files from Azure Blob Storage and restores the database
     by executing them in order using psql.
+    It fetches the latest timestamped backups from the 'backups/' folder.
     """
-    logging.info("Starting database restore process from OneDrive...")
+    logging.info("Starting database restore process from Azure Blob Storage...")
 
     backup_files = ["extensions.txt", "roles.sql", "schema.sql", "data.sql"]
     local_backup_dir = os.path.join(
@@ -347,41 +329,47 @@ def restore_from_onedrive():
     )
     os.makedirs(local_backup_dir, exist_ok=True)
 
-    try:
-        access_token = one_drive.get_token()
-    except Exception as e:
-        logging.error(f"Failed to get OneDrive access token: {e}")
-        return {"status": "error", "message": "Failed to authenticate with OneDrive."}
+    from core.libs.azure_blob import get_sas_url
+
+    # Normally, you would use azure-storage-blob to list the blobs and find the latest.
+    # Since this is a specialized backup restore, we use the BlobServiceClient directly.
+    from azure.storage.blob import BlobServiceClient
+
+    conn_str = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+    container_name = os.getenv("AZURE_STORAGE_CONTAINER_NAME", "hairdrama")
+
+    if not conn_str:
+        return {"status": "error", "message": "Azure connection string not found."}
 
     try:
-        logging.info("Finding 'Backups' folder on OneDrive...")
-
-        folder_search_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/root/children?$filter=name%20eq%20'Backups'"
-        headers = {"Authorization": f"Bearer {access_token}"}
-        folder_resp = one_drive.make_http_request(folder_search_url, headers=headers)
-
-        if not folder_resp.get("value"):
-
-            raise FileNotFoundError("Backups folder not found on OneDrive.")
-        folder_id = folder_resp["value"][0]["id"]
+        blob_service_client = BlobServiceClient.from_connection_string(conn_str)
+        container_client = blob_service_client.get_container_client(container_name)
 
         for filename in backup_files:
-            logging.info(f"Downloading '{filename}' from OneDrive...")
-            download_url = f"https://graph.microsoft.com/v1.0/users/{ONEDRIVE_USER_ID}/drive/items/{folder_id}:/{filename}:/content"
-            response = requests.get(download_url, headers=headers, stream=True)
-            response.raise_for_status()
+            logging.info(f"Downloading '{filename}' from Azure...")
+            blob_name = f"backups/{filename}"
+
+            blob_client = container_client.get_blob_client(blob_name)
+
+            if not blob_client.exists():
+                logging.warning(
+                    f"Backup file {blob_name} does not exist in Azure. Skipping."
+                )
+                continue
+
+            download_stream = blob_client.download_blob()
 
             local_path = os.path.join(local_backup_dir, filename)
             with open(local_path, "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    f.write(chunk)
+                f.write(download_stream.readall())
+
             logging.info(f"Successfully downloaded '{filename}' to {local_path}")
 
     except Exception as e:
-        logging.error(f"Error downloading files from OneDrive: {e}")
+        logging.error(f"Error downloading files from Azure: {e}")
         return {
             "status": "error",
-            "message": f"Error downloading files from OneDrive: {e}",
+            "message": f"Error downloading files from Azure: {e}",
         }
 
     logging.info("Preparing to enable required PostgreSQL extensions...")

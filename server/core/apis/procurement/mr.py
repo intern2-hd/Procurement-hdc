@@ -14,6 +14,7 @@ import pandas as pd
 from core import app, db, cache
 from core.libs.api import require_api_key
 from core.libs.exceptions import HDCoError
+from core.libs.azure_blob import get_sas_url
 from core.models.procurement.pr import PR
 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 from core.libs.google_drive import get_drive_service
@@ -215,17 +216,27 @@ def send_po_release_email_in_background(**kwargs):
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="all_mrs")
 def list_all_mrs(user_id, user_role):
     try:
-        results = MR.get_all_with_priority(only_new=False)
+        from flask import request
+        page = request.args.get('page', type=int)
+        limit = request.args.get('limit', type=int)
+        search = request.args.get('search', type=str)
+        
+        results, total = MR.get_all_with_priority(only_new=False, page=page, limit=limit, search=search)
+        
         mr_objects = []
         for mr_obj, priority_flag in results:
             mr_obj.is_priority = priority_flag  # Attach it
             mr_objects.append(mr_obj)  # Keep the modified object
 
         # Dump the processed list
-        return APIResponse.respond(mr_light_schema.dump(mr_objects), 200)
+        data = mr_light_schema.dump(mr_objects)
+        
+        if page is not None and limit is not None:
+            return APIResponse.respond({"data": data, "total": total, "page": page, "limit": limit}, 200)
+            
+        return APIResponse.respond(data, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -233,16 +244,25 @@ def list_all_mrs(user_id, user_role):
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="new_mrs")
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
-        results = MR.get_all_with_priority(only_new=True)
+        from flask import request
+        page = request.args.get('page', type=int)
+        limit = request.args.get('limit', type=int)
+        search = request.args.get('search', type=str)
+        
+        results, total = MR.get_all_with_priority(only_new=True, page=page, limit=limit, search=search)
+        
         mr_list = []
         for mr_obj, priority_flag in results:
             data = mr_light_schema.dump(mr_obj, many=False)
             data["is_priority"] = priority_flag
             mr_list.append(data)
+            
+        if page is not None and limit is not None:
+            return APIResponse.respond({"data": mr_list, "total": total, "page": page, "limit": limit}, 200)
+            
         return APIResponse.respond(mr_list, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -1159,37 +1179,34 @@ def po_upload(user_id, user_role, mrid):
                 },
                 400,
             )
-        # 1. Upload File to OneDrive
+        # 1. Upload File to Azure (canonical folders: mr/po_files, mr/challan_files)
         token = get_token()
-        purchase_orders_folder_id = os.getenv("ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID")
         po_item_id = upload_file_by_id(
             access_token=token,
-            folder_id=purchase_orders_folder_id,
+            folder_id="mr/po_files",
             file_path=po_filepath,
             file_name=descriptive_filename,
         )
-        public_url = (
-            get_public_link(token, po_item_id)["link"]["webUrl"] + "?download=1"
-        )
+        public_url = get_public_link(token, po_item_id)["link"]["webUrl"]
 
         # 2. Update your Database
-        po_drive_id = public_url.split("/")[-1].split("?")[0]
+        po_drive_id = public_url
         challan_drive_id = None
         if mr.type == job_work_type.id:
             if not challan_path or not os.path.exists(challan_path):
                 raise ValueError("Challan missing for Job Work")
 
-            # Upload Challan (No OCR check)
+            # Upload Challan to canonical challan_files folder
             challan_item_id = upload_file_by_id(
                 access_token=token,
-                folder_id=purchase_orders_folder_id,
+                folder_id="mr/challan_files",
                 file_path=challan_path,
                 file_name=os.path.basename(challan_path),
             )
             challan_public_url = get_public_link(token, challan_item_id)["link"][
                 "webUrl"
             ]
-            challan_drive_id = challan_public_url.split("/")[-1].split("?")[0]
+            challan_drive_id = challan_public_url
 
         update_data = {
             "po_drive_id": po_drive_id,
@@ -1265,8 +1282,12 @@ def po_upload(user_id, user_role, mrid):
             "po_number": mr.po_number,
             "mremail": User.get_by_id(mr.owner).email,
             "vendor_code": vendor_name,
-            "public_url": public_url,
-            "challan_url": challan_url,
+            "public_url": (
+                get_sas_url(public_url, is_image=False) if public_url else None
+            ),
+            "challan_url": (
+                get_sas_url(challan_url, is_image=False) if challan_url else None
+            ),
             "is_job_work": (mr.type == job_work_type.id),
             "vendor_email": vendor_data.email,
             "po_filepath": po_filepath,
@@ -1755,7 +1776,9 @@ def po_download(user_id, user_role, mrid):
     """Download Released PO."""
     try:
         po_drive_id = MR.query.filter(MR.id == mrid).first().po_drive_id
-        po_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{po_drive_id}?download=1"
+        from core.libs.azure_blob import get_sas_url
+
+        po_download_link = get_sas_url(po_drive_id)
         print(po_download_link)
         return APIResponse.respond({"po_download_link": po_download_link}, 200)
     except Exception as e:
@@ -1775,8 +1798,9 @@ def challan_download(user_id, user_role, mrid):
             return APIResponse.respond({"message": "Challan not found"}, 404)
 
         challan_drive_id = mr.material_out_challan_drive_id
-        # Using the same SharePoint base URL as your PO download
-        challan_download_link = f"https://hairdramacompanycom-my.sharepoint.com/:b:/g/personal/intern1_hairdramacompany_com/{challan_drive_id}?download=1"
+        from core.libs.azure_blob import get_sas_url
+
+        challan_download_link = get_sas_url(challan_drive_id)
 
         return APIResponse.respond(
             {"challan_download_link": challan_download_link}, 200

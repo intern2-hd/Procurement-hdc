@@ -116,9 +116,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         token = get_token()
 
-        folder_id = ensure_nested_folder(
-            token, "swiggy_po_files", f"ticket_{ticket_id}"
-        )
+        folder_id = ensure_nested_folder(token, "swiggy_files", f"ticket_{ticket_id}")
 
         original_filename = secure_filename(file.filename)
 
@@ -199,9 +197,14 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
         rows = []
 
         if ext in ["xlsx", "csv", "xls"]:
-
-            extracted_data = extract_swiggy_excel_data(download_url)
+            # EXTRACT DATA FROM LOCAL FILE BEFORE WE REMOVE IT (if applicable, but there is no os.remove here in Swiggy? Wait, let's just use temp_path)
+            extracted_data = extract_swiggy_excel_data(temp_path)
             print(f"Extracted Data: {extracted_data}")
+
+        try:
+            os.remove(temp_path)
+        except:
+            pass
 
         rows = extracted_data.get("items", [])
 
@@ -280,7 +283,7 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {
                 "file_id": swiggy_file.id,
-                "file_url": view_url,
+                "file_url": get_sas_url(view_url),
                 "rows_inserted": len(rows),
                 "mapped_count": mapped_count,
                 "unmapped_count": unmapped_count,
@@ -330,13 +333,13 @@ def get_swiggy_files(user_id, user_role, ticket_id):
                     "total_amount": f.total_amount,
                     "source_type": f.source_type,
                     "original_filename": f.original_filename,
-                    "file_url": f.file_url,
+                    "file_url": get_sas_url(f.file_url),
                     "processing_status": f.processing_status,
                     "mapping_status": f.mapping_status,
                     "uploaded_at": (
                         f.uploaded_at.isoformat() if f.uploaded_at else None
                     ),
-                    "generated_excel_url": (f.generated_excel_url),
+                    "generated_excel_url": get_sas_url((f.generated_excel_url)),
                     "total_items": total_items,
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
@@ -462,10 +465,10 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "po_date": (file.po_date.isoformat() if file.po_date else None),
             "vendor_name": file.vendor_name,
             "total_amount": file.total_amount,
-            "file_url": file.file_url,
+            "file_url": get_sas_url(file.file_url),
             "processing_status": file.processing_status,
             "mapping_status": file.mapping_status,
-            "generated_excel_url": (file.generated_excel_url),
+            "generated_excel_url": get_sas_url((file.generated_excel_url)),
             "is_dispatched_approved": file.is_dispatch_approved,
             "dispatched_approved_at": (
                 file.approved_at.isoformat() if file.approved_at else None
@@ -801,7 +804,7 @@ def generate_swiggy_excel(user_id, user_role, file_id):
         return APIResponse.respond(
             {
                 "message": "Swiggy Excel generated successfully",
-                "excel_url": excel_url,
+                "excel_url": get_sas_url(excel_url),
                 "file_id": file.id,
             },
             200,
@@ -920,7 +923,12 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         if ext in ["xlsx", "xls", "csv"]:
 
-            extracted_data = extract_swiggy_excel_data(download_url)
+            extracted_data = extract_swiggy_excel_data(temp_path)
+
+        try:
+            os.remove(temp_path)
+        except:
+            pass
 
         rows = extracted_data.get("items", [])
 
@@ -1023,7 +1031,7 @@ def update_swiggy_file(user_id, user_role, file_id):
             {
                 "message": "Swiggy file updated successfully",
                 "file_id": swiggy_file.id,
-                "file_url": view_url,
+                "file_url": get_sas_url(view_url),
                 "rows_inserted": len(rows),
                 "mapped_count": mapped_count,
                 "unmapped_count": unmapped_count,
@@ -1310,7 +1318,7 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
                 "message": "Swiggy Vinculum invoice processed successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": view_url},
+                "pdf": {"view_url": get_sas_url(view_url)},
             },
             200,
         )
@@ -1545,7 +1553,7 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
                 "message": "Swiggy Vinculum invoice updated successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": view_url},
+                "pdf": {"view_url": get_sas_url(view_url)},
             },
             200,
         )
@@ -1753,7 +1761,7 @@ def upload_swiggy_ewaybill_pdf(user_id, user_role, file_id):
                 "eway_bill_no": eway_bill.eway_bill_no,
                 "extracted": extracted,
                 "file": {
-                    "view_url": view_url,
+                    "view_url": get_sas_url(view_url),
                     "filename": uploaded_file.filename,
                     "onedrive_id": uploaded_item_id,
                 },
@@ -1798,7 +1806,7 @@ def get_swiggy_ewaybill_comparison(user_id, user_role, file_id):
                     eway_bill.uploaded_at.isoformat() if eway_bill.uploaded_at else None
                 ),
                 "file": {
-                    "view_url": eway_bill.bill_url,
+                    "view_url": get_sas_url(eway_bill.bill_url),
                     "filename": eway_bill.bill_filename,
                 },
             },

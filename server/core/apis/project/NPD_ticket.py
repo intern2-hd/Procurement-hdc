@@ -172,7 +172,7 @@ def get_npd_ticket_details(user_id, user_role, ticket_id):
                 {
                     "id": img.id,
                     "image_url": safe_image_url(img.image_url),
-                    "video_url": img.video_url,
+                    "video_url": get_sas_url(img.video_url),
                     "image_name": img.image_name,
                     "uploaded_at": (
                         img.uploaded_at.isoformat() if img.uploaded_at else None
@@ -413,12 +413,6 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
                 {"message": f"Cannot upload attachment in state: {t.status}"}, 400
             )
 
-        # Upload to OneDrive
-        token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "npd_ticket_files", f"ticket_{ticket_id}"
-        )
-
         ext = file.filename.rsplit(".", 1)[1].lower()
         unique_name = f"{uuid4().hex}.{ext}"
 
@@ -427,15 +421,11 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
         temp_path = os.path.join(temp_dir, unique_name)
         file.save(temp_path)
 
-        # Upload to OneDrive
-        item_id = upload_file_by_id(
-            access_token=token,
-            folder_id=folder_id,
-            file_path=temp_path,
-            file_name=unique_name,
-        )
+        from core.libs.azure_blob import optimize_and_upload
 
-        view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        blob_name = f"npd_ticket_files/ticket_{ticket_id}/{unique_name}"
+        optimize_and_upload(blob_name, temp_path)
+        view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
 
         # clean up
         try:
@@ -466,7 +456,7 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
             {
                 "message": "Attachment uploaded successfully",
                 "attachment_id": new_image.id,
-                "url": view_url,
+                "url": get_sas_url(view_url),
                 "is_video": video_url is not None,
             },
             201,
