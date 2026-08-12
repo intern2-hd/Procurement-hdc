@@ -1356,8 +1356,10 @@ def export_overdue_pos_csv(user_id, user_role):
         )
         .filter(
             OpenPurchaseOrder.is_open == True,
-            OpenPurchaseOrder.overdue.isnot(None),
-            OpenPurchaseOrder.overdue != "",
+            or_(
+                OpenPurchaseOrder.due_on < func.current_date(),
+                (OpenPurchaseOrder.due_on == None) & (OpenPurchaseOrder.overdue != None) & (OpenPurchaseOrder.overdue != "")
+            )
         )
     )
 

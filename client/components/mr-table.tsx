@@ -149,6 +149,15 @@ export type Payment = {
 type MRTableProps = {
   data: MR[];
   onVendorInformed: () => void;
+  initialState?: any;
+  showPagination?: boolean;
+  serverPagination?: {
+    page: number;
+    limit: number;
+    total: number;
+    onPageChange: (page: number) => void;
+    onLimitChange: (limit: number) => void;
+  };
 };
 
 const getColumns = (
@@ -335,14 +344,14 @@ const getColumns = (
   },
 ];
 
-export function MRTable({ data, onVendorInformed }: MRTableProps) {
+export function MRTable({ data, onVendorInformed, initialState, showPagination, serverPagination }: MRTableProps) {
   const router = useRouter();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedMR, setSelectedMR] = useState<MR | null>(null);
   const columns = getColumns(router, setIsDialogOpen, setSelectedMR);
   return (
     <div className="w-full pb-6">
-      <DataTable columns={columns} data={data} />
+      <DataTable columns={columns} data={data} initialState={initialState} showPagination={showPagination} serverPagination={serverPagination} />
       {selectedMR && (
         <PoReceivedDialog
           mr={selectedMR}

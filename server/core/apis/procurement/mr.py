@@ -216,17 +216,27 @@ def send_po_release_email_in_background(**kwargs):
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="all_mrs")
 def list_all_mrs(user_id, user_role):
     try:
-        results = MR.get_all_with_priority(only_new=False)
+        from flask import request
+        page = request.args.get('page', type=int)
+        limit = request.args.get('limit', type=int)
+        search = request.args.get('search', type=str)
+        
+        results, total = MR.get_all_with_priority(only_new=False, page=page, limit=limit, search=search)
+        
         mr_objects = []
         for mr_obj, priority_flag in results:
             mr_obj.is_priority = priority_flag  # Attach it
             mr_objects.append(mr_obj)  # Keep the modified object
 
         # Dump the processed list
-        return APIResponse.respond(mr_light_schema.dump(mr_objects), 200)
+        data = mr_light_schema.dump(mr_objects)
+        
+        if page is not None and limit is not None:
+            return APIResponse.respond({"data": data, "total": total, "page": page, "limit": limit}, 200)
+            
+        return APIResponse.respond(data, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -234,16 +244,25 @@ def list_all_mrs(user_id, user_role):
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="new_mrs")
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
-        results = MR.get_all_with_priority(only_new=True)
+        from flask import request
+        page = request.args.get('page', type=int)
+        limit = request.args.get('limit', type=int)
+        search = request.args.get('search', type=str)
+        
+        results, total = MR.get_all_with_priority(only_new=True, page=page, limit=limit, search=search)
+        
         mr_list = []
         for mr_obj, priority_flag in results:
             data = mr_light_schema.dump(mr_obj, many=False)
             data["is_priority"] = priority_flag
             mr_list.append(data)
+            
+        if page is not None and limit is not None:
+            return APIResponse.respond({"data": mr_list, "total": total, "page": page, "limit": limit}, 200)
+            
         return APIResponse.respond(mr_list, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
