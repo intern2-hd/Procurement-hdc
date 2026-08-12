@@ -215,7 +215,8 @@ function OpenPurchaseOrderPage() {
     fetchLastUploadTime();
   }, []);
 
-  // Continuous polling every 5s to sync lock state across all users
+  // Smart polling: only poll if we know it's locked, so it auto-unlocks when done.
+  // Otherwise, don't poll at all to save Redis requests.
   useEffect(() => {
     const checkLock = async () => {
       try {
@@ -226,10 +227,19 @@ function OpenPurchaseOrderPage() {
         // silently ignore
       }
     };
+    
+    // Check once on mount
     checkLock();
-    const interval = setInterval(checkLock, 5000);
-    return () => clearInterval(interval);
-  }, []);
+
+    // If currently locked, poll every 5s until unlocked
+    let interval: ReturnType<typeof setInterval>;
+    if (isUploadLocked) {
+      interval = setInterval(checkLock, 5000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isUploadLocked]);
 
   const handleFetchPoDetails = async (orderNumber: string) => {
     if (poDetailsCache[orderNumber]) {
@@ -342,11 +352,34 @@ function OpenPurchaseOrderPage() {
     };
 
     // 2. Categorize all data into the three tab buckets
+    const isPoOverdue = (po: Opr & { _raw_due_on?: string }) => {
+      if (!po.is_open) return false;
+      
+      if (po._raw_due_on) {
+        let isoDateStr = po._raw_due_on;
+        const parts = po._raw_due_on.split("-");
+        if (parts.length === 3 && parts[2].length === 4) {
+          // DD-MM-YYYY format
+          isoDateStr = `${parts[2]}-${parts[1]}-${parts[0]}`;
+        }
+        
+        const dueDate = new Date(isoDateStr);
+        if (!isNaN(dueDate.getTime())) {
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          return dueDate < today;
+        }
+      }
+      
+      // Fallback if due_on is missing but overdue string exists (e.g. from Tally)
+      return po.overdue != null && po.overdue !== "";
+    };
+
     const newRaw = allPos.filter(
-      (po) => po.is_open === true && (!po.overdue || po.overdue === ""),
+      (po) => po.is_open === true && !isPoOverdue(po),
     );
     const overdueRaw = allPos.filter(
-      (po) => po.is_open === true && po.overdue != null && po.overdue !== "",
+      (po) => po.is_open === true && isPoOverdue(po),
     );
     const closedRaw = allPos.filter((po) => po.is_open === false);
 
@@ -609,7 +642,7 @@ function OpenPurchaseOrderPage() {
               <div className="flex flex-col items-end gap-1">
                 <Button
                   onClick={async () => {
-                    if (isUploading || isUploadLocked) return;
+                    if (isUploading) return;
                     const tid = toast.loading("Checking lock status...");
                     try {
                       const status = await OpenPurchaseOrderService.getUploadStatus();
@@ -626,8 +659,8 @@ function OpenPurchaseOrderPage() {
                       setUploadDialogOpen(true);
                     }
                   }}
-                  disabled={isUploading || isUploadLocked}
-                  title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress` : undefined}
+                  disabled={isUploading}
+                  title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress (Checking...)` : undefined}
                 >
                   {isUploading ? "Uploading..." : isUploadLocked ? `Locked (${uploadLockType})` : "Upload PO's"}
                 </Button>
