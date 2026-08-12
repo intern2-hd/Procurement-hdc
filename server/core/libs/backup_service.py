@@ -342,7 +342,14 @@ def restore_from_azure():
         return {"status": "error", "message": "Azure connection string not found."}
 
     try:
-        blob_service_client = BlobServiceClient.from_connection_string(conn_str)
+        # Pass api_version to avoid errors with local Azurite emulator, but only if local
+        kwargs = {}
+        if "127.0.0.1" in conn_str or "UseDevelopmentStorage" in conn_str:
+            kwargs["api_version"] = "2023-11-03"
+
+        blob_service_client = BlobServiceClient.from_connection_string(
+            conn_str, **kwargs
+        )
         container_client = blob_service_client.get_container_client(container_name)
 
         for filename in backup_files:
