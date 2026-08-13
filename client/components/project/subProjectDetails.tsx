@@ -753,11 +753,11 @@ export default function SubProjectDetails({
   const handleExportVinculumAdj = async (ticketId: number) => {
     try {
       const response = await TicketServices.exportVinculumAdj(ticketId); // force reload
-      console.log("chekcing api",response)
+      console.log("chekcing api", response)
       const url = window.URL.createObjectURL(response);
       // Open the object URL in a new tab. The browser will handle the download.
       window.open(url, "_blank");
-      
+
       // Revoke the object URL after a short delay
       setTimeout(() => window.URL.revokeObjectURL(url), 5000);
       toast.success("Vinculum Adj. downloaded successfully!");

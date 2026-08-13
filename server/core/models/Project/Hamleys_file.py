@@ -99,4 +99,4 @@ class HamleysFileItem(db.Model):
     igst_rate = db.Column(db.Float, nullable=True)
 
     # Courier charge allocation per item
-    allocated_courier_charge = db.Column(db.Float, nullable=True)
+    allocated_courier_charge = db.Column(db.Float, nullable=True)
