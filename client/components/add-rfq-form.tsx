@@ -163,6 +163,24 @@ export default function AddRFQForm({
 
     RFQService.postCreateRFQ(dataToSend).then((response) => {
       console.log(response);
+
+      // Broadcast update so PR page can reactively update without a full reload
+      const pr_line_item_ids = values.sku_bifurcation
+        .filter((sku) => sku.pr_line_item_id)
+        .map((sku) => sku.pr_line_item_id);
+
+      if (pr_line_item_ids.length > 0) {
+        localStorage.setItem(
+          "procurement_updated",
+          JSON.stringify({
+            type: "rfq",
+            prid: values.sku_bifurcation[0].prid,
+            pr_line_item_ids,
+            timestamp: Date.now(),
+          }),
+        );
+      }
+
       router.push("/procurement/rfqs");
       toast.success("RFQ Form submitted successfully!");
       setIsSubmitting(false);
@@ -377,8 +395,18 @@ export default function AddRFQForm({
                   if (!clipboard || clipboard.targetType !== "rfq") return;
 
                   const validItems = [];
+                  const currentItems = form.getValues("sku_bifurcation") || [];
 
                   for (const item of clipboard.items) {
+                    // Prevent duplicate pasting
+                    if (
+                      currentItems.some(
+                        (ci) => ci.pr_line_item_id === item.pr_line_item_id,
+                      )
+                    ) {
+                      continue;
+                    }
+
                     const pr = pendingPRs.find(
                       (p) => p.prid === clipboard.sourcePrId,
                     );
@@ -403,7 +431,6 @@ export default function AddRFQForm({
                   }
 
                   if (validItems.length > 0) {
-                    const currentItems = form.getValues("sku_bifurcation") || [];
                     let newItems = [];
                     if (
                       currentItems.length === 1 &&
