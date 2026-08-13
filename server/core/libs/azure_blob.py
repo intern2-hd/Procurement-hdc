@@ -41,7 +41,13 @@ def get_blob_service_client():
             raise ValueError(
                 "AZURE_STORAGE_CONNECTION_STRING is not set in environment."
             )
-        _blob_service_client = BlobServiceClient.from_connection_string(CONN_STR)
+        kwargs = {}
+        if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
+            kwargs["api_version"] = "2023-11-03"
+
+        _blob_service_client = BlobServiceClient.from_connection_string(
+            CONN_STR, **kwargs
+        )
     return _blob_service_client
 
 
