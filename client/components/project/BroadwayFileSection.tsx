@@ -49,7 +49,7 @@ export default function BroadwaySection({
       const res = await BroadwayServices.getBroadwayFile(ticketId.toString());
 
       console.log("Broadway File Data:", res);
-      
+
       // Since backend returns an array of files, we take the most recent one (index 0)
       if (res && res.length > 0) {
         setFileData(res[0]);
@@ -229,24 +229,24 @@ export default function BroadwaySection({
 
           {/* Action Row */}
           <div className="flex gap-3">
-             {/* Excel Generation / Download Toggle */}
-             {fileData.generated_excel_url ? (
-               <button
-                 onClick={() => handleDownloadExcel(fileData.file_id)}
-                 disabled={downloadingExcel}
-                 className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700 font-bold disabled:opacity-50 transition-all"
-               >
-                 {downloadingExcel ? "Downloading..." : "Download Final Dispatch Excel"}
-               </button>
-             ) : (
-               <button
-                 onClick={handleGenerateExcel}
-                 disabled={generatingExcel}
-                 className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg shadow hover:bg-indigo-700 font-bold disabled:opacity-50"
-               >
-                 {generatingExcel ? "Generating Excel..." : "Generate Dispatch Excel"}
-               </button>
-             )}
+            {/* Excel Generation / Download Toggle */}
+            {fileData.generated_excel_url ? (
+              <button
+                onClick={() => handleDownloadExcel(fileData.file_id)}
+                disabled={downloadingExcel}
+                className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700 font-bold disabled:opacity-50 transition-all"
+              >
+                {downloadingExcel ? "Downloading..." : "Download Final Dispatch Excel"}
+              </button>
+            ) : (
+              <button
+                onClick={handleGenerateExcel}
+                disabled={generatingExcel}
+                className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg shadow hover:bg-indigo-700 font-bold disabled:opacity-50"
+              >
+                {generatingExcel ? "Generating Excel..." : "Generate Dispatch Excel"}
+              </button>
+            )}
 
             <button
               onClick={() => setShowPrintDialog(true)}
@@ -283,7 +283,7 @@ export default function BroadwaySection({
           </div>
 
           <div className="bg-blue-50 p-3 rounded-lg border border-blue-100 text-xs text-blue-800">
-             <strong>Shipping To:</strong> {fileData.items?.[0]?.store_name} — {fileData.items?.[0]?.ship_address}
+            <strong>Shipping To:</strong> {fileData.items?.[0]?.store_name} — {fileData.items?.[0]?.ship_address}
           </div>
 
           {/* ---- VINCULUM RECONCILIATION SECTION ---- */}
@@ -343,10 +343,10 @@ export default function BroadwaySection({
                 {/* Comparison Grid */}
                 {(vinculumComparison || fileData.vinculum_order_no) && (() => {
                   const comp = vinculumComparison || {
-                    gst_no:       { po: fileData.gst_no,       vinculum: fileData.vinculum_gst_no,      match: fileData.gst_no === fileData.vinculum_gst_no },
-                    order_number: { po: fileData.order_number, vinculum: fileData.vinculum_order_no,    match: fileData.order_number === fileData.vinculum_order_no },
-                    net_amount:   { po: fileData.net_amount,   vinculum: fileData.vinculum_net_amount,  match: Math.abs((fileData.net_amount || 0) - (fileData.vinculum_net_amount || 0)) < 1 },
-                    ship_address: { po: fileData.ship_address, vinculum: fileData.vinculum_ship_address,match: false },
+                    gst_no: { po: fileData.gst_no, vinculum: fileData.vinculum_gst_no, match: fileData.gst_no === fileData.vinculum_gst_no },
+                    order_number: { po: fileData.order_number, vinculum: fileData.vinculum_order_no, match: fileData.order_number === fileData.vinculum_order_no },
+                    net_amount: { po: fileData.net_amount, vinculum: fileData.vinculum_net_amount, match: Math.abs((fileData.net_amount || 0) - (fileData.vinculum_net_amount || 0)) < 1 },
+                    ship_address: { po: fileData.ship_address, vinculum: fileData.vinculum_ship_address, match: false },
                   };
 
                   const MatchBadge = ({ match }: { match: boolean }) => (
@@ -440,138 +440,138 @@ export default function BroadwaySection({
 
           {/* ---- E-WAY BILL SECTION (Only if net_amount > 49999) ---- */}
           {(fileData.net_amount || 0) > 49999 && (
-          <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/40 dark:bg-gray-900/60 dark:border-blue-900/30 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <div>
-                <h3 className="font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
-                  <span className="text-blue-500">⊙</span> E-Way Bill Verification
-                </h3>
-                <p className="text-xs text-gray-500 mt-0.5">Upload generated E-Way Bill for compliance</p>
-              </div>
-              {fileData.uploaded_eway_url && (
-                <a
-                  href={fileData.uploaded_eway_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-xs px-3 py-1 rounded-full bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 font-medium shadow-sm"
-                >
-                  View E-Way Bill
-                </a>
-              )}
-            </div>
-
-            {/* Upload / Replace card */}
-            {!fileData.uploaded_eway_url ? (
-              <div className="border-2 border-dashed border-blue-200 rounded-xl bg-white dark:bg-gray-800 p-8 flex flex-col items-center gap-3 text-center">
-                <div className="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-400 text-2xl">↑</div>
-                <p className="font-semibold text-gray-700 dark:text-gray-200">E-Way Bill Required</p>
-                <p className="text-xs text-gray-400">Upload the E-Way bill PDF to verify GSTIN, Value and Pincode.</p>
-                <input ref={ewayInputRef} type="file" accept=".pdf" className="hidden" id="eway-upload" onChange={handleEwayUpload} />
-                <label
-                  htmlFor="eway-upload"
-                  className={`px-5 py-2 rounded-full bg-gray-900 text-white text-sm font-semibold cursor-pointer hover:bg-gray-700 transition-all ${uploadingEwayBill ? "opacity-50 pointer-events-none" : ""}`}
-                >
-                  {uploadingEwayBill ? "Processing..." : "Select E-Way Bill PDF"}
-                </label>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {/* Uploaded status + replace */}
-                <div className="flex items-center justify-between bg-white dark:bg-gray-800 rounded-lg px-4 py-2 border border-gray-100 shadow-sm">
-                  <div className="flex items-center gap-2 text-sm">
-                    <span className="text-green-500 font-bold">✓</span>
-                    <span className="text-gray-700 dark:text-gray-300 font-medium truncate max-w-xs">{fileData.uploaded_eway_filename}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input ref={ewayInputRef} type="file" accept=".pdf" className="hidden" id="eway-replace" onChange={handleEwayUpload} />
-                    <label
-                      htmlFor="eway-replace"
-                      className={`text-xs px-3 py-1 rounded-full border border-gray-300 text-gray-600 cursor-pointer hover:bg-gray-50 font-medium ${uploadingEwayBill ? "opacity-50 pointer-events-none" : ""}`}
-                    >
-                      {uploadingEwayBill ? "Replacing..." : "Replace"}
-                    </label>
-                  </div>
+            <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50/40 dark:bg-gray-900/60 dark:border-blue-900/30 p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
+                    <span className="text-blue-500">⊙</span> E-Way Bill Verification
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">Upload generated E-Way Bill for compliance</p>
                 </div>
+                {fileData.uploaded_eway_url && (
+                  <a
+                    href={fileData.uploaded_eway_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-xs px-3 py-1 rounded-full bg-white border border-gray-200 text-gray-600 hover:bg-gray-50 font-medium shadow-sm"
+                  >
+                    View E-Way Bill
+                  </a>
+                )}
+              </div>
 
-                {/* Comparison Grid */}
-                {(ewayComparison || fileData.eway_gst_no) && (() => {
-                  const comp = ewayComparison || {
-                    gst_no:       { po: fileData.gst_no,       eway: fileData.eway_gst_no,      match: fileData.gst_no === fileData.eway_gst_no },
-                    net_amount:   { po: fileData.net_amount,   eway: fileData.eway_net_amount,  match: Math.abs((fileData.net_amount || 0) - (fileData.eway_net_amount || 0)) < 1 },
-                    ship_pincode: { po: fileData.ship_pincode, eway: fileData.eway_pincode,     match: false },
-                  };
+              {/* Upload / Replace card */}
+              {!fileData.uploaded_eway_url ? (
+                <div className="border-2 border-dashed border-blue-200 rounded-xl bg-white dark:bg-gray-800 p-8 flex flex-col items-center gap-3 text-center">
+                  <div className="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-400 text-2xl">↑</div>
+                  <p className="font-semibold text-gray-700 dark:text-gray-200">E-Way Bill Required</p>
+                  <p className="text-xs text-gray-400">Upload the E-Way bill PDF to verify GSTIN, Value and Pincode.</p>
+                  <input ref={ewayInputRef} type="file" accept=".pdf" className="hidden" id="eway-upload" onChange={handleEwayUpload} />
+                  <label
+                    htmlFor="eway-upload"
+                    className={`px-5 py-2 rounded-full bg-gray-900 text-white text-sm font-semibold cursor-pointer hover:bg-gray-700 transition-all ${uploadingEwayBill ? "opacity-50 pointer-events-none" : ""}`}
+                  >
+                    {uploadingEwayBill ? "Processing..." : "Select E-Way Bill PDF"}
+                  </label>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Uploaded status + replace */}
+                  <div className="flex items-center justify-between bg-white dark:bg-gray-800 rounded-lg px-4 py-2 border border-gray-100 shadow-sm">
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="text-green-500 font-bold">✓</span>
+                      <span className="text-gray-700 dark:text-gray-300 font-medium truncate max-w-xs">{fileData.uploaded_eway_filename}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input ref={ewayInputRef} type="file" accept=".pdf" className="hidden" id="eway-replace" onChange={handleEwayUpload} />
+                      <label
+                        htmlFor="eway-replace"
+                        className={`text-xs px-3 py-1 rounded-full border border-gray-300 text-gray-600 cursor-pointer hover:bg-gray-50 font-medium ${uploadingEwayBill ? "opacity-50 pointer-events-none" : ""}`}
+                      >
+                        {uploadingEwayBill ? "Replacing..." : "Replace"}
+                      </label>
+                    </div>
+                  </div>
 
-                  const MatchBadge = ({ match }: { match: boolean }) => (
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${match ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-                      {match ? 'MATCH' : 'MISMATCH'}
-                    </span>
-                  );
+                  {/* Comparison Grid */}
+                  {(ewayComparison || fileData.eway_gst_no) && (() => {
+                    const comp = ewayComparison || {
+                      gst_no: { po: fileData.gst_no, eway: fileData.eway_gst_no, match: fileData.gst_no === fileData.eway_gst_no },
+                      net_amount: { po: fileData.net_amount, eway: fileData.eway_net_amount, match: Math.abs((fileData.net_amount || 0) - (fileData.eway_net_amount || 0)) < 1 },
+                      ship_pincode: { po: fileData.ship_pincode, eway: fileData.eway_pincode, match: false },
+                    };
 
-                  return (
-                    <div className="space-y-4">
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {/* GST NO */}
-                        <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                          <div className="flex justify-between items-center mb-4">
-                            <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">RECIPIENT GSTIN</h4>
-                            <MatchBadge match={comp.gst_no?.match} />
-                          </div>
-                          <div className="space-y-2 text-sm">
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
-                              <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.gst_no?.po || '—'}</span>
-                            </div>
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
-                              <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.gst_no?.eway || '—'}</span>
-                            </div>
-                          </div>
-                        </div>
+                    const MatchBadge = ({ match }: { match: boolean }) => (
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${match ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                        {match ? 'MATCH' : 'MISMATCH'}
+                      </span>
+                    );
 
-                        {/* NET AMOUNT */}
-                        <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                          <div className="flex justify-between items-center mb-4">
-                            <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">VALUE OF GOODS</h4>
-                            <MatchBadge match={comp.net_amount?.match} />
-                          </div>
-                          <div className="space-y-2 text-sm">
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
-                              <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.net_amount?.po || '—'}</span>
+                    return (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          {/* GST NO */}
+                          <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
+                            <div className="flex justify-between items-center mb-4">
+                              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">RECIPIENT GSTIN</h4>
+                              <MatchBadge match={comp.gst_no?.match} />
                             </div>
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
-                              <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.net_amount?.eway || '—'}</span>
+                            <div className="space-y-2 text-sm">
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
+                                <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.gst_no?.po || '—'}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
+                                <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.gst_no?.eway || '—'}</span>
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        {/* PINCODE */}
-                        <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                          <div className="flex justify-between items-center mb-4">
-                            <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">SHIP PINCODE</h4>
-                            <MatchBadge match={comp.ship_pincode?.match} />
-                          </div>
-                          <div className="space-y-2 text-sm">
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
-                              <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.ship_pincode?.po || '—'}</span>
+                          {/* NET AMOUNT */}
+                          <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
+                            <div className="flex justify-between items-center mb-4">
+                              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">VALUE OF GOODS</h4>
+                              <MatchBadge match={comp.net_amount?.match} />
                             </div>
-                            <div className="flex justify-between">
-                              <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
-                              <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.ship_pincode?.eway || '—'}</span>
+                            <div className="space-y-2 text-sm">
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
+                                <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.net_amount?.po || '—'}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
+                                <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.net_amount?.eway || '—'}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* PINCODE */}
+                          <div className="border border-green-50 dark:border-gray-700 bg-white dark:bg-gray-800 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
+                            <div className="flex justify-between items-center mb-4">
+                              <h4 className="text-xs font-bold text-gray-500 dark:text-gray-400">SHIP PINCODE</h4>
+                              <MatchBadge match={comp.ship_pincode?.match} />
+                            </div>
+                            <div className="space-y-2 text-sm">
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">Broadway:</span>
+                                <span className="font-mono font-medium text-gray-900 dark:text-gray-100">{comp.ship_pincode?.po || '—'}</span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span className="text-gray-500 dark:text-gray-400">E-Way Bill:</span>
+                                <span className="font-mono font-bold text-gray-900 dark:text-gray-100">{comp.ship_pincode?.eway || '—'}</span>
+                              </div>
                             </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            )}
-          </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
           )}
-          
+
           {/* ---- FINAL DISPATCH AUTHORIZATION ---- */}
           {(fileData.generated_excel_url && fileData.uploaded_vinculum_url) && (
             <div className="mt-6">
@@ -597,7 +597,7 @@ export default function BroadwaySection({
                       {isPastDeadline && (
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold uppercase text-gray-500">Reason for Delay</label>
-                          <select 
+                          <select
                             value={delayRemark} onChange={(e) => setDelayRemark(e.target.value)}
                             className="w-full p-2 text-sm border rounded-lg bg-white outline-none ring-indigo-500 focus:ring-2"
                           >
@@ -607,11 +607,11 @@ export default function BroadwaySection({
                         </div>
                       )}
                     </div>
-                    
+
                     <button
                       onClick={handleApproveDispatch}
                       disabled={approving || (isPastDeadline && !delayRemark)}
-                      className="w-full bg-gray-200 hover:bg-emerald-600 hover:text-white disabled:bg-gray-300 disabled:text-gray-500 text-gray-700 py-3 rounded-xl font-bold transition-all"
+                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed py-3 rounded-xl font-bold transition-all"
                     >
                       {approving ? <Loader2 size={18} className="animate-spin mx-auto" /> : "Finalize Dispatch Approval"}
                     </button>
