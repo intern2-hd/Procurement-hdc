@@ -1193,34 +1193,25 @@ def get_tv_dashboard_data(user_id, user_role):
         # ---------------------------------------------------------
         # We look for tasks where the status is 'completed' AND
         # the session actually ended today. Filtering BEFORE group_by is critical.
-        completed_base_query = (
-            db.session.query(
-                ProductionTask.id,
-                User.name,
-                Product.sku,
-                Product.image_url,
-                func.max(TaskSession.end_time).label("finished_at"),
-                func.sum(TaskSession.total_seconds).label("total_seconds"),
-            )
-            .join(User, ProductionTask.worker_id == User.id)
-            .join(Product, ProductionTask.sku_id == Product.id)
-            .join(TaskSession, ProductionTask.id == TaskSession.task_id)
-            .filter(ProductionTask.status == "completed")
-            .filter(TaskSession.end_time >= today_start_utc)
-        )
-
-        if location and location.lower() != "all":
-            completed_base_query = completed_base_query.filter(
-                User.location.ilike(f"%{location}%")
-            )
-
-        completed_data = (
-            completed_base_query.group_by(
-                ProductionTask.id, User.name, Product.sku, Product.image_url
-            )
-            .order_by(func.max(TaskSession.end_time).desc())
-            .all()
-        )
+        completed_base_query = db.session.query(
+            ProductionTask.id, 
+            User.name, 
+            Product.sku, 
+            Product.image_url,
+            func.max(TaskSession.end_time).label("finished_at"),
+            func.sum(TaskSession.total_seconds).label("total_seconds")
+        ).join(User, ProductionTask.worker_id == User.id)\
+         .join(Product, ProductionTask.sku_id == Product.id)\
+         .join(TaskSession, ProductionTask.id == TaskSession.task_id)\
+         .filter(ProductionTask.status == 'completed')\
+         .filter(TaskSession.end_time >= today_start_utc)
+         
+        if location and location.lower() != 'all':
+            completed_base_query = completed_base_query.filter(User.location.ilike(f"%{location}%"))
+            
+        completed_data = completed_base_query\
+         .group_by(ProductionTask.id, User.name, Product.sku, Product.image_url)\
+         .order_by(func.max(TaskSession.end_time).desc()).all()
 
         response_payload = {
             "status": "success",
@@ -1237,8 +1228,8 @@ def get_tv_dashboard_data(user_id, user_role):
                     for r in assigned_data
                 ],
                 "in_progress": in_progress_results,
-                "completed": [],
-            },
+                "completed": []
+            }
         }
 
         for r in completed_data:

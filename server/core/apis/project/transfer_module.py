@@ -847,3 +847,32 @@ def delete_transfer(user_id, user_role, transfer_id):
     except Exception as e:
         db.session.rollback()
         raise HDCoError(message=str(e), status_code=500)
+
+def auto_create_draft_transfer(mfg_link, user_id):
+    """
+    Automatically creates a Draft transfer for a completed manufacturing ticket link.
+    """
+    ticket = db.session.query(Ticket).get(mfg_link.ticket_id)
+    if not ticket:
+        raise HDCoError(message=f"Ticket {mfg_link.ticket_id} not found.", status_code=404)
+        
+    if ticket.is_locked:
+        raise HDCoError(
+            message=f"Ticket {mfg_link.ticket_id} is currently locked by a previous transfer. Please unlock it before marking production complete.",
+            status_code=400
+        )
+        
+    new_transfer = Transfer(status="Draft", created_by=user_id, updated_by=user_id)
+    db.session.add(new_transfer)
+    db.session.flush()
+    
+    tt = TransferTicket(
+        transfer_id=new_transfer.id,
+        ticket_id=ticket.project_id,
+        skus_payload={
+            str(mfg_link.sku_id): {
+                "sent_qty": mfg_link.completed_qty or mfg_link.qty
+            }
+        }
+    )
+    db.session.add(tt)

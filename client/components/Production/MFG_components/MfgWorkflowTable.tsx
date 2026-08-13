@@ -37,6 +37,7 @@ interface MfgWorkflowTableProps {
   activeTab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process";
   setActiveTab: (tab: "pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process") => void;
   refetch?: () => void;
+  lastAutoTransferTime?: string | null;
 }
 
 const StatusCell = ({ value, isWarning }: { value: any; isWarning?: boolean }) => {
@@ -66,6 +67,7 @@ export default function MfgWorkflowTable({
   activeTab,
   setActiveTab,
   refetch,
+  lastAutoTransferTime,
 }: MfgWorkflowTableProps) {
 
   const [selectedTallyManifest, setSelectedTallyManifest] =
@@ -79,6 +81,7 @@ export default function MfgWorkflowTable({
 
   const [selectedRowIds, setSelectedRowIds] = React.useState<number[]>([]);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [optimisticAutoTransfers, setOptimisticAutoTransfers] = React.useState<Record<number, boolean>>({});
 
   // Clear selections when tab changes
   React.useEffect(() => {
@@ -97,14 +100,34 @@ export default function MfgWorkflowTable({
           ManufacturingPlanService.forceComplete({ id, level: "link" })
         )
       );
-      toast.success("Successfully force completed selected items!", { id: promiseToast });
+      toast.success("Force complete triggered for selected items.", { id: promiseToast });
       setSelectedRowIds([]);
-      if (refetch) {
-        refetch();
-      }
+      if (refetch) refetch();
+    } catch (error) {
+      toast.error("Error updating selected items.", { id: promiseToast });
+      console.error(error);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleBulkAutoTransfer = async () => {
+    const eligibleRows = filteredData.filter(r => r.is_production_complete && !r.auto_transfer && !r.is_locked);
+    if (eligibleRows.length === 0) {
+      toast.error("No eligible (completed & unlocked) items found for auto transfer.");
+      return;
+    }
+    const linkIds = eligibleRows.map(r => r.id);
+    setIsSubmitting(true);
+    const promiseToast = toast.loading(`Creating auto transfer for ${linkIds.length} item(s)...`);
+    
+    try {
+      const res = await ManufacturingPlanService.bulkAutoTransfer(linkIds);
+      toast.success(res?.message || "Auto transfer created successfully!", { id: promiseToast });
+      if (refetch) refetch();
     } catch (error: any) {
       console.error(error);
-      toast.error(error.message || "Failed to force complete some items.", { id: promiseToast });
+      toast.error(error?.message || "Failed to create auto transfer.", { id: promiseToast });
     } finally {
       setIsSubmitting(false);
     }
@@ -455,6 +478,22 @@ export default function MfgWorkflowTable({
               </button>
             )}
 
+            <div className="flex items-center gap-2">
+              {lastAutoTransferTime && (
+                <span className="text-xs text-slate-500 font-medium whitespace-nowrap">
+                  Last Auto Transfer: {new Date(lastAutoTransferTime).toLocaleString()}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleBulkAutoTransfer}
+                disabled={isSubmitting || filteredData.filter(r => r.is_production_complete && !r.auto_transfer && !r.is_locked).length === 0}
+                className="h-10 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs uppercase tracking-wide transition-all shadow-md active:scale-95 disabled:opacity-50 disabled:pointer-events-none flex items-center gap-2 whitespace-nowrap"
+              >
+                Auto Transfer All Eligible
+              </button>
+            </div>
+
             <Badge className="h-10 px-4 rounded-xl bg-indigo-600 text-white font-black tracking-wide uppercase">
               {filteredData.length} SKUs
             </Badge>
@@ -641,6 +680,7 @@ export default function MfgWorkflowTable({
                 </TableHead>
 
                 {[
+                  "Auto Transfer",
                   "Material Issued",
                   "Production Com",
                   "Return Material",
@@ -748,17 +788,18 @@ export default function MfgWorkflowTable({
                     <TableCell className="text-center">
 
                       <Link
-                        href={`/project-house/sub_project/${row.ticket_id}`}
+                        href={`/project-house/ticket/${row.ticket_id}`}
+                        className="hover:underline flex flex-col group"
                       >
-
-                        <div className="inline-flex items-center gap-2 bg-slate-900 text-white px-3 py-2 rounded-xl font-black text-xs hover:scale-105 transition-all">
-
-                          <TicketIcon size={12} />
-
-                          #{row.ticket_id}
-
-                        </div>
-
+                        <span className="font-bold flex items-center justify-center gap-1">
+                          TK-{row.ticket_id} <ExternalLink size={12} className="opacity-0 group-hover:opacity-100 transition-opacity" />
+                        </span>
+                        {row.is_locked && (
+                          <span className="text-red-500 text-[10px] mt-1 bg-red-100 dark:bg-red-900/30 px-1 rounded uppercase flex items-center justify-center gap-1 mx-auto max-w-fit">
+                            🔒 Locked
+                          </span>
+                        )}
+                        <span className="text-[10px] text-slate-400 font-medium">Ticket</span>
                       </Link>
 
                     </TableCell>
@@ -904,6 +945,18 @@ export default function MfgWorkflowTable({
                     {/* ================================================= */}
                     {/* STATUS CELLS */}
                     {/* ================================================= */}
+
+                    <TableCell>
+                      {row.auto_transfer ? (
+                        <div className="flex justify-center">
+                           <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400 hover:bg-indigo-100 border-none font-black text-[10px] px-2 uppercase shadow-sm">Transferred</Badge>
+                        </div>
+                      ) : row.is_production_complete ? (
+                        <div className="text-center text-xs text-slate-500 font-medium">Pending Transfer</div>
+                      ) : (
+                        <div className="text-center text-xs text-slate-400 font-medium">Pending Prod</div>
+                      )}
+                    </TableCell>
 
                     <TableCell>
                       <StatusCell value={row.is_material_issued} />
