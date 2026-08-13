@@ -210,7 +210,7 @@ def upload_ticket_attachment_to_onedrive(
 
         blob_name = f"{folder_name}/ticket_{ticket_id}/{unique_name}"
         optimize_and_upload(blob_name, temp_path)
-        view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
+        view_url = blob_name
 
         # Cleanup local file
         if os.path.exists(temp_path):
@@ -556,8 +556,7 @@ def list_all(user_id, user_role):
             requester_alias = aliased(User)
 
             query = (
-                query
-                .outerjoin(owner_alias, Ticket.owner_id == owner_alias.id)
+                query.outerjoin(owner_alias, Ticket.owner_id == owner_alias.id)
                 .outerjoin(requester_alias, Ticket.requester_id == requester_alias.id)
                 .filter(
                     or_(
@@ -730,7 +729,6 @@ def list_all(user_id, user_role):
 
 
 # Assuming get_available_sku_qty helper function is available and correct
-
 
 
 @ticket_resources.route(

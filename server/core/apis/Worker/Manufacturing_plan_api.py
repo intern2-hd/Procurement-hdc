@@ -1048,7 +1048,7 @@ def upload_mra_excel(user_id, user_role, plan_id):
 
             blob_name = f"manufacturing_plans/plan_{plan.id}/mra/{file.filename}"
             optimize_and_upload(blob_name, temp_path)
-            view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
+            view_url = blob_name
 
             plan.mra_excel_url = view_url
             plan.status = "mra_received"
@@ -1899,17 +1899,7 @@ def scan_and_issue_material(user_id, user_role):
                 {"message": f"SKU '{sku_to_find}' not recognized in database."}, 404
             )
 
-        if not material.type or material.type.value not in [
-            "Raw Material",
-            "Semi Finished",
-        ]:
-            actual_type = material.type.value if material.type else "None"
-            return APIResponse.respond(
-                {
-                    "message": f"SKU {sku_to_find} cannot be scanned because its type is '{actual_type}'."
-                },
-                400,
-            )
+
 
         # 2. Identify the Finished Good Batch (Manifest)
         manifest = DispatchManifest.query.get(manifest_id)

@@ -425,7 +425,7 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
 
         blob_name = f"npd_ticket_files/ticket_{ticket_id}/{unique_name}"
         optimize_and_upload(blob_name, temp_path)
-        view_url = f"https://{os.getenv('AZURE_STORAGE_ACCOUNT_NAME', 'hairdramastorageaccount')}.blob.core.windows.net/{os.getenv('AZURE_STORAGE_CONTAINER_NAME', 'hairdrama')}/{blob_name}"
+        view_url = blob_name
 
         # clean up
         try:

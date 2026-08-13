@@ -95,7 +95,7 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
         token = get_token()
 
         # OneDrive folder
-        folder_id = ensure_nested_folder(token, "hamleys_files", f"ticket_{ticket_id}")
+        folder_id = f"hamleys_files/ticket_{ticket_id}/file_path"
 
         # Save temporarily
         ext = file.filename.rsplit(".", 1)[1].lower()
@@ -500,9 +500,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "Hamleys_Excel_Generations", f"ticket_{ticket_id}"
-        )
+        folder_id = f"hamleys_files/ticket_{ticket_id}/generated_excel_url"
 
         item_id = upload_file_by_id(
             access_token=token,
@@ -567,12 +565,7 @@ def process_hamleys_vinculum_invoice(user_id, user_role, hamleys_file_id):
 
         # ---------------- 2. UPLOAD TO ONEDRIVE ----------------
         token = get_token()
-        folder_id = ensure_multi_folder(
-            token,
-            "Hamleys_file_upload",
-            f"ticket_{h_file.ticket_id}",
-            "vinculum_invoices",
-        )
+        folder_id = f"hamleys_vinculum_invoices/ticket_{h_file.ticket_id}/invoice_url"
         onedrive_id = upload_file_by_id(
             access_token=token,
             folder_id=folder_id,
@@ -865,9 +858,7 @@ def upload_hamleys_ewaybill_pdf(user_id, user_role, file_id):
 
         # 2. Storage (OneDrive)
         token = get_token()
-        folder_id = ensure_multi_folder(
-            token, "hamleys_files", f"ticket_{ticket.project_id}", "eway_bills"
-        )
+        folder_id = f"hamleys_eway_bills/ticket_{ticket.project_id}/bill_url"
         uploaded_item_id = upload_file_by_id(
             token, folder_id, temp_path, uploaded_file.filename
         )
@@ -1229,7 +1220,6 @@ def add_courier_charges(user_id, user_role, file_id):
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
-
 @Hamleys_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
 @role_required([1, 7, 12])
@@ -1294,7 +1284,6 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched = True
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
-
             # Now set to Completed
             ticket.status = "Completed"
             ticket.state = "completed"

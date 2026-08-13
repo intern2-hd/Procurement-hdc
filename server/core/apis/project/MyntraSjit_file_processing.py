@@ -193,7 +193,7 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
     try:
         # OneDrive setup
         token = get_token()
-        folder_id = ensure_nested_folder(token, "myntra_files", f"ticket_{ticket_id}")
+        folder_id = f"myntra_sjit_files/ticket_{ticket_id}/file_path"
 
         original_filename = secure_filename(file.filename)
         ext = original_filename.rsplit(".", 1)[1].lower()
@@ -692,8 +692,8 @@ def update_myntra_sjit_file(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Record not found"}, 404)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "myntra_sjit_po_files", f"ticket_{myntra_file.ticket_id}"
+        folder_id = (
+            f"myntra_sjit_files/ticket_{myntra_file.ticket_id}/original_filename"
         )
 
         original_filename = secure_filename(file.filename)
@@ -887,8 +887,8 @@ def upload_myntra_sjit_cartoon_label(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Record not found"}, 404)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "myntra_sjit_cartoon_labels", f"ticket_{file_rec.ticket_id}"
+        folder_id = (
+            f"myntra_sjit_carton_labels/ticket_{file_rec.ticket_id}/cartoon_label_path"
         )
 
         original_filename = secure_filename(file.filename)
@@ -980,9 +980,7 @@ def upload_myntra_sjit_packing_list(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Record not found"}, 404)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "myntra_sjit_packing_lists", f"ticket_{file_rec.ticket_id}"
-        )
+        folder_id = f"myntra_sjit_files/ticket_{file_rec.ticket_id}/packing_list_path"
 
         original_filename = secure_filename(file.filename)
         ext = (
@@ -1048,9 +1046,7 @@ def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
             return APIResponse.respond({"message": "Record not found"}, 404)
 
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "myntra_sjit_vinculum_files", f"ticket_{file_rec.ticket_id}"
-        )
+        folder_id = f"myntra_sjit_files/ticket_{file_rec.ticket_id}/vinculum_file_path"
 
         original_filename = secure_filename(file.filename)
         ext = (

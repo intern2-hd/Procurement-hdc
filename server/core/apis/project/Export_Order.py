@@ -109,7 +109,7 @@ def upload_export_order_file(user_id, user_role, ticket_id):
         token = get_token()
 
         # OneDrive folder for Exports
-        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
+        folder_id = f"export_order_files/ticket_{ticket_id}/file_path_url"
 
         # Save and sanitize filename
         original_filename = file.filename
@@ -679,7 +679,7 @@ def generate_export_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
+        folder_id = f"export_order_files/ticket_{ticket_id}/file_path_url"
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
@@ -1071,7 +1071,7 @@ def generate_exclusive_excel(user_id, user_role, file_id):
         wb.save(excel_path)
 
         token = get_token()
-        folder_id = ensure_nested_folder(token, "export_orders", f"ticket_{ticket_id}")
+        folder_id = f"export_order_files/ticket_{ticket_id}/file_path_url"
         item_id = upload_file_by_id(token, folder_id, excel_path, excel_name)
         excel_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
@@ -1769,9 +1769,7 @@ def generate_pi_pdf(user_id, user_role, file_id):
 
         # --- Upload to OneDrive ---
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "generated_pi_pdfs", f"ticket_{ticket_id}"
-        )
+        folder_id = f"export_order_files/ticket_{ticket_id}/generated_pdf_file_path"
         item_id = upload_file_by_id(token, folder_id, pdf_path, pdf_name)
         pdf_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
@@ -2579,9 +2577,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
 
         # --- Upload to OneDrive ---
         token = get_token()
-        folder_id = ensure_nested_folder(
-            token, "generated_commercial_invoice_pdfs", f"ticket_{ticket_id}"
-        )
+        folder_id = f"export_order_files/ticket_{ticket_id}/commercial_invoice_pdf_url"
         item_id = upload_file_by_id(token, folder_id, pdf_path, pdf_name)
         pdf_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
 
