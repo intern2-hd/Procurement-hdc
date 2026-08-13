@@ -14,6 +14,7 @@ class State(db.Model):
     swiggy_customer_code = db.Column(db.String(100), nullable=True)
     myntra_customer_code = db.Column(db.String(100), nullable=True)
     amazon_fba_city = db.Column(db.String(100), nullable=True)
+    broadway_customer_code = db.Column(db.String(100), nullable=True)
     created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=False)
 
     def __repr__(self):

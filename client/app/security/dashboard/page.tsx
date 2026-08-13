@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
+import { BroadwayServices } from "@/middleware/services/project-house/BroadwayServices";
 import { toast } from "sonner";
 import { ShieldCheck, Truck, Clock, ShieldAlert, KeyRound, Loader2, RefreshCw, Barcode } from "lucide-react";
 
@@ -18,14 +19,16 @@ export default function SecurityDashboard() {
   const loadTickets = async () => {
     setLoading(true);
     try {-``
-      const [blinkitRes, hamleysRes] = await Promise.all([
+      const [blinkitRes, hamleysRes, broadwayRes] = await Promise.all([
         BlinkitServices.getReadyForSecurity(),
-        HamleysServices.getReadyForSecurity().catch(() => ({ data: [] }))
+        HamleysServices.getReadyForSecurity().catch(() => ({ data: [] })),
+        BroadwayServices.getReadyForSecurity().catch(() => ({ data: [] })),
       ]);
       
       const combined = [
         ...(blinkitRes.data || []).map((t: any) => ({ ...t, source: "blinkit" })),
         ...(hamleysRes.data || []).map((t: any) => ({ ...t, source: "hamleys" })),
+        ...(broadwayRes.data || []).map((t: any) => ({ ...t, source: "broadway" })),
       ];
 
       console.log("New things added .",combined)
@@ -56,6 +59,8 @@ export default function SecurityDashboard() {
     try {
       if (source === "hamleys") {
         await HamleysServices.verifySecurityOtp(fileId, otp);
+      } else if (source === "broadway") {
+        await BroadwayServices.verifySecurityOtp(fileId, otp);
       } else {
         await BlinkitServices.verifySecurityOtp(fileId, otp);
       }
