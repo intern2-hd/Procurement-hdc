@@ -15,8 +15,8 @@ export default function CartonPackagingSection({ ticketId, allSkus = [] }: { tic
   const [isPrinting, setIsPrinting] = useState<{ [key: number]: boolean }>({});
   const [scanInput, setScanInput] = useState("");
 
-  const loadData = async () => {
-    setLoading(true);
+  const loadData = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     try {
       const [cartonsRes, fileRes] = await Promise.all([
         BlinkitServices.getCartons(ticketId),
@@ -29,7 +29,7 @@ export default function CartonPackagingSection({ ticketId, allSkus = [] }: { tic
       console.error(err);
       toast.error("Failed to load carton data");
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
   };
 
@@ -64,7 +64,7 @@ export default function CartonPackagingSection({ ticketId, allSkus = [] }: { tic
       await BlinkitServices.createCarton(ticketId, itemsToPack);
       toast.success("Carton created successfully");
       setPackingData({});
-      loadData();
+      await loadData(false);
     } catch (err: any) {
       toast.error(err.message || err.body?.message || "Failed to create carton");
     } finally {
@@ -148,10 +148,10 @@ export default function CartonPackagingSection({ ticketId, allSkus = [] }: { tic
         const ticketSku = allSkus.find(ts => ts.sku_id === item.sku_id);
         const tSkuId = ticketSku ? ticketSku.id : item.id;
         const packed = packedQtyMap[tSkuId] || 0;
-        const remaining = (item.qty || 0) - packed;
-        
         const currentPack = packingData[item.id] || 0;
-        if (currentPack < remaining) {
+        const remaining = (item.qty || 0) - (packed + currentPack);
+        
+        if (remaining > 0) {
           setPackingData(prev => ({ ...prev, [item.id]: currentPack + 1 }));
           toast.success(`Scanned: +1 ${item.sku_name || item.item_code}`);
         } else {
@@ -203,7 +203,8 @@ export default function CartonPackagingSection({ ticketId, allSkus = [] }: { tic
               {blinkitItems.map(item => {
                 const ticketSku = allSkus.find(ts => ts.sku_id === item.sku_id);
                 const tSkuId = ticketSku ? ticketSku.id : item.id;
-                const packed = packedQtyMap[tSkuId] || 0;
+                const currentPack = packingData[item.id] || 0;
+                const packed = (packedQtyMap[tSkuId] || 0) + currentPack;
                 const remaining = (item.qty || 0) - packed;
                 return (
                   <tr key={item.id} className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors">

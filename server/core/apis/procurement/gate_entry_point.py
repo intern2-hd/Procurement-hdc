@@ -3621,7 +3621,7 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
             or 0.0
         )
 
-        images = [img.image_path for img in review.images]
+        images = [safe_image_url(img.image_path) for img in review.images]
 
         result = {
             "id": review.id,

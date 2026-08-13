@@ -41,7 +41,13 @@ def get_blob_service_client():
             raise ValueError(
                 "AZURE_STORAGE_CONNECTION_STRING is not set in environment."
             )
-        _blob_service_client = BlobServiceClient.from_connection_string(CONN_STR)
+        kwargs = {}
+        if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
+            kwargs["api_version"] = "2023-11-03"
+
+        _blob_service_client = BlobServiceClient.from_connection_string(
+            CONN_STR, **kwargs
+        )
     return _blob_service_client
 
 
@@ -256,6 +262,8 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
             # (like SharePoint, OneDrive link), return it as-is without trying to generate a SAS token.
             return name
         # Otherwise, assume it is a raw blob name (e.g. product-images/SKU/img.webp) stored directly in the DB
+        if "?" in name:
+            name = name.split("?")[0]
 
         import mimetypes
 

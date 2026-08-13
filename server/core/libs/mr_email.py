@@ -286,7 +286,7 @@ def mail_structure(
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{rateData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountBeforeTaxData[i]}</td>
                     <td style="padding: 12px; border: 1px solid #000;">{pr_remark}</td>
-                    <td style="padding: 12px; text-align: left; border: 1px solid #000;">SGST - {sgstData[i]}% + CGST - {cgstData[i]}%</td>
+                    <td style="padding: 12px; text-align: left; border: 1px solid #000;">{sgstData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountData[i]}</td>
                 </tr>
             """
@@ -300,7 +300,7 @@ def mail_structure(
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{rateData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountBeforeTaxData[i]}</td>
                      <td style="padding: 12px; border: 1px solid #000;">{pr_remark}</td>
-                    <td style="padding: 12px; text-align: left; border: 1px solid #000;">IGST - {igstData[i]}%</td>
+                    <td style="padding: 12px; text-align: left; border: 1px solid #000;">{igstData[i]}</td>
                     <td style="padding: 12px; text-align: left; border: 1px solid #000;">{amountData[i]}</td>
                 </tr>
             """
@@ -318,7 +318,7 @@ def mail_structure(
                             <td style="padding: 10px; border: 1px solid #000;"></td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraChargesRemarks[i]}:</td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraCharges[i]}</td>
-                            <td style="padding: 10px; border: 1px solid #000;">SGST - {sgstExtraCharges[i]}% + CGST - {cgstExtraCharges[i]}%</td>
+                            <td style="padding: 10px; border: 1px solid #000;">{sgstExtraCharges[i]}</td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraChargesAmount[i]}</td>
                         </tr>
                     """
@@ -332,7 +332,7 @@ def mail_structure(
                             <td style="padding: 10px; border: 1px solid #000;"></td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraChargesRemarks[i]}:</td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraCharges[i]}</td>
-                            <td style="padding: 10px; border: 1px solid #000;">IGST - {igstExtraCharges[i]}%</td>
+                            <td style="padding: 10px; border: 1px solid #000;">{igstExtraCharges[i]}</td>
                             <td style="padding: 10px; border: 1px solid #000;">{extraChargesAmount[i]}</td>
                         </tr>
                     """
@@ -438,7 +438,7 @@ def excelStructure(
                 rateData[i],
                 amountBeforeTaxData[i],
                 pr_remark,
-                f"SGST - {sgstData[i]}% + CGST - {cgstData[i]}%",
+                sgstData[i],
                 amountData[i],
             ]
         else:
@@ -450,7 +450,7 @@ def excelStructure(
                 rateData[i],
                 amountBeforeTaxData[i],
                 pr_remark,
-                f"IGST - {igstData[i]}%",
+                igstData[i],
                 amountData[i],
             ]
         data.append(new_row)
@@ -468,7 +468,7 @@ def excelStructure(
                             "",
                             extraChargesRemarks[i],
                             extraCharges[i],
-                            f"SGST - {sgstExtraCharges[i]}% + CGST - {cgstExtraCharges[i]}%",
+                            sgstExtraCharges[i],
                             extraChargesAmount[i],
                         ]
                     )
@@ -482,7 +482,7 @@ def excelStructure(
                             "",
                             extraChargesRemarks[i],
                             extraCharges[i],
-                            f"IGST - {igstExtraCharges[i]}%",
+                            igstExtraCharges[i],
                             extraChargesAmount[i],
                         ]
                     )

@@ -29,7 +29,7 @@ def upload_file(access_token, sku_folder_id, folder_name, file_path, file_name):
     from core.libs.azure_blob import optimize_and_upload
 
     optimize_and_upload(blob_name, file_path)
-    return f"azure-blob-migrated/{blob_name}"
+    return blob_name
 
 
 def upload_file_by_id(access_token, folder_id, file_path, file_name):
@@ -43,7 +43,7 @@ def upload_file_by_id(access_token, folder_id, file_path, file_name):
     from core.libs.azure_blob import optimize_and_upload
 
     optimize_and_upload(blob_name, file_path)
-    return f"azure-blob-migrated/{blob_name}"
+    return blob_name
 
 
 def upload_large_file_by_id(access_token, folder_id, file_path, file_name):
@@ -51,18 +51,8 @@ def upload_large_file_by_id(access_token, folder_id, file_path, file_name):
 
 
 def get_public_link(access_token, item_id):
-    if str(item_id).startswith("azure-blob-migrated/"):
-        blob_name = item_id.replace("azure-blob-migrated/", "", 1)
-        from core.libs.azure_blob import get_sas_url
-
-        url = get_sas_url(blob_name, is_image=True)
-        return {"link": {"webUrl": url}}
-
-    # If it's just a raw blob_name or an absolute URL, get_sas_url handles it nicely too
-    from core.libs.azure_blob import get_sas_url
-
-    url = get_sas_url(str(item_id), is_image=True) if item_id else None
-    return {"link": {"webUrl": url or str(item_id)}}
+    # Returns the blob_name wrapped in a mock dict so .split('?')[0] works if used
+    return {"link": {"webUrl": str(item_id)}}
 
 
 def get_file_detail(access_token, item_id):

@@ -1220,7 +1220,6 @@ def add_courier_charges(user_id, user_role, file_id):
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
 
-
 @Hamleys_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
 @role_required([1, 7, 12])
@@ -1285,7 +1284,6 @@ def verify_security_otp(user_id, user_role, file_id):
             ticket.is_dispatched = True
             ticket.is_dispatched_at = get_ist_now()
             ticket.is_dispatched_by = user_id
-
             # Now set to Completed
             ticket.status = "Completed"
             ticket.state = "completed"

@@ -216,17 +216,32 @@ def send_po_release_email_in_background(**kwargs):
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="all_mrs")
 def list_all_mrs(user_id, user_role):
     try:
-        results = MR.get_all_with_priority(only_new=False)
+        from flask import request
+
+        page = request.args.get("page", type=int)
+        limit = request.args.get("limit", type=int)
+        search = request.args.get("search", type=str)
+
+        results, total = MR.get_all_with_priority(
+            only_new=False, page=page, limit=limit, search=search
+        )
+
         mr_objects = []
         for mr_obj, priority_flag in results:
             mr_obj.is_priority = priority_flag  # Attach it
             mr_objects.append(mr_obj)  # Keep the modified object
 
         # Dump the processed list
-        return APIResponse.respond(mr_light_schema.dump(mr_objects), 200)
+        data = mr_light_schema.dump(mr_objects)
+
+        if page is not None and limit is not None:
+            return APIResponse.respond(
+                {"data": data, "total": total, "page": page, "limit": limit}, 200
+            )
+
+        return APIResponse.respond(data, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
@@ -234,16 +249,30 @@ def list_all_mrs(user_id, user_role):
 @mr_resources.route("/new", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
-@cache.cached(timeout=900, key_prefix="new_mrs")
 def list_new_mrs(user_id, user_role):
     """List New MRs which are not yet approved."""
     try:
-        results = MR.get_all_with_priority(only_new=True)
+        from flask import request
+
+        page = request.args.get("page", type=int)
+        limit = request.args.get("limit", type=int)
+        search = request.args.get("search", type=str)
+
+        results, total = MR.get_all_with_priority(
+            only_new=True, page=page, limit=limit, search=search
+        )
+
         mr_list = []
         for mr_obj, priority_flag in results:
             data = mr_light_schema.dump(mr_obj, many=False)
             data["is_priority"] = priority_flag
             mr_list.append(data)
+
+        if page is not None and limit is not None:
+            return APIResponse.respond(
+                {"data": mr_list, "total": total, "page": page, "limit": limit}, 200
+            )
+
         return APIResponse.respond(mr_list, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -400,13 +429,29 @@ def create(user_id, user_role):
             email_sku_data["amountBeforeTaxData"].append(item["amount_before_tax"])
             email_sku_data["amountData"].append(item["amount_after_tax"])
 
+            amount_before = float(item.get("amount_before_tax", 0))
+            amount_after = float(item.get("amount_after_tax", 0))
+            tax_amount = max(0.0, amount_after - amount_before)
+
             if purchase_state.lower() == "different":
-                email_sku_data["igstData"].append(tax)
+                igst_str = (
+                    f"IGST - {format_number(float(tax))}% (₹{format_number(float(tax_amount))})"
+                    if tax > 0
+                    else "0%"
+                )
+                email_sku_data["igstData"].append(igst_str)
                 email_sku_data["cgstData"].append("")
                 email_sku_data["sgstData"].append("")
             else:
-                email_sku_data["sgstData"].append(format_number(tax / 2))
-                email_sku_data["cgstData"].append(format_number(tax / 2))
+                half_tax = tax / 2
+                half_amount = tax_amount / 2
+                if half_tax > 0:
+                    sgst_str = f"SGST - {format_number(half_tax)}% (₹{format_number(half_amount)}) + CGST - {format_number(half_tax)}% (₹{format_number(half_amount)}) = ₹{format_number(tax_amount)}"
+                else:
+                    sgst_str = "0%"
+
+                email_sku_data["sgstData"].append(sgst_str)
+                email_sku_data["cgstData"].append("")
                 email_sku_data["igstData"].append("")
 
             # Create database object
@@ -508,17 +553,29 @@ def create(user_id, user_role):
                     item["extra_charges_amount"]
                 )
 
+                amount_before = float(item.get("extra_charges", 0))
+                amount_after = float(item.get("extra_charges_amount", 0))
+                tax_amount = max(0.0, amount_after - amount_before)
+
                 if purchase_state.lower() == "different":
-                    email_extra_charges_data["igstExtraCharges"].append(tax)
+                    igst_str = (
+                        f"IGST - {format_number(float(tax))}% (₹{format_number(float(tax_amount))})"
+                        if tax > 0
+                        else "0%"
+                    )
+                    email_extra_charges_data["igstExtraCharges"].append(igst_str)
                     email_extra_charges_data["sgstExtraCharges"].append("")
                     email_extra_charges_data["cgstExtraCharges"].append("")
                 else:
-                    email_extra_charges_data["sgstExtraCharges"].append(
-                        format_number(tax / 2)
-                    )
-                    email_extra_charges_data["cgstExtraCharges"].append(
-                        format_number(tax / 2)
-                    )
+                    half_tax = tax / 2
+                    half_amount = tax_amount / 2
+                    if half_tax > 0:
+                        sgst_str = f"SGST - {format_number(half_tax)}% (₹{format_number(half_amount)}) + CGST - {format_number(half_tax)}% (₹{format_number(half_amount)}) = ₹{format_number(tax_amount)}"
+                    else:
+                        sgst_str = "0%"
+
+                    email_extra_charges_data["sgstExtraCharges"].append(sgst_str)
+                    email_extra_charges_data["cgstExtraCharges"].append("")
                     email_extra_charges_data["igstExtraCharges"].append("")
 
                 # Create database object

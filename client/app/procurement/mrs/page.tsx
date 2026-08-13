@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MRTable } from "@/components/mr-table";
 import useSearchStore from "@/stores/searchStore";
 import { MRService } from "@/middleware/services/procurement/MRService";
@@ -36,6 +36,20 @@ function MRsPage() {
   const validationToken = useStore((state) => state.validationToken);
   const router = useRouter();
 
+  // Debounced search: wait 500ms after user stops typing before firing API call
+  const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    debounceTimer.current = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 500);
+    return () => {
+      if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    };
+  }, [searchTerm]);
+
   const [showAll, setShowAll] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [allMRs, setAllMRs] = useState<Array<any>>([]);
@@ -48,9 +62,19 @@ function MRsPage() {
   const [isUploadLocked, setIsUploadLocked] = useState(false);
   const [uploadLockType, setUploadLockType] = useState<string | null>(null);
 
+  // Pagination states
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(25);
+  const [total, setTotal] = useState(0);
+
   const { globalVendors, globalMRType, globalOwners, setDropdowns } =
     useProcurementDropdownStore();
   const invalidateCache = useTimestampStore((state) => state.invalidateCache);
+
+  // Reset page to 1 on debounced search term change
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch]);
 
   const loadAllData = async () => {
     const valid = await validationToken();
@@ -63,8 +87,8 @@ function MRsPage() {
     let owners = globalOwners;
 
     try {
-      // Get all required data
-      const mrRes = await (showAll ? MRService.getAllMRs() : MRService.getNewMRs());
+      // Get all required data with pagination and search
+      const mrRes = await (showAll ? MRService.getAllMRs(page, limit, debouncedSearch) : MRService.getNewMRs(page, limit, debouncedSearch));
 
       const [vendorsRes, mrtypesRes, ownersRes] = await Promise.all([
         fetchIfEmpty(vendors, UsersService.getAllVendors),
@@ -81,6 +105,15 @@ function MRsPage() {
         globalMRType: mrtypes,
         globalOwners: owners,
       });
+
+      let mrList = [];
+      if (mrRes && mrRes.data) {
+        mrList = mrRes.data;
+        setTotal(mrRes.total || 0);
+      } else {
+        mrList = mrRes || [];
+        setTotal(mrList.length);
+      }
 
       // Create lookup maps
       const vendorMap = Object.fromEntries(
@@ -101,7 +134,7 @@ function MRsPage() {
       );
 
       // Replace foreign keys in MRs and change date format
-      const updatedMRs = mrRes.map((mr) => ({
+      const updatedMRs = mrList.map((mr: any) => ({
         ...mr,
         vendor_code: vendorMap[mr.vendor_code]?.name || "",
         vendor_name: vendorMap[mr.vendor_code]?.name || "",
@@ -137,9 +170,10 @@ function MRsPage() {
   useEffect(() => {
     loadAllData();
     fetchLastUploadTime();
-  }, [showAll]);
+  }, [showAll, page, limit, debouncedSearch]);
 
-  // Continuous polling every 5s to sync lock state across all users
+  // Smart polling: only poll if we know it's locked, so it auto-unlocks when done.
+  // Otherwise, don't poll at all to save Redis requests.
   useEffect(() => {
     const checkLock = async () => {
       try {
@@ -150,26 +184,22 @@ function MRsPage() {
         // silently ignore
       }
     };
+    
+    // Check once on mount
     checkLock();
-    const interval = setInterval(checkLock, 5000);
-    return () => clearInterval(interval);
-  }, []);
 
-  // Filter MRs based on search term
-  const filteredMRs = useMemo(() => {
-    const term = searchTerm.trim().toLowerCase();
-    if (!term) return allMRs;
+    // If currently locked, poll every 5s until unlocked
+    let interval: ReturnType<typeof setInterval>;
+    if (isUploadLocked) {
+      interval = setInterval(checkLock, 5000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [isUploadLocked]);
 
-    return allMRs.filter((c) => {
-      const ownermatch = c.owner.toLowerCase().includes(term);
-      const typematch = c.type.toLowerCase().includes(term);
-      const vendormatch = c.vendor_code.toLowerCase().includes(term);
-      const detailsmatch = c.details.toLowerCase().includes(term);
-      const idmatch = String(c.id).includes(term);
-
-      return ownermatch || typematch || vendormatch || detailsmatch || idmatch;
-    });
-  }, [allMRs, searchTerm]);
+  // Backend now handles all searching via the debouncedSearch param.
+  // No client-side filter needed — allMRs already contains the server-filtered results.
 
   // Function to implement on file upload Inventory
   const handleFileUpload = async (file: File) => {
@@ -243,6 +273,7 @@ function MRsPage() {
           const isAll = value === "all";
           setIsLoading(true);
           setShowAll(isAll);
+          setPage(1); // Reset page on tab switch
         }}
         className="w-full"
       >
@@ -259,7 +290,7 @@ function MRsPage() {
             <div className="flex flex-col items-end gap-1">
               <Button
                 onClick={async () => {
-                  if (isUploading || isUploadLocked) return;
+                  if (isUploading) return;
                   const tid = toast.loading("Checking lock status...");
                   try {
                     const status = await InventoryService.getUploadStatus();
@@ -276,8 +307,8 @@ function MRsPage() {
                     setUploadDialogOpen(true);
                   }
                 }}
-                disabled={isUploading || isUploadLocked}
-                title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress` : undefined}
+                disabled={isUploading}
+                title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress (Checking...)` : undefined}
               >
                 {isUploading ? "Uploading..." : isUploadLocked ? `Locked (${uploadLockType})` : "Upload Inventory"}
               </Button>
@@ -308,7 +339,21 @@ function MRsPage() {
 
         <TabsContent value={showAll ? "all" : "new"} className="mt-0">
           {/* MR Table */}
-          <MRTable data={filteredMRs} onVendorInformed={loadAllData} />
+          <MRTable 
+            data={allMRs} 
+            onVendorInformed={loadAllData} 
+            showPagination={true}
+            serverPagination={{
+              page,
+              limit,
+              total,
+              onPageChange: setPage,
+              onLimitChange: setLimit
+            }}
+            {...(showAll && { 
+              initialState: { sorting: [{ id: "id", desc: true }] }
+            })}
+          />
         </TabsContent>
       </Tabs>
     </>
