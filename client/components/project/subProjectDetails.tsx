@@ -80,7 +80,15 @@ const CustomizationSection = dynamic(
 const HamleysSection = dynamic(
   () => import("@/components/project/HamleysFileSection"),
   {
-    loading: () => <p className="text-gray-400">Loading PMN section</p>,
+    loading: () => <p className="text-gray-400">Loading Hamleys section</p>,
+    ssr: false,
+  },
+);
+
+const BroadwaySection = dynamic(
+  () => import("@/components/project/BroadwayFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Broadway section</p>,
     ssr: false,
   },
 );
@@ -517,6 +525,10 @@ export default function SubProjectDetails({
     mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
     children.some((t) => t.channel?.toLowerCase() === "hamleys-stores");
 
+  const hasBroadway =
+    mainTicket.channel?.toLowerCase() === "broadway" ||
+    children.some((t) => t.channel?.toLowerCase() === "broadway");
+
   const hasCustomization =
     mainTicket.ticket_type?.toLowerCase() === "customization" ||
     children.some((t) => t.ticket_type?.toLowerCase() === "customization") ||
@@ -741,11 +753,11 @@ export default function SubProjectDetails({
   const handleExportVinculumAdj = async (ticketId: number) => {
     try {
       const response = await TicketServices.exportVinculumAdj(ticketId); // force reload
-      console.log("chekcing api",response)
+      console.log("chekcing api", response)
       const url = window.URL.createObjectURL(response);
       // Open the object URL in a new tab. The browser will handle the download.
       window.open(url, "_blank");
-      
+
       // Revoke the object URL after a short delay
       setTimeout(() => window.URL.revokeObjectURL(url), 5000);
       toast.success("Vinculum Adj. downloaded successfully!");
@@ -1382,6 +1394,16 @@ export default function SubProjectDetails({
       {hasHamleys && (
         <div className="mt-10">
           <HamleysSection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
+
+      {hasBroadway && (
+        <div className="mt-10">
+          <BroadwaySection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
