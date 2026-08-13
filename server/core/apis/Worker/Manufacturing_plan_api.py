@@ -17,6 +17,7 @@ from core.models.Worker.ManufacturingPlan import (
     ManufacturingPlanItem,
 )
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
+from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -1589,6 +1590,24 @@ def get_dispatch_details(user_id, user_role, dispatch_id):
                         "variance": variance,
                         "uom": c_uom,
                         "status": line.line_status,
+                        "tally_issue_voucher_no": getattr(line, "tally_issue_voucher_no", None),
+                        "tally_issue_voucher_added_at": (
+                            line.tally_issue_voucher_added_at.strftime("%Y-%m-%d %H:%M")
+                            if getattr(line, "tally_issue_voucher_added_at", None) else None
+                        ),
+                        "tally_issue_voucher_added_by": (
+                            (line.tally_issue_user.name or line.tally_issue_user.email.split("@")[0])
+                            if getattr(line, "tally_issue_user", None) else None
+                        ),
+                        "tally_return_voucher_no": getattr(line, "tally_return_voucher_no", None),
+                        "tally_return_voucher_added_at": (
+                            line.tally_return_voucher_added_at.strftime("%Y-%m-%d %H:%M")
+                            if getattr(line, "tally_return_voucher_added_at", None) else None
+                        ),
+                        "tally_return_voucher_added_by": (
+                            (line.tally_return_user.name or line.tally_return_user.email.split("@")[0])
+                            if getattr(line, "tally_return_user", None) else None
+                        ),
                     }
                 )
 
@@ -3605,3 +3624,254 @@ def get_repair_ticket_skus(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {"error": "Internal Server Error", "details": str(e)}, 500
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TALLY VOUCHER DASHBOARD ROUTES
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@Manufacturing_Plan_Routes.route(
+    "/tally-issue-dashboard", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def tally_issue_dashboard(user_id, user_role):
+    """
+    Returns a component-centric view of all issued materials.
+    Groups components by (component_id, tally_issue_voucher_no).
+    Excludes dispatches belonging to a closed ManufacturingPlan.
+    """
+    try:
+        from sqlalchemy import or_
+        from sqlalchemy.orm import joinedload
+        from core.models.Worker.ManufacturingPlan import ManufacturingPlan
+
+        dispatches = (
+            db.session.query(ProductionDispatch)
+            .join(ManufacturingPlan, ManufacturingPlan.id == ProductionDispatch.plan_id)
+            .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
+            .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
+            .filter(
+                ~ManufacturingPlan.status.ilike('closed'),
+                ~ManufacturingPlan.ticket_links.any(ManufacturingTicketLink.is_vinculum_updated == True),
+                or_(
+                    MaterialIssueLine.issued_qty > 0,
+                    MaterialIssueLine.extra_issued_qty > 0,
+                )
+            )
+            .options(
+                joinedload(ProductionDispatch.manifest_items)
+                .joinedload(DispatchManifest.material_lines)
+                .joinedload(MaterialIssueLine.component)
+            )
+            .distinct()
+            .all()
+        )
+
+        component_map = {}
+        for dispatch in dispatches:
+            for manifest in dispatch.manifest_items:
+                for line in manifest.material_lines:
+                    total_issued = (line.issued_qty or 0) + (line.extra_issued_qty or 0)
+                    if total_issued <= 0:
+                        continue
+
+                    comp = line.component
+                    cid = line.component_id
+                    voucher_no = line.tally_issue_voucher_no or ""
+                    
+                    group_key = f"{cid}_{voucher_no}"
+                    if group_key not in component_map:
+                        component_map[group_key] = {
+                            "line_ids": [],
+                            "component_id": cid,
+                            "component_sku": comp.sku if comp else "N/A",
+                            "component_name": comp.name if comp else f"ID:{cid}",
+                            "uom": comp.unit_of_measure if comp else "Nos",
+                            "total_issued": 0.0,
+                            "tally_issue_voucher_no": line.tally_issue_voucher_no,
+                        }
+                    
+                    component_map[group_key]["line_ids"].append(line.id)
+                    component_map[group_key]["total_issued"] += total_issued
+
+        # Sort: Pending (no voucher) first, then by component name
+        result = list(component_map.values())
+        result.sort(key=lambda x: (1 if x["tally_issue_voucher_no"] else 0, x["component_name"] or ""))
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+@Manufacturing_Plan_Routes.route(
+    "/tally-return-dashboard", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def tally_return_dashboard(user_id, user_role):
+    """
+    Returns a component-centric view of all returned materials.
+    Groups components by (component_id, tally_return_voucher_no).
+    Excludes dispatches belonging to a closed ManufacturingPlan.
+    """
+    try:
+        from sqlalchemy import or_
+        from sqlalchemy.orm import joinedload
+        from core.models.Worker.ManufacturingPlan import ManufacturingPlan
+
+        dispatches = (
+            db.session.query(ProductionDispatch)
+            .join(ManufacturingPlan, ManufacturingPlan.id == ProductionDispatch.plan_id)
+            .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
+            .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
+            .filter(
+                ~ManufacturingPlan.status.ilike('closed'),
+                DispatchManifest.status == "issued_completed",
+                or_(
+                    MaterialIssueLine.returned_qty > 0,
+                    MaterialIssueLine.extra_returned_qty > 0,
+                )
+            )
+            .options(
+                joinedload(ProductionDispatch.manifest_items)
+                .joinedload(DispatchManifest.material_lines)
+                .joinedload(MaterialIssueLine.component)
+            )
+            .distinct()
+            .all()
+        )
+
+        component_map = {}
+        for dispatch in dispatches:
+            for manifest in dispatch.manifest_items:
+                if manifest.status != "issued_completed":
+                    continue
+                for line in manifest.material_lines:
+                    total_returned = (line.returned_qty or 0) + (line.extra_returned_qty or 0)
+                    if total_returned <= 0:
+                        continue
+
+                    comp = line.component
+                    cid = line.component_id
+                    voucher_no = line.tally_return_voucher_no or ""
+                    
+                    group_key = f"{cid}_{voucher_no}"
+                    if group_key not in component_map:
+                        component_map[group_key] = {
+                            "line_ids": [],
+                            "component_id": cid,
+                            "component_sku": comp.sku if comp else "N/A",
+                            "component_name": comp.name if comp else f"ID:{cid}",
+                            "uom": comp.unit_of_measure if comp else "Nos",
+                            "total_returned": 0.0,
+                            "tally_return_voucher_no": line.tally_return_voucher_no,
+                        }
+                    
+                    component_map[group_key]["line_ids"].append(line.id)
+                    component_map[group_key]["total_returned"] += total_returned
+
+        # Sort: Pending (no voucher) first, then by component name
+        result = list(component_map.values())
+        result.sort(key=lambda x: (1 if x["tally_return_voucher_no"] else 0, x["component_name"] or ""))
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+@Manufacturing_Plan_Routes.route(
+    "/save-tally-voucher", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def save_tally_voucher(user_id, user_role):
+    """
+    Save a Tally voucher number for one or more material issue lines.
+    Option B: per-line granular voucher tracking, but can apply bulk from dashboard.
+
+    Body: { line_id (optional), line_ids (optional list), voucher_no, voucher_type: 'issue' | 'return' }
+    Returns 409 if the voucher number is already set (prevents duplicates).
+    Stamps added_at (IST) and added_by (user_id) for SLA tracking.
+    """
+    try:
+        data = request.get_json()
+        print("save tally vouchar./",data)
+        
+        # Support both single line_id or array of line_ids
+        line_ids = data.get("line_ids", [])
+        single_line_id = data.get("line_id")
+        if single_line_id and single_line_id not in line_ids:
+            line_ids.append(single_line_id)
+
+        voucher_no = (data.get("voucher_no") or "").strip()
+        voucher_type = data.get("voucher_type")  # 'issue' or 'return'
+
+        if not line_ids or not voucher_no or voucher_type not in ("issue", "return"):
+            return APIResponse.respond(
+                {"error": "line_id(s), voucher_no, and voucher_type ('issue' or 'return') are required"},
+                400,
+            )
+
+        now = helpers.get_ist_now()
+
+        # Update all provided lines
+        for lid in line_ids:
+            line = db.session.get(MaterialIssueLine, lid)
+            if not line:
+                continue
+
+            if voucher_type == "issue":
+                if line.tally_issue_voucher_no and line.tally_issue_voucher_no != voucher_no:
+                    return APIResponse.respond(
+                        {
+                            "error": "Duplicate entry prevented",
+                            "message": f"Line {lid} already has Tally Issue Voucher: {line.tally_issue_voucher_no}",
+                            "existing_voucher": line.tally_issue_voucher_no,
+                        },
+                        409,
+                    )
+                line.tally_issue_voucher_no = voucher_no
+                line.tally_issue_voucher_added_at = now
+                line.tally_issue_voucher_added_by = user_id
+
+            elif voucher_type == "return":
+                if line.tally_return_voucher_no and line.tally_return_voucher_no != voucher_no:
+                    return APIResponse.respond(
+                        {
+                            "error": "Duplicate entry prevented",
+                            "message": f"Line {lid} already has Tally Return Voucher: {line.tally_return_voucher_no}",
+                            "existing_voucher": line.tally_return_voucher_no,
+                        },
+                        409,
+                    )
+                line.tally_return_voucher_no = voucher_no
+                line.tally_return_voucher_added_at = now
+                line.tally_return_voucher_added_by = user_id
+
+        db.session.commit()
+
+        # Build user name for response
+        saved_by_user = User.query.get(user_id)
+        saved_by_name = (
+            saved_by_user.name or saved_by_user.email.split("@")[0]
+            if saved_by_user else f"User {user_id}"
+        )
+
+        return APIResponse.respond(
+            {
+                "message": f"Tally {voucher_type} voucher saved successfully",
+                "line_ids": line_ids,
+                "voucher_no": voucher_no,
+                "saved_at": now,
+                "saved_by": saved_by_name,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
