@@ -241,7 +241,7 @@ const MrSkuBifurcationRowComponent = ({
                       amount_before_tax: (item.rate ?? 0) * item.qty,
                       tax: -1,
                       amount_after_tax: (item.rate ?? 0) * item.qty,
-                      comparative_statement: "",
+                      comparative_statement: "N/A",
                     };
                   });
 
