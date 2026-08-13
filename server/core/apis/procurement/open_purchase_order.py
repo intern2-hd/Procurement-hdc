@@ -523,12 +523,22 @@ def process_chunk(chunk, batch_size):
 
             # Persist all changes in a single commit per batch.
             # bulk_update_mappings sends raw UPDATE statements — no ORM objects in memory.
-            if rows_to_insert:
-                db.session.bulk_save_objects(rows_to_insert)
-            if update_mappings:
-                db.session.bulk_update_mappings(OpenPurchaseOrder, update_mappings)
+            from sqlalchemy.exc import IntegrityError
+            try:
+                if rows_to_insert:
+                    db.session.bulk_save_objects(rows_to_insert)
+                if update_mappings:
+                    db.session.bulk_update_mappings(OpenPurchaseOrder, update_mappings)
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                print(f"Batch {start_idx}-{end_idx}: Conflict detected, falling back to session.merge for upsert.")
+                for opo in rows_to_insert:
+                    db.session.merge(opo)
+                if update_mappings:
+                    db.session.bulk_update_mappings(OpenPurchaseOrder, update_mappings)
+                db.session.commit()
 
-            db.session.commit()
             db.session.expunge_all()
 
             print(
