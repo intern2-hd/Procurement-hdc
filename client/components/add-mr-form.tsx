@@ -351,7 +351,7 @@ export default function AddMRForm({
     amount_before_tax: 0,
     tax: -1,
     amount_after_tax: 0,
-    comparative_statement: "",
+    comparative_statement: "N/A",
   };
 
   const defaultExtraChargeItem = {
@@ -483,6 +483,24 @@ export default function AddMRForm({
     try {
       // Await so we can handle errors synchronously
       await MRService.postCreateMR(dataToSend);
+
+      // Broadcast update so PR page can reactively update without a full reload
+      const pr_line_item_ids = values.sku_bifurcation
+        .filter((sku) => sku.pr_line_item_id)
+        .map((sku) => sku.pr_line_item_id);
+
+      if (pr_line_item_ids.length > 0) {
+        localStorage.setItem(
+          "procurement_updated",
+          JSON.stringify({
+            type: "mr",
+            prid: values.sku_bifurcation[0].prid,
+            pr_line_item_ids,
+            timestamp: Date.now(),
+          }),
+        );
+      }
+
       toast.success("MR Form submitted successfully!");
       router.push("/procurement/mrs");
     } catch (err: any) {
@@ -1163,8 +1181,18 @@ export default function AddMRForm({
                     if (!clipboard || clipboard.targetType !== "mr") return;
 
                     const validItems = [];
+                    const currentItems = form.getValues("sku_bifurcation") || [];
 
                     for (const item of clipboard.items) {
+                      // Prevent duplicate pasting
+                      if (
+                        currentItems.some(
+                          (ci) => ci.pr_line_item_id === item.pr_line_item_id,
+                        )
+                      ) {
+                        continue;
+                      }
+
                       const pr = pendingMRs.find(
                         (p) => p.prid === clipboard.sourcePrId,
                       );
@@ -1180,24 +1208,22 @@ export default function AddMRForm({
                           sku: validPrItem.sku,
                           uom: skuLookup[validPrItem.sku]?.unit_of_measure ?? "",
                           qty: validPrItem.qty,
-                          rate: validPrItem.rate_suggested ?? 0,
+                          rate: validPrItem.rate ?? 0,
                           amount_before_tax:
-                            (validPrItem.rate_suggested ?? 0) *
-                            (validPrItem.qty ?? 0),
-                          tax: 0,
+                            (validPrItem.rate ?? 0) * (validPrItem.qty ?? 0),
+                          tax: -1,
                           amount_after_tax:
-                            (validPrItem.rate_suggested ?? 0) *
-                            (validPrItem.qty ?? 0),
+                            (validPrItem.rate ?? 0) * (validPrItem.qty ?? 0),
                           delivery_date: validPrItem.delivery_date
                             ? new Date(validPrItem.delivery_date)
                             : undefined,
                           payment_terms: "",
+                          comparative_statement: "N/A",
                         });
                       }
                     }
 
                     if (validItems.length > 0) {
-                      const currentItems = form.getValues("sku_bifurcation") || [];
                       let newItems = [];
                       if (
                         currentItems.length === 1 &&
