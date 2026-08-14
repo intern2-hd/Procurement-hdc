@@ -219,17 +219,17 @@ export default function SecurityDashboard() {
                               type="text" 
                               maxLength={6}
                               placeholder="000000"
-                              value={otpInputs[t.file_id] || ""}
-                              onChange={(e) => setOtpInputs(prev => ({ ...prev, [t.file_id]: e.target.value.replace(/\D/g, "") }))}
+                              value={otpInputs[itemKey] || ""}
+                              onChange={(e) => setOtpInputs(prev => ({ ...prev, [itemKey]: e.target.value.replace(/\D/g, "") }))}
                               className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
                             />
                           </div>
                           <button 
-                            onClick={() => handleVerify(t.file_id)}
-                            disabled={verifying[t.file_id] || (otpInputs[t.file_id] || "").length < 6}
+                            onClick={() => handleVerify(t.file_id, t.source)}
+                            disabled={verifying[itemKey] || (otpInputs[itemKey] || "").length < 6}
                             className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white px-5 rounded-xl font-bold transition-all shadow-md active:scale-95 disabled:active:scale-100 flex items-center justify-center min-w-[100px]"
                           >
-                            {verifying[t.file_id] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
+                            {verifying[itemKey] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
                           </button>
                         </div>
                       </div>
