@@ -25,6 +25,7 @@ interface PrintLabelDialogProps {
 export function PrintLabelDialog({ isOpen, onClose, selectedProducts }: PrintLabelDialogProps) {
   const [isPrinting, setIsPrinting] = useState(false);
   const [globalQty, setGlobalQty] = useState(1);
+  const [targetLocation, setTargetLocation] = useState<"main" | "delhi">("main");
 
   const handlePrint = async () => {
     if (globalQty < 1) return toast.error("Quantity must be at least 1");
@@ -41,7 +42,12 @@ export function PrintLabelDialog({ isOpen, onClose, selectedProducts }: PrintLab
         quantity: selectedProducts.map(() => globalQty), 
         rm_types: selectedProducts.map((p) => p.rawmaterial_type || ""),
         rm_sizes: selectedProducts.map((p) => p.rawmaterial_size || ""),
-        rm_bins: selectedProducts.map((p) => p.rm_bin || "NO BIN"),
+        rm_bins: selectedProducts.map((p) => {
+          if (targetLocation === "delhi") {
+            return p.rm_delhi_bin || "NO DELHI BIN";
+          }
+          return p.rm_bin || "NO BIN";
+        }),
       };
 
       // 1. Call the Service instead of fetch
@@ -91,6 +97,29 @@ export function PrintLabelDialog({ isOpen, onClose, selectedProducts }: PrintLab
             />
           </div>
 
+          <div className="flex items-center justify-between p-4 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800">
+            <div className="space-y-0.5">
+              <Label className="text-sm font-bold dark:text-slate-200">Target Location</Label>
+              <p className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium italic">Which bin location should be printed?</p>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant={targetLocation === "main" ? "default" : "outline"}
+                className={targetLocation === "main" ? "bg-blue-600 hover:bg-blue-700" : ""}
+                onClick={() => setTargetLocation("main")}
+              >
+                Main Bin
+              </Button>
+              <Button
+                variant={targetLocation === "delhi" ? "default" : "outline"}
+                className={targetLocation === "delhi" ? "bg-emerald-600 hover:bg-emerald-700" : ""}
+                onClick={() => setTargetLocation("delhi")}
+              >
+                Delhi Bin
+              </Button>
+            </div>
+          </div>
+
           {/* List Section */}
           <div className="space-y-2">
             <Label className="text-[10px] uppercase font-bold text-slate-400 flex items-center gap-1 tracking-wider">
@@ -103,9 +132,14 @@ export function PrintLabelDialog({ isOpen, onClose, selectedProducts }: PrintLab
                     <span className="text-xs font-bold dark:text-slate-200">{p.sku}</span>
                     <span className="text-[9px] text-slate-500 truncate max-w-[180px]">{p.name}</span>
                   </div>
-                  <span className="text-[10px] font-mono font-bold bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50">
-                    {p.rm_bin || "No Bin"}
-                  </span>
+                  <div className="flex flex-col items-end gap-1">
+                    <span className="text-[10px] font-mono font-bold bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50">
+                      M: {p.rm_bin || "No Bin"}
+                    </span>
+                    <span className="text-[10px] font-mono font-bold bg-emerald-50 dark:bg-emerald-900/30 px-2 py-0.5 rounded text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/50">
+                      D: {p.rm_delhi_bin || "No Bin"}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

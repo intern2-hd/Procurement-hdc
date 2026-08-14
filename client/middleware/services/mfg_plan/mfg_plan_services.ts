@@ -25,6 +25,20 @@ export class ManufacturingPlanService {
         });
     }
 
+    public static bulkAutoTransfer(linkIds: number[]): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/worker/manufacturing-plan/bulk-auto-transfer`,
+            body: { link_ids: linkIds },
+            errors: {
+                400: "Bad Request",
+                404: "Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+    
+
     /**
      * Get a list of all manufacturing plans (Fast List).
      */
@@ -526,4 +540,62 @@ public static getRepairTicketSkus(ticketId: number): CancelablePromise<Array<any
     });
 }
 
+/**
+ * Get all dispatches with issued raw materials (issued_qty > 0).
+ * Used for the Tally Issue Voucher Dashboard.
+ */
+public static getTallyIssueDashboard(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/tally-issue-dashboard",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
 }
+
+/**
+ * Get dispatches with issued_completed status and returned_qty > 0.
+ * Used for the Tally Return Voucher Dashboard.
+ */
+public static getTallyReturnDashboard(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/tally-return-dashboard",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+/**
+ * Save a Tally voucher number to a material issue line (or multiple lines).
+ * Returns 409 if the voucher is already saved (duplicate prevention).
+ * @param lineIds  The material_issue_line ID(s)
+ * @param voucherNo  Tally voucher number string
+ * @param voucherType  'issue' | 'return'
+ */
+public static saveTallyVoucher(
+    lineIds: number | number[],
+    voucherNo: string,
+    voucherType: "issue" | "return"
+): CancelablePromise<any> {
+    const ids = Array.isArray(lineIds) ? lineIds : [lineIds];
+    return __request(OpenAPI, {
+        method: "PATCH",
+        url: "/worker/manufacturing-plan/save-tally-voucher",
+        body: {
+            line_ids: ids,
+            voucher_no: voucherNo,
+            voucher_type: voucherType,
+        },
+        errors: {
+            400: "Bad Request",
+            404: "Line Not Found",
+            409: "Voucher Already Exists (Duplicate Prevention)",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+}
