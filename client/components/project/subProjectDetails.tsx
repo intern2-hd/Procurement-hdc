@@ -1362,14 +1362,20 @@ export default function SubProjectDetails({
           />
           <CartonPackagingSection
             ticketId={mainTicket.project_id}
+            channel="blinkit"
             allSkus={mainTicket.skus}
           />
         </div>
       )}
 
       {hasAmazonFBA && (
-        <div className="mt-10">
+        <div className="mt-10 space-y-10">
           <AmazonFBASection ticketId={mainTicket.project_id} allSkus={allSkus} />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="amazon-fba"
+            allSkus={mainTicket.skus}
+          />
         </div>
       )}
 
@@ -1380,11 +1386,16 @@ export default function SubProjectDetails({
       )}
 
       {hasHamleys && (
-        <div className="mt-10">
+        <div className="mt-10 space-y-10">
           <HamleysSection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
+          />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="hamleys-stores"
+            allSkus={mainTicket.skus}
           />
         </div>
       )}
