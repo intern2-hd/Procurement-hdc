@@ -271,6 +271,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/Unallocated_Skus_list",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
+  {
+    name: "Tally Voucher Dashboard",
+    url: "/worker_page/tally-dashboard",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  }
 ];
 
 export const warehouseNavLinks: NavLink[] = [

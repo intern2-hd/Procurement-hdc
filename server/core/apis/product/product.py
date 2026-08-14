@@ -1379,19 +1379,22 @@ def bulk_update_bins(user_id, user_role):
             None,
         )
         bin_col = next(
-            (c for c in df.columns if c in ["bin", "rm_bin", "location"]), None
+            (c for c in df.columns if c in ["bin", "rm_bin", "location", "main_bin"]), None
+        )
+        delhi_bin_col = next(
+            (c for c in df.columns if c in ["delhi_bin", "rm_delhi_bin", "delhi"]), None
         )
         name_col = next(
             (c for c in df.columns if c in ["name", "product_name", "description"]),
             None,
         )
 
-        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, Name: {name_col}")
+        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, DELHI BIN: {delhi_bin_col}, Name: {name_col}")
 
-        if not sku_col or not bin_col:
+        if not sku_col:
             return APIResponse.respond(
                 {
-                    "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku] and [bin]"
+                    "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku]"
                 },
                 400,
             )
@@ -1409,7 +1412,8 @@ def bulk_update_bins(user_id, user_role):
         # 4. Process the data
         for _, row in df.iterrows():
             sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
-            bin_val = str(row[bin_col]).strip() if pd.notna(row[bin_col]) else None
+            bin_val = str(row[bin_col]).strip() if bin_col and pd.notna(row[bin_col]) else None
+            delhi_bin_val = str(row[delhi_bin_col]).strip() if delhi_bin_col and pd.notna(row[delhi_bin_col]) else None
             name_val = (
                 str(row[name_col]).strip()
                 if name_col and pd.notna(row[name_col])
@@ -1423,7 +1427,11 @@ def bulk_update_bins(user_id, user_role):
 
             if product:
                 # Update bin and metadata
-                product.rm_bin = bin_val
+                if bin_val is not None:
+                    product.rm_bin = bin_val
+                if delhi_bin_val is not None:
+                    product.rm_delhi_bin = delhi_bin_val
+                    
                 product.updated_by = user_id
 
                 # Ensure it remains a Raw Material for your Fast-Fetch API

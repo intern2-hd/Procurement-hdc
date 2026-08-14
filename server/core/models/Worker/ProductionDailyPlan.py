@@ -90,19 +90,28 @@ class MaterialIssueLine(db.Model):
     wastage_variance = db.Column(db.Float, default=0.0)   # (Actual - Theoretical)
 
     extra_issued_qty = db.Column(db.Float, default=0.0)
-    extra_returned_qty = db.Column(db.Float,default=0.0)
-    
-    
+    extra_returned_qty = db.Column(db.Float, default=0.0)
+
+    # Tally Voucher Tracking (Option B: per-line granular)
+    tally_issue_voucher_no = db.Column(db.String(100), nullable=True)
+    tally_issue_voucher_added_at = db.Column(db.DateTime, nullable=True)   # SLA: when issue voucher was recorded
+    tally_issue_voucher_added_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+
+    tally_return_voucher_no = db.Column(db.String(100), nullable=True)
+    tally_return_voucher_added_at = db.Column(db.DateTime, nullable=True)  # SLA: when return voucher was recorded
+    tally_return_voucher_added_by = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+
     # status: allocated -> issued -> returned
     line_status = db.Column(db.String(20), default='allocated')
 
     added_at = db.Column(db.DateTime, default=helpers.get_ist_now) # Issuance Time
     returned_at = db.Column(db.DateTime, nullable=True)            # When Variance is locked
     added_by = db.Column(db.Integer, db.ForeignKey('users.id'))
-    
-    # --- Timing ---
+
+    # --- Relationships & Timing ---
     component = db.relationship("Product", foreign_keys=[component_id])
     parent_fg = db.relationship("Product", foreign_keys=[parent_id])
+    tally_issue_user = db.relationship("User", foreign_keys=[tally_issue_voucher_added_by])
+    tally_return_user = db.relationship("User", foreign_keys=[tally_return_voucher_added_by])
     last_updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
-
-    
+

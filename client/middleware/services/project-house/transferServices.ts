@@ -76,6 +76,18 @@ export class TransferServices {
     });
   }
 
+  public static sendPendingMail(transferId: number, pendingTasks: any[]): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/transfer/${transferId}/send-pending-mail`,
+      body: { pending_tasks: pendingTasks },
+      errors: {
+        400: `Bad Request.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   public static receiveTransfer(transferId: number, skus: any[]): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",

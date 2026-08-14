@@ -39,14 +39,14 @@ export default function RawMaterialsListPage() {
   const searchParams = useSearchParams();
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [categoryCode, setCategoryCode] = useState<string | null>(null);
-  
+
   const [searchTerm, setSearchTerm] = useState("");
 
   // States for Table Selection
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [isPrintDialogOpen, setIsPrintDialogOpen] = useState(false);
 
-  
+
 
   useEffect(() => {
     setCategoryId(searchParams.get("category_id"));
@@ -54,7 +54,7 @@ export default function RawMaterialsListPage() {
   }, [searchParams]);
 
   const [products, setProducts] = useState<any[]>([]);
-  const [suggestedSeq, setSuggestedSeq] = useState(""); 
+  const [suggestedSeq, setSuggestedSeq] = useState("");
   const [loading, setLoading] = useState(true);
 
   const [isBulkUpdateOpen, setIsBulkUpdateOpen] = useState(false);
@@ -67,13 +67,14 @@ export default function RawMaterialsListPage() {
   const [form, setForm] = useState({
     sku: "",
     name: "",
-    
+
     color: "",
     unit_of_measure: "PCS",
     rawmaterial_type: "",
     rawmaterial_size: "",
-    shape_design: "", 
-    rm_bin: "",       
+    shape_design: "",
+    rm_bin: "",
+    rm_delhi_bin: "",
     cop: 0,
   });
 
@@ -89,12 +90,12 @@ export default function RawMaterialsListPage() {
       form.shape_design,
       categoryCode,
       form.rawmaterial_size,
-      
-    ].filter(part => part !== "" && part !== null && part !== undefined); 
+
+    ].filter(part => part !== "" && part !== null && part !== undefined);
 
     setForm(prev => ({
       ...prev,
-      name: parts.join("-").toUpperCase() 
+      name: parts.join("-").toUpperCase()
     }));
   }, [form.color, form.rawmaterial_type, form.shape_design, form.rawmaterial_size, suggestedSeq, categoryCode]);
 
@@ -129,38 +130,38 @@ export default function RawMaterialsListPage() {
   useEffect(() => { loadData(); }, [categoryId]);
 
 
- const handleBulkUpdate = async () => {
+  const handleBulkUpdate = async () => {
     if (!bulkFile) return toast.error("Please select an Excel file");
-    
+
     setUploadLoading(true);
     try {
-        // 🚀 Call the service with the raw file
-        const res = await ProductsService.putBulkBinUpdate(bulkFile);
-        
-        // 📊 Smart Feedback based on API response
-        if (res.skipped_count > 0) {
-            toast.warning(
-                `Updated ${res.updated_count} items. ${res.skipped_count} SKUs were not found in the system.`,
-                {
-                    description: `Missing: ${res.skipped_skus.slice(0, 3).join(", ")}${res.skipped_skus.length > 3 ? "..." : ""}`,
-                    duration: 6000,
-                }
-            );
-        } else {
-            toast.success(`Successfully updated all ${res.updated_count} bins!`);
-        }
+      // 🚀 Call the service with the raw file
+      const res = await ProductsService.putBulkBinUpdate(bulkFile);
 
-        setIsBulkUpdateOpen(false);
-        setBulkFile(null);
-        loadData(); // Refresh the list to show new bins
+      // 📊 Smart Feedback based on API response
+      if (res.skipped_count > 0) {
+        toast.warning(
+          `Updated ${res.updated_count} items. ${res.skipped_count} SKUs were not found in the system.`,
+          {
+            description: `Missing: ${res.skipped_skus.slice(0, 3).join(", ")}${res.skipped_skus.length > 3 ? "..." : ""}`,
+            duration: 6000,
+          }
+        );
+      } else {
+        toast.success(`Successfully updated all ${res.updated_count} bins!`);
+      }
+
+      setIsBulkUpdateOpen(false);
+      setBulkFile(null);
+      loadData(); // Refresh the list to show new bins
     } catch (err: any) {
-        // Handle backend errors (like missing columns)
-        const errorMessage = err.body?.message || err.message || "Bulk update failed";
-        toast.error(errorMessage);
+      // Handle backend errors (like missing columns)
+      const errorMessage = err.body?.message || err.message || "Bulk update failed";
+      toast.error(errorMessage);
     } finally {
-        setUploadLoading(false);
+      setUploadLoading(false);
     }
-};
+  };
 
   const handleRowClick = (id: number) => router.push(`/product-master/products/${id}`);
 
@@ -181,14 +182,14 @@ export default function RawMaterialsListPage() {
   const handleSave = async () => {
     if (!form.sku) return toast.error("SKU is required");
     if (!form.name) return toast.error("Product Name is required");
-    
+
     setIsSubmitting(true);
     try {
       const payload = {
         ...form,
         type: "raw_material",
         rm_category_id: categoryId ? Number(categoryId) : undefined,
-        barcode: form.barcode || form.sku, 
+        barcode: form.barcode || form.sku,
       };
 
       const newProduct = await ProductsService.postProductCreate(payload);
@@ -202,9 +203,7 @@ export default function RawMaterialsListPage() {
       }
 
       toast.success("Created successfully");
-      setOpen(false);
-      setForm({ sku: "", name: "", barcode: "", color: "", unit_of_measure: "PCS", rawmaterial_type: "", rawmaterial_size: "", shape_design: "", rm_bin: "", cop: 0 });
-      setSelectedImages([]);
+      setForm({ sku: "", name: "", barcode: "", color: "", unit_of_measure: "PCS", rawmaterial_type: "", rawmaterial_size: "", shape_design: "", rm_bin: "", rm_delhi_bin: "", cop: 0 });
       setPreviews([]);
       loadData();
     } catch (err: any) {
@@ -215,16 +214,17 @@ export default function RawMaterialsListPage() {
   };
 
   // Place this right before your return statement
-const filteredProducts = products.filter((p) => {
-  const searchLower = searchTerm.toLowerCase();
-  return (
-    p.sku?.toLowerCase().includes(searchLower) ||
-    p.rm_bin?.toLowerCase().includes(searchLower) ||
-    p.name?.toLowerCase().includes(searchLower)
-  );
-});
+  const filteredProducts = products.filter((p) => {
+    const searchLower = searchTerm.toLowerCase();
+    return (
+      p.sku?.toLowerCase().includes(searchLower) ||
+      p.rm_bin?.toLowerCase().includes(searchLower) ||
+      p.rm_delhi_bin?.toLowerCase().includes(searchLower) ||
+      p.name?.toLowerCase().includes(searchLower)
+    );
+  });
 
- return (
+  return (
     <div className="container py-8 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen transition-colors duration-300">
       {/* Header Section */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
@@ -235,34 +235,34 @@ const filteredProducts = products.filter((p) => {
           </p>
         </div>
         {/* SEARCH INPUT */}
-  <div className="flex-1 max-w-sm mx-4">
-    <Input 
-      placeholder="Search SKU or Bin (e.g. BIN005)..." 
-      value={searchTerm}
-      onChange={(e) => setSearchTerm(e.target.value)}
-      className="dark:bg-slate-900 border-slate-200 dark:border-slate-800"
-    />
-  </div>
+        <div className="flex-1 max-w-sm mx-4">
+          <Input
+            placeholder="Search SKU or Bin (e.g. BIN005)..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="dark:bg-slate-900 border-slate-200 dark:border-slate-800"
+          />
+        </div>
         <div className="flex gap-2 flex-wrap">
-          <Button 
-            variant="outline" 
+          <Button
+            variant="outline"
             className="border-slate-200 dark:border-slate-800"
             onClick={() => setIsBulkUpdateOpen(true)}
           >
             <FileUp className="mr-2 h-4 w-4" /> Bulk Bin Update
           </Button>
 
-  {selectedIds.length > 0 && (
-    <Button 
-      variant="outline" 
-      className="text-orange-600 border-orange-200 dark:border-orange-900/50 dark:bg-orange-950/20 hover:bg-orange-50 dark:hover:bg-orange-950/40" 
-      onClick={() => setIsPrintDialogOpen(true)} // Open the separate dialog
-    >
-      <Printer className="mr-2 h-4 w-4" /> Print Labels ({selectedIds.length})
-    </Button>
-  )}
-  <Button onClick={() => setOpen(true)}>Create Raw Material</Button>
-</div>
+          {selectedIds.length > 0 && (
+            <Button
+              variant="outline"
+              className="text-orange-600 border-orange-200 dark:border-orange-900/50 dark:bg-orange-950/20 hover:bg-orange-50 dark:hover:bg-orange-950/40"
+              onClick={() => setIsPrintDialogOpen(true)} // Open the separate dialog
+            >
+              <Printer className="mr-2 h-4 w-4" /> Print Labels ({selectedIds.length})
+            </Button>
+          )}
+          <Button onClick={() => setOpen(true)}>Create Raw Material</Button>
+        </div>
       </div>
 
       {/* Table Section */}
@@ -271,9 +271,9 @@ const filteredProducts = products.filter((p) => {
           <TableHeader className="bg-slate-50 dark:bg-slate-800/50">
             <TableRow className="hover:bg-transparent border-slate-200 dark:border-slate-800">
               <TableHead className="w-[40px]">
-                <Checkbox 
-                  checked={selectedIds.length === products.length && products.length > 0} 
-                  onCheckedChange={toggleSelectAll} 
+                <Checkbox
+                  checked={selectedIds.length === products.length && products.length > 0}
+                  onCheckedChange={toggleSelectAll}
                   className="dark:border-slate-700"
                 />
               </TableHead>
@@ -284,6 +284,7 @@ const filteredProducts = products.filter((p) => {
               <TableHead>Shape</TableHead>
               <TableHead>Size</TableHead>
               <TableHead>Bin</TableHead>
+              <TableHead>Delhi Bin</TableHead>
               <TableHead className="text-right">Stock</TableHead>
               <TableHead className="text-right">COP</TableHead>
             </TableRow>
@@ -305,25 +306,25 @@ const filteredProducts = products.filter((p) => {
                 </TableCell>
               </TableRow>
             ) : products.length === 0 ? (
-                <TableRow>
-                    <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">No products found for this category.</TableCell>
-                </TableRow>
+              <TableRow>
+                <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">No products found for this category.</TableCell>
+              </TableRow>
             ) : (
               filteredProducts.map((p) => (
-                <TableRow 
-                  key={p.id} 
+                <TableRow
+                  key={p.id}
                   className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors border-slate-200 dark:border-slate-800"
                 >
                   <TableCell onClick={(e) => e.stopPropagation()}>
-                    <Checkbox 
-                      checked={selectedIds.includes(p.id)} 
-                      onCheckedChange={() => toggleSelectOne(p.id)} 
+                    <Checkbox
+                      checked={selectedIds.includes(p.id)}
+                      onCheckedChange={() => toggleSelectOne(p.id)}
                       className="dark:border-slate-700"
                     />
                   </TableCell>
                   <TableCell onClick={() => handleRowClick(p.id)}>
-                    <CachedImage 
-                      src={p.image_url?.split(",")[0]} 
+                    <CachedImage
+                      src={p.image_url?.split(",")[0]}
                       alt={p.sku}
                       className="h-10 w-10 rounded-lg object-cover border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800"
                       skeletonClassName="h-10 w-10 rounded-lg"
@@ -350,6 +351,11 @@ const filteredProducts = products.filter((p) => {
                       {p.rm_bin || "—"}
                     </span>
                   </TableCell>
+                  <TableCell onClick={() => handleRowClick(p.id)}>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 border border-emerald-100 dark:border-emerald-800/50">
+                      {p.rm_delhi_bin || "—"}
+                    </span>
+                  </TableCell>
                   <TableCell className="text-right font-bold" onClick={() => handleRowClick(p.id)}>
                     <span className={p.available_stock <= 5 ? "text-rose-500" : "text-emerald-600 dark:text-emerald-500"}>
                       {p.available_stock ?? 0}
@@ -364,7 +370,7 @@ const filteredProducts = products.filter((p) => {
           </TableBody>
         </Table>
       </div>
-      
+
 
       <Dialog open={isBulkUpdateOpen} onOpenChange={setIsBulkUpdateOpen}>
         <DialogContent className="max-w-md dark:bg-slate-900 dark:border-slate-800">
@@ -375,14 +381,14 @@ const filteredProducts = products.filter((p) => {
           </DialogHeader>
           <div className="py-6 space-y-4">
             <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-800 border-2 border-dashed border-slate-200 dark:border-slate-700 flex flex-col items-center justify-center gap-3">
-              <Input 
-                type="file" 
-                accept=".xlsx, .xls, .csv" 
+              <Input
+                type="file"
+                accept=".xlsx, .xls, .csv"
                 className="cursor-pointer"
                 onChange={(e) => setBulkFile(e.target.files?.[0] || null)}
               />
-              <p className="text-[10px] text-slate-400 text-center  font-bold tracking-widest">
-                Upload excel with columns: [sku, bin]
+              <p className="text-[10px] text-slate-400 text-center uppercase font-bold tracking-widest">
+                Upload excel with columns: [sku, bin, delhi_bin]
               </p>
               <p className="text-[10px] text-slate-400 text-center uppercase font-bold tracking-widest">
                 Note: SKUs not found in the system will be skipped and reported in the response.
@@ -390,7 +396,7 @@ const filteredProducts = products.filter((p) => {
                 Note: Ensure skus are written in capitals in the excel for accurate matching.
               </p>
             </div>
-            
+
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setIsBulkUpdateOpen(false)}>Cancel</Button>
@@ -412,19 +418,19 @@ const filteredProducts = products.filter((p) => {
               </span>
             </DialogTitle>
           </DialogHeader>
-          
+
           <div className="grid gap-5 py-6">
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">SKU Prefix (Required)</Label>
-                <Input 
-                  value={form.sku} 
-                  onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })} 
-                  placeholder="e.g. RM-METAL" 
+                <Input
+                  value={form.sku}
+                  onChange={(e) => setForm({ ...form, sku: e.target.value.toUpperCase() })}
+                  placeholder="e.g. RM-METAL"
                   className="dark:bg-slate-800 dark:border-slate-700"
                 />
               </div>
-              
+
             </div>
 
             <div className="grid grid-cols-3 gap-4 border-t dark:border-slate-800 pt-5">
@@ -442,23 +448,27 @@ const filteredProducts = products.filter((p) => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">Material Size</Label>
                 <Input placeholder="2mm" value={form.rawmaterial_size} onChange={(e) => setForm({ ...form, rawmaterial_size: e.target.value })} className="dark:bg-slate-800 dark:border-slate-700" />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Bin Location</Label>
+                <Label className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Main Bin Location</Label>
                 <Input placeholder="BIN-05" value={form.rm_bin} onChange={(e) => setForm({ ...form, rm_bin: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">Delhi Bin Location</Label>
+                <Input placeholder="DEL-BIN-01" value={form.rm_delhi_bin} onChange={(e) => setForm({ ...form, rm_delhi_bin: e.target.value.toUpperCase() })} className="dark:bg-slate-800 dark:border-slate-700" />
               </div>
             </div>
 
             <div className="space-y-2 bg-blue-50 dark:bg-blue-900/10 p-4 rounded-xl border border-blue-100 dark:border-blue-900/30">
               <Label className="text-[10px] font-bold uppercase text-blue-600 dark:text-blue-400">Generated Product Name</Label>
-              <Input 
-                value={form.name} 
-                onChange={(e) => setForm({ ...form, name: e.target.value })} 
-                className="bg-white dark:bg-slate-900 font-bold text-sm border-blue-200 dark:border-blue-800 focus-visible:ring-blue-400 shadow-sm" 
+              <Input
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+                className="bg-white dark:bg-slate-900 font-bold text-sm border-blue-200 dark:border-blue-800 focus-visible:ring-blue-400 shadow-sm"
               />
               <p className="text-[9px] text-blue-400 dark:text-blue-500 font-semibold italic">Formula: CATEGORY-COLOR-TYPE-SHAPE-SIZE-SEQ</p>
             </div>
@@ -506,14 +516,14 @@ const filteredProducts = products.filter((p) => {
         </DialogContent>
       </Dialog>
 
-      <PrintLabelDialog 
-  isOpen={isPrintDialogOpen} 
-  onClose={() => setIsPrintDialogOpen(false)} 
-  selectedProducts={filteredProducts.filter(p => selectedIds.includes(p.id))}
-/>
+      <PrintLabelDialog
+        isOpen={isPrintDialogOpen}
+        onClose={() => setIsPrintDialogOpen(false)}
+        selectedProducts={filteredProducts.filter(p => selectedIds.includes(p.id))}
+      />
 
       {/* Label Print Dialog Component Placeholder */}
-      
+
     </div>
-);
+  );
 }

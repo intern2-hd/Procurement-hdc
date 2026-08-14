@@ -97,6 +97,8 @@ class ProductSchema(ma.SQLAlchemySchema):
     daily_run_rate = ma.auto_field()
     stock_updated_at = ma.auto_field()
     bin = ma.auto_field()
+    rm_bin = ma.auto_field()
+    rm_delhi_bin = ma.auto_field()
     min_batch_qty = ma.auto_field()
 
     rawmaterial_type = ma.auto_field()
