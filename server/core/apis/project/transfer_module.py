@@ -273,6 +273,7 @@ def send_transfer(user_id, user_role, transfer_id):
         transfer.updated_by = user_id
 
         mail_items = []
+        pending_tasks = []
         user = db.session.query(User).get(user_id)
         updater_email = user.email if user else "Unknown"
 
@@ -366,9 +367,17 @@ def send_transfer(user_id, user_role, transfer_id):
                                     completed_str = (
                                         ", ".join(completed) if completed else "None"
                                     )
-                                    msg = f"Cannot send full quantity ({new_qty}/{ticket_sku.qty}) for {sku_code}. The following manufacturing workflow checkmarks are pending: {pending_str}. (Completed: {completed_str})"
-                                    db.session.rollback()
-                                    return APIResponse.respond({"message": msg}, 400)
+                                    pending_tasks.append({
+                                        "ticket_id": tt.ticket_id,
+                                        "sku_code": sku_code,
+                                        "pending": incomplete,
+                                        "completed": completed
+                                    })
+                                    # We don't rollback/return here anymore, we collect them.
+
+                        if pending_tasks:
+                            # Skip the rest of the updates for this SKU if we already know we're gonna fail
+                            continue
 
                         ticket_sku.sent_qty = new_qty
                         ticket_sku.sent_qty_added_at = transfer.sent_at
@@ -409,6 +418,13 @@ def send_transfer(user_id, user_role, transfer_id):
             if is_final_for_ticket:
                 log_msg += " (marked as final)"
             ticket.add_log(log_msg, updater_email)
+
+        if pending_tasks:
+            db.session.rollback()
+            return APIResponse.respond({
+                "message": "Cannot send full quantity. Some manufacturing workflow checkmarks are pending.",
+                "pending_tasks": pending_tasks
+            }, 400)
 
         db.session.commit()
 
@@ -876,3 +892,78 @@ def auto_create_draft_transfer(mfg_link, user_id):
         }
     )
     db.session.add(tt)
+
+
+@project_transfer_bp.route("/<int:transfer_id>/send-pending-mail", methods=["POST"])
+@check_jwt
+def send_pending_mail(user_id, user_role, transfer_id):
+    try:
+        data = request.json
+        pending_tasks = data.get("pending_tasks", [])
+
+        if not pending_tasks:
+            return APIResponse.respond({"message": "No pending tasks provided."}, 400)
+
+        mail = helpers.setup_mail()
+
+        recipients = [
+            "utsav@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
+            "inv.ahmd@hairdramacompany.com",
+            "bhaskar@hairdramacompany.com",
+        ]
+
+        user = db.session.query(User).get(user_id)
+        sender_email = user.email if user else "Unknown"
+
+        cc_list = [sender_email] if sender_email != "Unknown" else []
+
+        table_rows = ""
+        for task in pending_tasks:
+            ticket_id = task.get("ticket_id", "")
+            sku = task.get("sku_code", "")
+            pending = ", ".join(task.get("pending", []))
+            table_rows += f"""
+            <tr>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{ticket_id}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{sku}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center; color: red;">{pending}</td>
+            </tr>
+            """
+
+        html_body = f"""
+        <p>Hello Team,</p>
+        <p>From production, the following items are ready to transfer (Transfer ID: <b>{transfer_id}</b>) but have pending manufacturing tasks.</p>
+        <p><b>Please complete your remaining tasks as soon as possible</b> so the transfer can be completed.</p>
+        <p><b>Sender:</b> {sender_email}</p>
+        
+        <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd; margin-top: 20px;">
+            <thead>
+                <tr style="background-color: #f2f2f2;">
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">Ticket ID</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">SKU</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">Pending Tasks</th>
+                </tr>
+            </thead>
+            <tbody>{table_rows}</tbody>
+        </table>
+        <br/>
+        <p>Regards,<br><b>Tech Team – HDC</b></p>
+        """
+
+        msg = Message(
+            subject=f"URGENT: Pending Manufacturing Tasks for Transfer #{transfer_id}",
+            recipients=list(set(recipients)),
+            cc=list(set(cc_list)),
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return APIResponse.respond({"message": "Reminder email sent successfully"}, 200)
+    except Exception as e:
+        print(f"❌ Mail failed: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)
+
