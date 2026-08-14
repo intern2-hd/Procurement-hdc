@@ -116,6 +116,16 @@ class SwiggyVinculumInvoice(db.Model):
         nullable=True
     )
 
+    uploaded_vinculum_url = db.Column(
+        db.Text,
+        nullable=True
+    )
+
+    vinculum_filename = db.Column(
+        db.String(500),
+        nullable=True
+    )
+
     # ---------------------------------------------------
     # AUDIT
     # ---------------------------------------------------

@@ -69,9 +69,55 @@ def _items_for_blinkit(ticket_id: int) -> list:
             "qty": i.qty or 0,
             "barcode": i.barcode or (i.product.barcode if i.product else None),
             "item_code": i.item_code,
-            "mrp": i.mrp,
+            "mrp": getattr(i, "mrp", None),
         })
     return result
+
+
+def _items_for_swiggy(ticket_id: int) -> list:
+    """Return PO items from SwiggyPOItem for a given ticket."""
+    from core.models.Project.Swiggy_file import SwiggyPOFile, SwiggyPOItem
+    from sqlalchemy.orm import joinedload as jl
+
+    # Swiggy may have multiple files per ticket? We will just get the first one for now,
+    # or get all. Blinkit uses first, Hamleys uses all. Swiggy uses first usually, let's use all to be safe.
+    files = SwiggyPOFile.query.filter_by(ticket_id=ticket_id).all()
+    if not files:
+        return []
+
+    file_ids = [f.id for f in files]
+    items = (
+        SwiggyPOItem.query
+        .options(jl(SwiggyPOItem.product))
+        .filter(SwiggyPOItem.file_id.in_(file_ids))
+        .all()
+    )
+
+    ticket_sku_map = {
+        ts.sku_id: ts.id
+        for ts in TicketSku.query.filter_by(ticket_id=ticket_id).all()
+    }
+
+    # Aggregate by sku_id (sum qty across multiple Swiggy files if any)
+    agg_map = {}
+    for i in items:
+        if not i.sku_id:
+            continue
+        if i.sku_id not in agg_map:
+            sku_name = i.product.sku if i.product else i.item_code
+            agg_map[i.sku_id] = {
+                "id": i.id,
+                "sku_id": i.sku_id,
+                "sku_name": sku_name,
+                "ticket_sku_id": ticket_sku_map.get(i.sku_id),
+                "qty": 0,
+                "barcode": i.product.barcode if i.product else None,
+                "item_code": i.item_code,
+                "mrp": i.mrp,
+            }
+        agg_map[i.sku_id]["qty"] += (i.qty or 0)
+
+    return list(agg_map.values())
 
 
 def _items_for_hamleys(ticket_id: int) -> list:
@@ -157,6 +203,49 @@ def _items_for_amazon(ticket_id: int) -> list:
     return result
 
 
+def _items_for_broadway(ticket_id: int) -> list:
+    """Return PO items from BroadwayFileItem for a given ticket."""
+    from core.models.Project.Broadway_file import BroadwayFile, BroadwayFileItem
+    from sqlalchemy.orm import joinedload as jl
+
+    files = BroadwayFile.query.filter_by(ticket_id=ticket_id).all()
+    if not files:
+        return []
+
+    file_ids = [f.id for f in files]
+    items = (
+        BroadwayFileItem.query
+        .options(jl(BroadwayFileItem.product))
+        .filter(BroadwayFileItem.file_id.in_(file_ids))
+        .all()
+    )
+
+    ticket_sku_map = {
+        ts.sku_id: ts.id
+        for ts in TicketSku.query.filter_by(ticket_id=ticket_id).all()
+    }
+
+    aggregated: dict = {}
+    for i in items:
+        sku_id = i.sku_id
+        if sku_id not in aggregated:
+            sku_name = i.product.sku if i.product else i.ean_code
+            barcode = i.product.barcode if i.product else i.ean_code
+            aggregated[sku_id] = {
+                "id": i.id,
+                "sku_id": sku_id,
+                "sku_name": sku_name,
+                "ticket_sku_id": ticket_sku_map.get(sku_id),
+                "qty": 0,
+                "barcode": barcode,
+                "item_code": i.ean_code,
+                "mrp": i.product.mrp if i.product else None,
+            }
+        aggregated[sku_id]["qty"] += int(i.qty or 0)
+
+    return list(aggregated.values())
+
+
 def _items_for_offline(ticket_id: int) -> list:
     """Return ticket SKUs directly (offline / generic channel)."""
     skus = (
@@ -184,10 +273,12 @@ def _items_for_offline(ticket_id: int) -> list:
 
 CHANNEL_LOADERS = {
     "blinkit": _items_for_blinkit,
+    "swiggy": _items_for_swiggy,
     "hamleys": _items_for_hamleys,
     "hamleys-stores": _items_for_hamleys,
     "amazon-fba": _items_for_amazon,
     "amazon_fba": _items_for_amazon,
+    "broadway": _items_for_broadway,
     "offline": _items_for_offline,
     "generic": _items_for_offline,
 }
@@ -326,6 +417,7 @@ def create_carton(user_id, user_role, ticket_id):
         # Barcode prefix based on channel
         channel_prefix_map = {
             "blinkit": "BLK",
+            "swiggy": "SWG",
             "hamleys": "HML",
             "hamleys-stores": "HML",
             "amazon-fba": "AMZ",

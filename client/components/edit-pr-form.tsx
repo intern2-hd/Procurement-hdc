@@ -362,29 +362,29 @@ export default function EditPRForm({
         })) || [],
       extra_charges_bifurcation: extraChargesBifurcation?.length
         ? extraChargesBifurcation.map((c) => ({
-          extra_charges: c.amount,
-          tax: c.tax,
-          extra_charges_remarks: c.remarks || "",
-          extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-        }))
+            extra_charges: c.amount,
+            tax: c.tax,
+            extra_charges_remarks: c.remarks || "",
+            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
+          }))
         : [defaultExtraChargeItem],
       other_job_work: jobWork?.length
         ? jobWork.map((j) => ({
-          skuid: String(j.skuid || j.id || ""),
-          qty: j.qty,
-          process_type: j.process_type,
-          cop_in_house: j.cop_in_house ?? 0,
-          cop_in_job: j.cop_in_job ?? 0,
-          vendor_code: j.vendor_code,
-          vendor_rate: j.Vendor_rate ?? 0,
-          remarks: j.remarks,
-          bom_data: j.bom_data?.map((b) => ({
-            sku: b.sku || "",
-            quantity: b.quantity || 0,
-            unit_of_measure: b.unit_of_measure || "",
-            image_url: b.image_url || "", // if you have image URL
-          })),
-        }))
+            skuid: String(j.skuid || j.id || ""),
+            qty: j.qty,
+            process_type: j.process_type,
+            cop_in_house: j.cop_in_house ?? 0,
+            cop_in_job: j.cop_in_job ?? 0,
+            vendor_code: j.vendor_code,
+            vendor_rate: j.Vendor_rate ?? 0,
+            remarks: j.remarks,
+            bom_data: j.bom_data?.map((b) => ({
+              sku: b.sku || "",
+              quantity: b.quantity || 0,
+              unit_of_measure: b.unit_of_measure || "",
+              image_url: b.image_url || "", // if you have image URL
+            })),
+          }))
         : [], // <-- always an array, even if empty
     };
 
@@ -547,6 +547,56 @@ export default function EditPRForm({
 
     return true;
   };
+
+  // Listen for cross-tab updates (e.g. from RFQ or MR forms)
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "procurement_updated" && e.newValue) {
+        try {
+          const update = JSON.parse(e.newValue);
+          // If the update is for the current PR
+          if (update.prid === prData.id) {
+            const currentSkus = form.getValues("sku_bifurcation");
+            let modified = false;
+
+            const newSkus = currentSkus.map((sku: any) => {
+              if (update.pr_line_item_ids.includes(sku.id)) {
+                modified = true;
+                if (update.type === "rfq") {
+                  return { ...sku, rfqid: 1 }; // Fake an rfqid to move it to "Pending MR"
+                } else if (update.type === "mr") {
+                  return { ...sku, mrid: 1 }; // Fake an mrid to move it to "Completed"
+                }
+              }
+              return sku;
+            });
+
+            if (modified) {
+              form.setValue("sku_bifurcation", newSkus, { shouldValidate: false });
+              // Also update the local state which is used for rendering!
+              setUpdatedSkuBifurcation((prev) =>
+                prev.map((sku) => {
+                  if (update.pr_line_item_ids.includes(sku.id)) {
+                    if (update.type === "rfq") return { ...sku, rfqid: 1 };
+                    if (update.type === "mr") return { ...sku, mrid: 1 };
+                  }
+                  return sku;
+                }),
+              );
+              uiToast({
+                title: "PR Status Updated",
+                description: `Optimistically updated ${
+                  update.pr_line_item_ids.length
+                } items from ${update.type.toUpperCase()} submission.`,
+              });
+            }
+          }
+        } catch (err) {}
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [prData.id, form, uiToast]);
 
   // Submit Handler
   const router = useRouter();

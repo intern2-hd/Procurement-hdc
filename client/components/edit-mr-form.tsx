@@ -41,6 +41,7 @@ import { useMemo, useState } from "react";
 import { POUploadDialog } from "./ui/po-upload";
 import { User } from "@/middleware/models/User";
 import { differenceInDays, set } from "date-fns";
+import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { FaSpinner } from "react-icons/fa";
 import { Product } from "@/middleware";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
@@ -241,6 +242,29 @@ export default function EditMRForm({
   const [poUploadIssue, setPoUploadIssue] = useState<any | null>(null);
   const [pendingPOFile, setPendingPOFile] = useState<File | null>(null);
   const [pendingChallanFile, setPendingChallanFile] = useState<File | null>(null);
+
+  // Previous purchase tracking
+  const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
+  const [loadingMrMap, setLoadingMrMap] = useState<Record<number, boolean>>({});
+  const [mrDataMap, setMrDataMap] = useState<Record<number, any[]>>({});
+
+  const fetchMrDataForRow = async (skuId: number, index: number) => {
+    if (mrDataMap[skuId]) {
+      setOpenMRIndex(openMRIndex === index ? null : index);
+      return;
+    }
+    setLoadingMrMap((prev) => ({ ...prev, [skuId]: true }));
+    setOpenMRIndex(index);
+    try {
+      const mrArray = await SkuPRBifurcationService.getMRBySKU(skuId);
+      setMrDataMap((prev) => ({ ...prev, [skuId]: mrArray || [] }));
+    } catch (error) {
+      console.error(`Error fetching MR for SKU ${skuId}: `, error);
+      setMrDataMap((prev) => ({ ...prev, [skuId]: [] }));
+    } finally {
+      setLoadingMrMap((prev) => ({ ...prev, [skuId]: false }));
+    }
+  };
 
   // Helpers for default form state
   const defaultSkuItem = {
@@ -1288,40 +1312,188 @@ export default function EditMRForm({
                           </div>
                         )}
 
-                        {/* Image Section */}
-                        <div className="w-full lg:w-[350px] space-y-2">
-                          {imageUrls.length > 0 ? (
-                            <div className="relative w-full rounded-md overflow-hidden">
-                              <Carousel className="w-full">
-                                <CarouselContent>
-                                  {imageUrls.map((url: string, i: number) => (
-                                    <CarouselItem
-                                      key={`${url}-${i}`}
-                                      className="flex justify-center overflow-hidden rounded-md"
-                                    >
-                                      <img
-                                        src={url}
-                                        alt={`Product image ${i + 1}`}
-                                        className="w-full h-full max-h-36 object-contain"
-                                      />
-                                    </CarouselItem>
-                                  ))}
-                                </CarouselContent>
-                                {imageUrls.length > 1 && (
-                                  <>
-                                    <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
-                                    <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
-                                  </>
-                                )}
-                              </Carousel>
+                        {/* Image and Previous Purchase Row */}
+                        <div className="col-span-full flex flex-col lg:flex-row gap-4 mt-2">
+                          {/* Image Section */}
+                          <div className="w-full lg:w-[350px] shrink-0 space-y-2">
+                            {imageUrls.length > 0 ? (
+                              <div className="relative w-full rounded-md overflow-hidden">
+                                <Carousel className="w-full">
+                                  <CarouselContent>
+                                    {imageUrls.map((url: string, i: number) => (
+                                      <CarouselItem
+                                        key={`${url}-${i}`}
+                                        className="flex justify-center overflow-hidden rounded-md"
+                                      >
+                                        <img
+                                          src={url}
+                                          alt={`Product image ${i + 1}`}
+                                          className="w-full h-full max-h-36 object-contain"
+                                        />
+                                      </CarouselItem>
+                                    ))}
+                                  </CarouselContent>
+                                  {imageUrls.length > 1 && (
+                                    <>
+                                      <CarouselPrevious className="absolute top-1/2 left-0 transform -translate-y-1/2 z-10" />
+                                      <CarouselNext className="absolute top-1/2 right-0 transform -translate-y-1/2 z-10" />
+                                    </>
+                                  )}
+                                </Carousel>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-center h-36 bg-muted rounded-md">
+                                <p className="text-muted-foreground">
+                                  No images available
+                                </p>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Previous Purchase Section */}
+                          <div
+                            className={
+                              openMRIndex === index ? "flex-grow" : "w-auto"
+                            }
+                          >
+                            <div
+                              className="flex items-between justify-between rounded-md px-3 py-2 font-medium
+bg-yellow-200 text-yellow-900
+dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
+                            >
+                              <span className="text-[15px]  text-yellow-800 dark:text-yellow-400">
+                                Previous Purchase
+                              </span>
+
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                type="button"
+                                onClick={() => {
+                                  const currentSku = form.watch(
+                                    `sku_bifurcation.${index}.sku`,
+                                  );
+                                  const currentSkuId = skuLookup[currentSku]?.id;
+
+                                  if (openMRIndex === index) {
+                                    setOpenMRIndex(null);
+                                  } else if (currentSkuId) {
+                                    fetchMrDataForRow(currentSkuId, index);
+                                  } else {
+                                    console.warn("No SKU ID to fetch MR data for.");
+                                    setOpenMRIndex(index);
+                                  }
+                                }}
+                              >
+                                <Eye className="w-4 h-4" />
+                              </Button>
                             </div>
-                          ) : (
-                            <div className="flex items-center justify-center h-36 bg-muted rounded-md">
-                              <p className="text-muted-foreground">
-                                No images available
-                              </p>
-                            </div>
-                          )}
+
+                            {openMRIndex === index &&
+                              (() => {
+                                const currentSku = form.watch(
+                                  `sku_bifurcation.${index}.sku`,
+                                );
+                                const currentSkuId = skuLookup[currentSku]?.id;
+
+                                if (!currentSkuId) {
+                                  return (
+                                    <p className="mt-3 text-sm text-gray-400">
+                                      No SKU ID found for this row.
+                                    </p>
+                                  );
+                                }
+
+                                return (
+                                  <div className="mt-3 rounded-md bg-yellow-50 dark:bg-yellow-900/20 shadow-sm">
+                                    <div className="max-h-55  overflow-y-auto divide-y divide-yellow-300/40 dark:divide-yellow-300/20">
+                                      {loadingMrMap[currentSkuId] ? (
+                                        <p className="p-9 text-sm text-gray-400">
+                                          Loading MR data...
+                                        </p>
+                                      ) : mrDataMap[currentSkuId]?.length > 0 ? (
+                                        mrDataMap[currentSkuId]
+                                          .sort((a, b) => b.is_lowest - a.is_lowest)
+                                          .map((mr, idx) => (
+                                            <div
+                                              key={idx}
+                                              className={`flex justify-between items-center px-3 py-1 text-sm ${
+                                                mr.is_lowest
+                                                  ? "bg-green-50 dark:bg-green-900/20 border-l-4 border-green-500"
+                                                  : ""
+                                              }`}
+                                            >
+                                              <div className="grid grid-cols-9 gap-20 w-full">
+                                                <span>
+                                                  <b>POID:</b> {mr.id}
+                                                  {mr.is_lowest && (
+                                                    <span className="px-1.5 py-[1px] text-[10px] font-medium rounded bg-green-200 text-green-800 dark:bg-green-800/30 dark:text-green-300">
+                                                      Lowest
+                                                    </span>
+                                                  )}
+                                                </span>
+                                                <span className="col-span-1">
+                                                  <b>Vendor:</b>{" "}
+                                                  {mr.vendor_name ??
+                                                    `ID: ${mr.vendor_code}`}
+                                                </span>
+                                                <span>
+                                                  <b>Rate:</b> {mr.rate}
+                                                </span>
+                                                <span>
+                                                  <b>Order Qty:</b> {mr.qty}
+                                                </span>
+                                                <span>
+                                                  <b>Date:</b> {mr.date}
+                                                </span>
+                                                <span>
+                                                  <b>Status:</b>{" "}
+                                                  {mr.is_open ? (
+                                                    <span className="font-semibold text-green-600 dark:text-green-400">
+                                                      Open
+                                                    </span>
+                                                  ) : (
+                                                    <span className="font-semibold text-red-600 dark:text-red-400">
+                                                      Closed
+                                                    </span>
+                                                  )}
+                                                </span>
+                                                <span>
+                                                  <b>Balance Qty:</b>{" "}
+                                                  {mr.balance_quantity ?? "N/A"}
+                                                </span>
+                                                <span>
+                                                  <b>Due Date:</b>{" "}
+                                                  {mr.due_date ?? "N/A"}
+                                                </span>
+                                                <span>
+                                                  <Button
+                                                    variant="ghost"
+                                                    size="icon"
+                                                    type="button"
+                                                    onClick={() =>
+                                                      window.open(
+                                                        `/procurement/mrs/${mr.id}`,
+                                                        "_blank",
+                                                      )
+                                                    }
+                                                  >
+                                                    <Eye className="w-4 h-4 text-yellow-800 dark:text-yellow-300" />
+                                                  </Button>
+                                                </span>
+                                              </div>
+                                            </div>
+                                          ))
+                                      ) : (
+                                        <p className="p-3 text-sm text-gray-400">
+                                          No MR data available
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })()}
+                          </div>
                         </div>
                       </>
                     );
