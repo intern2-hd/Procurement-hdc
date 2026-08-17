@@ -89,6 +89,7 @@ from core.apis.project.Swiggy_file_processing import Swiggy_file_processing_reso
 from core.apis.project.NPD_ticket import npd_ticket_resources
 from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 from core.apis.project.transfer_module import project_transfer_bp
+from core.apis.project.carton_packaging import carton_packaging_resources
 from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
 
 ALL_API_ROUTES = [
@@ -159,5 +160,6 @@ ALL_API_ROUTES = [
     (npd_ticket_resources, "/project/npd-ticket"),
     (deadline_dashboard_bp, "/project/ticket"),
     (project_transfer_bp, "/project/transfer"),
+    (carton_packaging_resources, "/project/carton"),
     (Broadway_file_processing_resources, "/project/broadway"),
 ]

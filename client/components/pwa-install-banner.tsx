@@ -9,6 +9,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const BANNER_DISMISSED_KEY = "pwa-install-banner-dismissed";
+const BANNER_LAST_SHOWN_KEY = "pwa-install-banner-last-shown";
 
 export function PwaInstallBanner() {
   const [deferredPrompt, setDeferredPrompt] =
@@ -24,15 +25,24 @@ export function PwaInstallBanner() {
       return;
     }
 
-    // Don't show if user dismissed it this session
-    const wasDismissed = sessionStorage.getItem(BANNER_DISMISSED_KEY);
-    if (wasDismissed) return;
+    // Don't show if user dismissed it forever
+    if (localStorage.getItem(BANNER_DISMISSED_KEY)) return;
+
+    // Don't show if it was already shown in the last 24 hours (across any tab)
+    const lastShown = localStorage.getItem(BANNER_LAST_SHOWN_KEY);
+    if (lastShown) {
+      const hoursSinceShown = (Date.now() - parseInt(lastShown)) / (1000 * 60 * 60);
+      if (hoursSinceShown < 24) return;
+    }
 
     const handler = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
       // Small delay for a smooth entrance animation
-      setTimeout(() => setIsVisible(true), 800);
+      setTimeout(() => {
+        setIsVisible(true);
+        localStorage.setItem(BANNER_LAST_SHOWN_KEY, Date.now().toString());
+      }, 800);
     };
 
     window.addEventListener("beforeinstallprompt", handler);
@@ -51,7 +61,7 @@ export function PwaInstallBanner() {
 
   const dismiss = () => {
     setIsAnimatingOut(true);
-    sessionStorage.setItem(BANNER_DISMISSED_KEY, "true");
+    localStorage.setItem(BANNER_DISMISSED_KEY, "true");
     setTimeout(() => setIsVisible(false), 300);
   };
 

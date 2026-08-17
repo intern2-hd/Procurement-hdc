@@ -14,16 +14,26 @@ const TICKET_REMARKS = [
 ];
 
 export default function SwiggyCheckList({
-  fileId, initialApproved, approvalRemarks, approvedAt, ticketDeadline, totalAmount
+  fileId, 
+  initialApproved, 
+  approvalRemarks, 
+  approvedAt, 
+  ticketDeadline, 
+  totalAmount,
+  courierCharges,
+  isCourierChargeAvailable,
+  securityOtp
 }: {
   fileId: number,
   initialApproved: boolean,
   approvalRemarks: string,
   approvedAt: string | null | Date,
   ticketDeadline: string | null | Date,
-  totalAmount: number
+  totalAmount: number,
+  courierCharges?: number | null,
+  isCourierChargeAvailable?: boolean | null,
+  securityOtp?: string | null
 }) {
-  const [uploadingVinculum, setUploadingVinculum] = useState(false);
   const [uploadingEway, setUploadingEway] = useState(false);
   const [approving, setApproving] = useState(false);
 
@@ -36,6 +46,10 @@ export default function SwiggyCheckList({
   const [remarks, setRemarks] = useState("");
   const [hardErrors, setHardErrors] = useState<string[]>([]);
   const [delayRemark, setDelayRemark] = useState("");
+
+  const [courierAvailable, setCourierAvailable] = useState<boolean | null>(isCourierChargeAvailable ?? null);
+  const [courierChargeInput, setCourierChargeInput] = useState<string>(courierCharges ? courierCharges.toString() : "");
+  const [savedOtp, setSavedOtp] = useState<string | null>(securityOtp || null);
 
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
@@ -74,7 +88,8 @@ export default function SwiggyCheckList({
           setVinculumResult({
             ...inv,
             comparison,
-            file_url: inv.invoice_url,
+            file_url: inv.uploaded_vinculum_url || inv.invoice_url,
+            filename: inv.vinculum_filename,
           });
         }
       } catch { }
@@ -86,25 +101,6 @@ export default function SwiggyCheckList({
     };
     fetchAll();
   }, [fileId, initialApproved]);
-
-  const handleVinculumUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingVinculum(true);
-    try {
-      const res = await SwiggyServices.processSwiggyVinculumInvoice(String(fileId), file);
-      setVinculumResult({
-        ...res,
-        comparison: res.comparison,
-        file_url: res.pdf?.view_url,
-      });
-      toast.success("Vinculum processed successfully");
-    } catch (err) {
-      toast.error("Vinculum upload failed");
-    } finally {
-      setUploadingVinculum(false);
-    }
-  };
 
   const handleEwayUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -130,14 +126,20 @@ export default function SwiggyCheckList({
     setApproving(true);
     setHardErrors([]);
     try {
-      const res = await SwiggyServices.approveSwiggyDispatch(fileId, force, remarks, delayRemark);
+      const chargeValue = courierAvailable ? parseFloat(courierChargeInput) : null;
+      const res = await SwiggyServices.approveSwiggyDispatch(
+        fileId, force, remarks, delayRemark, courierAvailable, chargeValue
+      );
       if (res.status === "warning" && !force) {
         setWarningDetails(res.details || []);
         setShowWarning(true);
       } else {
         setApprovalData("Approved");
+        if (res.security_otp) {
+          setSavedOtp(res.security_otp);
+        }
         setShowWarning(false);
-        toast.success("Dispatch Approved!");
+        toast.success("Dispatch Approved & OTP Generated!");
       }
     } catch (err: any) {
       const errorData = err.body?.data || err.response?.data?.data || err;
@@ -153,27 +155,6 @@ export default function SwiggyCheckList({
 
   return (
     <div className="mt-8 space-y-6 max-w-5xl mx-auto">
-
-      {/* 1. VINCULUM CARD */}
-      <section className="bg-white dark:bg-gray-900 border rounded-2xl shadow-sm overflow-hidden">
-        <div className="p-4 border-b flex justify-between items-center bg-gray-50/50">
-          <div className="flex items-center gap-3">
-            <FileText className="text-indigo-600" size={20} />
-            <h3 className="font-bold text-gray-800 dark:text-gray-100">Step 1: Vinculum Invoice</h3>
-          </div>
-          <div className="flex gap-2">
-            <ViewFileButton url={vinculumResult?.file_url} label="Invoice" />
-            <label className="cursor-pointer bg-indigo-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-indigo-700 transition flex items-center gap-2">
-              <Upload size={14} /> {vinculumResult ? "Replace" : "Upload PDF"}
-              <input type="file" className="hidden" accept=".pdf" onChange={handleVinculumUpload} />
-            </label>
-          </div>
-        </div>
-        <div className="p-5">
-          {uploadingVinculum ? <LoadingState msg="Processing Invoice..." /> :
-           vinculumResult?.comparison && <ChecklistGrid comparison={vinculumResult.comparison} left="PO" right="Invoice" />}
-        </div>
-      </section>
 
       {/* 2. E-WAY BILL CARD (Conditional — amount > 49999) */}
       {vinculumResult && needsEwayBill && (
@@ -266,6 +247,14 @@ export default function SwiggyCheckList({
                 <h4 className="font-bold text-xl">Dispatch Approved</h4>
                 <p className="text-xs opacity-80 font-mono">{approvedAt ? `Timestamp: ${new Date(approvedAt).toLocaleString()}` : ""}</p>
                 {approvalRemarks && <p className="mt-2 text-sm italic bg-black/10 p-2 rounded">"{approvalRemarks}"</p>}
+                
+                {savedOtp && (
+                  <div className="mt-4 bg-white/20 p-4 rounded-xl inline-block text-center border border-white/30 backdrop-blur-sm shadow-inner">
+                    <p className="text-xs font-bold uppercase tracking-wider text-emerald-50 mb-1 opacity-90">Security Gate OTP</p>
+                    <p className="font-mono text-3xl font-black tracking-[0.2em]">{savedOtp}</p>
+                    <p className="text-[10px] mt-2 opacity-80 max-w-[200px] leading-tight">Share this OTP with the driver. Security will ask for it at the gate.</p>
+                  </div>
+                )}
              </div>
           ) : showWarning ? (
              <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl space-y-4 shadow-lg shadow-amber-500/10">
@@ -281,13 +270,63 @@ export default function SwiggyCheckList({
                 </div>
              </div>
           ) : (
-             <button
-               onClick={() => handleApprove(false)}
-               disabled={approving || (isPastDeadline && !delayRemark)}
-               className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
-             >
-               {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
-             </button>
+            <div className="space-y-6">
+              {/* Courier Charges */}
+              <div className="bg-blue-50 dark:bg-blue-900/10 border border-blue-100 dark:border-blue-800 rounded-xl p-5">
+                <p className="text-sm font-bold text-blue-900 dark:text-blue-100 mb-1">Courier Charges</p>
+                <p className="text-xs text-blue-700/80 dark:text-blue-300/80 mb-3">Are courier charges available for this dispatch?</p>
+                <div className="flex gap-3 mb-4">
+                  <button
+                    onClick={() => { setCourierAvailable(true); setCourierChargeInput(""); }}
+                    className={`flex-1 py-2 px-4 rounded-lg font-bold text-sm transition-all border ${
+                      courierAvailable === true
+                        ? "bg-blue-600 text-white border-blue-600 shadow-md"
+                        : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    Yes, Available
+                  </button>
+                  <button
+                    onClick={() => { setCourierAvailable(false); setCourierChargeInput(""); }}
+                    className={`flex-1 py-2 px-4 rounded-lg font-bold text-sm transition-all border ${
+                      courierAvailable === false
+                        ? "bg-gray-600 text-white border-gray-600 shadow-md"
+                        : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                    }`}
+                  >
+                    Not Available
+                  </button>
+                </div>
+
+                {courierAvailable === true && (
+                  <div className="animate-in fade-in slide-in-from-top-2">
+                    <label className="text-[10px] font-bold uppercase text-blue-800 dark:text-blue-300 mb-1 block">Enter Courier Amount (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder="e.g. 250.00"
+                      className="w-full p-2.5 text-sm border border-blue-200 rounded-lg outline-none focus:ring-2 focus:ring-blue-500 bg-white dark:bg-gray-800 dark:text-white"
+                      value={courierChargeInput}
+                      onChange={(e) => setCourierChargeInput(e.target.value)}
+                    />
+                  </div>
+                )}
+                {courierAvailable === false && (
+                  <div className="animate-in fade-in bg-gray-100 dark:bg-gray-800 p-3 rounded-lg text-xs text-gray-600 dark:text-gray-400 font-medium">
+                    OTP will be generated without courier charges. The amount will be recorded as not available.
+                  </div>
+                )}
+              </div>
+
+              <button
+                onClick={() => handleApprove(false)}
+                disabled={approving || (isPastDeadline && !delayRemark) || courierAvailable === null || (courierAvailable && !courierChargeInput)}
+                className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
+              >
+                {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+              </button>
+            </div>
           )}
         </section>
       )}

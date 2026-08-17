@@ -33,6 +33,7 @@ import { SwiggyServices } from "@/middleware/services/project-house/SwiggyServic
 
 import SwiggyPrintLabelDialog from "../../components/project/SwiggyPrintLabel";
 
+import SwiggyCheckList from "./SwiggyCheckList";
 import SwiggyVinculumSection from "./SwiggyVinculumSection";
 import SwiggyFinalLabelDialog from "./SwiggyFinalLaeblDialog";
 
@@ -974,14 +975,22 @@ const SwiggyPOSection: React.FC<Props> = ({
       {
   existingFile?.file_id && (
 
-    <div className="mt-8">
-
+    <div className="mt-8 space-y-8">
       <SwiggyVinculumSection
-  swiggyFileId={existingFile.file_id}
-  existingInvoice={
-    details?.vinculum_invoice
-  }
-/>
+        swiggyFileId={existingFile.file_id}
+        existingInvoice={details?.vinculum_invoice}
+      />
+      <SwiggyCheckList
+        fileId={existingFile.file_id}
+        initialApproved={existingFile.is_dispatch_approved}
+        approvalRemarks={existingFile.approval_remarks}
+        approvedAt={existingFile.approved_at}
+        ticketDeadline={existingFile.ticket_deadline}
+        totalAmount={details?.items?.reduce((acc: number, item: any) => acc + (item.total_amount || 0), 0) || 0}
+        courierCharges={existingFile.courier_charges}
+        isCourierChargeAvailable={existingFile.is_courier_charge_available}
+        securityOtp={existingFile.security_otp}
+      />
 
     </div>
   )
