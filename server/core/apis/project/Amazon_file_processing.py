@@ -2,7 +2,7 @@ from core import db
 import os
 from uuid import uuid4
 import requests
-
+import random
 from core.models.user.user import User
 
 from core.libs.exceptions import HDCoError
@@ -180,6 +180,8 @@ def get_amazon_file(user_id, user_role, ticket_id):
 
     try:
         file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
 
         if not file_record:
             return APIResponse.respond({"message": "No Amazon FBA file found"}, 404)
@@ -209,6 +211,11 @@ def get_amazon_file(user_id, user_role, ticket_id):
             "is_courier_charge_available": file_record.is_courier_charge_available,
             "courier_charges": file_record.courier_charges,
             "security_otp": file_record.security_otp,
+            "ticket_deadline": (
+                ticket.deadline_date.isoformat()
+                if ticket and ticket.deadline_date
+                else None
+            ),
             "items": [
                 {
                     "id": i.id,
@@ -745,14 +752,21 @@ def get_ready_for_security(user_id, user_role):
         from core.models.Project.Ticket import Ticket
 
         files = AmazonFBAFile.query.join(Ticket).filter(
-            AmazonFBAFile.is_dispatch_approved == True,
-            Ticket.is_dispatched == False
-        ).order_by(AmazonFBAFile.approved_at.asc()).all()
+            AmazonFBAFile.generated_excel_url.isnot(None),
+            db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
+        ).order_by(AmazonFBAFile.id.asc()).all()
 
         response = []
+        from core.models.Project.Ticket_carton import TicketCarton
+        
         for file in files:
             ticket = file.ticket
             total_qty = file.items.with_entities(db.func.sum(AmazonFBAFileItem.shipped_qty)).scalar() or 0
+            
+            cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
             
             response.append({
                 "file_id": file.id,
@@ -763,8 +777,11 @@ def get_ready_for_security(user_id, user_role):
                 "total_items": file.total_skus,
                 "total_qty": total_qty,
                 "approved_at": file.approved_at.isoformat() if file.approved_at else None,
+                "otp_generated_at": file.otp_generated_at.isoformat() if file.otp_generated_at else None,
+                "total_cartons_count": total_cartons_count,
+                "unscanned_cartons_count": unscanned_cartons_count,
             })
-        return APIResponse.respond(response, 200)
+        return APIResponse.respond({"data": response}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

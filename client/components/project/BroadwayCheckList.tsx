@@ -6,11 +6,11 @@ import { BroadwayServices } from "@/middleware/services/project-house/BroadwaySe
 import { toast } from "sonner";
 
 const TICKET_REMARKS = [
-  "Waiting for Client Approval",
-  "Delay in Production",
-  "Transport Unavailability",
-  "Missing Information",
-  "Other"
+  "Vendor delayed procurement",
+  "Vendor couldn't fulfill the required quantity",
+  "In-house production delay",
+  "Sucessful delivery",
+  "In-House dispatch delay",
 ];
 
 export default function BroadwayCheckList({

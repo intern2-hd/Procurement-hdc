@@ -564,7 +564,7 @@ export default function BroadwaySection({
           {/* ---- FINAL DISPATCH AUTHORIZATION ---- */}
           {(fileData.generated_excel_url && fileData.uploaded_vinculum_url) && (
             <BroadwayCheckList
-              fileId={fileData.id}
+              fileId={fileData.file_id}
               initialApproved={fileData.is_dispatched_approved}
               approvalRemarks={fileData.approval_remarks || ""}
               approvedAt={fileData.approval_at || fileData.dispatched_approved_at || null}

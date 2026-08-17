@@ -314,6 +314,9 @@ def get_swiggy_files(user_id, user_role, ticket_id):
             .all()
         )
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         response = []
 
         for f in files:
@@ -343,14 +346,19 @@ def get_swiggy_files(user_id, user_role, ticket_id):
                     "total_items": total_items,
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
-                    "is_dispatched_approved": f.is_dispatch_approved,
-                    "dispatched_approved_at": (
-                        f.approved_at.isoformat() if f.approved_at else None
-                    ),
+                    "is_dispatch_approved": f.is_dispatch_approved,
+                    "approved_at": (
+                        f.approved_at.isoformat() if hasattr(f.approved_at, "isoformat") else str(f.approved_at)
+                    ) if f.approved_at else None,
                     "approval_remarks": f.approval_remarks,
                     "is_courier_charge_available": f.is_courier_charge_available,
                     "courier_charges": f.courier_charges,
                     "security_otp": f.security_otp,
+                    "ticket_deadline": (
+                        ticket.deadline_date.isoformat()
+                        if ticket and ticket.deadline_date
+                        else None
+                    ),
                 }
             )
 
@@ -474,10 +482,10 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "processing_status": file.processing_status,
             "mapping_status": file.mapping_status,
             "generated_excel_url": get_sas_url((file.generated_excel_url)),
-            "is_dispatched_approved": file.is_dispatch_approved,
-            "dispatched_approved_at": (
-                file.approved_at.isoformat() if file.approved_at else None
-            ),
+            "is_dispatch_approved": file.is_dispatch_approved,
+            "approved_at": (
+                file.approved_at.isoformat() if hasattr(file.approved_at, "isoformat") else str(file.approved_at)
+            ) if file.approved_at else None,
             "approval_remarks": file.approval_remarks,
             "is_courier_charge_available": file.is_courier_charge_available,
             "courier_charges": file.courier_charges,
@@ -1942,12 +1950,9 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
 
-        add_project_activity(
-            ticket.project_id,
-            user_id,
-            updater_email,
-            "Swiggy Dispatch Approved",
-            "Executive approved dispatch, OTP generated.",
+        ticket.add_log(
+            "Swiggy Dispatch Approved. Executive approved dispatch, OTP generated.",
+            updater_email
         )
 
         db.session.commit()
@@ -1972,12 +1977,12 @@ def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket_carton import TicketCarton
         
-        # Fetch Swiggy files that are dispatch-approved but ticket not yet dispatched
+        # Fetch Swiggy files that have excel generated but ticket not yet dispatched
         files = (
             SwiggyPOFile.query.join(Ticket)
             .filter(
-                SwiggyPOFile.is_dispatch_approved == True,
-                Ticket.is_dispatched == False,
+                SwiggyPOFile.generated_excel_url.isnot(None),
+                db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
                 ),
@@ -1995,13 +2000,11 @@ def get_ready_for_security(user_id, user_role):
                 {
                     "file_id": f.id,
                     "ticket_id": f.ticket_id,
-                    "project_name": f.ticket.project_name,
+                    "project_name": Ticket.query.get(f.ticket_id).project_name if Ticket.query.get(f.ticket_id) else "",
                     "courier_charges": f.courier_charges,
                     "otp_generated_at": (
-                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
-                        if f.otp_generated_at
-                        else None
-                    ),
+                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30") if hasattr(f.otp_generated_at, "strftime") else str(f.otp_generated_at)
+                    ) if f.otp_generated_at else None,
                     "approved_by": f.approved_by,
                     "total_cartons_count": total_cartons_count,
                     "unscanned_cartons_count": unscanned_cartons_count,
@@ -2068,12 +2071,9 @@ def verify_security_otp(user_id, user_role, file_id):
             updater = User.query.get(user_id)
             updater_email = updater.email if updater else f"User {user_id}"
 
-            add_project_activity(
-                ticket.project_id,
-                user_id,
-                updater_email,
-                "Ticket Dispatched",
-                "Security confirmed OTP and dispatched the order.",
+            ticket.add_log(
+                "Ticket Dispatched. Security confirmed OTP and dispatched the order.",
+                updater_email
             )
 
         db.session.commit()
