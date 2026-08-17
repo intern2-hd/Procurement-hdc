@@ -1242,3 +1242,65 @@ def send_product_approval_notification(product_id):
 
     bg_thread = threading.Thread(target=thread_task)
     bg_thread.start()
+
+
+def send_product_transfer_notification(transferred_skus, user_id=None):
+    """
+    Sends an email when a product (and its BOM) is transferred from Sample to Commercial.
+    """
+    def thread_task():
+        with app.app_context():
+            try:
+                from core.libs.mr_email import setup_mail
+                # the global import handles User
+                mail = setup_mail()
+                
+                # Setup recipients
+                recipients = [
+                    "modiutsav2003@gmail.com",
+                    "veerendra.kumar@hairdramacompany.com",
+                    "preksha@hairdramacompany.com",
+                    "kusum.chauhan@hairdramacompany.com"
+                ]
+                
+                if user_id:
+                    user = User.query.get(user_id)
+                    if user and user.email and user.email not in recipients:
+                        recipients.append(user.email)
+                
+                # Format the list of transferred SKUs for the email body
+                skus_list_html = "".join([
+                    f"<li>{old} ➔ <b>{new}</b></li>" for old, new in transferred_skus
+                ])
+
+                mail_body = f"""
+                <html>
+                <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+                    <h2 style="color: #1976D2; border-bottom: 2px solid #1976D2; padding-bottom: 8px;">
+                        Sample to Commercial Transfer Notice
+                    </h2>
+                    <p>Hello Team,</p>
+                    <p>A Sample Product (and its relevant BOM components) has been successfully transferred to Commercial.</p>
+                    <p>The following SKUs were generated:</p>
+                    <ul>
+                        {skus_list_html}
+                    </ul>
+                    <p>The main Finished Good has been moved to the Pending Approval state for review of commercial conditions.</p>
+                    <br>
+                    <p style="font-size: 0.9em; color: #777;">Regards,<br>HairDrama Company Portal</p>
+                </body>
+                </html>
+                """
+
+                msg = Message(
+                    subject="Sample to Commercial Transfer Notification",
+                    recipients=recipients,
+                    html=mail_body,
+                )
+                mail.send(msg)
+                logging.info(f"Transfer email sent for {len(transferred_skus)} SKUs")
+            except Exception as e:
+                logging.error(f"Failed sending transfer email: {e}")
+
+    bg_thread = threading.Thread(target=thread_task)
+    bg_thread.start()
