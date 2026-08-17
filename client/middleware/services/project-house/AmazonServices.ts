@@ -146,4 +146,58 @@ public static closeTicket(
     });
 }
 
+public static approveAmazonFbaDispatch(
+    file_id: number,
+    force: boolean = false,
+    remarks?: string,
+    delayRemark?: string,
+    isCourierChargeAvailable?: boolean | null,
+    courierCharges?: number | null
+): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/amazon/approve-dispatch/${file_id}`,
+        body: {
+            force,
+            remarks,
+            delay_remark: delayRemark,
+            is_courier_charge_available: isCourierChargeAvailable,
+            courier_charges: courierCharges
+        },
+        errors: {
+            400: "Validation Error",
+            404: "File Not Found",
+            500: "Internal Server Error"
+        }
+    });
+}
+
+public static getReadyForSecurity(): CancelablePromise<{ data: any[] }> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: `/project/amazon/ready-for-security`,
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+public static verifySecurityOtp(
+    file_id: number,
+    otp: string
+): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/amazon/verify-otp/${file_id}`,
+        body: {
+            otp: otp,
+        },
+        errors: {
+            400: "Invalid OTP",
+            404: "Record Not Found",
+            500: "Internal Server Error",
+        },
+    });
+}
+
 }
