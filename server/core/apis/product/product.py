@@ -515,6 +515,7 @@ def transfer_to_commercial(user_id, user_role):
                     p.approved_by_id = None
                     p.approved_at = None
                     p.updated_by = user_id
+                    p.requires_barcode_sku = True
                     
                     transferred_skus.append((old_sku, new_sku))
             
