@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { BroadwayServices } from "@/middleware/services/project-house/BroadwayServices";
 import BroadwayPrintLabelDialog from "./BroadwayPrintLabel";
 import { ShieldCheck, CheckCircle, Loader2 } from "lucide-react";
+import BroadwayCheckList from "./BroadwayCheckList";
 
 const TICKET_REMARKS = [
   "Vendor delayed procurement",
@@ -163,19 +164,7 @@ export default function BroadwaySection({
     }
   };
 
-  // ---------------- DISPATCH APPROVAL ----------------
-  const handleApproveDispatch = async () => {
-    if (!fileData?.id) return;
-    setApproving(true);
-    try {
-      await BroadwayServices.approveBroadwayDispatch(fileData.id, delayRemark);
-      await loadBroadwayFile(); // Reload to get updated approval status and OTP
-    } catch (err: any) {
-      alert("Failed to approve dispatch: " + (err.body?.message || err.message));
-    } finally {
-      setApproving(false);
-    }
-  };
+
 
   if (loading) return <div className="p-6 text-center animate-pulse text-indigo-500">Loading Broadway Data...</div>;
 
@@ -574,72 +563,17 @@ export default function BroadwaySection({
 
           {/* ---- FINAL DISPATCH AUTHORIZATION ---- */}
           {(fileData.generated_excel_url && fileData.uploaded_vinculum_url) && (
-            <div className="mt-6">
-              <section className="bg-gray-50 dark:bg-gray-800/50 border border-dashed rounded-2xl p-6 space-y-6">
-                <div className="flex items-center gap-2 mb-2">
-                  <ShieldCheck className="text-emerald-600" />
-                  <h3 className="font-bold text-lg">Final Dispatch Authorization</h3>
-                </div>
-
-                {!fileData.is_dispatched_approved ? (
-                  <>
-                    <div className="grid gap-4 md:grid-cols-2 items-end">
-                      {ticketDeadline && (
-                        <div className={`p-3 rounded-xl border flex justify-between items-center ${isPastDeadline ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}`}>
-                          <div>
-                            <p className="text-[10px] uppercase font-black opacity-50">Ticket Deadline</p>
-                            <p className="text-sm font-bold">{new Date(ticketDeadline).toLocaleString()}</p>
-                          </div>
-                          {isPastDeadline && <span className="bg-red-600 text-white text-[10px] px-2 py-1 rounded-md font-bold">DELAYED</span>}
-                        </div>
-                      )}
-
-                      {isPastDeadline && (
-                        <div className="space-y-1">
-                          <label className="text-[10px] font-bold uppercase text-gray-500">Reason for Delay</label>
-                          <select
-                            value={delayRemark} onChange={(e) => setDelayRemark(e.target.value)}
-                            className="w-full p-2 text-sm border rounded-lg bg-white outline-none ring-indigo-500 focus:ring-2"
-                          >
-                            <option value="">-- Choose Reason --</option>
-                            {TICKET_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-
-                    <button
-                      onClick={handleApproveDispatch}
-                      disabled={approving || (isPastDeadline && !delayRemark)}
-                      className="w-full bg-emerald-600 hover:bg-emerald-700 text-white disabled:bg-gray-300 disabled:text-gray-500 disabled:cursor-not-allowed py-3 rounded-xl font-bold transition-all"
-                    >
-                      {approving ? <Loader2 size={18} className="animate-spin mx-auto" /> : "Finalize Dispatch Approval"}
-                    </button>
-                  </>
-                ) : (
-                  <div className="bg-emerald-600 text-white p-6 rounded-2xl text-center space-y-2 animate-in zoom-in">
-                    <CheckCircle className="mx-auto" size={40} />
-                    <h4 className="font-bold text-xl">Dispatch Approved</h4>
-                    <p className="text-xs opacity-80 font-mono">
-                      {fileData.dispatched_approved_at ? `Timestamp: ${new Date(fileData.dispatched_approved_at).toLocaleString()}` : ""}
-                    </p>
-                    {fileData.approval_remarks && <p className="mt-2 text-sm italic bg-black/10 p-2 rounded">"{fileData.approval_remarks}"</p>}
-
-                    {fileData.security_otp && (
-                      <div className="mt-6 pt-4 border-t border-emerald-500/50">
-                        <div className="bg-white text-emerald-900 p-4 rounded-xl shadow-inner text-left">
-                          <div className="flex flex-col items-center mt-4 bg-emerald-50 p-3 rounded-lg border border-emerald-100">
-                            <span className="text-xs font-bold uppercase text-emerald-600 mb-1">Security Gate OTP</span>
-                            <span className="text-3xl font-black tracking-widest text-emerald-800">{fileData.security_otp}</span>
-                            <p className="text-[10px] text-emerald-600 mt-2 font-medium">Share this OTP with the security guard</p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </section>
-            </div>
+            <BroadwayCheckList
+              fileId={fileData.file_id}
+              initialApproved={fileData.is_dispatched_approved}
+              approvalRemarks={fileData.approval_remarks || ""}
+              approvedAt={fileData.approval_at || fileData.dispatched_approved_at || null}
+              initialOtp={fileData.security_otp}
+              initialIsCourierAvailable={fileData.is_courier_charges_available}
+              initialCourierCharges={fileData.courier_charges}
+              ticketDeadline={ticketDeadline}
+              onUpdate={loadBroadwayFile}
+            />
           )}
         </div>
       )}

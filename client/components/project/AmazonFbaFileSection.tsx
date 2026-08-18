@@ -7,6 +7,7 @@ import AmazonPrintLabelDialog from "@/components/ui/amazonPrintLabel";
 import { toast } from "sonner";
 import { CheckCircle, Loader2, ExternalLink, Lock, ArrowRight, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
+import AmazonFbaCheckList from "./AmazonFbaCheckList";
 
 export default function AmazonFBASection({
   ticketId,
@@ -264,20 +265,23 @@ export default function AmazonFBASection({
                   </Button>
                 )}
 
-                {/* APPROVAL BUTTON */}
-                {fileData.generated_excel_url && fileData.ticket_status !== "Closed" && (
-                    <Button 
-                      onClick={handleApprovalAndClose} 
-                      disabled={isClosing}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl px-6 group shadow-lg shadow-emerald-600/20 transition-all hover:scale-[1.02] active:scale-95"
-                    >
-                      {isClosing ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <ShieldCheck className="w-4 h-4 mr-2" />}
-                      Approve & Dispatch
-                      <ArrowRight className="w-3.5 h-3.5 ml-2 opacity-0 -translate-x-2 group-hover:opacity-100 group-hover:translate-x-0 transition-all" />
-                    </Button>
-                  )}
+                {/* APPROVAL ACTION IS NOW HANDLED BY AMAZONFBACHECKLIST BELOW */}
               </div>
             </div>
+          )}
+
+          {/* AMAZON FBA CHECKLIST (Final Approval & OTP) */}
+          {fileData.generated_excel_url && fileData.ticket_status !== "Closed" && (
+            <AmazonFbaCheckList
+              fileId={fileData.file_id}
+              initialApproved={fileData.is_dispatch_approved}
+              approvalRemarks={fileData.approval_remarks}
+              approvedAt={fileData.approved_at}
+              ticketDeadline={fileData.ticket_deadline}
+              courierCharges={fileData.courier_charges}
+              isCourierChargeAvailable={fileData.is_courier_charge_available}
+              securityOtp={fileData.security_otp}
+            />
           )}
 
           {/* PRINT LABEL ACTION */}

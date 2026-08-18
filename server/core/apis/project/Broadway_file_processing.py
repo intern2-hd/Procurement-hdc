@@ -456,28 +456,22 @@ def get_broadway_data(user_id, user_role, ticket_id):
                     "original_filename": file_record.original_filename,
                     "uploaded_po_url": get_sas_url(file_record.uploaded_po_url),
                     "uploaded_at": (
-                        file_record.uploaded_at.isoformat()
-                        if file_record.uploaded_at
-                        else None
-                    ),
+                        file_record.uploaded_at.isoformat() if hasattr(file_record.uploaded_at, "isoformat") else str(file_record.uploaded_at)
+                    ) if file_record.uploaded_at else None,
                     "uploaded_by": file_record.uploaded_by,
                     "generated_excel_url": get_sas_url(file_record.generated_excel_url),
                     "generated_excel_filename": file_record.generated_excel_filename,
                     "is_dispatched_approved": file_record.is_dispatched_approved,
                     "approval_remarks": file_record.approval_remarks,
                     "approval_at": (
-                        file_record.dispatched_approved_at.isoformat()
-                        if file_record.dispatched_approved_at
-                        else None
-                    ),
+                        file_record.dispatched_approved_at.isoformat() if hasattr(file_record.dispatched_approved_at, "isoformat") else str(file_record.dispatched_approved_at)
+                    ) if file_record.dispatched_approved_at else None,
                     "courier_charges": file_record.courier_charges,
                     "is_courier_charges_available": file_record.is_courier_charges_available,
                     "security_otp": file_record.security_otp,
                     "otp_generated_at": (
-                        file_record.otp_generated_at.isoformat()
-                        if file_record.otp_generated_at
-                        else None
-                    ),
+                        file_record.otp_generated_at.isoformat() if hasattr(file_record.otp_generated_at, "isoformat") else str(file_record.otp_generated_at)
+                    ) if file_record.otp_generated_at else None,
                     "order_number": file_record.order_number,
                     "ship_address": file_record.ship_address,
                     "ship_city": file_record.ship_city,
@@ -951,57 +945,65 @@ def download_broadway_excel(user_id, user_role, file_id):
 # POST /approve-dispatch/<file_id>
 # ---------------------------------------------------------------------------
 
-@Broadway_file_processing_resources.route(
-    "/approve-dispatch/<int:file_id>", methods=["POST"]
-)
+@Broadway_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def approve_broadway_dispatch(user_id, user_role, file_id):
     try:
-        data = request.get_json() or {}
-        approval_remarks = data.get("approval_remarks")
-        
-        file_record = BroadwayFile.query.get(file_id)
-        if not file_record:
+        file = BroadwayFile.query.get(file_id)
+        if not file:
             return APIResponse.respond({"message": "File not found"}, 404)
-            
-        if file_record.is_dispatched_approved:
-            return APIResponse.respond({"message": "Already approved"}, 400)
 
-        file_record.is_dispatched_approved = True
-        file_record.dispatched_approved_at = get_ist_now()
-        file_record.dispatched_approved_by = user_id
-        if approval_remarks:
-            file_record.approval_remarks = approval_remarks
-            
-        # Generate OTP directly on approval per user requirements
+        ticket = file.ticket
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        data = request.json or {}
+        
+        # 1. Handle Courier Charges
+        is_courier = data.get("is_courier_charge_available", False)
+        courier_charges = data.get("courier_charges")
+
+        if is_courier and courier_charges is not None:
+            file.is_courier_charges_available = True
+            file.courier_charges = float(courier_charges)
+            file.courier_charges_added_by = user_id
+            file.courier_charges_added_at = get_ist_now()
+        else:
+            file.is_courier_charges_available = False
+            file.courier_charges = None
+
+        # 2. Generate Security OTP
         otp = "".join(random.choices(string.digits, k=6))
-        file_record.security_otp = otp
-        file_record.otp_generated_at = get_ist_now()
+        file.security_otp = otp
+        file.otp_generated_at = get_ist_now()
+
+        # 3. Mark Dispatch Approved
+        file.is_dispatched_approved = True
+        file.dispatched_approved_at = get_ist_now()
+        file.dispatched_approved_by = user_id
+        file.approval_remarks = data.get("remarks", "")
+
+        # 4. Activity Log
+        from core.models.user.user import User
+        updater = User.query.get(user_id)
+        updater_email = updater.email if updater else f"User {user_id}"
+        delay_remark = data.get("delay_remark", "")
+        final_status_remark = f"Dispatch Approved. OTP generated for Security Gate. Courier charges {'added: Rs.' + str(courier_charges) if is_courier else 'Not Available'}."
+        if delay_remark:
+            final_status_remark += f" | Delay Reason: {delay_remark}"
+        ticket.status_remarks = final_status_remark
+
+        ticket.add_log(
+            final_status_remark,
+            updater_email,
+        )
 
         db.session.commit()
-
-        # Try to send email async, safely ignoring errors if ticket missing
-        try:
-            ticket = Ticket.query.get(file_record.ticket_id)
-            if ticket:
-                po_number = file_record.order_number or f"PO-{file_record.id}"
-                # Assuming send_approval_mail_async is imported
-                from core.libs.helpers import send_approval_mail_async
-                send_approval_mail_async.delay(
-                    ticket.ticket_no, "Broadway", "Dispatch", po_number, file_record.id
-                )
-        except Exception as e:
-            print("[Broadway Dispatch] Email err:", e)
-
-        return APIResponse.respond(
-            {
-                "message": "Dispatch approved successfully",
-                "security_otp": otp,
-                "dispatched_approved_at": file_record.dispatched_approved_at.isoformat()
-            },
-            200,
-        )
+        return APIResponse.respond({
+            "message": "Dispatch approved & OTP Generated",
+            "security_otp": otp
+        }, 200)
 
     except Exception as e:
         db.session.rollback()
@@ -1009,106 +1011,46 @@ def approve_broadway_dispatch(user_id, user_role, file_id):
 
 
 # ---------------------------------------------------------------------------
-# POST /add-courier-charges/<file_id>
-# ---------------------------------------------------------------------------
-
-@Broadway_file_processing_resources.route(
-    "/add-courier-charges/<int:file_id>", methods=["POST"]
-)
-@check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
-def add_broadway_courier_charges(user_id, user_role, file_id):
-    try:
-        data = request.get_json()
-        is_courier_charges_available = data.get("is_courier_charges_available", True)
-        courier_charges = data.get("courier_charges")
-
-        broadway_file = BroadwayFile.query.get(file_id)
-        if not broadway_file:
-            return APIResponse.respond({"message": "Invalid file_id"}, 404)
-
-        if not broadway_file.is_dispatched_approved:
-            return APIResponse.respond(
-                {"message": "Ticket must be approved before adding courier charges"},
-                400,
-            )
-
-        if is_courier_charges_available:
-            if courier_charges is None:
-                return APIResponse.respond(
-                    {"message": "Courier charges amount is required when available"},
-                    400,
-                )
-            charge_value = float(courier_charges)
-        else:
-            charge_value = None
-
-        # Generate OTP
-        otp = "".join(random.choices(string.digits, k=6))
-
-        broadway_file.is_courier_charges_available = is_courier_charges_available
-        broadway_file.courier_charges = charge_value
-        broadway_file.courier_charges_added_by = user_id
-        broadway_file.courier_charges_added_at = get_ist_now()
-        broadway_file.security_otp = otp
-        broadway_file.otp_generated_at = get_ist_now()
-
-        db.session.commit()
-
-        return APIResponse.respond(
-            {
-                "message": "OTP generated successfully",
-                "security_otp": otp,
-                "is_courier_charges_available": is_courier_charges_available,
-            },
-            200,
-        )
-
-    except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)
-
-
-# ---------------------------------------------------------------------------
 # GET /ready-for-security  (used by security dashboard)
 # ---------------------------------------------------------------------------
 
-@Broadway_file_processing_resources.route(
-    "/ready-for-security", methods=["GET"]
-)
+@Broadway_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
-@role_required([1, 7, 12])
-def broadway_ready_for_security(user_id, user_role):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_ready_for_security(user_id, user_role):
     try:
-        files = (
-            BroadwayFile.query.join(Ticket)
-            .filter(
-                BroadwayFile.generated_excel_url.isnot(None),
-                Ticket.is_dispatched == False,
-                Ticket.status.notin_(
-                    ["Completed", "Cancelled", "completed", "cancelled"]
-                ),
-            )
-            .all()
-        )
+        from core.models.Project.Ticket import Ticket
+        from core.models.Project.Ticket_carton import TicketCarton
 
-        results = []
-        for f in files:
-            results.append(
-                {
-                    "file_id": f.id,
-                    "ticket_id": f.ticket_id,
-                    "project_name": f.ticket.project_name,
-                    "courier_charges": f.courier_charges,
-                    "otp_generated_at": (
-                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
-                        if f.otp_generated_at
-                        else None
-                    ),
-                    "approved_by": f.dispatched_approved_by,
-                }
-            )
+        files = BroadwayFile.query.join(Ticket).filter(
+            BroadwayFile.generated_excel_url.isnot(None),
+            db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
+        ).order_by(BroadwayFile.id.asc()).all()
 
-        return APIResponse.respond({"data": results}, 200)
+        response = []
+        for file in files:
+            ticket = file.ticket
+            total_qty = file.items.with_entities(db.func.sum(BroadwayFileItem.qty)).scalar() or 0
+            
+            # Carton Scans count
+            total_cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id).count()
+            unscanned_cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id, is_scanned=False).count()
+
+            response.append({
+                "file_id": file.id,
+                "ticket_id": ticket.project_id,
+                "project_name": ticket.project_name,
+                "channel": "broadway",
+                "po_number": file.order_number or file.original_filename,
+                "total_items": file.items.count(),
+                "total_qty": total_qty,
+                "approved_at": (file.dispatched_approved_at.isoformat() if hasattr(file.dispatched_approved_at, "isoformat") else str(file.dispatched_approved_at)) if file.dispatched_approved_at else None,
+                "otp_generated_at": (file.otp_generated_at.isoformat() if hasattr(file.otp_generated_at, "isoformat") else str(file.otp_generated_at)) if file.otp_generated_at else None,
+                "total_cartons_count": total_cartons,
+                "unscanned_cartons_count": unscanned_cartons
+            })
+        return APIResponse.respond({"data": response}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -1118,48 +1060,54 @@ def broadway_ready_for_security(user_id, user_role):
 # POST /verify-otp/<file_id>  (security gate dispatch)
 # ---------------------------------------------------------------------------
 
-@Broadway_file_processing_resources.route(
-    "/verify-otp/<int:file_id>", methods=["POST"]
-)
+@Broadway_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
 @check_jwt
-@role_required([1, 7, 12])
-def broadway_verify_security_otp(user_id, user_role, file_id):
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def verify_security_otp(user_id, user_role, file_id):
     try:
-        data = request.get_json()
+        from core.models.Project.Ticket_carton import TicketCarton
+        
+        file = BroadwayFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        ticket = file.ticket
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        data = request.json or {}
         otp = data.get("otp")
 
         if not otp:
             return APIResponse.respond({"message": "OTP is required"}, 400)
-
-        broadway_file = BroadwayFile.query.get(file_id)
-        if not broadway_file:
-            return APIResponse.respond({"message": "Invalid file_id"}, 404)
-
-        if broadway_file.security_otp != str(otp):
+            
+        if file.security_otp != otp:
             return APIResponse.respond({"message": "Invalid OTP"}, 400)
 
-        ticket = Ticket.query.get(broadway_file.ticket_id)
-        if ticket:
-            from core.models.user.user import User
+        # Ensure all cartons are scanned
+        unscanned_cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id, is_scanned=False).count()
+        if unscanned_cartons > 0:
+            return APIResponse.respond({
+                "message": f"Cannot dispatch: {unscanned_cartons} cartons are not scanned yet."
+            }, 400)
 
-            ticket.is_dispatched = True
-            ticket.is_dispatched_at = get_ist_now()
-            ticket.is_dispatched_by = user_id
-            ticket.status = "Completed"
-            ticket.state = "completed"
-            ticket.completion_date = get_ist_now()
+        # Clear OTP and mark complete
+        file.security_otp = None
+        ticket.is_dispatched = True
+        ticket.status = "Completed"
+        ticket.updated_by = user_id
+        ticket.completion_date = get_ist_now()
 
-            updater = User.query.get(user_id)
-            updater_email = updater.email if updater else f"User {user_id}"
-            ticket.add_log(
-                "Status changed: Ready for Dispatch → Completed (Security Gate Dispatch Verified, OTP matched)",
-                updater_email,
-            )
+        from core.models.user.user import User
+        updater = User.query.get(user_id)
+        updater_email = updater.email if updater else f"User {user_id}"
+        ticket.add_log(
+            "Security Gate OTP verified. Ticket dispatched & completed.",
+            updater_email
+        )
 
         db.session.commit()
-        return APIResponse.respond(
-            {"message": "OTP verified. Order marked as dispatched."}, 200
-        )
+        return APIResponse.respond({"message": "OTP Verified and Ticket Dispatched"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

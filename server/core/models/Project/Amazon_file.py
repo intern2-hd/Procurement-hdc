@@ -56,9 +56,24 @@ class AmazonFBAFile(db.Model):
     fba_label_pdf_onedrive_id = db.Column(db.String(200), nullable=True)
 
 
+    # Security Gate Pipeline fields
+    is_dispatch_approved = db.Column(db.Boolean, default=False, nullable=True)
+    approved_at = db.Column(db.DateTime, nullable=True)
+    approved_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    approval_remarks = db.Column(db.String(500), nullable=True)
+    
+    is_courier_charge_available = db.Column(db.Boolean, default=False, nullable=True)
+    courier_charges = db.Column(db.Float, nullable=True)
+    courier_charges_added_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    courier_charges_added_at = db.Column(db.DateTime, nullable=True)
+    
+    security_otp = db.Column(db.String(10), nullable=True)
+    otp_generated_at = db.Column(db.DateTime, nullable=True)
+
+
     # Relationships
     ticket = db.relationship("Ticket", backref="amazon_fba_files")
-    user = db.relationship("User")
+    user = db.relationship("User", foreign_keys=[uploaded_by])
     items = db.relationship(
         "AmazonFBAFileItem",
         backref="file",
