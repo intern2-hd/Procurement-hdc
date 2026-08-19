@@ -91,6 +91,7 @@ from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 from core.apis.project.transfer_module import project_transfer_bp
 from core.apis.project.carton_packaging import carton_packaging_resources
 from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
+from core.apis.security.daily_wager_api import daily_wager_resources
 
 ALL_API_ROUTES = [
     (user_resources, "/user"),
@@ -162,4 +163,5 @@ ALL_API_ROUTES = [
     (project_transfer_bp, "/project/transfer"),
     (carton_packaging_resources, "/project/carton"),
     (Broadway_file_processing_resources, "/project/broadway"),
+    (daily_wager_resources, "/security/daily-wager"),
 ]

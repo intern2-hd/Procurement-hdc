@@ -110,6 +110,11 @@ export const mainNavLinks: NavLink[] = [
     url: "/procurement/process",
     roles: [7, 12],
   },
+  {
+    name: "Daily Wager",
+    url: "/security/daily-wager",
+    roles: [7, 12],
+  },
 ];
 
 export const productNavLinks: NavLink[] = [
@@ -402,6 +407,13 @@ export const mainActionCards: ActionCard[] = [
     description: "Verify dispatch OTPs for outgoing vehicles.",
     url: "/security/dashboard",
     icon: ShieldCheck,
+    roles: [7, 12],
+  },
+  {
+    title: "Daily Wager",
+    description: "Keep track of clock in and clock out of daily workers.",
+    url: "/security/daily-wager",
+    icon: Calendar,
     roles: [7, 12],
   },
 ];
