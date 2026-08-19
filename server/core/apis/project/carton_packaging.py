@@ -288,6 +288,37 @@ CHANNEL_LOADERS = {
 # ENDPOINT: GET /items/<ticket_id>?channel=blinkit
 # ---------------------------------------------------------------------------
 
+def _get_swiggy_vinculum(ticket_id: int):
+    """Return the latest SwiggyVinculumInvoice for a ticket."""
+    from core.models.Project.Swiggy_file import SwiggyPOFile
+    from core.models.Project.SwiggyVinculumInvoice import SwiggyVinculumInvoice
+
+    file = (
+        SwiggyPOFile.query
+        .filter_by(ticket_id=ticket_id)
+        .order_by(SwiggyPOFile.id.desc())
+        .first()
+    )
+    if not file:
+        return None
+
+    vinculum = (
+        SwiggyVinculumInvoice.query
+        .filter_by(swiggy_file_id=file.id)
+        .order_by(SwiggyVinculumInvoice.id.desc())
+        .first()
+    )
+    if not vinculum:
+        return None
+
+    return {
+        "id": vinculum.id,
+        "po_number": vinculum.po_number,
+        "external_order_no": vinculum.external_order_no,
+        "invoice_no": vinculum.invoice_no,
+    }
+
+
 @carton_packaging_resources.route("/items/<int:ticket_id>", methods=["GET"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
@@ -305,7 +336,15 @@ def get_carton_items(user_id, user_role, ticket_id):
             loader = _items_for_offline
 
         items = loader(ticket_id)
-        return APIResponse.respond({"items": items, "channel": channel}, 200)
+
+        response_data = {"items": items, "channel": channel}
+
+        # For Swiggy, also return the vinculum invoice so the frontend
+        # can validate PO/invoice before printing carton labels.
+        if channel == "swiggy":
+            response_data["vinculum_invoice"] = _get_swiggy_vinculum(ticket_id)
+
+        return APIResponse.respond(response_data, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

@@ -494,6 +494,8 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "vinculum_invoice": vinculum_response,
         }
 
+        print("response file ",response)
+
         return APIResponse.respond(response, 200)
 
     except Exception as e:

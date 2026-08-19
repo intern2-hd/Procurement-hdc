@@ -440,6 +440,12 @@ def print_barcode(user, role):
                         else ""
                     ),
 
+                    carton_barcode=(
+                        category[i]
+                        if i < len(category)
+                        else ""
+                    ),
+
                     copies=1,
 
                     x_offset=margin_x,
