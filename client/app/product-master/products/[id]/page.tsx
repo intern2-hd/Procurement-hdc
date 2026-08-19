@@ -1239,6 +1239,37 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     return { stage2Missing, isBarcodeMissing, isReadyForSync };
   };
 
+  const userId = useStore((state) => state.user?.id);
+  const [isTransferring, setIsTransferring] = useState(false);
+  const canTransferToCommercial = product?.main_product_type_id === 7 && (role === 7 || userId === 16);
+
+  const handleTransferToCommercial = async () => {
+    try {
+      setIsTransferring(true);
+      const token = useStore.getState().token;
+      const res = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/product/transfer-to-commercial`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id: product.id }),
+      });
+      if (!res.ok) {
+        const errorData = await res.json().catch(() => ({}));
+        throw new Error(errorData.message || "Failed to transfer product");
+      }
+      toast.success("Successfully transferred to Commercial");
+      setTimeout(() => {
+        window.location.reload();
+      }, 1500);
+    } catch (e: any) {
+      toast.error(e.message || "Failed to transfer product");
+    } finally {
+      setIsTransferring(false);
+    }
+  };
+
   const handleBombingFormChange = (field: string, value: any) => {
     if (field === "bombingData") {
       setBombingFormState((prev) => ({ ...prev, bombingData: value }));
@@ -1694,25 +1725,40 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
               </Button>
             </>
           ) : (
-            canEditOrDelete && (
-              <>
+            <>
+              {canTransferToCommercial && (
                 <Button
-                  variant="outline"
-                  onClick={handleEditToggle}
-                  disabled={dropdownsLoading}
+                  variant="default"
+                  onClick={handleTransferToCommercial}
+                  disabled={isTransferring}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white"
                 >
-                  Edit
+                  {isTransferring ? (
+                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  ) : null}
+                  Transfer to Commercial
                 </Button>
-                <DeleteConfirmationDialog
-                  open={deleteDialogOpen}
-                  onOpenChange={setDeleteDialogOpen}
-                  onConfirm={handleDelete}
-                  itemName={formState.sku}
-                  strict={true}
-                  confirmPhrase={`delete ${formState.sku} permanently`}
-                />
-              </>
-            )
+              )}
+              {canEditOrDelete && (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={handleEditToggle}
+                    disabled={dropdownsLoading}
+                  >
+                    Edit
+                  </Button>
+                  <DeleteConfirmationDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={setDeleteDialogOpen}
+                    onConfirm={handleDelete}
+                    itemName={formState.sku}
+                    strict={true}
+                    confirmPhrase={`delete ${formState.sku} permanently`}
+                  />
+                </>
+              )}
+            </>
           )}
         </div>
       </div>

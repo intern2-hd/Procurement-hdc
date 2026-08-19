@@ -48,13 +48,21 @@ export class BroadwayServices {
 
     public static approveBroadwayDispatch(
         file_id: number,
-        approval_remarks?: string
+        force_approve: boolean,
+        remarks: string,
+        delay_remark: string,
+        is_courier_charge_available: boolean | null,
+        courier_charges: number | null
     ): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "POST",
             url: `/project/broadway/approve-dispatch/${file_id}`,
             body: {
-                approval_remarks,
+                force_approve,
+                remarks,
+                delay_remark,
+                is_courier_charge_available,
+                courier_charges
             },
             errors: {
                 400: "Bad Request",
@@ -93,23 +101,7 @@ export class BroadwayServices {
         });
     }
 
-    public static approveBroadwayDispatch(
-        file_id: number,
-        approval_remarks?: string
-    ): CancelablePromise<any> {
-        return __request(OpenAPI, {
-            method: "POST",
-            url: `/project/broadway/approve-dispatch/${file_id}`,
-            body: {
-                approval_remarks,
-            },
-            errors: {
-                400: "Already approved",
-                404: "File not found",
-                500: "Internal Server Error",
-            },
-        });
-    }
+
 
     public static uploadBroadwayVinculum(
         file_id: number,

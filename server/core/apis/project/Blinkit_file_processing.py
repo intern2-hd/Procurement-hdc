@@ -273,6 +273,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
         if not file_record:
             return APIResponse.respond({"message": "No Blinkit file found"}, 404)
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         # Fetch All Items with Product joined
         from sqlalchemy.orm import joinedload
 
@@ -315,6 +318,11 @@ def get_blinkit_file(user_id, user_role, ticket_id):
             "otp_generated_at": (
                 file_record.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
                 if file_record.otp_generated_at
+                else None
+            ),
+            "ticket_deadline": (
+                ticket.deadline_date.isoformat()
+                if ticket and ticket.deadline_date
                 else None
             ),
             "total_qty": total_qty,

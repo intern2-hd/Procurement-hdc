@@ -234,6 +234,9 @@ def get_hamleys_data(user_id, user_role, ticket_id):
         if not files:
             return APIResponse.respond([], 200)
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         result = []
         for file_record in files:
             # 2. Query items for each file
@@ -284,11 +287,17 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         if file_record.dispatched_approved_at
                         else None
                     ),
+                    "is_courier_charge_available": file_record.is_courier_charge_available,
                     "courier_charges": file_record.courier_charges,
                     "security_otp": file_record.security_otp,
                     "otp_generated_at": (
                         file_record.otp_generated_at.isoformat()
                         if file_record.otp_generated_at
+                        else None
+                    ),
+                    "ticket_deadline": (
+                        ticket.deadline_date.isoformat()
+                        if ticket and ticket.deadline_date
                         else None
                     ),
                     "total_qty": file_record.total_qty,
@@ -1230,7 +1239,7 @@ def get_ready_for_security(user_id, user_role):
             HamleysFile.query.join(Ticket)
             .filter(
                 HamleysFile.generated_excel_url.isnot(None),
-                Ticket.is_dispatched == False,
+                db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
                 ),
@@ -1239,7 +1248,13 @@ def get_ready_for_security(user_id, user_role):
         )
 
         results = []
+        from core.models.Project.Ticket_carton import TicketCarton
+
         for f in files:
+            cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
+            
             results.append(
                 {
                     "file_id": f.id,
@@ -1252,6 +1267,8 @@ def get_ready_for_security(user_id, user_role):
                         else None
                     ),
                     "approved_by": f.dispatched_approved_by,
+                    "total_cartons_count": total_cartons_count,
+                    "unscanned_cartons_count": unscanned_cartons_count,
                 }
             )
 
@@ -1277,6 +1294,20 @@ def verify_security_otp(user_id, user_role, file_id):
 
         if hamleys_file.security_otp != str(otp):
             return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Validate that all cartons (if any) have been scanned
+        from core.models.Project.Ticket_carton import TicketCarton
+
+        cartons = TicketCarton.query.filter_by(ticket_id=hamleys_file.ticket_id).all()
+        if cartons:
+            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
+            if unscanned_count > 0:
+                return APIResponse.respond(
+                    {
+                        "message": f"{unscanned_count} carton(s) have not been scanned by security."
+                    },
+                    400,
+                )
 
         # Mark ticket as dispatched
         ticket = Ticket.query.get(hamleys_file.ticket_id)
