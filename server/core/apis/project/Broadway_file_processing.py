@@ -1016,7 +1016,7 @@ def approve_broadway_dispatch(user_id, user_role, file_id):
 
 @Broadway_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 7, 12])
 def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket import Ticket
@@ -1062,7 +1062,7 @@ def get_ready_for_security(user_id, user_role):
 
 @Broadway_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 7, 12])
 def verify_security_otp(user_id, user_role, file_id):
     try:
         from core.models.Project.Ticket_carton import TicketCarton
