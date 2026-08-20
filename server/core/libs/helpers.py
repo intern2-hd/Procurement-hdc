@@ -3702,12 +3702,16 @@ def extract_city_state_pincode(address_text):
 def extract_swiggy_excel_data(file_url):
 
     # ---------------------------------------------------
-    # DOWNLOAD FILE
+    # DOWNLOAD OR READ FILE
     # ---------------------------------------------------
 
-    response = requests.get(file_url)
-
-    excel_data = BytesIO(response.content)
+    if str(file_url).startswith("http://") or str(file_url).startswith("https://"):
+        response = requests.get(file_url)
+        excel_data = BytesIO(response.content)
+    else:
+        # Assuming it's a local file path
+        with open(file_url, "rb") as f:
+            excel_data = BytesIO(f.read())
 
     # ---------------------------------------------------
     # RAW EXCEL

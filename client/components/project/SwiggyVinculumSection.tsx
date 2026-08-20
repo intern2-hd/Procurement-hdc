@@ -191,15 +191,10 @@ const SwiggyVinculumSection: React.FC<Props> = ({
       setFile(null);
 
       // -------------------------------------------
-      // RELOAD ONLY IF NO PARENT DATA
+      // RELOAD DATA
       // -------------------------------------------
 
-      if (
-        existingInvoice === undefined
-      ) {
-
-        await loadVinculum();
-      }
+      await loadVinculum();
 
     } catch (err) {
 
@@ -256,15 +251,10 @@ const SwiggyVinculumSection: React.FC<Props> = ({
       setFile(null);
 
       // -------------------------------------------
-      // RELOAD ONLY IF NO PARENT DATA
+      // RELOAD DATA
       // -------------------------------------------
 
-      if (
-        existingInvoice === undefined
-      ) {
-
-        await loadVinculum();
-      }
+      await loadVinculum();
 
     } catch (err) {
 
@@ -402,18 +392,30 @@ const SwiggyVinculumSection: React.FC<Props> = ({
 
                   </div>
 
-                  <Badge
-                    className={
-                      invoice.comparison_status === "matched"
-                        ? "bg-green-100 text-green-700"
-                        : "bg-red-100 text-red-700"
-                    }
-                  >
-                    {
-                      invoice.comparison_status ||
-                      "processed"
-                    }
-                  </Badge>
+                  <div className="flex items-center gap-3">
+                    {invoice.uploaded_vinculum_url && (
+                        <a 
+                          href={invoice.uploaded_vinculum_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs px-3 py-1 font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors"
+                        >
+                            View Uploaded Vinculum
+                        </a>
+                    )}
+                    <Badge
+                      className={
+                        invoice.comparison_status === "matched"
+                          ? "bg-green-100 text-green-700"
+                          : "bg-red-100 text-red-700"
+                      }
+                    >
+                      {
+                        invoice.comparison_status ||
+                        "processed"
+                      }
+                    </Badge>
+                  </div>
 
                 </div>
 

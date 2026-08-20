@@ -27,15 +27,15 @@ export default function SubProjectDeatailsPage() {
     return NaN;
   }, [rawId]);
 
-  useEffect(()=>{
-  const start = performance.now();
+  useEffect(() => {
+    const start = performance.now();
 
-  return ()=>{
-    const end = performance.now();
-    console.log("⏱ subProjectDeatils mount -> unmount", (end - start).toFixed(2), "ms");
-  }
+    return () => {
+      const end = performance.now();
+      console.log("⏱ subProjectDeatils mount -> unmount", (end - start).toFixed(2), "ms");
+    }
 
-},[])
+  }, [])
 
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [allSkus, setAllSkus] = useState<Product[]>([]);
@@ -74,13 +74,13 @@ export default function SubProjectDeatailsPage() {
 
   if (loading) return <TicketsSkeleton />;
 
-  
+
 
   return (
     <SubProjectDetails
       allUsers={allUsers}
       subTickets={ticketSubTickets}
-      
+
       allSkus={allSkus}
       onRefresh={loadData} // ✅ Works now
     />

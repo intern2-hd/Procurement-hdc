@@ -85,6 +85,10 @@ export default function MfgPlanLedgerPage() {
     return Array.isArray(ledgerRes) ? ledgerRes : ledgerRes?.data || [];
   }, [ledgerRes, activeTab]);
 
+  const lastAutoTransferTime = useMemo(() => {
+    return !Array.isArray(ledgerRes) ? ledgerRes?.last_auto_transfer_time : null;
+  }, [ledgerRes]);
+
   console.log("Ledger Data:", ledgerData);
 
   // Filter logic
@@ -183,6 +187,7 @@ export default function MfgPlanLedgerPage() {
                   activeTab={activeTab}
                   setActiveTab={setActiveTab}
                   refetch={refetch}
+                  lastAutoTransferTime={lastAutoTransferTime}
                 />
             </div>
         </div>

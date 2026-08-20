@@ -443,6 +443,109 @@ def edit(user_id, user_role):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@product_resources.route("/transfer-to-commercial", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def transfer_to_commercial(user_id, user_role):
+    payload = request.get_json()
+    product_id = payload.get("id")
+    
+    if not product_id:
+        return APIResponse.respond({"message": "Product ID is required"}, 400)
+        
+    product = Product.get_by_id(product_id)
+    if not product:
+        return APIResponse.respond({"message": "Product does not exist"}, 404)
+        
+    # Validation: Ensure it is a Sample (main_product_type_id == 7)
+    if product.main_product_type_id != 7:
+        return APIResponse.respond({"message": "Only Sample products can be transferred."}, 400)
+        
+    try:
+        from core.models.product.category_sequence import CategorySequence
+        from core.models.product.main_product_type import MainProductType
+        from core.models.product.category.category import productCategory
+        
+        commercial_type = MainProductType.get_by_id(2)
+        if not commercial_type:
+             return APIResponse.respond({"message": "Commercial MainProductType (ID=2) not found"}, 404)
+             
+        sample_type = MainProductType.get_by_id(7)
+        sample_prefix = sample_type.prefix_code if sample_type and sample_type.prefix_code else "S"
+        commercial_prefix = commercial_type.prefix_code or ""
+             
+        transferred_skus = []
+        visited = set()
+        
+        def transfer_product(p, shared_seq=None):
+            if p.id in visited:
+                return
+            visited.add(p.id)
+            
+            # Check if it is a sample
+            if p.main_product_type_id != 7:
+                return
+            
+            old_sku = p.sku
+            category_id = p.category
+            if category_id:
+                category = productCategory.get_by_id(category_id)
+                if category:
+                    if shared_seq is None:
+                        seq_record = CategorySequence.get_sequence(category_id, 2)
+                        next_seq = seq_record.last_sequence + 1
+                        seq_record.last_sequence = next_seq
+                        shared_seq = next_seq
+                    else:
+                        next_seq = shared_seq
+                    
+                    old_prefix_part = old_sku.split('-')[0] if '-' in old_sku else old_sku
+                    
+                    if old_prefix_part.startswith(sample_prefix):
+                        new_prefix_part = old_prefix_part[len(sample_prefix):]
+                    else:
+                        new_prefix_part = old_prefix_part
+                    
+                    new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
+                    p.sku = new_sku
+                    p.main_product_type_id = 2
+                    
+                    # Reset Approval
+                    p.is_product_approved = False
+                    p.approved_by_id = None
+                    p.approved_at = None
+                    p.updated_by = user_id
+                    p.requires_barcode_sku = True
+                    
+                    transferred_skus.append((old_sku, new_sku))
+            
+            # Check BOM recursively
+            boms = BOMMaterial.query.filter_by(parent_id=p.id).all()
+            for bom in boms:
+                comp = bom.component
+                if comp and comp.main_product_type_id == 7:
+                    transfer_product(comp, shared_seq)
+
+        transfer_product(product)
+        
+        db.session.commit()
+        cache.clear()
+        
+        # Send mail
+        from core.libs.product_email import send_product_transfer_notification
+        send_product_transfer_notification(transferred_skus, user_id)
+        
+        from .schemas import product_schema
+        return APIResponse.respond({
+            "message": "Successfully transferred to Commercial",
+            "transferred": [{"old": t[0], "new": t[1]} for t in transferred_skus],
+            "product": product_schema.dump(product)
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
 @product_resources.route("/delete", methods=["DELETE"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7])
@@ -1379,19 +1482,22 @@ def bulk_update_bins(user_id, user_role):
             None,
         )
         bin_col = next(
-            (c for c in df.columns if c in ["bin", "rm_bin", "location"]), None
+            (c for c in df.columns if c in ["bin", "rm_bin", "location", "main_bin"]), None
+        )
+        delhi_bin_col = next(
+            (c for c in df.columns if c in ["delhi_bin", "rm_delhi_bin", "delhi"]), None
         )
         name_col = next(
             (c for c in df.columns if c in ["name", "product_name", "description"]),
             None,
         )
 
-        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, Name: {name_col}")
+        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, DELHI BIN: {delhi_bin_col}, Name: {name_col}")
 
-        if not sku_col or not bin_col:
+        if not sku_col:
             return APIResponse.respond(
                 {
-                    "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku] and [bin]"
+                    "message": f"Missing required columns. Found: {list(df.columns)}. Need: [sku]"
                 },
                 400,
             )
@@ -1409,7 +1515,8 @@ def bulk_update_bins(user_id, user_role):
         # 4. Process the data
         for _, row in df.iterrows():
             sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
-            bin_val = str(row[bin_col]).strip() if pd.notna(row[bin_col]) else None
+            bin_val = str(row[bin_col]).strip() if bin_col and pd.notna(row[bin_col]) else None
+            delhi_bin_val = str(row[delhi_bin_col]).strip() if delhi_bin_col and pd.notna(row[delhi_bin_col]) else None
             name_val = (
                 str(row[name_col]).strip()
                 if name_col and pd.notna(row[name_col])
@@ -1423,7 +1530,11 @@ def bulk_update_bins(user_id, user_role):
 
             if product:
                 # Update bin and metadata
-                product.rm_bin = bin_val
+                if bin_val is not None:
+                    product.rm_bin = bin_val
+                if delhi_bin_val is not None:
+                    product.rm_delhi_bin = delhi_bin_val
+                    
                 product.updated_by = user_id
 
                 # Ensure it remains a Raw Material for your Fast-Fetch API
