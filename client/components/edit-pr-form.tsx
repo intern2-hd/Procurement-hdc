@@ -220,7 +220,7 @@ export default function EditPRForm({
   // States
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isApproving, setIsApproving] = useState(false);
+
   const [isEditable, setIsEditable] = useState(false);
   const [updatePrData, setUpdatedPrData] = useState(prData);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -712,38 +712,25 @@ export default function EditPRForm({
       console.error("PR Delete error: ", error);
     }
   }
-  async function onPRReview() {
+  async function onPRReviewAndApprove() {
     if (!validateJobWorkBOM()) return;
     setIsSubmitting(true);
-    PRService.patchPRReview(prData.id) // Call the new service method
-      .then((response) => {
-        console.log(response);
-        sonnerToast.success("PR Reviewed successfully!");
-        // We navigate away to reflect the status change on the listing page
-        router.push("/procurement/prs");
-      })
-      .catch((err) => {
-        console.error(`PR Review Error: ${err}`);
-        sonnerToast.error(
-          `Review failed: ${err.message || "Error communicating with server"}`,
-        );
-      })
-      .finally(() => setIsSubmitting(false));
-  }
 
-  // PR Approve Function
-  async function onPRApprove() {
-    console.log("Approving PR with HMR reload...");
-    if (!validateJobWorkBOM()) return;
-    setIsApproving(true);
-    PRService.patchPRApprove(prData.id, remarksValue ? remarksValue : "")
-      .then((response) => {
-        console.log(response);
-        sonnerToast.success("PR Approved successfully!");
-        router.push("/procurement/prs");
-      })
-      .catch((err) => console.error(`PR Approval Error: ${err}`))
-      .finally(() => setIsApproving(false));
+    try {
+      if (!prData.pr_reviewed_date) {
+        await PRService.patchPRReview(prData.id);
+      }
+      await PRService.patchPRApprove(prData.id, remarksValue ? remarksValue : "");
+      sonnerToast.success("PR Reviewed & Approved successfully!");
+      router.push("/procurement/prs");
+    } catch (err: any) {
+      console.error(`PR Action Error: ${err}`);
+      sonnerToast.error(
+        `Action failed: ${err.message || "Error communicating with server"}`,
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   // Sku Options
@@ -2361,45 +2348,23 @@ export default function EditPRForm({
           </div>
 
           {/* MR Workflow Action Buttons */}
-          {/* MR Workflow Action Buttons */}
           <div className="flex flex-col items-center gap-y-4 pb-10">
             <div className="flex justify-center gap-x-4">
-              {/* Review Button */}
-              {!prData?.pr_reviewed_date &&
-                !prData?.pr_approved_date &&
+              {/* Review & Approve Button */}
+              {!prData?.pr_approved_date &&
                 typeof userRole === "number" &&
                 (userRole <= 2 || userRole === 7) && (
                   <Button
                     type="button"
                     className="w-60 h-12 text-lg"
-                    onClick={() => onPRReview()}
+                    onClick={() => onPRReviewAndApprove()}
                     // DISABLE if submitting OR if BOM is missing
                     disabled={isSubmitting || isJobWorkMissingBom}
                   >
                     {isSubmitting ? (
                       <FaSpinner className="animate-spin mr-2" />
                     ) : (
-                      "Review PR"
-                    )}
-                  </Button>
-                )}
-
-              {/* Approve Button */}
-              {prData?.pr_reviewed_date &&
-                !prData?.pr_approved_date &&
-                typeof userRole === "number" &&
-                (userRole <= 1 || userRole === 7) && (
-                  <Button
-                    type="button"
-                    className="w-60 h-12 text-lg"
-                    onClick={() => onPRApprove()}
-                    // DISABLE if approving OR if BOM is missing
-                    disabled={isApproving || isJobWorkMissingBom}
-                  >
-                    {isApproving ? (
-                      <FaSpinner className="animate-spin mr-2" />
-                    ) : (
-                      "Approve PR"
+                      "Review & Approve PR"
                     )}
                   </Button>
                 )}
