@@ -2,15 +2,15 @@ import json
 import logging
 from flask import Blueprint, request
 from core import db
-from core.models.Project.Social_Ticket import SocialTicket,SocialTicketRemark # Ensure this import is correct
+from core.models.Project.Social_Ticket import SocialTicket, SocialTicketRemark
 from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs import helpers
-from sqlalchemy.orm import joinedload
-from sqlalchemy import func
+from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy import func, or_
 from core.models.Project.Notification_ticket import TicketNotification
 from core.libs.helpers import (
     datetime,
@@ -24,13 +24,6 @@ from core.libs.helpers import (
     social_ticket_created_email,
     social_ticket_update_email,
 )
-
-from sqlalchemy.orm import (
-    joinedload,
-    selectinload,
-)
-
-from sqlalchemy import func
 
 social_ticket_resources = Blueprint("social_ticket_resources", __name__)
 
@@ -1262,3 +1255,359 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
 
+
+# =============================================================================
+# ✅ SHARED SERIALIZER  (remark pre-fetched — no per-row DB call)
+# =============================================================================
+
+def _serialize_ticket(t, sub_ticket_counts, latest_remark=None):
+    """
+    Serialize a SocialTicket ORM object to a dict.
+    latest_remark must be pre-fetched by the caller in bulk to avoid N+1.
+    """
+    return {
+        "id": t.id,
+        "ticket_number": t.ticket_number,
+        "subject": t.subject,
+        "description": t.description,
+        "status": t.status,
+        "priority": t.priority,
+        "source_platform": t.source_platform,
+        "source_link": t.source_link,
+        "customer_handle": t.customer_handle,
+        "customer_name": t.customer_name,
+        "customer_phone": t.customer_phone,
+        "deadline_date": t.deadline_date.isoformat() if t.deadline_date else None,
+        "created_at": t.created_at.isoformat() if t.created_at else None,
+        "updated_at": t.updated_at.isoformat() if t.updated_at else None,
+        "accepted_at": t.accepted_at.isoformat() if t.accepted_at else None,
+        "completed_at": t.completed_at.isoformat() if t.completed_at else None,
+        "cancelled_at": t.cancelled_at.isoformat() if t.cancelled_at else None,
+        "sub_ticket_count": sub_ticket_counts.get(t.id, 0),
+        "assigned_agent": (
+            {
+                "id": t.assigned_agent.id,
+                "name": t.assigned_agent.name or t.assigned_agent.email.split("@")[0],
+                "email": t.assigned_agent.email,
+            }
+            if t.assigned_agent
+            else None
+        ),
+        "created_by": (
+            {
+                "id": t.creator_user.id if t.creator_user else None,
+                "name": (
+                    t.creator_user.name or t.creator_user.email.split("@")[0]
+                )
+                if t.creator_user
+                else "System",
+                "email": t.creator_user.email if t.creator_user else None,
+            }
+        ),
+        "latest_remark": (
+            {
+                "text": latest_remark.remark_text,
+                "user_name": (
+                    latest_remark.user.name or latest_remark.user.email.split("@")[0]
+                )
+                if latest_remark.user
+                else "Unknown",
+                "created_at": latest_remark.created_at.isoformat(),
+            }
+            if latest_remark
+            else None
+        ),
+    }
+
+
+# =============================================================================
+# ✅ PER-STATUS USER LIST ENDPOINT
+# Returns only distinct agents/requesters relevant to the given status.
+# Frontend uses this to populate the owner-filter dropdown.
+# =============================================================================
+
+_VALID_STATUSES = {"Raised", "Accepted", "Completed", "Closed", "Cancelled"}
+
+
+@social_ticket_resources.route(
+    "/social-tickets/<string:status>/users",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_social_ticket_users_for_status(user_id, user_role, status):
+    """Return distinct assigned_agents + creators for the given status."""
+    try:
+        if status not in _VALID_STATUSES:
+            return APIResponse.respond(
+                {"message": f"Invalid status: {status}"}, 400
+            )
+
+        base = [
+            SocialTicket.parent_id.is_(None),
+            SocialTicket.status == status,
+        ]
+
+        agent_ids = {
+            row[0]
+            for row in db.session.query(SocialTicket.assigned_agent_id)
+            .filter(*base, SocialTicket.assigned_agent_id.isnot(None))
+            .distinct()
+        }
+
+        creator_ids = {
+            row[0]
+            for row in db.session.query(SocialTicket.created_by)
+            .filter(*base, SocialTicket.created_by.isnot(None))
+            .distinct()
+        }
+
+        all_ids = agent_ids | creator_ids
+        if not all_ids:
+            return APIResponse.respond([], 200)
+
+        users = User.query.filter(User.id.in_(all_ids)).all()
+        result = [
+            {
+                "id": u.id,
+                "name": u.name or u.email.split("@")[0],
+                "email": u.email,
+                "is_agent": u.id in agent_ids,
+                "is_requester": u.id in creator_ids,
+            }
+            for u in users
+        ]
+        return APIResponse.respond(result, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error fetching users for status {status}: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+# =============================================================================
+# ✅ SHARED PAGINATED QUERY HELPER
+# =============================================================================
+
+def _get_tickets_by_status(status: str):
+    """
+    Shared logic for the 5 per-status paginated endpoints.
+
+    Exactly 4 DB round-trips regardless of page size:
+      1. COUNT  — lean scalar query, no joins
+      2. SELECT — paginated tickets with joined agent + creator
+      3. REMARKS — bulk latest remark per ticket in this page
+      4. SUB-TICKET COUNTS — aggregation over page ticket IDs
+
+    Query params:
+      page     (int, default 1)
+      per_page (int, default 25; 0 = all)
+      search   (str) — ILIKE on ticket_number, subject, description,
+                        customer_handle, customer_name
+      owner_id (int) — filter by assigned_agent_id
+    """
+    try:
+        page = int(request.args.get("page", 1))
+        per_page = int(request.args.get("per_page", 25))
+        search = request.args.get("search", "").strip()
+        owner_id_raw = request.args.get("owner_id", "")
+        owner_id = int(owner_id_raw) if owner_id_raw.isdigit() else None
+
+        if page < 1:
+            page = 1
+
+        # -----------------------------------
+        # Shared filter list
+        # -----------------------------------
+        filters = [
+            SocialTicket.parent_id.is_(None),
+            SocialTicket.status == status,
+        ]
+
+        if search:
+            pattern = f"%{search}%"
+            filters.append(
+                or_(
+                    SocialTicket.ticket_number.ilike(pattern),
+                    SocialTicket.subject.ilike(pattern),
+                    SocialTicket.description.ilike(pattern),
+                    SocialTicket.customer_handle.ilike(pattern),
+                    SocialTicket.customer_name.ilike(pattern),
+                )
+            )
+
+        if owner_id:
+            filters.append(SocialTicket.assigned_agent_id == owner_id)
+
+        # -----------------------------------
+        # 1. LEAN COUNT
+        # -----------------------------------
+        total = (
+            db.session.query(func.count(SocialTicket.id))
+            .filter(*filters)
+            .scalar()
+        ) or 0
+
+        # -----------------------------------
+        # 2. PAGINATED TICKET FETCH
+        # -----------------------------------
+        data_query = (
+            db.session.query(SocialTicket)
+            .options(
+                joinedload(SocialTicket.assigned_agent),
+                joinedload(SocialTicket.creator_user),
+            )
+            .filter(*filters)
+            .order_by(SocialTicket.created_at.desc())
+        )
+
+        if per_page == 0:
+            tickets = data_query.all()
+            total_pages = 1
+            page = 1
+        else:
+            offset = (page - 1) * per_page
+            tickets = data_query.offset(offset).limit(per_page).all()
+            total_pages = max(1, -(-total // per_page))
+
+        ticket_ids = [t.id for t in tickets]
+
+        if not ticket_ids:
+            return APIResponse.respond(
+                {
+                    "tickets": [],
+                    "pagination": {
+                        "page": page,
+                        "per_page": per_page,
+                        "total": total,
+                        "total_pages": total_pages,
+                        "has_prev": page > 1,
+                        "has_next": page < total_pages,
+                    },
+                },
+                200,
+            )
+
+        # -----------------------------------
+        # 3. BULK LATEST REMARKS — 1 query
+        # -----------------------------------
+        max_remark_sq = (
+            db.session.query(
+                SocialTicketRemark.ticket_id,
+                func.max(SocialTicketRemark.id).label("max_id"),
+            )
+            .filter(SocialTicketRemark.ticket_id.in_(ticket_ids))
+            .group_by(SocialTicketRemark.ticket_id)
+            .subquery()
+        )
+
+        latest_remarks = (
+            db.session.query(SocialTicketRemark)
+            .join(max_remark_sq, SocialTicketRemark.id == max_remark_sq.c.max_id)
+            .options(joinedload(SocialTicketRemark.user))
+            .all()
+        )
+        latest_remark_map = {r.ticket_id: r for r in latest_remarks}
+
+        # -----------------------------------
+        # 4. BULK SUB-TICKET COUNTS — 1 query
+        # -----------------------------------
+        sub_ticket_counts = dict(
+            db.session.query(SocialTicket.parent_id, func.count(SocialTicket.id))
+            .filter(SocialTicket.parent_id.in_(ticket_ids))
+            .group_by(SocialTicket.parent_id)
+            .all()
+        )
+
+        # -----------------------------------
+        # SERIALIZE (no DB calls inside loop)
+        # -----------------------------------
+        result = [
+            _serialize_ticket(t, sub_ticket_counts, latest_remark_map.get(t.id))
+            for t in tickets
+        ]
+
+        return APIResponse.respond(
+            {
+                "tickets": result,
+                "pagination": {
+                    "page": page,
+                    "per_page": per_page,
+                    "total": total,
+                    "total_pages": total_pages,
+                    "has_prev": page > 1,
+                    "has_next": page < total_pages,
+                },
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        logging.error(f"Error fetching {status} social tickets: {str(e)}")
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+# =============================================================================
+# ✅ 5 PER-STATUS ENDPOINTS
+# =============================================================================
+
+@social_ticket_resources.route(
+    "/social-tickets/raised",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_raised_social_tickets(user_id, user_role):
+    """Paginated list of Raised social tickets."""
+    return _get_tickets_by_status("Raised")
+
+
+@social_ticket_resources.route(
+    "/social-tickets/accepted",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_accepted_social_tickets(user_id, user_role):
+    """Paginated list of Accepted social tickets."""
+    return _get_tickets_by_status("Accepted")
+
+
+@social_ticket_resources.route(
+    "/social-tickets/completed",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_completed_social_tickets(user_id, user_role):
+    """Paginated list of Completed social tickets."""
+    return _get_tickets_by_status("Completed")
+
+
+@social_ticket_resources.route(
+    "/social-tickets/closed",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_closed_social_tickets(user_id, user_role):
+    """Paginated list of Closed social tickets."""
+    return _get_tickets_by_status("Closed")
+
+
+@social_ticket_resources.route(
+    "/social-tickets/cancelled",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_cancelled_social_tickets(user_id, user_role):
+    """Paginated list of Cancelled social tickets."""
+    return _get_tickets_by_status("Cancelled")
