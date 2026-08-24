@@ -290,6 +290,7 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                     "is_courier_charge_available": file_record.is_courier_charge_available,
                     "courier_charges": file_record.courier_charges,
                     "security_otp": file_record.security_otp,
+                    "remaining_qty_remark": file_record.remaining_qty_remark,
                     "otp_generated_at": (
                         file_record.otp_generated_at.isoformat()
                         if file_record.otp_generated_at
@@ -1013,6 +1014,26 @@ def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     # Calculate similarity ratio
     ratio = SequenceMatcher(None, s1, s2).ratio()
     return ratio >= threshold
+
+
+@Hamleys_file_processing_resources.route("/hamleys-remaining-qty-remark/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_hamleys_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = HamleysFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @Hamleys_file_processing_resources.route(

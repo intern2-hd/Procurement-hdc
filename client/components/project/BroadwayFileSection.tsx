@@ -573,6 +573,9 @@ export default function BroadwaySection({
               initialCourierCharges={fileData.courier_charges}
               ticketDeadline={ticketDeadline}
               onUpdate={loadBroadwayFile}
+              remainingQtyRemark={fileData.remaining_qty_remark}
+              poItems={fileData.items || []}
+              ticketId={fileData.ticket_id || ticketId}
             />
           )}
         </div>

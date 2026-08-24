@@ -253,7 +253,7 @@ export default function CartonPackagingSection({
         productName: [firstItem?.product_name || "Carton"],
         price: [firstItem?.mrp || ""],
         category: [carton.barcode],
-        swiggy_item_code: [firstItem?.item_code || ""],
+        swiggy_item_code: [channelNorm === "swiggy" ? (firstItem?.swiggy_item_code || firstItem?.item_code || "") : (firstItem?.item_code || "")],
         po_number: [swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""],
         invoice_number: [swiggyVinculum?.invoice_no || ""],
       };
@@ -310,7 +310,7 @@ export default function CartonPackagingSection({
         productName: cartons.map(c => c.items[0]?.product_name || "Carton"),
         price: cartons.map(c => c.items[0]?.mrp || ""),
         category: cartons.map(c => c.barcode),
-        swiggy_item_code: cartons.map(c => c.items[0]?.item_code || ""),
+        swiggy_item_code: cartons.map(c => channelNorm === "swiggy" ? (c.items[0]?.swiggy_item_code || c.items[0]?.item_code || "") : (c.items[0]?.item_code || "")),
         po_number: cartons.map(() => swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""),
         invoice_number: cartons.map(() => swiggyVinculum?.invoice_no || ""),
       };

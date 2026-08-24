@@ -40,6 +40,7 @@ class BlinkitFile(db.Model):
     courier_charges_added_at = db.Column(db.DateTime, nullable=True)
     security_otp = db.Column(db.String(10), nullable=True)
     otp_generated_at = db.Column(db.DateTime, nullable=True)
+    remaining_qty_remark = db.Column(db.String(500), nullable=True)  # Reason for remaining unpacked qty at dispatch
 
     # relationship
     ticket = db.relationship("Ticket", backref="blinkit_files")
