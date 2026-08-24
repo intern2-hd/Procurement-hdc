@@ -382,6 +382,8 @@ def create(user_id, user_role):
             date=get_today_date(),
             created_by=user_id,
             updated_by=user_id,
+            mr_review_by=user_id,
+            mr_review_date=get_ist_now_datetime(),
             grn=grn,
         )
         db.session.add(mr)

@@ -970,6 +970,7 @@ def draw_swiggy_final_label(
     po_number,
     month_year,
     carton_barcode="",
+    carton_barcode="",
     copies=1,
     x_offset=10,
     y_offset=10,
@@ -1144,6 +1145,7 @@ def draw_swiggy_final_label(
         )
 
         y -= 32
+        y -= 32
 
         c.setFont("Helvetica-Bold", 10)
 
@@ -1191,6 +1193,28 @@ def draw_swiggy_final_label(
             y,
             "Country of origin: INDIA",
         )
+
+        # =====================================================
+        # CARTON BARCODE
+        # =====================================================
+
+        y -= 50
+        carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
+        
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, y - 12, carton_val)
 
         # =====================================================
         # CARTON BARCODE
