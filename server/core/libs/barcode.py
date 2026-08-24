@@ -970,7 +970,6 @@ def draw_swiggy_final_label(
     po_number,
     month_year,
     carton_barcode="",
-    carton_barcode="",
     copies=1,
     x_offset=10,
     y_offset=10,
