@@ -281,6 +281,8 @@ export default function AmazonFBASection({
               courierCharges={fileData.courier_charges}
               isCourierChargeAvailable={fileData.is_courier_charge_available}
               securityOtp={fileData.security_otp}
+              remainingQtyRemark={fileData.remaining_qty_remark}
+              ticketId={ticketId}
             />
           )}
 

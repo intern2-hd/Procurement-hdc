@@ -652,19 +652,6 @@ const SwiggyPOSection: React.FC<Props> = ({
                     Print Labels
                   </Button>
 
-                  {
-  details?.vinculum_invoice?.invoice_no && (
-
-    <Button
-      variant="secondary"
-      onClick={() =>
-        setShowFinalLabelDialog(true)
-      }
-    >
-      Final Labels
-    </Button>
-  )
-}
 
                   <Button
                     onClick={
@@ -990,6 +977,9 @@ const SwiggyPOSection: React.FC<Props> = ({
         courierCharges={existingFile.courier_charges}
         isCourierChargeAvailable={existingFile.is_courier_charge_available}
         securityOtp={existingFile.security_otp}
+        remainingQtyRemark={details?.remaining_qty_remark}
+        poItems={details?.items || []}
+        ticketId={ticketId}
       />
 
     </div>

@@ -112,7 +112,10 @@ def _items_for_swiggy(ticket_id: int) -> list:
                 "ticket_sku_id": ticket_sku_map.get(i.sku_id),
                 "qty": 0,
                 "barcode": i.product.barcode if i.product else None,
-                "item_code": i.item_code,
+                # Use the product-level swiggy_item_code if mapped; fallback to raw PO item_code
+                "item_code": (
+                    getattr(i.product, "swiggy_item_code", None) or i.item_code
+                ) if i.product else i.item_code,
                 "mrp": i.mrp,
             }
         agg_map[i.sku_id]["qty"] += (i.qty or 0)
@@ -383,6 +386,11 @@ def _serialise_carton(c: TicketCarton) -> dict:
             ),
             "item_code": (
                 i.ticket_sku.sku.blinkit_item_code
+                if i.ticket_sku and i.ticket_sku.sku
+                else ""
+            ),
+            "swiggy_item_code": (
+                i.ticket_sku.sku.swiggy_item_code
                 if i.ticket_sku and i.ticket_sku.sku
                 else ""
             ),

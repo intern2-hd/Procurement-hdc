@@ -211,6 +211,7 @@ export default function HamleysSection({
           courierCharges={fileData.courier_charges}
           securityOtp={fileData.security_otp}
           warehouseName={fileData.warehouse?.name}
+          remainingQtyRemark={fileData.remaining_qty_remark}
         />
       )}
 

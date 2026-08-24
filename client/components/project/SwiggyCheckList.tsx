@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useMemo } from "react";
 import { SwiggyServices } from "@/middleware/services/project-house/SwiggyServices";
+import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 import { toast } from "sonner";
-import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2 } from "lucide-react";
+import { Eye, Upload, AlertCircle, CheckCircle, Truck, ShieldCheck, Loader2, PackageCheck } from "lucide-react";
 
 const TICKET_REMARKS = [
   "Vendor delayed procurement",
@@ -22,7 +23,10 @@ export default function SwiggyCheckList({
   totalAmount,
   courierCharges,
   isCourierChargeAvailable,
-  securityOtp
+  securityOtp,
+  remainingQtyRemark,
+  poItems = [],
+  ticketId,
 }: {
   fileId: number,
   initialApproved: boolean,
@@ -32,7 +36,10 @@ export default function SwiggyCheckList({
   totalAmount: number,
   courierCharges?: number | null,
   isCourierChargeAvailable?: boolean | null,
-  securityOtp?: string | null
+  securityOtp?: string | null,
+  remainingQtyRemark?: string | null,
+  poItems?: any[],
+  ticketId?: number,
 }) {
   const [uploadingEway, setUploadingEway] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -51,6 +58,17 @@ export default function SwiggyCheckList({
   const [courierChargeInput, setCourierChargeInput] = useState<string>(courierCharges ? courierCharges.toString() : "");
   const [savedOtp, setSavedOtp] = useState<string | null>(securityOtp || null);
 
+  // ─── Remaining Qty Remark ─────────────────────────────────────────────────
+  const [savedRemainingRemark, setSavedRemainingRemark] = useState<string | null>(remainingQtyRemark || null);
+  const [remainingRemarkInput, setRemainingRemarkInput] = useState("");
+  const [savingRemark, setSavingRemark] = useState(false);
+
+  // Auto-detect remaining qty by fetching carton data
+  const [hasRemainingQty, setHasRemainingQty] = useState<boolean>(false);
+
+  const hasAnyItems = poItems.length > 0;
+
+
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
   // --- Logic: Determine if E-Way is needed ---
@@ -65,7 +83,7 @@ export default function SwiggyCheckList({
   // --- Logic: Can the user proceed to final approval? ---
   const canApprove = useMemo(() => {
     if (!vinculumResult) return false;
-    if (needsEwayBill && !ewayResult) return false; // Block if high value but no E-way
+    if (needsEwayBill && !ewayResult) return false;
     return true;
   }, [vinculumResult, needsEwayBill, ewayResult]);
 
@@ -100,7 +118,79 @@ export default function SwiggyCheckList({
       } catch { }
     };
     fetchAll();
-  }, [fileId, initialApproved]);
+
+    // Fetch carton data to detect remaining qty
+    if (ticketId) {
+      const fetchCartonStatus = async () => {
+        try {
+          const [cartonsRes, itemsRes] = await Promise.all([
+            CartonPackagingService.getCartons(ticketId),
+            CartonPackagingService.getItems(ticketId, "swiggy" as any).catch(() => ({ items: [] })),
+          ]);
+          const cartons: any[] = (cartonsRes as any).data ?? [];
+          const items: any[] = (itemsRes as any).items ?? [];
+
+          // Build packed qty map
+          const packedMap: Record<number, number> = {};
+          cartons.forEach((c: any) => {
+            c.items?.forEach((ci: any) => {
+              packedMap[ci.ticket_sku_id] = (packedMap[ci.ticket_sku_id] || 0) + ci.qty;
+            });
+          });
+
+          const remaining = items.some((item: any) => {
+            const tSkuId = item.ticket_sku_id ?? item.id;
+            return (item.qty || 0) - (packedMap[tSkuId] || 0) > 0;
+          });
+
+          setHasRemainingQty(remaining);
+        } catch { /* ignore */ }
+      };
+      fetchCartonStatus();
+
+      // Poll every 10s so page auto-updates when cartons are packed
+      const interval = setInterval(async () => {
+        try {
+          const [cartonsRes, itemsRes] = await Promise.all([
+            CartonPackagingService.getCartons(ticketId),
+            CartonPackagingService.getItems(ticketId, "swiggy" as any).catch(() => ({ items: [] })),
+          ]);
+          const cartons: any[] = (cartonsRes as any).data ?? [];
+          const items: any[] = (itemsRes as any).items ?? [];
+          const packedMap: Record<number, number> = {};
+          cartons.forEach((c: any) => {
+            c.items?.forEach((ci: any) => {
+              packedMap[ci.ticket_sku_id] = (packedMap[ci.ticket_sku_id] || 0) + ci.qty;
+            });
+          });
+          const remaining = items.some((item: any) => {
+            const tSkuId = item.ticket_sku_id ?? item.id;
+            return (item.qty || 0) - (packedMap[tSkuId] || 0) > 0;
+          });
+          setHasRemainingQty(remaining);
+        } catch { /* ignore */ }
+      }, 10000);
+
+      return () => clearInterval(interval);
+    }
+  }, [fileId, initialApproved, ticketId]);
+
+  const handleSaveRemainingRemark = async () => {
+    if (!remainingRemarkInput.trim()) {
+      toast.error("Please enter a remark explaining the remaining quantity");
+      return;
+    }
+    setSavingRemark(true);
+    try {
+      await SwiggyServices.saveRemainingQtyRemark(fileId, remainingRemarkInput.trim());
+      setSavedRemainingRemark(remainingRemarkInput.trim());
+      toast.success("Remark saved — you may now proceed to dispatch");
+    } catch {
+      toast.error("Failed to save remark");
+    } finally {
+      setSavingRemark(false);
+    }
+  };
 
   const handleEwayUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -155,6 +245,7 @@ export default function SwiggyCheckList({
 
   return (
     <div className="mt-8 space-y-6 max-w-5xl mx-auto">
+
 
       {/* 2. E-WAY BILL CARD (Conditional — amount > 49999) */}
       {vinculumResult && needsEwayBill && (
@@ -212,29 +303,83 @@ export default function SwiggyCheckList({
             </div>
           )}
 
-          {/* Deadline & Delay Remarks */}
+          {/* Deadline, Delay Remarks & Remaining Qty Remark */}
           {approvalData !== "Approved" && (
-            <div className="grid gap-4 md:grid-cols-2 items-end">
-              {ticketDeadline && (
-                <div className={`p-3 rounded-xl border flex justify-between items-center ${isPastDeadline ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}`}>
-                  <div>
-                    <p className="text-[10px] uppercase font-black opacity-50">Ticket Deadline</p>
-                    <p className="text-sm font-bold">{new Date(ticketDeadline).toLocaleString()}</p>
+            <div className="space-y-4">
+              {/* Row 1: Ticket Deadline + Delay Reason */}
+              <div className="grid gap-4 md:grid-cols-2 items-end">
+                {ticketDeadline && (
+                  <div className={`p-3 rounded-xl border flex justify-between items-center ${isPastDeadline ? 'bg-red-50 border-red-100' : 'bg-emerald-50 border-emerald-100'}`}>
+                    <div>
+                      <p className="text-[10px] uppercase font-black opacity-50">Ticket Deadline</p>
+                      <p className="text-sm font-bold">{new Date(ticketDeadline).toLocaleString()}</p>
+                    </div>
+                    {isPastDeadline && <span className="bg-red-600 text-white text-[10px] px-2 py-1 rounded-md font-bold">DELAYED</span>}
                   </div>
-                  {isPastDeadline && <span className="bg-red-600 text-white text-[10px] px-2 py-1 rounded-md font-bold">DELAYED</span>}
-                </div>
-              )}
+                )}
 
-              {isPastDeadline && (
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold uppercase text-gray-500">Reason for Delay</label>
-                  <select
-                    value={delayRemark} onChange={(e) => setDelayRemark(e.target.value)}
-                    className="w-full p-2 text-sm border rounded-lg bg-white outline-none ring-indigo-500 focus:ring-2"
-                  >
-                    <option value="">-- Choose Reason --</option>
-                    {TICKET_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
-                  </select>
+                {isPastDeadline && (
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold uppercase text-gray-500">Reason for Delay</label>
+                    <select
+                      value={delayRemark} onChange={(e) => setDelayRemark(e.target.value)}
+                      className="w-full p-2 text-sm border rounded-lg bg-white outline-none ring-indigo-500 focus:ring-2"
+                    >
+                      <option value="">-- Choose Reason --</option>
+                      {TICKET_REMARKS.map(r => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Row 2: Remaining Qty Remark (only if remaining qty detected) */}
+              {hasRemainingQty && (
+                <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <PackageCheck className="text-amber-600" size={16} />
+                    <p className="text-sm font-bold text-amber-800">Remaining Quantity Remark</p>
+                    <span className="text-[10px] bg-amber-200 text-amber-800 px-2 py-0.5 rounded-full font-bold uppercase">Required</span>
+                  </div>
+                  <p className="text-xs text-amber-700">Some SKUs still have unpacked quantity. Provide a reason before dispatch.</p>
+                  {savedRemainingRemark && savedRemainingRemark !== "__skip__" ? (
+                    <div className="flex items-start gap-2 bg-amber-100 rounded-lg p-3">
+                      <CheckCircle size={14} className="text-amber-600 mt-0.5 shrink-0" />
+                      <p className="text-xs text-amber-800 italic">"{savedRemainingRemark}"</p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <select
+                        value={remainingRemarkInput}
+                        onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                        className="w-full p-2 text-sm border border-amber-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-amber-500"
+                      >
+                        <option value="">-- Select Reason --</option>
+                        <option value="Vendor couldn't fulfill the required quantity">Vendor couldn't fulfill the required quantity</option>
+                        <option value="Quality check failure for some units">Quality check failure for some units</option>
+                        <option value="Units held back for re-packing">Units held back for re-packing</option>
+                        <option value="Production shortfall">Production shortfall</option>
+                        <option value="Partial dispatch approved by Swiggy">Partial dispatch approved by Swiggy</option>
+                        <option value="Other">Other (specify below)</option>
+                      </select>
+                      {remainingRemarkInput === "Other" && (
+                        <input
+                          type="text"
+                          placeholder="Describe the reason..."
+                          className="w-full p-2 text-sm border border-amber-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                          value={remainingRemarkInput === "Other" ? "" : remainingRemarkInput}
+                          onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                        />
+                      )}
+                      <button
+                        onClick={handleSaveRemainingRemark}
+                        disabled={savingRemark || !remainingRemarkInput || remainingRemarkInput === "Other"}
+                        className="bg-amber-600 hover:bg-amber-700 disabled:bg-gray-300 text-white px-4 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1"
+                      >
+                        {savingRemark && <Loader2 size={12} className="animate-spin" />}
+                        Save Remark
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -321,7 +466,13 @@ export default function SwiggyCheckList({
 
               <button
                 onClick={() => handleApprove(false)}
-                disabled={approving || (isPastDeadline && !delayRemark) || courierAvailable === null || (courierAvailable && !courierChargeInput)}
+                disabled={
+                  approving ||
+                  (isPastDeadline && !delayRemark) ||
+                  courierAvailable === null ||
+                  (courierAvailable && !courierChargeInput) ||
+                  (hasRemainingQty && !savedRemainingRemark)
+                }
                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
               >
                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
@@ -339,20 +490,31 @@ export default function SwiggyCheckList({
 function ChecklistGrid({ comparison, left, right }: { comparison: any, left: string, right: string }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-      {Object.entries(comparison).map(([field, data]: any) => (
-        <div key={field} className={`p-3 rounded-xl border transition-all ${data.match ? 'border-green-100 bg-green-50/30' : 'border-red-100 bg-red-50/30'}`}>
-          <div className="flex justify-between items-start mb-2">
-            <span className="text-[10px] font-bold uppercase text-gray-500 tracking-tight">{field.replace(/_/g, " ")}</span>
-            <span className={`text-[9px] px-1.5 py-0.5 rounded font-black ${data.match ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-              {data.match ? "MATCH" : "MISMATCH"}
-            </span>
+      {Object.entries(comparison).map(([field, data]: any) => {
+        // Re-evaluate match by directly comparing values (overrides stale DB data)
+        const poVal = String(data.po ?? data.swiggy ?? "").trim().toUpperCase();
+        const invVal = String(data.invoice ?? data.eway ?? "").trim().toUpperCase();
+        // For text fields (po_number, gst_no) re-compute match; for numeric fields use stored match
+        const isTextMatch = poVal && invVal && poVal === invVal;
+        const effectiveMatch = (field === "po_number" || field === "gst_no")
+          ? (isTextMatch || data.match)
+          : data.match;
+
+        return (
+          <div key={field} className={`p-3 rounded-xl border transition-all ${effectiveMatch ? 'border-green-100 bg-green-50/30' : 'border-red-100 bg-red-50/30'}`}>
+            <div className="flex justify-between items-start mb-2">
+              <span className="text-[10px] font-bold uppercase text-gray-500 tracking-tight">{field.replace(/_/g, " ")}</span>
+              <span className={`text-[9px] px-1.5 py-0.5 rounded font-black ${effectiveMatch ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                {effectiveMatch ? "MATCH" : "MISMATCH"}
+              </span>
+            </div>
+            <div className="space-y-1">
+               <div className="flex justify-between text-xs"><span className="opacity-60">{left}:</span> <span className="font-mono font-medium">{String(data.po ?? data.swiggy ?? "—")}</span></div>
+               <div className="flex justify-between text-xs"><span className="opacity-60">{right}:</span> <span className={`font-mono font-bold ${effectiveMatch ? '' : 'text-red-600'}`}>{String(data.invoice ?? data.eway ?? "—")}</span></div>
+            </div>
           </div>
-          <div className="space-y-1">
-             <div className="flex justify-between text-xs"><span className="opacity-60">{left}:</span> <span className="font-mono font-medium">{String(data.po ?? data.swiggy ?? "—")}</span></div>
-             <div className="flex justify-between text-xs"><span className="opacity-60">{right}:</span> <span className={`font-mono font-bold ${data.match ? '' : 'text-red-600'}`}>{String(data.invoice ?? data.eway ?? "—")}</span></div>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

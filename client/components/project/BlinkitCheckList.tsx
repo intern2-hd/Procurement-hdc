@@ -3,7 +3,8 @@
 import { useState, useEffect, useMemo } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { toast } from "sonner";
-import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2 } from "lucide-react";
+import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2, Pencil } from "lucide-react";
+import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 
 const TICKET_REMARKS = [
   "Vendor delayed procurement",
@@ -14,7 +15,7 @@ const TICKET_REMARKS = [
 ];
 
 export default function BlinkitCheckList({ 
-  fileId, initialApproved, approvalRemarks, apporavedAt, ticketDeadline, courierCharges, securityOtp, items = [], warehouseName 
+  fileId, initialApproved, approvalRemarks, apporavedAt, ticketDeadline, courierCharges, securityOtp, items = [], warehouseName, remainingQtyRemark, ticketId 
 }: { 
   fileId: number,
   initialApproved: boolean,
@@ -24,7 +25,9 @@ export default function BlinkitCheckList({
   courierCharges?: number | null,
   securityOtp?: string | null,
   items?: any[],
-  warehouseName?: string | null
+  warehouseName?: string | null,
+  remainingQtyRemark?: string | null,
+  ticketId?: number
 }) {
   const [uploadingVinculum, setUploadingVinculum] = useState(false);
   const [uploadingEway, setUploadingEway] = useState(false);
@@ -44,6 +47,65 @@ export default function BlinkitCheckList({
   const [savedCourierCharges, setSavedCourierCharges] = useState<number | null>(courierCharges || null);
   const [savedSecurityOtp, setSavedSecurityOtp] = useState<string | null>(securityOtp || null);
   const [savingCourierCharges, setSavingCourierCharges] = useState(false);
+
+  // ─── Remaining Qty Remark ─────────────────────────────────────────────────
+  const [savedRemainingRemark, setSavedRemainingRemark] = useState<string | null>(remainingQtyRemark || null);
+  const [remainingRemarkInput, setRemainingRemarkInput] = useState("");
+  const [savingRemark, setSavingRemark] = useState(false);
+  const [isEditingRemark, setIsEditingRemark] = useState(false);
+
+  const [hasRemainingQty, setHasRemainingQty] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (ticketId) {
+      const fetchCartonStatus = async () => {
+        try {
+          const [cartonsRes, itemsRes] = await Promise.all([
+            CartonPackagingService.getCartons(ticketId),
+            CartonPackagingService.getItems(ticketId, "blinkit" as any).catch(() => ({ items: [] })),
+          ]);
+          const cartons: any[] = (cartonsRes as any).data ?? [];
+          const itms: any[] = (itemsRes as any).items ?? [];
+
+          const packedMap: Record<number, number> = {};
+          cartons.forEach((c: any) => {
+            c.items?.forEach((ci: any) => {
+              packedMap[ci.ticket_sku_id] = (packedMap[ci.ticket_sku_id] || 0) + ci.qty;
+            });
+          });
+
+          const remaining = itms.some((item: any) => {
+            const tSkuId = item.ticket_sku_id ?? item.id;
+            return (item.qty || 0) - (packedMap[tSkuId] || 0) > 0;
+          });
+
+          setHasRemainingQty(remaining);
+        } catch { /* ignore */ }
+      };
+      fetchCartonStatus();
+
+      const interval = setInterval(fetchCartonStatus, 10000);
+      return () => clearInterval(interval);
+    }
+  }, [ticketId]);
+
+  const handleSaveRemainingRemark = async () => {
+    if (!remainingRemarkInput.trim()) {
+      toast.error("Please enter a remark explaining the remaining quantity");
+      return;
+    }
+    setSavingRemark(true);
+    try {
+      await BlinkitServices.saveRemainingQtyRemark(fileId, remainingRemarkInput);
+      setSavedRemainingRemark(remainingRemarkInput);
+      setIsEditingRemark(false);
+      toast.success("Remark saved successfully");
+    } catch (e: any) {
+      toast.error(e.body?.message || "Failed to save remark");
+    } finally {
+      setSavingRemark(false);
+    }
+  };
 
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
@@ -357,14 +419,91 @@ export default function BlinkitCheckList({
                   <button onClick={() => setShowWarning(false)} className="px-6 bg-white border py-3 rounded-xl text-sm">Cancel</button>
                 </div>
              </div>
-          ) : (
-             <button 
-               onClick={() => handleApprove(false)} 
-               disabled={approving || (isPastDeadline && !delayRemark)}
-               className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
-             >
-               {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
-             </button>
+           ) : (
+             <>
+               {hasRemainingQty && (!savedRemainingRemark || isEditingRemark) && (
+                 <div className="bg-orange-50 border border-orange-200 rounded-xl p-5 mb-4 shadow-lg shadow-orange-500/10">
+                   <div className="flex items-start gap-3 mb-3">
+                     <AlertCircle className="text-orange-500 mt-0.5" size={20} />
+                     <div>
+                       <h4 className="font-bold text-orange-800">Unpacked Quantity Detected</h4>
+                       <p className="text-sm text-orange-700 mt-1">
+                         There is quantity remaining in the PO that has not been packed into cartons.
+                         If you intend to dispatch without packing the full PO quantity, you must provide a reason below.
+                       </p>
+                     </div>
+                   </div>
+
+                   <div className="space-y-3">
+                     <div className="flex gap-2">
+                       <select
+                         value={remainingRemarkInput}
+                         onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                         className="flex-1 p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white"
+                       >
+                         <option value="">-- Select Reason --</option>
+                         <option value="Short shipment accepted by client">Short shipment accepted by client</option>
+                         <option value="Stock not available">Stock not available</option>
+                         <option value="Partial dispatch requested">Partial dispatch requested</option>
+                         <option value="Other">Other (specify below)</option>
+                       </select>
+                     </div>
+                     {remainingRemarkInput === "Other" && (
+                       <input
+                         type="text"
+                         placeholder="Specify reason for remaining quantity..."
+                         className="w-full p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white"
+                         onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                       />
+                     )}
+                     <div className="flex gap-2">
+                       <button
+                         onClick={handleSaveRemainingRemark}
+                         disabled={savingRemark || !remainingRemarkInput}
+                         className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                       >
+                         {savingRemark ? <Loader2 size={16} className="animate-spin" /> : "Acknowledge & Save Reason"}
+                       </button>
+                       {isEditingRemark && (
+                         <button
+                           onClick={() => { setIsEditingRemark(false); setRemainingRemarkInput(""); }}
+                           className="px-4 py-2 rounded-lg border border-orange-300 text-orange-700 text-sm font-semibold hover:bg-orange-100 transition-colors"
+                         >
+                           Cancel
+                         </button>
+                       )}
+                     </div>
+                   </div>
+                 </div>
+               )}
+
+               {savedRemainingRemark && !initialApproved && !isEditingRemark && (
+                 <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 mb-4 flex justify-between items-center">
+                   <div>
+                     <h4 className="text-xs font-bold text-orange-800 uppercase">Short Dispatch Acknowledged</h4>
+                     <p className="text-sm text-orange-700 mt-1 font-medium">"{savedRemainingRemark}"</p>
+                   </div>
+                   <div className="flex items-center gap-2">
+                     <button
+                       onClick={() => { setIsEditingRemark(true); setRemainingRemarkInput(savedRemainingRemark); }}
+                       className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-100 transition-colors"
+                       title="Edit remark"
+                     >
+                       <Pencil size={16} />
+                     </button>
+                     <CheckCircle className="text-orange-500" size={24} />
+                   </div>
+                 </div>
+               )}
+
+               <button 
+                 onClick={() => handleApprove(false)} 
+                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark)}
+                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
+               >
+                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+               </button>
+             </>
           )}
         </section>
       )}
