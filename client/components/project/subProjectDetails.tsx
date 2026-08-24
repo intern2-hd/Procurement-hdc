@@ -1427,15 +1427,7 @@ export default function SubProjectDetails({
         </div>
       )}
 
-      {hasBroadway && (
-        <div className="mt-10">
-          <BroadwaySection
-            ticketId={mainTicket.project_id}
-            allSkus={allSkus}
-            ticketDeadline={mainTicket.deadline_date}
-          />
-        </div>
-      )}
+
 
       {hasCustomization && (
         <div className="mt-10">

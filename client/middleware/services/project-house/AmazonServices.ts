@@ -146,6 +146,14 @@ public static closeTicket(
     });
 }
 
+public static saveRemainingQtyRemark(file_id: number, remark: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/amazon/amazon-remaining-qty-remark/${file_id}`,
+        body: { remark },
+    });
+}
+
 public static approveAmazonFbaDispatch(
     file_id: number,
     force: boolean = false,

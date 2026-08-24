@@ -211,6 +211,7 @@ def get_amazon_file(user_id, user_role, ticket_id):
             "is_courier_charge_available": file_record.is_courier_charge_available,
             "courier_charges": file_record.courier_charges,
             "security_otp": file_record.security_otp,
+            "remaining_qty_remark": file_record.remaining_qty_remark,
             "ticket_deadline": (
                 ticket.deadline_date.isoformat()
                 if ticket and ticket.deadline_date
@@ -685,6 +686,26 @@ def upload_amazon_fba_label_pdf(user_id, user_role, file_id):
         return HDCoError.server_error(
             rollback_db=True, error=e, message="Failed to upload FBA Label PDF"
         )
+
+
+@Amazon_file_processing_resources.route("/amazon-remaining-qty-remark/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_amazon_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @Amazon_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])

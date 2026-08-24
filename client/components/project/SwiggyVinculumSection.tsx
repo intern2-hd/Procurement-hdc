@@ -118,28 +118,23 @@ const SwiggyVinculumSection: React.FC<Props> = ({
           String(swiggyFileId)
         );
 
-      if (response) {
+      const invoiceData = response?.vinculum_invoice ?? null;
 
-        setInvoice(response);
+      setInvoice(invoiceData);
 
-        if (
-          response.comparison_remarks
-        ) {
+      if (invoiceData?.comparison_remarks) {
 
-          try {
+        try {
 
-            setComparison(
-              typeof response.comparison_remarks === "string"
-                ? JSON.parse(
-                    response.comparison_remarks
-                  )
-                : response.comparison_remarks
-            );
+          setComparison(
+            typeof invoiceData.comparison_remarks === "string"
+              ? JSON.parse(invoiceData.comparison_remarks)
+              : invoiceData.comparison_remarks
+          );
 
-          } catch {
+        } catch {
 
-            setComparison(null);
-          }
+          setComparison(null);
         }
       }
 
@@ -319,7 +314,7 @@ const SwiggyVinculumSection: React.FC<Props> = ({
         {/* --------------------------------------------------- */}
 
         {
-          !invoice && (
+          (!invoice || (!invoice.invoice_no && !invoice.external_order_no)) && (
 
             <div className="space-y-4">
 
@@ -361,7 +356,7 @@ const SwiggyVinculumSection: React.FC<Props> = ({
         {/* --------------------------------------------------- */}
 
         {
-          invoice && (
+          invoice && (invoice.invoice_no || invoice.external_order_no) && (
 
             <div className="space-y-6">
 

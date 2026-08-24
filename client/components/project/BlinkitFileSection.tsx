@@ -314,6 +314,8 @@ export default function BlinkitSection({
     securityOtp={fileData.security_otp}
     items={fileData.items}
     warehouseName={fileData.warehouse_name}
+    remainingQtyRemark={fileData.remaining_qty_remark}
+    ticketId={ticketId}
   />
 )}
 

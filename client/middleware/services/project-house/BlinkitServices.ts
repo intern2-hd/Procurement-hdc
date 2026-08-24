@@ -194,6 +194,14 @@ public static approveBlinkitDispatch(
     });
 }
 
+public static saveRemainingQtyRemark(file_id: number, remark: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/blinkit/blinkit-remaining-qty-remark/${file_id}`,
+        body: { remark },
+    });
+}
+
 
 
 public static addCourierCharges(
