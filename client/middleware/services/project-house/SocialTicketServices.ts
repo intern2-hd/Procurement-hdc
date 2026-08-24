@@ -2,24 +2,39 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
-export class SocialTicketServices {
-public static createSocialTicket(body: FormData): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "POST",
-    url: "/project/socialTicket/social-ticket-creation",
-    body: body, // body is now the FormData object containing JSON string + files
-    errors: {
-      403: `Ticket already exists.`,
-      500: `Internal server error.`,
-    },
-  });
-}
+export type SocialTicketStatus =
+  | "Raised"
+  | "Accepted"
+  | "Completed"
+  | "Closed"
+  | "Cancelled";
 
- public static getSocialTickets(): CancelablePromise<any> {
+const STATUS_SLUG: Record<SocialTicketStatus, string> = {
+  Raised: "raised",
+  Accepted: "accepted",
+  Completed: "completed",
+  Closed: "closed",
+  Cancelled: "cancelled",
+};
+
+export class SocialTicketServices {
+  public static createSocialTicket(body: FormData): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/project/socialTicket/social-ticket-creation",
+      body: body,
+      errors: {
+        403: `Ticket already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /** @deprecated Use getSocialTicketsByStatus for paginated per-tab data */
+  public static getSocialTickets(): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/project/socialTicket/get-Allsocial-tickets",
-
       errors: {
         403: `Forbidden: Token missing or invalid.`,
         500: `Internal server error.`,
@@ -27,19 +42,85 @@ public static createSocialTicket(body: FormData): CancelablePromise<any> {
     });
   }
 
-  public static updateSocialTicket(ticketId: number, data: any): CancelablePromise<any> {
-  return __request(OpenAPI, {
-    method: "PATCH",
-    url: `/project/socialTicket/update-social-ticket/${ticketId}`,
-    body: data,
-    errors: {
-      404: `Ticket not found.`,
-      500: `Server error during update.`,
-    },
-  });
-}
+  /**
+   * Fetch a paginated list of tickets for a specific status.
+   * @param status  One of Raised | Accepted | Completed | Closed | Cancelled
+   * @param page    1-based page number (default 1)
+   * @param perPage Rows per page (default 25; pass 0 to return ALL)
+   */
+  public static getSocialTicketsByStatus(
+    status: SocialTicketStatus,
+    page: number = 1,
+    perPage: number = 25,
+    search: string = "",
+    ownerId?: number
+  ): CancelablePromise<any> {
+    const slug = STATUS_SLUG[status];
+    const query: Record<string, any> = { page, per_page: perPage };
+    if (search.trim()) query.search = search.trim();
+    if (ownerId) query.owner_id = ownerId;
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/socialTicket/social-tickets/${slug}`,
+      query,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 
-public static getSocialTicketDetails(ticketId: number): CancelablePromise<any> {
+  /** Returns distinct users (agents + requesters) for the given status tab. */
+  public static getStatusUsers(
+    status: SocialTicketStatus
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/socialTicket/social-tickets/${status}/users`,
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  // ── Convenience wrappers ──────────────────────────────────────────────────
+
+  public static getRaisedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
+    return SocialTicketServices.getSocialTicketsByStatus("Raised", page, perPage, search, ownerId);
+  }
+
+  public static getAcceptedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
+    return SocialTicketServices.getSocialTicketsByStatus("Accepted", page, perPage, search, ownerId);
+  }
+
+  public static getCompletedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
+    return SocialTicketServices.getSocialTicketsByStatus("Completed", page, perPage, search, ownerId);
+  }
+
+  public static getClosedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
+    return SocialTicketServices.getSocialTicketsByStatus("Closed", page, perPage, search, ownerId);
+  }
+
+  public static getCancelledTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
+    return SocialTicketServices.getSocialTicketsByStatus("Cancelled", page, perPage, search, ownerId);
+  }
+
+  // ── Ticket mutation ───────────────────────────────────────────────────────
+
+  public static updateSocialTicket(ticketId: number, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/project/socialTicket/update-social-ticket/${ticketId}`,
+      body: data,
+      errors: {
+        404: `Ticket not found.`,
+        500: `Server error during update.`,
+      },
+    });
+  }
+
+  public static getSocialTicketDetails(ticketId: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/socialTicket/get-ticket-details/${ticketId}`,
@@ -50,8 +131,10 @@ public static getSocialTicketDetails(ticketId: number): CancelablePromise<any> {
     });
   }
 
-  // ✅ New: Add a Remark to a Social Ticket
-  public static addSocialRemark(ticketId: number, data: { remark_text: string }): CancelablePromise<any> {
+  public static addSocialRemark(
+    ticketId: number,
+    data: { remark_text: string }
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/project/socialTicket/add-remark/${ticketId}`,
@@ -63,5 +146,4 @@ public static getSocialTicketDetails(ticketId: number): CancelablePromise<any> {
       },
     });
   }
-
-}
+}

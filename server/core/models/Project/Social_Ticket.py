@@ -2,13 +2,12 @@ from core import db
 from core.libs import helpers
 from core.models.user.user import User
 from core.models.Project.Notification_ticket import TicketNotification
+from sqlalchemy import Index
 
 class SocialTicket(db.Model):
     __tablename__ = "social_tickets"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-
-
 
     parent_id = db.Column(
         db.Integer, 
@@ -17,7 +16,6 @@ class SocialTicket(db.Model):
     )
 
     # Relationship to parent and children
-    # remote_side=[id] tells SQLAlchemy that this is a self-referential link
     parent = db.relationship(
         "SocialTicket",
         remote_side=[id],
@@ -25,12 +23,12 @@ class SocialTicket(db.Model):
     )
     
     # Core Identification
-    ticket_number = db.Column(db.String(100), unique=True, nullable=True) # e.g., SOC-1001
-    source_platform = db.Column(db.String(100), nullable=False) # Instagram, Facebook, WhatsApp, Twitter
-    source_link = db.Column(db.String(1000), nullable=True) # Link to the actual post/comment
+    ticket_number = db.Column(db.String(100), unique=True, nullable=True)
+    source_platform = db.Column(db.String(100), nullable=False)
+    source_link = db.Column(db.String(1000), nullable=True)
     
     # Customer Info (Specific to Social Media)
-    customer_handle = db.Column(db.String(200), nullable=True) # @username
+    customer_handle = db.Column(db.String(200), nullable=True)
     customer_name = db.Column(db.String(500), nullable=True)
     customer_phone = db.Column(db.String(20), nullable=True)
 
@@ -41,8 +39,8 @@ class SocialTicket(db.Model):
     description = db.Column(db.Text, nullable=True)
     
     # State & Workflow
-    status = db.Column(db.String(100), default="Open", nullable=False) # Open, In-Progress, Resolved, Closed
-    priority = db.Column(db.String(50), default="Medium", nullable=False) # Low, Medium, High, Urgent
+    status = db.Column(db.String(100), default="Open", nullable=False)
+    priority = db.Column(db.String(50), default="Medium", nullable=False)
     
     # Assignments
     assigned_agent_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
@@ -50,14 +48,22 @@ class SocialTicket(db.Model):
     # Audit Fields
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_at = db.Column(db.DateTime(), default=helpers.get_ist_now, onupdate=helpers.get_ist_now, nullable=False)
-    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True) # Optional if created by system/webhook
+    created_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     updated_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
     accepted_at = db.Column(db.DateTime(), nullable=True)
     completed_at = db.Column(db.DateTime(), nullable=True)
     cancelled_at = db.Column(db.DateTime(), nullable=True)
+
     # Relationships
     assigned_agent = db.relationship("User", foreign_keys=[assigned_agent_id])
     creator_user = db.relationship("User", foreign_keys=[created_by])
+
+    # ─── Indexes ──────────────────────────────────────────────────────────────
+    # Covers: WHERE status=? AND parent_id IS NULL ORDER BY created_at DESC
+    __table_args__ = (
+        Index("ix_social_tickets_status_parent_created", "status", "parent_id", "created_at"),
+        Index("ix_social_tickets_parent_id", "parent_id"),
+    )
 
     def __repr__(self):
         return f"<SocialTicket {self.id} | {self.source_platform} | {self.status}>"
@@ -76,6 +82,9 @@ class SocialTicketRemark(db.Model):
     # Relationships
     user = db.relationship("User")
     ticket = db.relationship("SocialTicket", backref=db.backref("remarks_list", lazy="dynamic", cascade="all, delete-orphan"))
-    
 
-    
+    # ─── Indexes ──────────────────────────────────────────────────────────────
+    # Covers: GROUP BY ticket_id + MAX(id) lookup for latest-remark bulk query
+    __table_args__ = (
+        Index("ix_social_ticket_remarks_ticket_id", "ticket_id"),
+    )
