@@ -304,6 +304,11 @@ export const warehouseNavLinks: NavLink[] = [
     url: "/warehouse/cycle-count",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
+  {
+    name: "Task Management",
+    url: "/warehouse/task-management",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
 ];
 
 export const issueNavLinks: NavLink[] = [

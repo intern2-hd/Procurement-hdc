@@ -92,8 +92,10 @@ from core.apis.project.transfer_module import project_transfer_bp
 from core.apis.project.carton_packaging import carton_packaging_resources
 from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
 from core.apis.security.daily_wager_api import daily_wager_resources
+from core.apis.project.Task_management import task_management_api
 
 ALL_API_ROUTES = [
+    (task_management_api, "/task-management"),
     (user_resources, "/user"),
     (user_role_resources, "/user/role"),
     (hsn_resources, "/hsn"),
