@@ -567,14 +567,15 @@ def scan_carton(user_id, user_role, ticket_id):
 
 @carton_packaging_resources.route("/cartons/delete/<int:carton_id>", methods=["DELETE"])
 @check_jwt
-@role_required([1, 2, 3])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def delete_carton(user_id, user_role, carton_id):
-    """Delete a carton and all its items (cascade)."""
+    """Delete a carton and all its items."""
     try:
         carton = TicketCarton.query.get(carton_id)
         if not carton:
             return APIResponse.respond({"message": "Carton not found"}, 404)
 
+        TicketCartonItem.query.filter_by(carton_id=carton_id).delete()
         db.session.delete(carton)
         db.session.commit()
         return APIResponse.respond({"message": "Carton deleted"}, 200)

@@ -1917,10 +1917,114 @@ def draw_amazon_master_carton(
         qr_code.barWidth = qr_size
         qr_code.barHeight = qr_size
         d = Drawing(qr_size, qr_size)
-        d.add(qr_code)
         renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
         
         c.setFont("Helvetica-Bold", 12)
         c.drawCentredString(width / 2, y - 12, carton_val)
 
         c.showPage()
+
+
+def draw_multi_sku_master_carton(
+    c, width, height, items_list, carton_barcode, project_name="", copies=1, x_offset=10, y_offset=10
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import qr
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics import renderPDF
+
+    max_items = 5
+    total_items = len(items_list)
+    if total_items == 0:
+        total_items = 1
+        items_list = [{"sku": "N/A", "qty": 0}]
+    
+    pages = max(1, (total_items + max_items - 1) // max_items)
+    month_text = datetime.now().strftime("%b %Y").upper()
+    
+    for _ in range(int(copies)):
+        for page in range(pages):
+            start_idx = page * max_items
+            end_idx = min(start_idx + max_items, total_items)
+            page_items = items_list[start_idx:end_idx]
+
+            # --- PROJECT NAME ---
+            c.setFont("Helvetica-Bold", 14)
+            c.drawCentredString(width / 2, height - y_offset - 5, project_name)
+
+            upper_border_y_top = height - y_offset - 25
+            
+            # --- Table Header ---
+            y = upper_border_y_top - 18
+            c.setFont("Helvetica-Bold", 14)
+            c.drawString(x_offset + 10, y, "SKU")
+            c.drawRightString(width - x_offset - 10, y, "QTY")
+            
+            y -= 8
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- Table Items ---
+            y -= 16
+            c.setFont("Helvetica-Bold", 12)
+            for item in page_items:
+                sku_str = str(item.get("sku", ""))
+                if len(sku_str) > 28:
+                    sku_str = sku_str[:25] + "..."
+                c.drawString(x_offset + 10, y, sku_str)
+                c.drawRightString(width - x_offset - 10, y, str(item.get("qty", "")))
+                y -= 24
+            
+            # Fixed Y coordinate for details section to ensure consistent layout
+            y = 220
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- CONSUMER CARE ---
+            y -= 12
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(x_offset + 10, y, "CONSUMER CARE")
+            
+            y -= 12
+            c.setFont("Helvetica", 9)
+            c.drawString(x_offset + 10, y, "PH: 7228956411   |   E-mail: contact@hairdramacompany.com")
+            
+            y -= 12
+            c.drawString(x_offset + 10, y, "Website: https://hairdramacompany.com")
+            
+            y -= 8
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- COUNTRY OF ORIGIN ---
+            y -= 12
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(x_offset + 10, y, "COUNTRY OF ORIGIN")
+            
+            y -= 12
+            c.setFont("Helvetica-Bold", 11)
+            c.drawString(x_offset + 10, y, "INDIA")
+            
+            upper_border_y_bottom = y - 8
+            # Draw outer border for the upper details
+            c.rect(x_offset, upper_border_y_bottom, width - 2 * x_offset, upper_border_y_top - upper_border_y_bottom)
+            
+            # QR CODE
+            qr_size = 55
+            qr_y = upper_border_y_bottom - qr_size - 10
+            carton_val = clean_barcode(carton_barcode)
+            
+            qr_code = qr.QrCodeWidget(carton_val)
+            qr_code.barWidth = qr_size
+            qr_code.barHeight = qr_size
+            d = Drawing(qr_size, qr_size)
+            d.add(qr_code)
+            
+            renderPDF.draw(d, c, width / 2 - (qr_size / 2), qr_y)
+            
+            c.setFont("Helvetica-Bold", 12)
+            c.drawCentredString(width / 2, qr_y - 15, carton_val)
+            
+            if pages > 1:
+                c.setFont("Helvetica", 8)
+                c.drawRightString(width - x_offset, 10, f"Page {page + 1} of {pages}")
+
+            c.showPage()
+
