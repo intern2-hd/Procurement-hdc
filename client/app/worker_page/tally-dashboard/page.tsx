@@ -259,7 +259,7 @@ export default function TallyVoucherDashboard() {
                         </div>
                       </td>
                       <td className="px-4 py-4 text-center">
-                        <span className="font-mono text-[11px] font-bold text-slate-500 bg-slate-50 border border-slate-100 px-2.5 py-1 rounded-lg shadow-sm">
+                        <span className="font-mono text-base font-black text-slate-800 bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-lg shadow-sm">
                           {comp.component_sku}
                         </span>
                       </td>

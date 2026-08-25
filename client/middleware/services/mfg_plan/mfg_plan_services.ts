@@ -163,10 +163,7 @@ public static updatePlanItems(
         return __request(OpenAPI, {
             method: "POST",
             url: `/worker/manufacturing-plan/upload-mra/${planId}`,
-            body: formData,
-            // request helper usually handles FormData headers automatically, 
-            // but we ensure it knows this isn't a standard JSON body
-            formData: true, 
+            formData: { file },
             errors: {
                 400: "Invalid File Format",
                 404: "Manufacturing Plan Not Found",
@@ -598,4 +595,41 @@ public static saveTallyVoucher(
     });
 }
 
+    public static saveVarianceRemark(payload: { manifest_id: number; remark: string }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/variance-remark",
+            body: payload,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static resetBatchManifest(payload: { manifest_id: number; reason: string }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/reset-batch",
+            body: payload,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static removeSkuFromPlan(planId: number, skuId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/worker/manufacturing-plan/remove-sku/${planId}/${skuId}`,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
 }
