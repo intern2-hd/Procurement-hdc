@@ -746,7 +746,7 @@ def approve_amazon_dispatch(user_id, user_role, file_id):
 
 @Amazon_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,12])
 def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket import Ticket

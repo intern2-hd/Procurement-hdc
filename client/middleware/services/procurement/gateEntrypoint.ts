@@ -59,7 +59,7 @@ export class GateEntryPointService {
     });
   }
 
- 
+
 
   public static getGateEntryByInvoiceUpload(
     page: number,
@@ -82,7 +82,7 @@ export class GateEntryPointService {
     });
   }
 
- 
+
   public static getGateEntryByChallanUpload(
     page: number,
     limit: number,
@@ -217,37 +217,37 @@ export class GateEntryPointService {
       },
     });
   }
-/**
- * Fetch dashboard overview data
- * Includes:
- * - summary cards
- * - parcel table
- * - SLA breach data
- * - stage timings
- */
+  /**
+   * Fetch dashboard overview data
+   * Includes:
+   * - summary cards
+   * - parcel table
+   * - SLA breach data
+   * - stage timings
+   */
 
-public static getDashboardOverview(
-  startDate?: string,
-  endDate?: string,
-  breachedOnly?: boolean
-): CancelablePromise<any> {
+  public static getDashboardOverview(
+    startDate?: string,
+    endDate?: string,
+    breachedOnly?: boolean
+  ): CancelablePromise<any> {
 
-  return __request(OpenAPI, {
-    method: "GET",
-    url: "/procurement/gate-entry/admin/dashboard/overview",
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/gate-entry/admin/dashboard/overview",
 
-    query: {
-      start_date: startDate,
-      end_date: endDate,
-      breached_only: breachedOnly,
-    },
+      query: {
+        start_date: startDate,
+        end_date: endDate,
+        breached_only: breachedOnly,
+      },
 
-    errors: {
-      403: "Forbidden",
-      500: "Internal Server Error",
-    },
-  });
-}
+      errors: {
+        403: "Forbidden",
+        500: "Internal Server Error",
+      },
+    });
+  }
   public static getPoSkusForQc(poNumber: string): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
@@ -363,7 +363,7 @@ public static getDashboardOverview(
       method: "POST",
       url: "/procurement/gate-entry/qc/upload-review-images",
       body: formData,
-      formData: true, // Tell OpenAPI request client it is form data
+
       errors: {
         500: "Internal Server Error",
       },

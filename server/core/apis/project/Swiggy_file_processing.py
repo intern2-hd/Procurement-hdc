@@ -1033,8 +1033,6 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         db.session.commit()
 
-        os.remove(temp_path)
-
         # ---------------------------------------------------
         # RESPONSE
         # ---------------------------------------------------

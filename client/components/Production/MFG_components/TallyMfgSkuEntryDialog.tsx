@@ -41,6 +41,14 @@ interface TallyEntryDialogProps {
 
 export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose }: TallyEntryDialogProps) {
   const [voucherNo, setVoucherNo] = useState("");
+  
+  // Variance specific state
+  const [varianceRemarkText, setVarianceRemarkText] = useState("");
+  const [isSubmittingRemark, setIsSubmittingRemark] = useState(false);
+  const [resetReasonText, setResetReasonText] = useState("");
+  const [isResettingBatch, setIsResettingBatch] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
   const queryClient = useQueryClient();
 
   // 🛰️ Fetch Tally Analysis (BOM vs Actual)
@@ -75,8 +83,51 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
     }
   });
 
+  const handleSaveVarianceRemark = async () => {
+    if (!manifestId) return;
+    setIsSubmittingRemark(true);
+    const promiseToast = toast.loading("Saving variance remark...");
+    try {
+      await ManufacturingPlanService.saveVarianceRemark({ manifest_id: manifestId, remark: varianceRemarkText });
+      toast.success("Variance remark saved successfully!", { id: promiseToast });
+      queryClient.invalidateQueries({ queryKey: ["tally-analysis", manifestId] });
+      queryClient.invalidateQueries({ queryKey: ["production-ledgers"] });
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save remark", { id: promiseToast });
+    } finally {
+      setIsSubmittingRemark(false);
+    }
+  };
+
+  const handleResetBatch = async () => {
+    if (!manifestId || !resetReasonText) return;
+    setIsResettingBatch(true);
+    const promiseToast = toast.loading("Resetting batch status...");
+    try {
+      await ManufacturingPlanService.resetBatchManifest({ manifest_id: manifestId, reason: resetReasonText });
+      toast.success("Batch reset to pending!", { id: promiseToast });
+      queryClient.invalidateQueries({ queryKey: ["production-ledgers"] });
+      onClose(); // Close tally dialog completely since batch is back to pending
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reset batch", { id: promiseToast });
+    } finally {
+      setIsResettingBatch(false);
+    }
+  };
+
   const report = data?.tally_report || [];
   const isComplete = data?.is_tally_complete;
+
+  const totalTheoretical = report.reduce((sum: number, item: any) => {
+    // Exclude theoretical quantity if actual consumption is 0 
+    // to prevent artificial negative variance (fake savings) from unissued items
+    return item.actual_consumption > 0 ? sum + item.theoretical_qty : sum;
+  }, 0);
+  const totalActual = report.reduce((sum: number, item: any) => sum + item.actual_consumption, 0);
+  const totalVariancePct = totalTheoretical > 0 ? ((totalActual - totalTheoretical) / totalTheoretical) * 100 : 0;
+  const isVarianceOutliers = totalActual > 0 && (totalVariancePct > 5 || totalVariancePct < -5);
+  const hasVarianceRemark = !!data?.variance_remarks;
+  const isBlockedDueToVariance = isVarianceOutliers && !hasVarianceRemark;
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -215,11 +266,107 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
           )}
         </div>
 
+        {/* --- VARIANCE REMARK & RESET BATCH UI --- */}
+        {isVarianceOutliers && !isComplete && (
+          <div className="bg-amber-50 dark:bg-amber-950/20 border-t border-amber-200 dark:border-amber-900/50 p-6 space-y-4">
+            <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div className="flex items-center gap-4">
+                <div className="bg-amber-200 dark:bg-amber-900/40 p-3 rounded-2xl text-amber-700 dark:text-amber-500">
+                  <AlertCircle size={24} />
+                </div>
+                <div>
+                  <h3 className="font-black text-amber-800 dark:text-amber-500 uppercase tracking-widest text-sm">
+                    Variance Alert
+                  </h3>
+                  <p className="text-xs text-amber-700/80 dark:text-amber-400/80 mt-1 max-w-sm">
+                    The total batch variance is <span className="font-black">{totalVariancePct > 0 ? "+" : ""}{totalVariancePct.toFixed(2)}%</span>. This exceeds the acceptable threshold.
+                  </p>
+                  <div className="mt-2 p-2 bg-amber-500/10 rounded-lg border border-amber-500/20 text-[10px] text-amber-800 dark:text-amber-500 font-mono">
+                    <span className="opacity-75 uppercase tracking-wider block mb-1 font-bold text-[8px]">Calculation Breakdown:</span>
+                    <span>(({totalActual.toFixed(2)} - {totalTheoretical.toFixed(2)}) ÷ {totalTheoretical.toFixed(2)}) × 100 = {totalVariancePct.toFixed(2)}%</span>
+                  </div>
+                </div>
+              </div>
+              
+              {!showResetConfirm && (
+                <button
+                  onClick={() => setShowResetConfirm(true)}
+                  className="px-6 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-700 font-black uppercase text-[10px] tracking-widest transition-all"
+                >
+                  Reset Batch
+                </button>
+              )}
+            </div>
+
+            {showResetConfirm ? (
+              <div className="space-y-4 bg-rose-50 dark:bg-rose-950/40 p-5 rounded-3xl border border-rose-200 dark:border-rose-900/50">
+                <div className="flex items-center gap-2 text-rose-600 mb-2">
+                  <AlertCircle size={16} />
+                  <span className="font-bold text-xs uppercase tracking-widest">Warning: Reset Batch</span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                  This will revert the batch back to the pending state, clearing progress allowing the allocator to modify material issued amounts.
+                </p>
+                <div className="space-y-2">
+                  <label className="text-[10px] font-bold text-rose-700 uppercase">Reason for Reset</label>
+                  <textarea 
+                    value={resetReasonText}
+                    onChange={(e) => setResetReasonText(e.target.value)}
+                    className="w-full min-h-[60px] p-3 rounded-xl border border-rose-200 bg-white text-xs focus:outline-none"
+                    placeholder="E.g., Wrong material issued, restarting process..."
+                  />
+                </div>
+                <div className="flex gap-2 mt-2">
+                  <button
+                    onClick={() => setShowResetConfirm(false)}
+                    className="flex-1 h-10 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold uppercase text-[10px] tracking-widest transition-all"
+                  >
+                    Cancel Reset
+                  </button>
+                  <button
+                    onClick={handleResetBatch}
+                    disabled={isResettingBatch || !resetReasonText}
+                    className="flex-1 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold uppercase text-[10px] tracking-widest transition-all disabled:opacity-50"
+                  >
+                    {isResettingBatch ? "Resetting..." : "Confirm Reset"}
+                  </button>
+                </div>
+              </div>
+            ) : hasVarianceRemark ? (
+              <div className="bg-emerald-50 dark:bg-emerald-950/20 p-4 rounded-2xl border border-emerald-200 dark:border-emerald-900/50">
+                <div className="flex items-center gap-2 text-emerald-600 mb-1">
+                  <CheckCircle2 size={16} />
+                  <span className="font-bold text-[10px] uppercase tracking-widest">Remark Saved</span>
+                </div>
+                <p className="text-xs text-slate-700 dark:text-slate-300 italic">
+                  "{data?.variance_remarks}"
+                </p>
+              </div>
+            ) : (
+              <div className="flex gap-3">
+                <Input
+                  value={varianceRemarkText}
+                  onChange={(e) => setVarianceRemarkText(e.target.value)}
+                  placeholder="Enter genuine variance reason to unlock Tally Entry..."
+                  className="flex-1 h-12 rounded-2xl border-amber-300 focus-visible:ring-amber-500 bg-white dark:bg-slate-900"
+                />
+                <button
+                  onClick={handleSaveVarianceRemark}
+                  disabled={isSubmittingRemark || !varianceRemarkText}
+                  className="px-8 h-12 rounded-2xl bg-amber-600 hover:bg-amber-700 text-white font-black uppercase text-[10px] tracking-widest transition-all disabled:opacity-50"
+                >
+                  {isSubmittingRemark ? "Saving..." : "Save Remark"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* --- FOOTER: VOUCHER SUBMISSION --- */}
         <div className="p-8 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800">
           <div className="flex flex-col md:flex-row items-end gap-6">
             
-            <div className="flex-1 space-y-2 w-full">
+             <div className="flex-1 space-y-2 w-full">
                <div className="flex justify-between items-center px-1">
                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
                    Official Tally Voucher Number
@@ -229,17 +376,25 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
                      Verified
                    </Badge>
                  )}
+                 {isBlockedDueToVariance && !isComplete && (
+                   <Badge className="bg-rose-500/10 text-rose-500 border-rose-500/20 text-[9px] uppercase font-black px-2 py-0 flex items-center gap-1">
+                     <AlertCircle size={10} />
+                     Remark Required
+                   </Badge>
+                 )}
                </div>
                <Input 
-                 placeholder={isComplete ? "Tally Entry Locked" : "Enter Voucher No (e.g. TV/2026/053)"}
+                 placeholder={isComplete ? "Tally Entry Locked" : isBlockedDueToVariance ? "Add variance remark in dashboard first" : "Enter Voucher No (e.g. TV/2026/053)"}
                  value={voucherNo}
-                 disabled={isComplete}
+                 disabled={isComplete || isBlockedDueToVariance}
                  onChange={(e) => setVoucherNo(e.target.value)}
                  className={cn(
                     "h-14 rounded-2xl border-none shadow-inner font-bold transition-all",
                     isComplete 
                       ? "bg-slate-100 dark:bg-slate-800 text-slate-400 italic" 
-                      : "bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
+                      : isBlockedDueToVariance
+                        ? "bg-rose-50 dark:bg-rose-950/20 text-rose-500 cursor-not-allowed"
+                        : "bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                  )}
                />
             </div>
@@ -254,11 +409,11 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
               </button>
             ) : (
               <button 
-                disabled={!voucherNo || isSubmitting || !manifestId}
+                disabled={!voucherNo || isSubmitting || !manifestId || isBlockedDueToVariance}
                 onClick={() => submitVoucher()}
                 className={cn(
                   "h-14 px-10 rounded-2xl font-black uppercase text-[11px] tracking-[0.2em] shadow-xl transition-all active:scale-95 flex items-center gap-3",
-                  !voucherNo || isSubmitting || !manifestId
+                  !voucherNo || isSubmitting || !manifestId || isBlockedDueToVariance
                     ? "bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-600 cursor-not-allowed" 
                     : "bg-slate-900 dark:bg-indigo-600 hover:bg-indigo-600 dark:hover:bg-indigo-500 text-white"
                 )}

@@ -8,13 +8,24 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
 import { 
   Edit3, Save, X, Image as ImageIcon, 
   FileUp, Loader2, CheckCircle2, Factory, ListChecks,
   PackagePlus, Type, FileStack, AlertCircle, Info,
   ClipboardList,
   UserCheck,
-  ChevronDown, ChevronUp, Boxes
+  ChevronDown, ChevronUp, Boxes, Trash2
 } from "lucide-react";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
@@ -28,6 +39,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
   const [isEditing, setIsEditing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isCreatingBatch, setIsCreatingBatch] = useState(false);
+  const [isDeletingSku, setIsDeletingSku] = useState(null);
   const [editedItems, setEditedItems] = useState([]);
   
   // --- Daily Plan Assignment States ---
@@ -57,6 +69,19 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
   const handleCustomQtyChange = (itemId, val) => {
     const numVal = parseFloat(val);
     setCustomBatchQtys(prev => ({ ...prev, [itemId]: numVal }));
+  };
+
+  const handleDeleteSku = async (skuId) => {
+    try {
+      setIsDeletingSku(skuId);
+      await ManufacturingPlanService.removeSkuFromPlan(plan.id, skuId);
+      toast.success("SKU and all its data completely removed from plan!");
+      onRefresh();
+    } catch (error) {
+      toast.error(error.message || "Failed to remove SKU");
+    } finally {
+      setIsDeletingSku(null);
+    }
   };
 
   // --- API Logic: MRA File Upload ---
@@ -288,7 +313,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                   <TableHead className="text-center text-xs font-black uppercase text-slate-400">Production Progress</TableHead>
                   {/* 🚀 CUSTOM BATCH ASSIGNMENT COLUMN */}
                   <TableHead className="text-center text-xs font-black uppercase text-indigo-600 bg-indigo-50/30 px-6">Remaining Batch Qty</TableHead>
-                  <TableHead className="text-right pr-8 text-xs font-black uppercase text-slate-400">Remarks</TableHead>
+                  <TableHead className="text-right pr-8 text-xs font-black uppercase text-slate-400">Actions / Remarks</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -426,9 +451,39 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                             placeholder="Add instruction..."
                           />
                         ) : (
-                          <div className="flex items-center justify-end gap-2 text-slate-400 italic">
+                          <div className="flex items-center justify-end gap-3 text-slate-400 italic">
                              <span className="text-xs line-clamp-1">{item.remark || "---"}</span>
                              {item.remark && <Info size={12} className="text-slate-200" />}
+                             <AlertDialog>
+                                <AlertDialogTrigger asChild>
+                                  <button
+                                      disabled={isDeletingSku === item.sku_id}
+                                      className="text-rose-400 hover:text-rose-600 hover:bg-rose-50 p-1.5 rounded-lg transition-colors ml-2"
+                                      title="Remove SKU from Plan"
+                                  >
+                                    {isDeletingSku === item.sku_id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                                  </button>
+                                </AlertDialogTrigger>
+                                <AlertDialogContent>
+                                  <AlertDialogHeader>
+                                    <AlertDialogTitle className="text-slate-800 font-black">Are you absolutely sure?</AlertDialogTitle>
+                                    <AlertDialogDescription className="text-slate-500">
+                                      This will completely remove the SKU <strong className="text-slate-700">{item.sku_code}</strong> from this manufacturing plan. 
+                                      All associated daily batches, material issues, and production tasks will be permanently deleted. 
+                                      This action cannot be undone.
+                                    </AlertDialogDescription>
+                                  </AlertDialogHeader>
+                                  <AlertDialogFooter>
+                                    <AlertDialogCancel className="font-bold rounded-xl">Cancel</AlertDialogCancel>
+                                    <AlertDialogAction 
+                                      onClick={(e) => { e.stopPropagation(); handleDeleteSku(item.sku_id); }}
+                                      className="bg-rose-600 text-white hover:bg-rose-700 font-bold rounded-xl"
+                                    >
+                                      Yes, Remove SKU
+                                    </AlertDialogAction>
+                                  </AlertDialogFooter>
+                                </AlertDialogContent>
+                             </AlertDialog>
                           </div>
                         )}
                       </TableCell>

@@ -824,13 +824,21 @@ def send_packaging_stock_journal_email(
 # Recipients are placeholders; update to real distribution lists.
 # ---------------------------------------------------------------------------
 
-ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
-ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
+# ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
+# ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+# ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
+# ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+# ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
+# ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
 
+
+
+ASSEMBLING_VINCULUM_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_CC = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_CC = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_CC = ["utsav@hairdramacompany.com"]
 
 def send_assembling_vinculum_email(
     main_recipients,
