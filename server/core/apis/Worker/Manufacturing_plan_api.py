@@ -765,6 +765,21 @@ def update_plan_items(user_id, user_role, plan_id):
             item_pk = entry.get("item_id")
             sku_id = entry.get("sku_id")
 
+            # Handle case where frontend sends SKU ID in the item_id field for new rows
+            if item_pk and not str(item_pk).isdigit():
+                if not sku_id:
+                    sku_id = item_pk
+                item_pk = None
+
+            # Resolve sku_id if it's a string like "sfg_1788" instead of the integer ID
+            if sku_id and not str(sku_id).isdigit():
+                prod = Product.query.filter_by(sku=sku_id).first()
+                if prod:
+                    sku_id = prod.id
+                else:
+                    print(f"Skipping entry: Product not found for sku {sku_id}")
+                    continue
+
             # Use parseFloat/float for strings like '10'
             raw_qty = float(entry.get("raw_qty") or entry.get("qty") or 0)
             ticket_id = entry.get("ticket_id")
@@ -774,7 +789,7 @@ def update_plan_items(user_id, user_role, plan_id):
             # 2. FIND EXISTING RECORD
             if item_pk:
                 # If we have a Primary Key, get it directly
-                item = db.session.get(ManufacturingPlanItem, item_pk)
+                item = db.session.get(ManufacturingPlanItem, int(item_pk))
             elif sku_id:
                 # If we only have a SKU ID, find it within this plan
                 item = ManufacturingPlanItem.query.filter_by(
@@ -818,7 +833,6 @@ def update_plan_items(user_id, user_role, plan_id):
                     plan_id=plan_id,
                     ticket_id=ticket_id,
                     sku_id=sku_id,
-                    daily_plan_id=None,
                 ).first()
                 if link:
                     link.qty = (link.qty or 0) + raw_qty
@@ -836,9 +850,9 @@ def update_plan_items(user_id, user_role, plan_id):
                     )
                     db.session.add(new_link)
             else:
-                # Update all existing unassigned ticket links proportionally
+                # Update all existing ticket links proportionally
                 links = ManufacturingTicketLink.query.filter_by(
-                    plan_id=plan_id, sku_id=target_sku, daily_plan_id=None
+                    plan_id=plan_id, sku_id=target_sku
                 ).all()
                 if links:
                     total_old_link_qty = sum(l.qty for l in links if l.qty)
@@ -2013,6 +2027,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 else "Ahmedabad"
             )
 
+        from sqlalchemy.orm import selectinload
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink,
@@ -2022,6 +2037,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 DispatchManifest,
                 Ticket,
             )
+            .options(selectinload(DispatchManifest.material_lines))
             .join(
                 ManufacturingPlan,
                 ManufacturingTicketLink.plan_id == ManufacturingPlan.id,
@@ -2062,6 +2078,12 @@ def get_mfg_plan_ledgers(user_id, user_role):
         )
         last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
 
+        from core.models.product.BOMMaterial import BOMMaterial
+        all_boms = BOMMaterial.query.all()
+        bom_dict = {}
+        for bom in all_boms:
+            bom_dict.setdefault(bom.parent_id, []).append(bom)
+
         link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
         ticket_sku_map = {}
@@ -2147,6 +2169,9 @@ def get_mfg_plan_ledgers(user_id, user_role):
                     "has_tasks": link.id in links_with_tasks,
                     "auto_transfer": link.auto_transfer,
                     "is_locked": ticket.is_locked,
+                    "has_variance": link.has_variance,
+                    "is_variance_resolved": link.is_variance_resolved,
+                    "variance_remarks": getattr(manifest, "variance_remarks", None) if manifest else None,
                 }
             )
 
@@ -2176,6 +2201,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 else "Ahmedabad"
             )
 
+        from sqlalchemy.orm import selectinload
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink,
@@ -2185,6 +2211,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 DispatchManifest,
                 Ticket,
             )
+            .options(selectinload(DispatchManifest.material_lines))
             .join(
                 ManufacturingPlan,
                 ManufacturingTicketLink.plan_id == ManufacturingPlan.id,
@@ -2223,6 +2250,12 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
         )
         last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
 
+        from core.models.product.BOMMaterial import BOMMaterial
+        all_boms = BOMMaterial.query.all()
+        bom_dict = {}
+        for bom in all_boms:
+            bom_dict.setdefault(bom.parent_id, []).append(bom)
+
         link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
         ticket_sku_map = {}
@@ -2271,6 +2304,39 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 ts.completion_qty if (ts and ts.completion_qty is not None) else 0
             )
 
+            total_theoretical = 0
+            total_actual = 0
+            variance_percentage = 0
+            if manifest and getattr(manifest, "material_lines", None):
+                actual_map = {line.component_id: line.actual_consumption for line in manifest.material_lines if line.actual_consumption}
+                
+                def get_theo_sum(p_id, parent_qty_to_make, visited=None):
+                    if visited is None:
+                        visited = set()
+                    if p_id in visited:
+                        return 0
+                    visited.add(p_id)
+                    t_sum = 0
+                    for bom in bom_dict.get(p_id, []):
+                        qpu = bom.qty_per_unit or 1.0
+                        theoretical = qpu * parent_qty_to_make
+                        actual_used = actual_map.get(bom.component_id, 0.0)
+                        
+                        t_sum += theoretical
+                        
+                        if bom.component_id in bom_dict:
+                            shortfall = max(0.0, float(theoretical) - float(actual_used))
+                            t_sum += get_theo_sum(bom.component_id, shortfall, visited.copy())
+                    return t_sum
+                
+                total_theoretical = get_theo_sum(manifest.product_id, manifest.planned_qty or 0.0)
+                total_actual = sum(actual_map.values())
+                
+                if total_theoretical > 0:
+                    variance_percentage = ((total_actual - total_theoretical) / total_theoretical) * 100
+                elif total_actual > 0:
+                    variance_percentage = 100
+
             result.append(
                 {
                     "id": link.id,
@@ -2308,6 +2374,9 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                     "has_tasks": link.id in links_with_tasks,
                     "auto_transfer": link.auto_transfer,
                     "is_locked": ticket.is_locked,
+                    "total_actual_consumption": total_actual,
+                    "total_variance_percentage": variance_percentage,
+                    "variance_remarks": getattr(manifest, "variance_remarks", None) if manifest else None,
                 }
             )
 
@@ -2317,6 +2386,151 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             {"error": "Internal Server Error", "details": str(e)}, 500
         )
 
+
+@Manufacturing_Plan_Routes.route("/variance-remark", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def update_variance_remark(user_id, user_role):
+    try:
+        data = request.json
+        print("Data varience ",data)
+        manifest_id = data.get("manifest_id")
+        remark = data.get("remark")
+
+        if not manifest_id:
+            return APIResponse.respond({"error": "Manifest ID is required"}, 400)
+
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"error": "Manifest not found"}, 404)
+
+        manifest.variance_remarks = remark
+        
+        # Set variance resolved on link
+        link = ManufacturingTicketLink.query.filter_by(
+            daily_plan_id=manifest.dispatch_id, sku_id=manifest.product_id
+        ).first()
+        if link:
+            link.is_variance_resolved = True
+
+        # Audit Log
+        from core.models.user.user import User
+        user = User.query.get(user_id)
+        user_name = user.name if user else f"User {user_id}"
+        manifest.add_log(f"Variance remark updated by {user_name}: {remark}")
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Variance remark saved successfully"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond(
+            {"error": "Internal Server Error", "details": str(e)}, 500
+        )
+
+@Manufacturing_Plan_Routes.route("/reset-batch", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def reset_batch_manifest(user_id, user_role):
+    try:
+        data = request.json
+        manifest_id = data.get("manifest_id")
+        reason = data.get("reason")
+
+        if not manifest_id or not reason:
+            return APIResponse.respond({"error": "Manifest ID and reason are required"}, 400)
+
+        manifest = DispatchManifest.query.get(manifest_id)
+        if not manifest:
+            return APIResponse.respond({"error": "Manifest not found"}, 404)
+
+        # Revert manifest to pending
+        manifest.status = 'pending'
+        manifest.variance_remarks = None
+        
+        # Reset ticket link if it exists
+        link = ManufacturingTicketLink.query.filter_by(
+            daily_plan_id=manifest.dispatch_id, sku_id=manifest.product_id
+        ).first()
+
+        if link:
+            link.is_material_issued = False
+        
+            link.is_extra_material_submitted = False
+            link.issued_qty = 0.0
+            link.has_variance = False
+            link.is_variance_resolved = False
+            link.tally_entry_complete = False
+            link.bom_updated_procure = "Pending"
+            link.bom_updated_tally = "Pending"
+            link.is_qc_complete = False
+            link.is_vinculum_updated = False
+
+        # Add audit log
+        from core.models.user.user import User
+        user = User.query.get(user_id)
+        user_name = user.name if user else f"User {user_id}"
+        manifest.add_log(f"Batch Reset triggered by {user_name}. Reason: {reason}")
+
+        db.session.commit()
+        return APIResponse.respond({"message": "Batch successfully reset to pending"}, 200)
+
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond(
+            {"error": "Internal Server Error", "details": str(e)}, 500
+        )
+
+def _evaluate_manifest_variance(manifest, links):
+    """Evaluates and updates the variance status on the ticket links based on +/- 5% threshold."""
+    if not links:
+        return
+        
+    actual_map = {line.component_id: line.actual_consumption for line in manifest.material_lines if line.actual_consumption}
+    bom_entries = BOMMaterial.query.all()
+    bom_dict = {}
+    for entry in bom_entries:
+        bom_dict.setdefault(entry.parent_id, []).append(entry)
+        
+    def get_theo_sum(p_id, parent_qty_to_make, visited=None):
+        if visited is None:
+            visited = set()
+        if p_id in visited:
+            return 0
+        visited.add(p_id)
+        t_sum = 0
+        for bom in bom_dict.get(p_id, []):
+            qpu = bom.qty_per_unit or 1.0
+            theoretical = qpu * parent_qty_to_make
+            actual_used = actual_map.get(bom.component_id, 0.0)
+            
+            t_sum += theoretical
+            
+            if bom.component_id in bom_dict:
+                shortfall = max(0.0, float(theoretical) - float(actual_used))
+                t_sum += get_theo_sum(bom.component_id, shortfall, visited.copy())
+        return t_sum
+
+    total_theoretical = get_theo_sum(manifest.product_id, manifest.planned_qty or 0.0)
+    total_actual = sum(actual_map.values())
+
+    # If there is no BOM (theoretical=0), we cannot determine variance, so we assume None/False.
+    if total_theoretical <= 0:
+        for link in links:
+            link.has_variance = False
+            link.is_variance_resolved = False
+        return
+
+    variance_pct = ((total_actual - total_theoretical) / total_theoretical) * 100
+
+    has_variance = False
+    if variance_pct > 5.0 or variance_pct < -5.0:
+        has_variance = True
+
+    for link in links:
+        link.has_variance = has_variance
+        if not has_variance:
+            link.is_variance_resolved = False
 
 @Manufacturing_Plan_Routes.route("/update-manifest-status", methods=["POST"])
 @check_jwt
@@ -2347,6 +2561,9 @@ def update_manifest_status(user_id, user_role):
                 link.is_material_issued = True
                 link.is_extra_material_submitted = True
                 link.issued_qty = link.qty or 0.0
+                
+            # Evaluate Variance upon lock
+            _evaluate_manifest_variance(manifest, links)
 
         db.session.commit()
         return APIResponse.respond({"message": f"Status updated to {new_status}"}, 200)
@@ -2950,7 +3167,7 @@ def get_tally_analysis(user_id, user_role, manifest_id):
         }
 
         # 2. Recursive Function to explode BOM levels
-        def explode_bom(p_id, multiplier=1.0, level=1, context_name=None):
+        def explode_bom(p_id, parent_req_qty, level=1, context_name=None):
             report = []
             bom_entries = (
                 BOMMaterial.query.filter_by(parent_id=p_id)
@@ -2959,41 +3176,45 @@ def get_tally_analysis(user_id, user_role, manifest_id):
             )
 
             for bom in bom_entries:
-                theoretical = bom.qty_per_unit * multiplier * planned_qty
+                theoretical = bom.qty_per_unit * parent_req_qty
                 actual_used = actual_map.get(bom.component_id, 0.0)
                 extra_issued = extra_issued_map.get(bom.component_id, 0.0)
                 extra_returned = extra_returned_map.get(bom.component_id, 0.0)
 
-                item = {
-                    "component_id": bom.component_id,
-                    "component_sku": bom.component.sku,
-                    "component_name": bom.component.name,
-                    "uom": bom.uom,
-                    "theoretical_qty": theoretical,
-                    "actual_consumption": actual_used,
-                    "extra_issued_qty": extra_issued,
-                    "extra_returned_qty": extra_returned,
-                    "variance": actual_used - theoretical,
-                    "level": level,
-                    "parent_context": context_name,
-                }
-                report.append(item)
+                # Only include in report if there is a requirement OR it was actually used
+                if theoretical > 0 or actual_used > 0 or extra_issued > 0 or extra_returned > 0:
+                    item = {
+                        "component_id": bom.component_id,
+                        "component_sku": bom.component.sku,
+                        "component_name": bom.component.name,
+                        "uom": bom.uom,
+                        "theoretical_qty": theoretical,
+                        "actual_consumption": actual_used,
+                        "extra_issued_qty": extra_issued,
+                        "extra_returned_qty": extra_returned,
+                        "variance": actual_used - theoretical,
+                        "level": level,
+                        "parent_context": context_name,
+                    }
+                    report.append(item)
 
                 # Check for deeper nesting
                 has_children = BOMMaterial.query.filter_by(
                     parent_id=bom.component_id
                 ).first()
                 if has_children:
+                    # We only need to manufacture the shortfall
+                    shortfall = max(0.0, float(theoretical) - float(actual_used))
                     sub_report = explode_bom(
                         bom.component_id,
-                        multiplier * bom.qty_per_unit,
+                        shortfall,
                         level + 1,
                         bom.component.sku,
                     )
                     report.extend(sub_report)
             return report
 
-        tally_report = explode_bom(parent_product_id)
+        tally_report = explode_bom(parent_product_id, planned_qty)
 
         return APIResponse.respond(
             {
@@ -3006,6 +3227,7 @@ def get_tally_analysis(user_id, user_role, manifest_id):
                 "tally_report": tally_report,
                 "tally_voucher_no": tally_voucher_no,
                 "is_tally_complete": is_tally_complete,
+                "variance_remarks": manifest.variance_remarks if manifest else None,
             },
             200,
         )
@@ -3039,6 +3261,13 @@ def submit_tally_voucher(user_id, user_role):
         # Update the status
         link.tally_voucher_no = voucher_no
         link.tally_entry_complete = True
+        
+        # Evaluate Variance again just to be sure
+        manifest = DispatchManifest.query.filter_by(
+            dispatch_id=link.daily_plan_id, product_id=link.sku_id
+        ).first()
+        if manifest:
+            _evaluate_manifest_variance(manifest, [link])
 
         db.session.commit()
 
@@ -3582,7 +3811,6 @@ def get_repair_ticket_skus(user_id, user_role, ticket_id):
             .all()
         )
         planned_sku_ids = [item[0] for item in already_planned_skus]
-
         # Query ticket SKUs that are not in the planned list
         skus = (
             db.session.query(TicketSku)
@@ -3636,6 +3864,15 @@ def tally_issue_dashboard(user_id, user_role):
         from sqlalchemy import or_
         from sqlalchemy.orm import joinedload
         from core.models.Worker.ManufacturingPlan import ManufacturingPlan
+        from core.models.user.user import User
+
+        req_user = User.query.get(user_id)
+        user_location = getattr(req_user, "location", "Ahmedabad")
+        
+        if user_location == "Ahmedabad":
+            loc_filter = or_(ManufacturingPlan.location == "Ahmedabad", ManufacturingPlan.location.is_(None))
+        else:
+            loc_filter = ManufacturingPlan.location == user_location
 
         dispatches = (
             db.session.query(ProductionDispatch)
@@ -3643,6 +3880,7 @@ def tally_issue_dashboard(user_id, user_role):
             .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
             .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
             .filter(
+                loc_filter,
                 ~ManufacturingPlan.status.ilike('closed'),
                 ~ManufacturingPlan.ticket_links.any(ManufacturingTicketLink.is_vinculum_updated == True),
                 or_(
@@ -3711,6 +3949,15 @@ def tally_return_dashboard(user_id, user_role):
         from sqlalchemy import or_
         from sqlalchemy.orm import joinedload
         from core.models.Worker.ManufacturingPlan import ManufacturingPlan
+        from core.models.user.user import User
+
+        req_user = User.query.get(user_id)
+        user_location = getattr(req_user, "location", "Ahmedabad")
+        
+        if user_location == "Ahmedabad":
+            loc_filter = or_(ManufacturingPlan.location == "Ahmedabad", ManufacturingPlan.location.is_(None))
+        else:
+            loc_filter = ManufacturingPlan.location == user_location
 
         dispatches = (
             db.session.query(ProductionDispatch)
@@ -3718,6 +3965,7 @@ def tally_return_dashboard(user_id, user_role):
             .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
             .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
             .filter(
+                loc_filter,
                 ~ManufacturingPlan.status.ilike('closed'),
                 DispatchManifest.status == "issued_completed",
                 or_(
@@ -3861,6 +4109,65 @@ def save_tally_voucher(user_id, user_role):
             },
             200,
         )
+    except Exception as e:
+        db.session.rollback()
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+@Manufacturing_Plan_Routes.route(
+    "/remove-sku/<int:plan_id>/<int:sku_id>", methods=["DELETE"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7])
+def remove_sku_from_plan(user_id, user_role, plan_id, sku_id):
+    try:
+        # 1. Find all ManufacturingTicketLinks for this plan + sku
+        links = ManufacturingTicketLink.query.filter_by(plan_id=plan_id, sku_id=sku_id).all()
+        link_ids = [l.id for l in links]
+
+        # 2. Delete ProductionTasks associated with these links
+        if link_ids:
+            tasks = ProductionTask.query.filter(ProductionTask.mfg_link_id.in_(link_ids)).all()
+            task_ids = [t.id for t in tasks]
+            if task_ids:
+                from core.models.Worker.TaskSession import TaskSession
+                TaskSession.query.filter(TaskSession.task_id.in_(task_ids)).delete(synchronize_session=False)
+            ProductionTask.query.filter(ProductionTask.mfg_link_id.in_(link_ids)).delete(synchronize_session=False)
+
+        # 3. Delete the Ticket Links
+        if link_ids:
+            ManufacturingTicketLink.query.filter(ManufacturingTicketLink.id.in_(link_ids)).delete(synchronize_session=False)
+
+        # 4. Find all DispatchManifests (SKU batches) for this sku linked to this plan
+        dispatches = ProductionDispatch.query.filter_by(plan_id=plan_id).all()
+        dispatch_ids = [d.id for d in dispatches]
+
+        if dispatch_ids:
+            manifests = DispatchManifest.query.filter(
+                DispatchManifest.dispatch_id.in_(dispatch_ids),
+                DispatchManifest.product_id == sku_id
+            ).all()
+            
+            # ORM delete to trigger cascades (material_issue_line)
+            for m in manifests:
+                db.session.delete(m)
+
+        # 5. Delete the ManufacturingPlanItem
+        plan_item = ManufacturingPlanItem.query.filter_by(plan_id=plan_id, sku_id=sku_id).first()
+        if plan_item:
+            db.session.delete(plan_item)
+
+        db.session.commit()
+        
+        # Cleanup empty ProductionDispatches if they have no remaining manifests
+        if dispatch_ids:
+            for d in dispatches:
+                remaining_manifests = DispatchManifest.query.filter_by(dispatch_id=d.id).count()
+                if remaining_manifests == 0:
+                    db.session.delete(d)
+            db.session.commit()
+
+        return APIResponse.respond({"message": "SKU successfully removed from plan"}, 200)
     except Exception as e:
         db.session.rollback()
         import traceback; traceback.print_exc()

@@ -2633,3 +2633,5 @@ def get_live_exchange_rate(user_id, user_role, base_currency):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+      
+    

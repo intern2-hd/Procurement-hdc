@@ -79,7 +79,7 @@ export class MyntraSjitServices {
         return __request(OpenAPI, {
             method: "GET",
             url: `/project/myntra-sjit/generate-excel/${fileId}`,
-            responseType: "blob",
+
             errors: {
                 500: "Internal Server Error",
                 404: "File not found",

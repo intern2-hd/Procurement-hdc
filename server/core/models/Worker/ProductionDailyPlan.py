@@ -68,6 +68,18 @@ class DispatchManifest(db.Model):
     # status: pending -> in_production -> completed
     status = db.Column(db.String(20), default='pending')
 
+    variance_remarks = db.Column(db.String(500), nullable=True)
+    audit_log = db.Column(db.Text, nullable=True)
+
+    def add_log(self, message):
+        """Append a timestamped entry to the audit_log."""
+        timestamp = helpers.get_ist_now()
+        new_entry = f"[{timestamp}] {message}"
+        if self.audit_log:
+            self.audit_log = f"{self.audit_log}\n{new_entry}"
+        else:
+            self.audit_log = new_entry
+
     # Relationships
     material_lines = db.relationship("MaterialIssueLine", backref="manifest_item", cascade="all, delete-orphan")
 
@@ -114,4 +126,4 @@ class MaterialIssueLine(db.Model):
     tally_issue_user = db.relationship("User", foreign_keys=[tally_issue_voucher_added_by])
     tally_return_user = db.relationship("User", foreign_keys=[tally_return_voucher_added_by])
     last_updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
-
+
