@@ -95,6 +95,22 @@ public static updateSwiggyFile(fileId: string, file: File): CancelablePromise<an
     });
 }
 
+    public static saveRemainingQtyRemark(
+        fileId: number,
+        remark: string
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/swiggy/remaining-qty-remark/${fileId}`,
+            body: { remark },
+            mediaType: "application/json",
+            errors: {
+                500: "Internal Server Error",
+                400: "Bad Request",
+            },
+        });
+    }
+
 public static processSwiggyVinculumInvoice(
         swiggyFileId: string,
         file: File

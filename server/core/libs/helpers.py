@@ -3687,7 +3687,12 @@ def extract_city_state_pincode(address_text):
 
     for line in lines:
 
-        match = re.search(r"([A-Za-z\s]+),\s*([A-Za-z\s]+)\s*-\s*(\d{6})", line)
+        # Support both formats:
+        #   "Bangalore, Karnataka, 562114"   (comma-separated pincode)
+        #   "Bangalore, Karnataka - 562114"  (hyphen before pincode)
+        match = re.search(
+            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)[\s,\-]+(\d{6})", line
+        )
 
         if match:
 
@@ -3844,7 +3849,16 @@ def extract_swiggy_excel_data(file_url):
 
                 seen.add(line)
 
-        ship_address = "\n".join(cleaned_lines)
+        # Stop at lines that begin with metadata tags (GSTIN, PAN, Contact, etc.)
+        TRIM_PREFIXES = ("gstin", "pan", "contact", "gst no", "gst:", "cin", "email", "tel:")
+
+        trimmed_lines = []
+        for line in cleaned_lines:
+            if any(line.lower().startswith(p) for p in TRIM_PREFIXES):
+                break
+            trimmed_lines.append(line)
+
+        ship_address = "\n".join(trimmed_lines)
 
     print("FINAL ADDRESS")
     print(ship_address)

@@ -41,6 +41,12 @@ const CHANNEL_CONFIG: Record<
     accent: "bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400",
     scanPlaceholder: "Scan FNSKU / ASIN / Barcode...",
   },
+  swiggy: {
+    label: "Swiggy",
+    color: "orange",
+    accent: "bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400",
+    scanPlaceholder: "Scan Barcode / SKU...",
+  },
   offline: {
     label: "Offline",
     color: "blue",
@@ -66,6 +72,7 @@ const CHANNEL_BARCODE_TYPE: Record<string, string> = {
   hamleys: "master_carton",
   "hamleys-stores": "master_carton",
   "amazon-fba": "amazon_master_carton",
+  swiggy: "swiggyflabel",
   offline: "master_carton",
   generic: "master_carton",
 };
@@ -99,6 +106,7 @@ export default function CartonPackagingSection({
   const [isPrinting, setIsPrinting] = useState<Record<number, boolean>>({});
   const [isPrintingAll, setIsPrintingAll] = useState(false);
   const [scanInput, setScanInput] = useState("");
+  const [swiggyVinculum, setSwiggyVinculum] = useState<any>(null);
   const scanRef = useRef<HTMLInputElement>(null);
 
   const cfg = getConfig(channel);
@@ -109,15 +117,25 @@ export default function CartonPackagingSection({
   const loadData = async (showLoader = true) => {
     if (showLoader) setLoading(true);
     try {
-      const [cartonsRes, itemsRes] = await Promise.all([
+      const promises: any[] = [
         CartonPackagingService.getCartons(ticketId),
         CartonPackagingService.getItems(ticketId, channelNorm).catch(() => ({
           items: [],
           channel: channelNorm,
         })),
-      ]);
+      ];
+
+      const results = await Promise.all(promises);
+      const cartonsRes = results[0];
+      const itemsRes = results[1];
+
       setCartons((cartonsRes as any).data ?? []);
       setPoItems((itemsRes as any).items ?? []);
+
+      // Vinculum invoice comes embedded in the items response for Swiggy channel
+      if (channelNorm === "swiggy") {
+        setSwiggyVinculum((itemsRes as any).vinculum_invoice || null);
+      }
     } catch (err) {
       console.error(err);
       toast.error("Failed to load carton data");
@@ -214,6 +232,14 @@ export default function CartonPackagingSection({
   // ─── Print label ─────────────────────────────────────────────────────────
 
   const handlePrint = async (carton: Carton) => {
+    if (channelNorm === "swiggy") {
+      const hasPoRef = swiggyVinculum?.po_number || swiggyVinculum?.external_order_no;
+      const hasInvoice = swiggyVinculum?.invoice_no;
+      if (!hasPoRef || !hasInvoice) {
+        toast.error("Please upload the Vinculum Invoice first (PO / Invoice No missing)");
+        return;
+      }
+    }
     setIsPrinting((prev) => ({ ...prev, [carton.id]: true }));
     try {
       const barcodeType = CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton";
@@ -227,7 +253,9 @@ export default function CartonPackagingSection({
         productName: [firstItem?.product_name || "Carton"],
         price: [firstItem?.mrp || ""],
         category: [carton.barcode],
-        swiggy_item_code: [firstItem?.item_code || ""],
+        swiggy_item_code: [channelNorm === "swiggy" ? (firstItem?.swiggy_item_code || firstItem?.item_code || "") : (firstItem?.item_code || "")],
+        po_number: [swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""],
+        invoice_number: [swiggyVinculum?.invoice_no || ""],
       };
 
       const response = await fetch(
@@ -262,6 +290,14 @@ export default function CartonPackagingSection({
 
   const handlePrintAll = async () => {
     if (cartons.length === 0) return;
+    if (channelNorm === "swiggy") {
+      const hasPoRef = swiggyVinculum?.po_number || swiggyVinculum?.external_order_no;
+      const hasInvoice = swiggyVinculum?.invoice_no;
+      if (!hasPoRef || !hasInvoice) {
+        toast.error("Please upload the Vinculum Invoice first (PO / Invoice No missing)");
+        return;
+      }
+    }
     setIsPrintingAll(true);
     try {
       const barcodeType = CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton";
@@ -274,7 +310,9 @@ export default function CartonPackagingSection({
         productName: cartons.map(c => c.items[0]?.product_name || "Carton"),
         price: cartons.map(c => c.items[0]?.mrp || ""),
         category: cartons.map(c => c.barcode),
-        swiggy_item_code: cartons.map(c => c.items[0]?.item_code || ""),
+        swiggy_item_code: cartons.map(c => channelNorm === "swiggy" ? (c.items[0]?.swiggy_item_code || c.items[0]?.item_code || "") : (c.items[0]?.item_code || "")),
+        po_number: cartons.map(() => swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""),
+        invoice_number: cartons.map(() => swiggyVinculum?.invoice_no || ""),
       };
 
       const response = await fetch(

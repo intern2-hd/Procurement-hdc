@@ -5,8 +5,9 @@ import { HamleysServices } from "@/middleware/services/project-house/HamleysServ
 import { 
   CheckCircle2, XCircle, Upload, FileText, Loader2, ExternalLink, 
   MapPin, BadgeCheck, AlertTriangle, Truck, ReceiptText, ShieldCheck,
-  ChevronDown, AlertCircle, CalendarClock
+  ChevronDown, AlertCircle, CalendarClock, Pencil
 } from "lucide-react";
+import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 import { toast } from "sonner";
 
 const TICKET_REMARKS = [
@@ -27,7 +28,8 @@ export default function HamleysChecklist({
   approvalAt,
   courierCharges,
   securityOtp,
-  warehouseName
+  warehouseName,
+  remainingQtyRemark
 }: { 
   fileId: number, 
   ticketId?: number,
@@ -38,7 +40,8 @@ export default function HamleysChecklist({
   approvalAt: string | Date,
   courierCharges?: number | null,
   securityOtp?: string | null,
-  warehouseName?: string | null
+  warehouseName?: string | null,
+  remainingQtyRemark?: string | null
 }) {
   const [comparison, setComparison] = useState<any>(null);
   const [ewayComparison, setEwayComparison] = useState<any>(null);
@@ -60,6 +63,65 @@ export default function HamleysChecklist({
   const [savingCourierCharges, setSavingCourierCharges] = useState(false);
   // null = not yet chosen, true = available, false = not available
   const [courierAvailable, setCourierAvailable] = useState<boolean | null>(null);
+
+  // ─── Remaining Qty Remark ─────────────────────────────────────────────────
+  const [savedRemainingRemark, setSavedRemainingRemark] = useState<string | null>(remainingQtyRemark || null);
+  const [remainingRemarkInput, setRemainingRemarkInput] = useState("");
+  const [savingRemark, setSavingRemark] = useState(false);
+  const [isEditingRemark, setIsEditingRemark] = useState(false);
+
+  const [hasRemainingQty, setHasRemainingQty] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (ticketId) {
+      const fetchCartonStatus = async () => {
+        try {
+          const [cartonsRes, itemsRes] = await Promise.all([
+            CartonPackagingService.getCartons(ticketId),
+            CartonPackagingService.getItems(ticketId, "hamleys" as any).catch(() => ({ items: [] })),
+          ]);
+          const cartons: any[] = (cartonsRes as any).data ?? [];
+          const itms: any[] = (itemsRes as any).items ?? [];
+
+          const packedMap: Record<number, number> = {};
+          cartons.forEach((c: any) => {
+            c.items?.forEach((ci: any) => {
+              packedMap[ci.ticket_sku_id] = (packedMap[ci.ticket_sku_id] || 0) + ci.qty;
+            });
+          });
+
+          const remaining = itms.some((item: any) => {
+            const tSkuId = item.ticket_sku_id ?? item.id;
+            return (item.qty || 0) - (packedMap[tSkuId] || 0) > 0;
+          });
+
+          setHasRemainingQty(remaining);
+        } catch { /* ignore */ }
+      };
+      fetchCartonStatus();
+
+      const interval = setInterval(fetchCartonStatus, 10000);
+      return () => clearInterval(interval);
+    }
+  }, [ticketId]);
+
+  const handleSaveRemainingRemark = async () => {
+    if (!remainingRemarkInput.trim()) {
+      toast.error("Please enter a remark explaining the remaining quantity");
+      return;
+    }
+    setSavingRemark(true);
+    try {
+      await HamleysServices.saveRemainingQtyRemark(fileId, remainingRemarkInput);
+      setSavedRemainingRemark(remainingRemarkInput);
+      setIsEditingRemark(false);
+      toast.success("Remark saved successfully");
+    } catch (e: any) {
+      toast.error(e.body?.message || "Failed to save remark");
+    } finally {
+      setSavingRemark(false);
+    }
+  };
 
   const handleAddCourierCharges = async () => {
     if (courierAvailable === null) {
@@ -206,14 +268,91 @@ export default function HamleysChecklist({
           )}
           
           {!approval && canApprove && (
-            <button 
-              onClick={handleDispatchApproval}
-              disabled={isApproving}
-              className="flex items-center gap-2 px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-bold shadow-lg transition-all active:scale-95 disabled:opacity-50"
-            >
-              {isApproving ? <Loader2 className="animate-spin" size={16}/> : <ShieldCheck size={16}/>}
-              Approve Dispatch
-            </button>
+            <div className="flex flex-col items-end gap-3 mt-4">
+              {hasRemainingQty && (!savedRemainingRemark || isEditingRemark) && (
+                <div className="bg-orange-50 border border-orange-200 rounded-xl p-5 mb-4 shadow-lg shadow-orange-500/10 w-full max-w-2xl text-left">
+                  <div className="flex items-start gap-3 mb-3">
+                    <AlertCircle className="text-orange-500 mt-0.5" size={20} />
+                    <div>
+                      <h4 className="font-bold text-orange-800">Unpacked Quantity Detected</h4>
+                      <p className="text-sm text-orange-700 mt-1">
+                        There is quantity remaining in the PO that has not been packed into cartons.
+                        If you intend to dispatch without packing the full PO quantity, you must provide a reason below.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex gap-2">
+                      <select
+                        value={remainingRemarkInput}
+                        onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                        className="flex-1 p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white text-gray-800"
+                      >
+                        <option value="">-- Select Reason --</option>
+                        <option value="Short shipment accepted by client">Short shipment accepted by client</option>
+                        <option value="Stock not available">Stock not available</option>
+                        <option value="Partial dispatch requested">Partial dispatch requested</option>
+                        <option value="Other">Other (specify below)</option>
+                      </select>
+                    </div>
+                    {remainingRemarkInput === "Other" && (
+                      <input
+                        type="text"
+                        placeholder="Specify reason for remaining quantity..."
+                        className="w-full p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white text-gray-800"
+                        onChange={(e) => setRemainingRemarkInput(e.target.value)}
+                      />
+                    )}
+                    <div className="flex gap-2">
+                      <button
+                        onClick={handleSaveRemainingRemark}
+                        disabled={savingRemark || !remainingRemarkInput}
+                        className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
+                      >
+                        {savingRemark ? <Loader2 size={16} className="animate-spin" /> : "Acknowledge & Save Reason"}
+                      </button>
+                      {isEditingRemark && (
+                        <button
+                          onClick={() => { setIsEditingRemark(false); setRemainingRemarkInput(""); }}
+                          className="px-4 py-2 rounded-lg border border-orange-300 text-orange-700 text-sm font-semibold hover:bg-orange-100 transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {savedRemainingRemark && !approval && !isEditingRemark && (
+                <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 flex justify-between items-center w-full max-w-2xl text-left">
+                  <div>
+                    <h4 className="text-xs font-bold text-orange-800 uppercase">Short Dispatch Acknowledged</h4>
+                    <p className="text-sm text-orange-700 mt-1 font-medium">"{savedRemainingRemark}"</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => { setIsEditingRemark(true); setRemainingRemarkInput(savedRemainingRemark); }}
+                      className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-100 transition-colors"
+                      title="Edit remark"
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <CheckCircle2 className="text-orange-500" size={24} />
+                  </div>
+                </div>
+              )}
+
+              <button 
+                onClick={handleDispatchApproval}
+                disabled={isApproving || (hasRemainingQty && !savedRemainingRemark)}
+                className="flex items-center gap-2 px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-bold shadow-lg transition-all active:scale-95 disabled:opacity-50"
+              >
+                {isApproving ? <Loader2 className="animate-spin" size={16}/> : <ShieldCheck size={16}/>}
+                Approve Dispatch
+              </button>
+            </div>
           )}
 
           {approval && (

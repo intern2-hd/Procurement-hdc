@@ -278,7 +278,8 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         db.session.commit()
 
-        os.remove(temp_path)
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
         return APIResponse.respond(
             {
@@ -490,14 +491,53 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "is_courier_charge_available": file.is_courier_charge_available,
             "courier_charges": file.courier_charges,
             "security_otp": file.security_otp,
+            "remaining_qty_remark": file.remaining_qty_remark,
             "items": items_response,
             "vinculum_invoice": vinculum_response,
         }
+
+        print("response file ",response)
 
         return APIResponse.respond(response, 200)
 
     except Exception as e:
 
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ---------------------------------------------------------------------------
+# ENDPOINT: POST /swiggy/remaining-qty-remark/<file_id>
+# ---------------------------------------------------------------------------
+
+@Swiggy_file_processing_resources.route(
+    "/remaining-qty-remark/<int:file_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_remaining_qty_remark(user_id, user_role, file_id):
+    """
+    Save a remark explaining why some PO quantity was not packed in cartons.
+    Required before OTP/force-dispatch when remaining qty > 0.
+    """
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+
+        file = SwiggyPOFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        file.remaining_qty_remark = remark
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Remark saved", "remaining_qty_remark": remark}, 200
+        )
+
+    except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
@@ -1033,6 +1073,9 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         db.session.commit()
 
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
         # ---------------------------------------------------
         # RESPONSE
         # ---------------------------------------------------
@@ -1228,14 +1271,14 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 
             total_match = abs(po_total - invoice_total) < 2
 
-            # -------------------------------------------
-            # PO NUMBER
-            # -------------------------------------------
+            # Compare PO file's po_number against vinculum's external_order_no (primary)
+            # and fall back to vinculum's po_number field if external_order_no is absent
+            file_po = str(swiggy_file.po_number or "").strip().upper()
+            inv_po = str(
+                extracted.get("external_order_no") or extracted.get("po_number") or ""
+            ).strip().upper()
 
-            po_match = (
-                str(swiggy_file.po_number or "").strip()
-                == str(extracted.get("po_number") or "").strip()
-            )
+            po_match = file_po == inv_po
 
             # -------------------------------------------
             # FINAL COMPARISON
@@ -1244,7 +1287,7 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             comparison = {
                 "po_number": {
                     "po": swiggy_file.po_number,
-                    "invoice": extracted.get("po_number"),
+                    "invoice": extracted.get("external_order_no") or extracted.get("po_number"),
                     "match": po_match,
                 },
                 "gst_no": {"po": po_gst, "invoice": invoice_gst, "match": gst_match},
@@ -1527,7 +1570,7 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             comparison = {
                 "po_number": {
                     "po": swiggy_file.po_number,
-                    "invoice": extracted.get("po_number"),
+                    "invoice": extracted.get("external_order_no"),
                     "match": po_match,
                 },
                 "gst_no": {"po": po_gst, "invoice": invoice_gst, "match": gst_match},

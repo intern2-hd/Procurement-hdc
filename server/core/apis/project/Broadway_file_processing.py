@@ -469,6 +469,7 @@ def get_broadway_data(user_id, user_role, ticket_id):
                     "courier_charges": file_record.courier_charges,
                     "is_courier_charges_available": file_record.is_courier_charges_available,
                     "security_otp": file_record.security_otp,
+                    "remaining_qty_remark": file_record.remaining_qty_remark,
                     "otp_generated_at": (
                         file_record.otp_generated_at.isoformat() if hasattr(file_record.otp_generated_at, "isoformat") else str(file_record.otp_generated_at)
                     ) if file_record.otp_generated_at else None,
@@ -942,6 +943,30 @@ def download_broadway_excel(user_id, user_role, file_id):
 
 
 # ---------------------------------------------------------------------------
+# POST /broadway-remaining-qty-remark/<file_id>
+# ---------------------------------------------------------------------------
+
+@Broadway_file_processing_resources.route("/broadway-remaining-qty-remark/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_broadway_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = BroadwayFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ---------------------------------------------------------------------------
 # POST /approve-dispatch/<file_id>
 # ---------------------------------------------------------------------------
 
@@ -1016,7 +1041,7 @@ def approve_broadway_dispatch(user_id, user_role, file_id):
 
 @Broadway_file_processing_resources.route("/ready-for-security", methods=["GET"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 7, 12])
 def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket import Ticket
@@ -1062,7 +1087,7 @@ def get_ready_for_security(user_id, user_role):
 
 @Broadway_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 7, 12])
 def verify_security_otp(user_id, user_role, file_id):
     try:
         from core.models.Project.Ticket_carton import TicketCarton

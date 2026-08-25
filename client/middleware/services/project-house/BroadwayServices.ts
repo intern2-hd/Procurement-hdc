@@ -72,6 +72,14 @@ export class BroadwayServices {
         });
     }
 
+    public static saveRemainingQtyRemark(file_id: number, remark: string): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/broadway/broadway-remaining-qty-remark/${file_id}`,
+            body: { remark },
+        });
+    }
+
     public static generateBroadwayExcel(
         file_id: string
     ): CancelablePromise<{
