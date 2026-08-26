@@ -91,6 +91,16 @@ def print_barcode(user, role):
             []
         )
 
+        multi_sku_items = data.get(
+            "multi_sku_items",
+            []
+        )
+
+        project_name = data.get(
+            "project_name",
+            []
+        )
+
         # =========================================================
         # SWIGGY FINAL LABEL DATA
         # =========================================================
@@ -214,7 +224,7 @@ def print_barcode(user, role):
                 width_mm = 100
                 height_mm = 150
 
-            if btype in ["blinkit_final_label", "blinkit_master_carton", "master_carton", "amazon_master_carton"]:
+            if btype in ["blinkit_final_label", "blinkit_master_carton", "master_carton", "amazon_master_carton", "multi_sku_master_carton"]:
 
                 width_mm = 100
                 height_mm = 150
@@ -534,6 +544,26 @@ def print_barcode(user, role):
                     barcode_data=barcode[i] if i < len(barcode) else "",
                     qty=quantity[i] if i < len(quantity) else 1,
                     carton_barcode=category[i] if i < len(category) else "",
+                    copies=1,
+                    x_offset=margin_x,
+                    y_offset=margin_y,
+                )
+
+            elif btype == "multi_sku_master_carton":
+                from core.libs.barcode import draw_multi_sku_master_carton
+                import json
+                items_str = multi_sku_items[i] if i < len(multi_sku_items) else "[]"
+                try:
+                    items_list = json.loads(items_str) if items_str else []
+                except:
+                    items_list = []
+                draw_multi_sku_master_carton(
+                    c,
+                    width,
+                    height,
+                    items_list=items_list,
+                    carton_barcode=category[i] if i < len(category) else "",
+                    project_name=project_name[i] if i < len(project_name) else "",
                     copies=1,
                     x_offset=margin_x,
                     y_offset=margin_y,

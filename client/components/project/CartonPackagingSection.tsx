@@ -8,8 +8,9 @@ import {
   type Carton,
 } from "@/middleware/services/project-house/CartonPackagingService";
 import { toast } from "sonner";
-import { Package, Printer, Plus, Loader2, ScanLine, Trash2 } from "lucide-react";
+import { Package, Printer, Plus, Loader2, ScanLine, Trash2, Check, X } from "lucide-react";
 import tokenService from "@/middleware/services/TokenService";
+import useStore from "@/stores/authStore";
 
 // ─── Channel display config ────────────────────────────────────────────────────
 
@@ -87,6 +88,8 @@ interface CartonPackagingSectionProps {
   title?: string;
   /** The ticket's own SKU list (used as fallback for ticket_sku_id resolution). */
   allSkus?: any[];
+  /** The project name of the ticket. */
+  projectName?: string;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -96,6 +99,7 @@ export default function CartonPackagingSection({
   channel,
   title,
   allSkus = [],
+  projectName,
 }: CartonPackagingSectionProps) {
   const [loading, setLoading] = useState(true);
   const [cartons, setCartons] = useState<Carton[]>([]);
@@ -104,13 +108,21 @@ export default function CartonPackagingSection({
   const [packingData, setPackingData] = useState<Record<number, number>>({});
   const [isCreating, setIsCreating] = useState(false);
   const [isPrinting, setIsPrinting] = useState<Record<number, boolean>>({});
+
+  const user = useStore((state) => state.user);
+  const isSuperUser = user?.role === 7 || user?.id === 20;
   const [isPrintingAll, setIsPrintingAll] = useState(false);
   const [scanInput, setScanInput] = useState("");
   const [swiggyVinculum, setSwiggyVinculum] = useState<any>(null);
   const scanRef = useRef<HTMLInputElement>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   const cfg = getConfig(channel);
   const channelNorm = channel.toLowerCase() as CartonChannel;
+
+  const [isMultiSku, setIsMultiSku] = useState(
+    ["hamleys", "hamleys-stores", "broadway"].includes(channelNorm)
+  );
 
   // ─── Data loading ────────────────────────────────────────────────────────
 
@@ -216,8 +228,17 @@ export default function CartonPackagingSection({
         return;
       }
 
-      await CartonPackagingService.createCarton(ticketId, itemsToPack, channelNorm);
-      toast.success("Carton generated successfully");
+      if (!isMultiSku) {
+        // Generate a separate carton for each SKU
+        for (const item of itemsToPack) {
+          await CartonPackagingService.createCarton(ticketId, [item], channelNorm);
+        }
+        toast.success("Cartons generated successfully");
+      } else {
+        await CartonPackagingService.createCarton(ticketId, itemsToPack, channelNorm);
+        toast.success("Carton generated successfully");
+      }
+
       setPackingData({});
       await loadData(false);
     } catch (err: any) {
@@ -242,7 +263,7 @@ export default function CartonPackagingSection({
     }
     setIsPrinting((prev) => ({ ...prev, [carton.id]: true }));
     try {
-      const barcodeType = CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton";
+      const barcodeType = isMultiSku ? "multi_sku_master_carton" : (CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton");
       const firstItem = carton.items[0];
 
       const payload = {
@@ -256,6 +277,8 @@ export default function CartonPackagingSection({
         swiggy_item_code: [channelNorm === "swiggy" ? (firstItem?.swiggy_item_code || firstItem?.item_code || "") : (firstItem?.item_code || "")],
         po_number: [swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""],
         invoice_number: [swiggyVinculum?.invoice_no || ""],
+        multi_sku_items: isMultiSku ? [JSON.stringify(carton.items.map((i) => ({ sku: i.sku_name || "SKU", qty: i.qty })))] : [],
+        project_name: [projectName || ""]
       };
 
       const response = await fetch(
@@ -300,7 +323,7 @@ export default function CartonPackagingSection({
     }
     setIsPrintingAll(true);
     try {
-      const barcodeType = CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton";
+      const barcodeType = isMultiSku ? "multi_sku_master_carton" : (CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton");
 
       const payload = {
         sku: cartons.map(c => c.items[0]?.sku_name || "MIXED"),
@@ -313,6 +336,8 @@ export default function CartonPackagingSection({
         swiggy_item_code: cartons.map(c => channelNorm === "swiggy" ? (c.items[0]?.swiggy_item_code || c.items[0]?.item_code || "") : (c.items[0]?.item_code || "")),
         po_number: cartons.map(() => swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""),
         invoice_number: cartons.map(() => swiggyVinculum?.invoice_no || ""),
+        multi_sku_items: cartons.map(c => isMultiSku ? JSON.stringify(c.items.map((i) => ({ sku: i.sku_name || "SKU", qty: i.qty }))) : ""),
+        project_name: cartons.map(() => projectName || "")
       };
 
       const response = await fetch(
@@ -348,13 +373,14 @@ export default function CartonPackagingSection({
   // ─── Delete carton ───────────────────────────────────────────────────────
 
   const handleDelete = async (cartonId: number) => {
-    if (!confirm("Delete this carton? This cannot be undone.")) return;
     try {
       await CartonPackagingService.deleteCarton(cartonId);
       toast.success("Carton deleted");
       await loadData(false);
     } catch {
       toast.error("Failed to delete carton");
+    } finally {
+      setConfirmDeleteId(null);
     }
   };
 
@@ -389,6 +415,24 @@ export default function CartonPackagingSection({
                 {scannedCartons}/{totalCartons} cartons scanned
               </p>
             )}
+            <div className="mt-2 flex items-center gap-2">
+              <span className="text-sm text-gray-600 dark:text-gray-400 font-medium">Multiple SKU single carton?</span>
+              <button
+                onClick={() => setIsMultiSku(!isMultiSku)}
+                className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                  isMultiSku ? 'bg-emerald-500' : 'bg-gray-300 dark:bg-gray-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-3 w-3 transform rounded-full bg-white transition-transform ${
+                    isMultiSku ? 'translate-x-5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+              <span className="text-sm font-bold text-gray-900 dark:text-white">
+                {isMultiSku ? 'Yes' : 'No'}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -508,8 +552,9 @@ export default function CartonPackagingSection({
                           type="number"
                           min={0}
                           max={remaining + currentDraft}
-                          className="w-20 px-2 py-1 border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 disabled:opacity-40"
+                          className={`w-20 px-2 py-1 border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 disabled:opacity-40 ${!isSuperUser ? 'cursor-not-allowed bg-gray-50 dark:bg-gray-900 opacity-80' : ''}`}
                           value={packingData[item.id] || ""}
+                          readOnly={!isSuperUser}
                           onChange={(e) =>
                             setPackingData((prev) => ({
                               ...prev,
@@ -638,13 +683,32 @@ export default function CartonPackagingSection({
                     )}
                     Print
                   </button>
-                  <button
-                    onClick={() => handleDelete(carton.id)}
-                    className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
-                    title="Delete carton"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  {confirmDeleteId === carton.id ? (
+                    <div className="flex gap-1">
+                      <button
+                        onClick={() => handleDelete(carton.id)}
+                        className="p-2 rounded-lg text-emerald-500 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+                        title="Confirm delete"
+                      >
+                        <Check size={14} />
+                      </button>
+                      <button
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+                        title="Cancel delete"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setConfirmDeleteId(carton.id)}
+                      className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                      title="Delete carton"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
