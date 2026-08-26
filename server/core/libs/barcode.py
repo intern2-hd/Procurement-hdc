@@ -1917,6 +1917,7 @@ def draw_amazon_master_carton(
         qr_code.barWidth = qr_size
         qr_code.barHeight = qr_size
         d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
         renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
         
         c.setFont("Helvetica-Bold", 12)
