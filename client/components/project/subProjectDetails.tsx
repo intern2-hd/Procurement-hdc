@@ -1376,6 +1376,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             channel="blinkit"
             allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
           />
         </div>
       )}
@@ -1387,6 +1388,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             channel="amazon-fba"
             allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
           />
         </div>
       )}
@@ -1408,6 +1410,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             channel="hamleys-stores"
             allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
           />
         </div>
       )}
@@ -1423,6 +1426,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             channel="broadway"
             allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
           />
         </div>
       )}
