@@ -12,6 +12,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
@@ -24,6 +31,7 @@ import {
   Filter,
   XCircle,
   Search,
+  AlertCircle,
 } from "lucide-react";
 
 import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
@@ -281,6 +289,10 @@ export default function MfgWorkflowTable({
               return row.is_vinculum_updated;
             case "vinculum_not":
               return !row.is_vinculum_updated;
+            case "has_variance":
+              return row.has_variance && !row.is_variance_resolved;
+            case "variance_resolved":
+              return row.has_variance && row.is_variance_resolved;
             default:
               return true;
           }
@@ -538,6 +550,8 @@ export default function MfgWorkflowTable({
               { id: "qc_complete_not", label: "QC Pending", type: "warning" },
               { id: "vinculum", label: "Vinculum Updated", type: "success" },
               { id: "vinculum_not", label: "Vinculum Pending", type: "warning" },
+              { id: "has_variance", label: "Variance Detected", type: "warning" },
+              { id: "variance_resolved", label: "Variance Resolved", type: "success" },
               { id: "closed", label: "Closed" },
             ].map((stage) => {
               const isSelected = selectedStages.includes(stage.id);
@@ -727,8 +741,8 @@ export default function MfgWorkflowTable({
                       activeTab.startsWith("sfg_")
                         ? 11
                         : activeTab === "completed"
-                        ? 15
-                        : 16
+                        ? 16
+                        : 17
                     }
                     className="h-52 text-center"
                   >
@@ -972,6 +986,8 @@ export default function MfgWorkflowTable({
 
                     {!activeTab.startsWith("sfg_") && (
                       <>
+
+
                         {/* BOM PROCURE */}
                         <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
                           <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`}>
@@ -987,15 +1003,38 @@ export default function MfgWorkflowTable({
                         </TableCell>
 
                         {/* TALLY */}
-                        <TableCell
-                          className="cursor-pointer hover:bg-indigo-50/50"
-                          onClick={() => openTally(row.manifest_id, row.id, row.sku_code)}
-                        >
-                          <div className="flex flex-col items-center gap-1">
-                            <StatusCell value={row.tally_production_entry} />
-                            <span className="text-[8px] font-black uppercase text-indigo-500">
-                              {row.tally_production_entry ? "View" : "Entry"}
-                            </span>
+                        <TableCell className="p-1">
+                          <div 
+                            className="cursor-pointer h-full w-full flex items-center justify-center p-2 rounded-xl transition-all"
+                            onClick={() => openTally(row.manifest_id, row.id, row.sku_code)}
+                          >
+                            {row.has_variance && !row.tally_production_entry ? (
+                              <div className={cn(
+                                "flex flex-col items-center justify-center gap-1.5 w-full h-full py-1.5 px-3 rounded-xl border shadow-sm transition-all",
+                                row.is_variance_resolved 
+                                  ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/40" 
+                                  : "bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/50 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                              )}>
+                                {row.is_variance_resolved ? (
+                                  <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-500" />
+                                ) : (
+                                  <AlertCircle size={16} className="text-rose-600 dark:text-rose-500 animate-pulse" />
+                                )}
+                                <span className={cn(
+                                  "text-[8px] font-black uppercase tracking-widest",
+                                  row.is_variance_resolved ? "text-emerald-600 dark:text-emerald-500" : "text-rose-600 dark:text-rose-500"
+                                )}>
+                                  {row.is_variance_resolved ? "Resolved" : "Variance"}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex flex-col items-center justify-center gap-1.5 w-full h-full py-1.5 px-3 rounded-xl hover:bg-indigo-50/50 dark:hover:bg-indigo-900/20 transition-all">
+                                <StatusCell value={row.tally_production_entry} />
+                                <span className="text-[8px] font-black uppercase tracking-widest text-indigo-500">
+                                  {row.tally_production_entry ? "View" : "Entry"}
+                                </span>
+                              </div>
+                            )}
                           </div>
                         </TableCell>
 

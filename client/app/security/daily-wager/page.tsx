@@ -35,7 +35,7 @@ export default function DailyWagerPage() {
   const [loading, setLoading] = useState(true);
   const dataFetched = useRef(false);
   const [submitting, setSubmitting] = useState(false);
-  
+
   // History state
   const [historyEntries, setHistoryEntries] = useState<WorkerAttendanceRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -93,7 +93,7 @@ export default function DailyWagerPage() {
       if (showLoader && !historyFetched.current) setHistoryLoading(true);
       const res = await DailyWagerService.getHistory(page, limit, search);
       setHistoryEntries(res.entries);
-      
+
       const parsedLimit = limit === "All" ? res.total : parseInt(limit);
       setHistoryTotalPages(Math.ceil(res.total / parsedLimit) || 1);
       setHistoryPage(res.page);
@@ -293,7 +293,7 @@ export default function DailyWagerPage() {
 
   const openHistoryEditPopup = (entry: WorkerAttendanceRecord) => {
     setEditingHistoryId(entry.id);
-    
+
     // Date
     let dateVal = "";
     if (entry.date) {
@@ -302,15 +302,15 @@ export default function DailyWagerPage() {
       dateVal = entry.clock_in.substring(0, 10);
     }
     setEditHistoryDate(dateVal);
-    
+
     // Extract time-only (HH:MM) from datetime strings
     setEditHistoryClockIn(entry.clock_in ? entry.clock_in.substring(11, 16) : "");
     setEditHistoryClockOut(entry.clock_out ? entry.clock_out.substring(11, 16) : "");
-    
+
     // Worker info
     setEditHistoryWorkerName(entry.worker_name || "");
     setEditHistoryWorkerPhone(entry.mobile_number || "");
-    
+
     setIsEditHistoryOpen(true);
   };
 
@@ -375,34 +375,34 @@ export default function DailyWagerPage() {
   const renderPaginationRange = () => {
     const pages = [];
     const maxVisible = 5;
-    
+
     if (historyTotalPages <= maxVisible) {
       for (let i = 1; i <= historyTotalPages; i++) pages.push(i);
     } else {
       pages.push(1);
-      
+
       if (historyPage > 3) {
         pages.push("...");
       }
-      
+
       const start = Math.max(2, historyPage - 1);
       const end = Math.min(historyTotalPages - 1, historyPage + 1);
-      
+
       for (let i = start; i <= end; i++) pages.push(i);
-      
+
       if (historyPage < historyTotalPages - 2) {
         pages.push("...");
       }
-      
+
       pages.push(historyTotalPages);
     }
-    
+
     return pages.map((p, idx) => (
       p === "..." ? (
         <span key={`ellipsis-${idx}`} className="px-2 text-muted-foreground">...</span>
       ) : (
-        <Button 
-          key={p} 
+        <Button
+          key={p}
           variant={historyPage === p ? "default" : "outline"}
           size="sm"
           className={historyPage === p ? "bg-emerald-600 hover:bg-emerald-700" : ""}
@@ -418,14 +418,14 @@ export default function DailyWagerPage() {
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-7xl mx-auto space-y-6">
-        
+
         {/* Header Section */}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Security</h1>
             <p className="text-sm text-muted-foreground">Daily Portal</p>
           </div>
-          
+
           <Dialog open={isAddWorkerOpen} onOpenChange={setIsAddWorkerOpen}>
             <DialogTrigger asChild>
               <Button className="bg-emerald-600 hover:bg-emerald-700 text-white" disabled={submitting}>
@@ -442,7 +442,7 @@ export default function DailyWagerPage() {
               <div className="space-y-4 py-4">
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Full Name</label>
-                  <Input 
+                  <Input
                     placeholder="e.g. Ramesh Kumar"
                     value={newWorkerName}
                     onChange={(e) => setNewWorkerName(e.target.value)}
@@ -450,7 +450,7 @@ export default function DailyWagerPage() {
                 </div>
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Phone Number</label>
-                  <Input 
+                  <Input
                     placeholder="e.g. 9876543210"
                     value={newWorkerPhone}
                     onChange={(e) => handlePhoneChange(e, setNewWorkerPhone)}
@@ -461,14 +461,14 @@ export default function DailyWagerPage() {
                   If this phone number already exists, the existing worker profile will be used.
                 </p>
                 <div className="flex flex-col gap-2 pt-2">
-                  <Button 
+                  <Button
                     className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
                     onClick={handleClockInNow}
                     disabled={submitting}
                   >
                     {submitting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Clock className="w-4 h-4 mr-2" />} Clock In Now
                   </Button>
-                  <Button 
+                  <Button
                     variant="outline"
                     className="w-full text-indigo-600 border-indigo-200 bg-indigo-50 hover:bg-indigo-100"
                     onClick={handleAddToDaily}
@@ -493,14 +493,14 @@ export default function DailyWagerPage() {
               <div className="space-y-4 py-4">
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Full Name</label>
-                  <Input 
+                  <Input
                     value={editWorkerName}
                     onChange={(e) => setEditWorkerName(e.target.value)}
                   />
                 </div>
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Phone Number</label>
-                  <Input 
+                  <Input
                     value={editWorkerPhone}
                     onChange={(e) => handlePhoneChange(e, setEditWorkerPhone)}
                     maxLength={10}
@@ -525,8 +525,8 @@ export default function DailyWagerPage() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setIsDeleteOpen(false)} disabled={submitting}>Cancel</Button>
-                <Button 
-                  variant="destructive" 
+                <Button
+                  variant="destructive"
                   disabled={submitting}
                   onClick={async () => {
                     if (deleteConfig?.onConfirm) await deleteConfig.onConfirm();
@@ -542,12 +542,12 @@ export default function DailyWagerPage() {
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="mb-4">
-            <TabsTrigger value="gate-entry" disabled={submitting}>Gate Entry</TabsTrigger>
+            <TabsTrigger value="gate-entry" disabled={submitting}>Today</TabsTrigger>
             <TabsTrigger value="history" disabled={submitting}>History</TabsTrigger>
           </TabsList>
 
           <TabsContent value="gate-entry" className="space-y-8">
-            
+
             {/* Daily Workers Section */}
             <div>
               <div className="flex items-center gap-2 mb-4">
@@ -559,7 +559,7 @@ export default function DailyWagerPage() {
                   <p className="text-xs text-muted-foreground">Contract workers - Click to clock in</p>
                 </div>
               </div>
-              
+
               {loading && dailyWorkers.length === 0 ? (
                 <div className="flex justify-center p-8"><Loader2 className="w-6 h-6 animate-spin" /></div>
               ) : (
@@ -590,18 +590,18 @@ export default function DailyWagerPage() {
                             </div>
                           </div>
                           {isClockedIn ? (
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
+                            <Button
+                              variant="outline"
+                              size="sm"
                               disabled
                               className="w-full text-emerald-600 border-emerald-200 bg-emerald-50"
                             >
                               <UserCheck className="w-4 h-4 mr-2" /> Clocked In
                             </Button>
                           ) : (
-                            <Button 
-                              variant="outline" 
-                              size="sm" 
+                            <Button
+                              variant="outline"
+                              size="sm"
                               className="w-full text-emerald-600 border-emerald-200 hover:bg-emerald-50"
                               onClick={() => handleDailyWorkerClockIn(worker.id)}
                               disabled={submitting}
@@ -627,13 +627,13 @@ export default function DailyWagerPage() {
                   <Clock className="w-4 h-4 text-emerald-600" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-semibold">Today's Active Gate Entries</h2>
+                  <h2 className="text-lg font-semibold">Workers Attendance</h2>
                   <p className="text-xs text-muted-foreground">
                     {format(new Date(), "EEEE, MMMM do yyyy")} - {todayEntries.length} active
                   </p>
                 </div>
               </div>
-              
+
               <Card>
                 <Table>
                   <TableHeader className="bg-muted/50">
@@ -680,8 +680,8 @@ export default function DailyWagerPage() {
                             <Badge variant="outline" className="text-emerald-600 border-emerald-200 bg-emerald-50">• IN</Badge>
                           </TableCell>
                           <TableCell>
-                            <Button 
-                              variant="outline" 
+                            <Button
+                              variant="outline"
                               size="sm"
                               className="text-red-500 border-red-200 hover:bg-red-50"
                               onClick={() => handleClockOut(entry.id)}
@@ -790,19 +790,19 @@ export default function DailyWagerPage() {
                       Page {historyPage} of {historyTotalPages}
                     </p>
                     <div className="flex items-center gap-2">
-                      <Button 
-                        variant="outline" 
+                      <Button
+                        variant="outline"
                         size="sm"
                         disabled={historyPage <= 1 || submitting}
                         onClick={() => fetchHistory(historyPage - 1, historyLimit, searchTerm, false)}
                       >
                         <ChevronLeft className="w-4 h-4 mr-1" /> Prev
                       </Button>
-                      
+
                       {renderPaginationRange()}
 
-                      <Button 
-                        variant="outline" 
+                      <Button
+                        variant="outline"
                         size="sm"
                         disabled={historyPage >= historyTotalPages || submitting}
                         onClick={() => fetchHistory(historyPage + 1, historyLimit, searchTerm, false)}
@@ -828,7 +828,7 @@ export default function DailyWagerPage() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <label className="text-sm font-medium">Worker Name</label>
-                      <Input 
+                      <Input
                         placeholder="Full Name"
                         value={editHistoryWorkerName}
                         onChange={(e) => setEditHistoryWorkerName(e.target.value)}
@@ -836,7 +836,7 @@ export default function DailyWagerPage() {
                     </div>
                     <div className="space-y-2">
                       <label className="text-sm font-medium">Phone Number</label>
-                      <Input 
+                      <Input
                         placeholder="10-digit number"
                         value={editHistoryWorkerPhone}
                         onChange={(e) => handlePhoneChange(e, setEditHistoryWorkerPhone)}
@@ -846,7 +846,7 @@ export default function DailyWagerPage() {
                   </div>
                   <div className="space-y-2">
                     <label className="text-sm font-medium">Date</label>
-                    <Input 
+                    <Input
                       type="date"
                       value={editHistoryDate}
                       onChange={(e) => setEditHistoryDate(e.target.value)}
@@ -855,7 +855,7 @@ export default function DailyWagerPage() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-2">
                       <label className="text-sm font-medium">Clock In Time</label>
-                      <Input 
+                      <Input
                         type="time"
                         value={editHistoryClockIn}
                         onChange={(e) => setEditHistoryClockIn(e.target.value)}
@@ -863,7 +863,7 @@ export default function DailyWagerPage() {
                     </div>
                     <div className="space-y-2">
                       <label className="text-sm font-medium">Clock Out Time</label>
-                      <Input 
+                      <Input
                         type="time"
                         value={editHistoryClockOut}
                         onChange={(e) => setEditHistoryClockOut(e.target.value)}

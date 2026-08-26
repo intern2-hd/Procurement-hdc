@@ -357,6 +357,11 @@ def send_transfer(user_id, user_role, transfer_id):
                                     incomplete.append("Tally Entry")
                                 else:
                                     completed.append("Tally Entry")
+                                    
+                                if link.has_variance and not link.is_variance_resolved:
+                                    incomplete.append("Variance Resolution")
+                                elif link.has_variance and link.is_variance_resolved:
+                                    completed.append("Variance Resolution")
 
                                 if incomplete:
                                     product = product_map.get(sku_id)

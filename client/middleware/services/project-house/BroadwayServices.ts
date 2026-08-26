@@ -101,7 +101,7 @@ export class BroadwayServices {
         return __request(OpenAPI, {
             method: "GET",
             url: `/project/broadway/download-broadway-excel/${file_id}`,
-            responseType: "blob",
+
             errors: {
                 500: "Internal Server Error",
                 404: "Excel not found",

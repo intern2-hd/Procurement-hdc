@@ -427,8 +427,9 @@ export default function SKUCompletionQtyEditor({
     }
 
     const SPECIAL_USER_ID = 225;
+    const PRODUCTION_SPECIAL_USER_ID = 116;
 
-    return currentUserRole === ADMIN_ROLE || currentUserId === SPECIAL_USER_ID;
+    return currentUserRole === ADMIN_ROLE || currentUserId === SPECIAL_USER_ID || currentUserId === PRODUCTION_SPECIAL_USER_ID;
   }, [
     isTerminalStatus,
     isLocked,
