@@ -38,7 +38,7 @@ class BroadwayFile(db.Model):
     courier_charges_added_at = db.Column(db.DateTime, nullable=True)
     security_otp = db.Column(db.String(20), nullable=True)
     otp_generated_at = db.Column(db.DateTime, nullable=True)
-    remaining_qty_remark = db.Column(db.String(500), nullable=True)  # Reason for remaining unpacked qty at dispatch
+    remaining_qty_remark = db.Column(db.String(1000), nullable=True)  # Reason for remaining unpacked qty at dispatch
 
     # Order and Shipping details
     order_number = db.Column(db.String(100), nullable=True)
