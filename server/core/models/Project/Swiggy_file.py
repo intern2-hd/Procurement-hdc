@@ -73,7 +73,7 @@ class SwiggyPOFile(db.Model):
     otp_generated_at = db.Column(db.DateTime, nullable=True)
 
     # Remark explaining why some PO qty was not packed in cartons before dispatch
-    remaining_qty_remark = db.Column(db.String(500), nullable=True)
+    remaining_qty_remark = db.Column(db.String(1000), nullable=True)
 
     # ---------------- GENERATED EXCEL ----------------
     generated_excel_url = db.Column(db.String(500), nullable=True)
