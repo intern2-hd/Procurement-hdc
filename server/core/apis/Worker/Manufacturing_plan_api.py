@@ -651,11 +651,28 @@ def get_bom_status(user_id, user_role):
             for row in prod_progress
         }
 
+        # 3. Fetch tally_entry_complete status for SFG components in this plan
+        tally_done_links = (
+            db.session.query(ManufacturingTicketLink.sku_id)
+            .filter(
+                ManufacturingTicketLink.plan_id == plan_id,
+                ManufacturingTicketLink.sku_id.in_(component_ids),
+                ManufacturingTicketLink.tally_entry_complete == True,
+            )
+            .distinct()
+            .all()
+        )
+        tally_done_sfg_ids = {row[0] for row in tally_done_links}
+
         result = []
         for bom in bom_items:
             c_id = bom.component_id
             c_sku = bom.component.sku if bom.component else "Unknown"
             c_name = bom.component.name if bom.component else "Unknown"
+
+            # --- Stock & Type fields for frontend lock logic ---
+            c_available_stock = int(bom.component.available_stock or 0) if bom.component else 0
+            c_product_type = bom.component.type.value if (bom.component and bom.component.type) else None
 
             issued_data = issue_map.get(c_id, {"issued": 0.0, "extra": 0.0})
             prod_data = prod_map.get(c_id, {"planned": 0.0, "produced": 0.0})
@@ -664,7 +681,9 @@ def get_bom_status(user_id, user_role):
             # If prod_data["planned"] > 0, it means it's an SFG being produced in this plan.
             is_produced = False
             prod_status_text = "N/A (Raw Material)"
-            if prod_data["planned"] > 0:
+            has_batch_in_plan = prod_data["planned"] > 0  # True = a batch exists for this SFG in this plan
+            sfg_tally_complete = c_id in tally_done_sfg_ids  # True = tally submitted → FG batch is unblocked
+            if has_batch_in_plan:
                 is_produced = prod_data["produced"] >= prod_data["planned"]
                 prod_status_text = (
                     f"{prod_data['produced']} / {prod_data['planned']} Produced"
@@ -678,6 +697,10 @@ def get_bom_status(user_id, user_role):
                     "sku_code": c_sku,
                     "product_name": c_name,
                     "qty_per_unit": bom.qty_per_unit,
+                    "available_stock": c_available_stock,
+                    "product_type": c_product_type,
+                    "has_batch_in_plan": has_batch_in_plan,
+                    "sfg_tally_complete": sfg_tally_complete,
                     "raw_material_issued": issued_data["issued"] > 0,
                     "issued_qty": issued_data["issued"],
                     "is_extra_material_submitted": issued_data["extra"] > 0,
@@ -1159,6 +1182,135 @@ def create_production_dispatch(user_id, user_role):
 
         if not plan_id or not items_to_process:
             return APIResponse.respond({"error": "Missing Plan ID or Items list"}, 400)
+
+        # ─────────────────────────────────────────────────────────────────────
+        # 🔒 SFG BATCH LOCK VALIDATION (tally_entry_complete gate)
+        #
+        # For every FG SKU being batched, check ALL its SFG BOM components.
+        # A SFG component passes only when tally_entry_complete = True on its
+        # ManufacturingTicketLink in this plan. All violations across ALL
+        # selected FG SKUs are collected and returned in one 409 response
+        # so the user sees the full pre-flight report at once.
+        # ─────────────────────────────────────────────────────────────────────
+        from core.models.product.BOMMaterial import BOMMaterial
+        from core.models.product.product import TypeEnum
+
+        lock_violations = []   # { fg_sku, fg_sku_id, sfg_sku, sfg_name, available_stock, lock_reason }
+        locked_fg_ids = set()  # FG SKUs that have violations (will be excluded from batch)
+        clean_fg_ids = set()   # FG SKUs that are clear to batch
+
+        for item in items_to_process:
+            sku_id = item.get("sku_id")
+            is_sfg_flag = item.get("is_sfg", False)
+            if not sku_id or is_sfg_flag:
+                continue  # Skip SFG sub-batch items
+
+            # Only validate plan FG items
+            monthly_item = ManufacturingPlanItem.query.filter_by(
+                plan_id=plan_id, sku_id=sku_id
+            ).first()
+            if not monthly_item:
+                continue
+
+            # Fetch SFG type BOM components
+            sfg_bom_items = (
+                db.session.query(BOMMaterial)
+                .join(Product, Product.id == BOMMaterial.component_id)
+                .filter(
+                    BOMMaterial.parent_id == sku_id,
+                    Product.type == TypeEnum.semi_finished,
+                )
+                .all()
+            )
+
+            if not sfg_bom_items:
+                # No SFG in BOM → this FG is always safe to batch
+                clean_fg_ids.add(sku_id)
+                continue
+
+            sfg_component_ids = [b.component_id for b in sfg_bom_items]
+
+            # Find SFG links with tally_entry_complete = True in this plan
+            tally_done_sfg_ids = set(
+                row[0]
+                for row in db.session.query(ManufacturingTicketLink.sku_id)
+                .filter(
+                    ManufacturingTicketLink.plan_id == plan_id,
+                    ManufacturingTicketLink.sku_id.in_(sfg_component_ids),
+                    ManufacturingTicketLink.tally_entry_complete == True,
+                )
+                .distinct()
+                .all()
+            )
+
+            # Find SFG IDs that have ANY batch (tally may or may not be done)
+            batched_sfg_ids = set(
+                row[0]
+                for row in db.session.query(DispatchManifest.product_id)
+                .join(ProductionDispatch, ProductionDispatch.id == DispatchManifest.dispatch_id)
+                .filter(
+                    ProductionDispatch.plan_id == plan_id,
+                    DispatchManifest.product_id.in_(sfg_component_ids),
+                )
+                .distinct()
+                .all()
+            )
+
+            parent_product = db.session.get(Product, sku_id)
+            fg_sku_code = parent_product.sku if parent_product else str(sku_id)
+
+            fg_has_violation = False
+            for bom in sfg_bom_items:
+                component = bom.component
+                sfg_stock = int(component.available_stock or 0) if component else 0
+                tally_done = bom.component_id in tally_done_sfg_ids
+                has_batch = bom.component_id in batched_sfg_ids
+
+                if sfg_stock > 0 or tally_done:
+                    continue  # ✅ Cleared via existing stock or completed tally entry
+
+                # Determine the specific reason for the block
+                if not has_batch:
+                    lock_reason = "no_batch"       # No batch created yet
+                else:
+                    lock_reason = "tally_pending"  # Batch exists but tally not done
+
+                lock_violations.append({
+                    "fg_sku": fg_sku_code,
+                    "fg_sku_id": sku_id,
+                    "sfg_sku": component.sku if component else str(bom.component_id),
+                    "sfg_name": component.name if component else "Unknown",
+                    "available_stock": sfg_stock,
+                    "lock_reason": lock_reason,
+                })
+                fg_has_violation = True
+
+            if fg_has_violation:
+                locked_fg_ids.add(sku_id)
+            else:
+                clean_fg_ids.add(sku_id)
+
+        if lock_violations:
+            # Build per-FG summary for the pre-flight dialog
+            fg_summary = {}
+            for v in lock_violations:
+                fg_summary.setdefault(v["fg_sku"], []).append(v)
+
+            violation_summary = "; ".join(
+                f"{fg}: {', '.join(v['sfg_sku'] for v in issues)} ({[v['lock_reason'] for v in issues]})"
+                for fg, issues in fg_summary.items()
+            )
+            return APIResponse.respond(
+                {
+                    "error": "SFG_BATCH_LOCK",
+                    "message": f"Pre-flight check failed for {len(locked_fg_ids)} SKU(s). {violation_summary}",
+                    "violations": lock_violations,
+                    "locked_fg_ids": list(locked_fg_ids),
+                    "ready_fg_ids": list(clean_fg_ids),
+                },
+                409,
+            )
+        # ─────────────────────────────────────────────────────────────────────
 
         # 1. Update the Parent Manufacturing Plan Status
         main_plan = ManufacturingPlan.query.get(plan_id)
@@ -2504,11 +2656,12 @@ def _evaluate_manifest_variance(manifest, links):
             theoretical = qpu * parent_qty_to_make
             actual_used = actual_map.get(bom.component_id, 0.0)
             
-            t_sum += theoretical
-            
             if bom.component_id in bom_dict:
                 shortfall = max(0.0, float(theoretical) - float(actual_used))
+                t_sum += (theoretical - shortfall)
                 t_sum += get_theo_sum(bom.component_id, shortfall, visited.copy())
+            else:
+                t_sum += theoretical
         return t_sum
 
     total_theoretical = get_theo_sum(manifest.product_id, manifest.planned_qty or 0.0)
@@ -3214,6 +3367,37 @@ def get_tally_analysis(user_id, user_role, manifest_id):
                     report.extend(sub_report)
             return report
 
+        bom_entries_all = BOMMaterial.query.all()
+        bom_dict = {}
+        for entry in bom_entries_all:
+            bom_dict.setdefault(entry.parent_id, []).append(entry)
+
+        def get_theo_sum(p_id, parent_qty_to_make, visited=None):
+            if visited is None:
+                visited = set()
+            if p_id in visited:
+                return 0
+            visited.add(p_id)
+            t_sum = 0
+            for bom in bom_dict.get(p_id, []):
+                qpu = bom.qty_per_unit or 1.0
+                theoretical = qpu * parent_qty_to_make
+                actual_used = actual_map.get(bom.component_id, 0.0)
+                
+                if bom.component_id in bom_dict:
+                    shortfall = max(0.0, float(theoretical) - float(actual_used))
+                    t_sum += (theoretical - shortfall)
+                    t_sum += get_theo_sum(bom.component_id, shortfall, visited.copy())
+                else:
+                    t_sum += theoretical
+            return t_sum
+
+        total_theoretical = get_theo_sum(parent_product_id, planned_qty)
+        total_actual = sum(actual_map.values())
+        total_variance_percentage = 0
+        if total_theoretical > 0:
+            total_variance_percentage = ((total_actual - total_theoretical) / total_theoretical) * 100
+
         tally_report = explode_bom(parent_product_id, planned_qty)
 
         return APIResponse.respond(
@@ -3228,6 +3412,10 @@ def get_tally_analysis(user_id, user_role, manifest_id):
                 "tally_voucher_no": tally_voucher_no,
                 "is_tally_complete": is_tally_complete,
                 "variance_remarks": manifest.variance_remarks if manifest else None,
+                "has_variance": ledger_entry.has_variance if ledger_entry else False,
+                "total_variance_percentage": total_variance_percentage,
+                "total_actual": total_actual,
+                "total_theoretical": total_theoretical,
             },
             200,
         )
@@ -3262,6 +3450,22 @@ def submit_tally_voucher(user_id, user_role):
         link.tally_voucher_no = voucher_no
         link.tally_entry_complete = True
         
+        # Evaluate Variance again just to be sure
+        manifest = DispatchManifest.query.filter_by(
+            dispatch_id=link.daily_plan_id, product_id=link.sku_id
+        ).first()
+        if manifest:
+            _evaluate_manifest_variance(manifest, [link])
+
+        # ── Auto-complete QC + Vinculum for SFG batches ──
+        # When a Semi-Finished Good tally is submitted, these steps are automatic
+        # (SFGs don't go to Vinculum or QC as standalone products)
+        from core.models.product.product import TypeEnum
+        sfg_product = db.session.get(Product, link.sku_id)
+        if sfg_product and sfg_product.type == TypeEnum.semi_finished:
+            link.is_qc_complete = True
+            link.is_vinculum_updated = True
+
         # Evaluate Variance again just to be sure
         manifest = DispatchManifest.query.filter_by(
             dispatch_id=link.daily_plan_id, product_id=link.sku_id

@@ -707,15 +707,25 @@ export default function MfgWorkflowTable({
                   </TableHead>
                 ))}
 
-                {!activeTab.startsWith("sfg_") && [
+                {[
                   "BOM Procure",
                   "BOM Tally",
                   "Tally Entry",
+                ].map((head, i) => (
+                  <TableHead
+                    key={`opt-bom-${i}`}
+                    className="text-white text-center font-black uppercase text-[9px]"
+                  >
+                    {head}
+                  </TableHead>
+                ))}
+
+                {!activeTab.startsWith("sfg_") && [
                   "QC",
                   "Vinculum",
                 ].map((head, i) => (
                   <TableHead
-                    key={`opt-${i}`}
+                    key={`opt-qc-${i}`}
                     className="text-white text-center font-black uppercase text-[9px]"
                   >
                     {head}
@@ -739,7 +749,7 @@ export default function MfgWorkflowTable({
                   <TableCell
                     colSpan={
                       activeTab.startsWith("sfg_")
-                        ? 11
+                        ? 14
                         : activeTab === "completed"
                         ? 16
                         : 17
@@ -984,10 +994,6 @@ export default function MfgWorkflowTable({
                       <StatusCell value={row.is_extra_material_submitted} />
                     </TableCell>
 
-                    {!activeTab.startsWith("sfg_") && (
-                      <>
-
-
                         {/* BOM PROCURE */}
                         <TableCell className="bg-indigo-50/30 dark:bg-indigo-900/10">
                           <Link href={`/worker-task-master/BomMaterialPannel/${row.id}`}>
@@ -1038,6 +1044,8 @@ export default function MfgWorkflowTable({
                           </div>
                         </TableCell>
 
+                    {!activeTab.startsWith("sfg_") && (
+                      <>
                         {/* QC */}
                         <TableCell>
                           <StatusCell

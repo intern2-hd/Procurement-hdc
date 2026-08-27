@@ -118,14 +118,10 @@ export default function TallyEntryDialog({ manifestId, ledgerId, isOpen, onClose
   const report = data?.tally_report || [];
   const isComplete = data?.is_tally_complete;
 
-  const totalTheoretical = report.reduce((sum: number, item: any) => {
-    // Exclude theoretical quantity if actual consumption is 0 
-    // to prevent artificial negative variance (fake savings) from unissued items
-    return item.actual_consumption > 0 ? sum + item.theoretical_qty : sum;
-  }, 0);
-  const totalActual = report.reduce((sum: number, item: any) => sum + item.actual_consumption, 0);
-  const totalVariancePct = totalTheoretical > 0 ? ((totalActual - totalTheoretical) / totalTheoretical) * 100 : 0;
-  const isVarianceOutliers = totalActual > 0 && (totalVariancePct > 5 || totalVariancePct < -5);
+  const totalTheoretical = data?.total_theoretical || 0;
+  const totalActual = data?.total_actual || 0;
+  const totalVariancePct = data?.total_variance_percentage || 0;
+  const isVarianceOutliers = data?.has_variance || false;
   const hasVarianceRemark = !!data?.variance_remarks;
   const isBlockedDueToVariance = isVarianceOutliers && !hasVarianceRemark;
 
