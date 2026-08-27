@@ -3449,6 +3449,13 @@ def submit_tally_voucher(user_id, user_role):
         # Update the status
         link.tally_voucher_no = voucher_no
         link.tally_entry_complete = True
+        
+        # Evaluate Variance again just to be sure
+        manifest = DispatchManifest.query.filter_by(
+            dispatch_id=link.daily_plan_id, product_id=link.sku_id
+        ).first()
+        if manifest:
+            _evaluate_manifest_variance(manifest, [link])
 
         # ── Auto-complete QC + Vinculum for SFG batches ──
         # When a Semi-Finished Good tally is submitted, these steps are automatic

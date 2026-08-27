@@ -69,7 +69,7 @@ class AmazonFBAFile(db.Model):
     
     security_otp = db.Column(db.String(10), nullable=True)
     otp_generated_at = db.Column(db.DateTime, nullable=True)
-    remaining_qty_remark = db.Column(db.String(500), nullable=True)  # Reason for remaining unpacked qty at dispatch
+    remaining_qty_remark = db.Column(db.String(1000), nullable=True)  # Reason for remaining unpacked qty at dispatch
 
 
     # Relationships
