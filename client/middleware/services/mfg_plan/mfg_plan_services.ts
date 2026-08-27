@@ -203,6 +203,8 @@ public static updatePlanItems(
             errors: {
                 400: "Invalid Quantity or Missing Data",
                 404: "Plan or SKU Not Found",
+                // NOTE: 409 is intentionally NOT listed here — we handle SFG_BATCH_LOCK
+                // via the generic !result.ok path which preserves error.body (full JSON payload).
                 500: "Internal Server Error",
             },
         });

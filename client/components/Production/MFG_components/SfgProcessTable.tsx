@@ -2,11 +2,13 @@
 
 import React, { useState } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { CheckCircle2, Factory, Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { CheckCircle2, Factory, Loader2, ShieldAlert, ClipboardCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { Input } from "@/components/ui/input";
+import TallyEntryDialog from "./TallyMfgSkuEntryDialog";
 
 interface SfgProcessTableProps {
   data: any[];
@@ -32,6 +34,22 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
   const [dailyPlanName, setDailyPlanName] = useState("");
   const [isCreatingBatch, setIsCreatingBatch] = useState(false);
   const [customBatchQtys, setCustomBatchQtys] = useState<Record<string, number>>({});
+
+  // Tally dialog state
+  const [tallyManifestId, setTallyManifestId] = useState<number | null>(null);
+  const [tallyLedgerId, setTallyLedgerId] = useState<number | null>(null);
+  const [isTallyOpen, setIsTallyOpen] = useState(false);
+
+  const openTallyDialog = (manifestId: number | null, ledgerId: number) => {
+    setTallyManifestId(manifestId);
+    setTallyLedgerId(ledgerId);
+    setIsTallyOpen(true);
+  };
+
+  // Count rows needing tally (production done but tally not yet submitted)
+  const tallyPendingCount = data.filter(
+    (row) => row.is_production_complete && !row.tally_production_entry
+  ).length;
 
   const handleCreateDailyBatch = async () => {
     if (selectedIds.length === 0) {
@@ -80,8 +98,30 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
   };
 
   return (
-    <div className="space-y-6">
-      
+    <div className="space-y-4">
+
+      {/* ── Tally Pending Warning Banner ── */}
+      {tallyPendingCount > 0 && (
+        <div className="flex items-center gap-3 bg-amber-50 border border-amber-200 rounded-2xl px-5 py-3.5">
+          <div className="p-2 bg-amber-100 rounded-xl shrink-0">
+            <ShieldAlert className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-black uppercase tracking-widest text-amber-700 mb-0.5">
+              Tally Entry Required
+            </p>
+            <p className="text-xs font-semibold text-amber-600 leading-relaxed">
+              <span className="font-black text-amber-800">{tallyPendingCount} SFG batch{tallyPendingCount > 1 ? "es have" : " has"} completed production</span> but Tally Entry is still pending.
+              Submit tally to unlock the parent FG batch.
+            </p>
+          </div>
+          <Badge className="bg-amber-500 text-white hover:bg-amber-500 border-none font-black text-sm px-3 py-1 shrink-0">
+            {tallyPendingCount}
+          </Badge>
+        </div>
+      )}
+
+      {/* ── Batch Creation Bar ── */}
       <div className="bg-slate-50 dark:bg-slate-900/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg">
@@ -111,6 +151,7 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
         </div>
       </div>
 
+      {/* ── Table ── */}
       <div className="rounded-[1.6rem] overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shadow-2xl">
         <div className="overflow-x-auto">
           <Table>
@@ -135,17 +176,21 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
                 <TableHead className="text-center text-white font-black uppercase text-[10px] tracking-widest">RM Issued</TableHead>
                 <TableHead className="text-center text-white font-black uppercase text-[10px] tracking-widest">Extra RM</TableHead>
                 <TableHead className="text-center text-white font-black uppercase text-[10px] tracking-widest">Prod Complete</TableHead>
+                {/* NEW: Tally Entry column */}
+                <TableHead className="text-center text-white font-black uppercase text-[10px] tracking-widest bg-amber-900/30">Tally Entry</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.map((row) => {
                 const isSelected = selectedIds.includes(row.id);
+                const needsTally = row.is_production_complete && !row.tally_production_entry;
                 return (
                   <TableRow 
                     key={row.id} 
                     className={cn(
                       "transition-colors", 
-                      isSelected ? "bg-indigo-50/50 dark:bg-indigo-900/10" : "hover:bg-slate-50 dark:hover:bg-slate-900/50"
+                      isSelected ? "bg-indigo-50/50 dark:bg-indigo-900/10" : "hover:bg-slate-50 dark:hover:bg-slate-900/50",
+                      needsTally ? "bg-amber-50/30 dark:bg-amber-900/5" : ""
                     )}
                   >
                     <TableCell className="text-center">
@@ -199,12 +244,44 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
                     <TableCell><StatusCell value={row.is_material_issued} /></TableCell>
                     <TableCell><StatusCell value={row.is_extra_material_submitted} /></TableCell>
                     <TableCell><StatusCell value={row.is_production_complete} /></TableCell>
+
+                    {/* Tally Entry cell */}
+                    <TableCell className="text-center bg-amber-50/20 dark:bg-amber-900/5">
+                      {row.tally_production_entry ? (
+                        // Tally done
+                        <div className="flex flex-col items-center gap-1">
+                          <div className="bg-emerald-600 rounded-md p-1 shadow-md">
+                            <CheckCircle2 className="h-4 w-4 text-white" strokeWidth={3} />
+                          </div>
+                          <span className="text-[8px] font-black uppercase text-emerald-600 tracking-wider">Done</span>
+                        </div>
+                      ) : row.is_production_complete ? (
+                        // Production done, tally pending → show pulsing button
+                        <button
+                          onClick={() => openTallyDialog(row.manifest_id, row.id)}
+                          className="flex flex-col items-center gap-1 group"
+                          title="Submit Tally Entry"
+                        >
+                          <div className="bg-amber-500 animate-pulse rounded-md p-1 shadow-md group-hover:bg-amber-600 transition-colors">
+                            <ClipboardCheck className="h-4 w-4 text-white" strokeWidth={3} />
+                          </div>
+                          <span className="text-[8px] font-black uppercase text-amber-600 tracking-wider group-hover:text-amber-700">
+                            Enter
+                          </span>
+                        </button>
+                      ) : (
+                        // Not yet produced
+                        <div className="flex justify-center">
+                          <div className="h-6 w-6 rounded-md border-2 border-slate-200 dark:border-slate-700" />
+                        </div>
+                      )}
+                    </TableCell>
                   </TableRow>
                 );
               })}
               {data.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={9} className="text-center py-12 text-slate-500 font-semibold text-sm">
+                  <TableCell colSpan={10} className="text-center py-12 text-slate-500 font-semibold text-sm">
                     No Sub-Assemblies found for active plans.
                   </TableCell>
                 </TableRow>
@@ -213,6 +290,17 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
           </Table>
         </div>
       </div>
+
+      {/* ── Tally Entry Dialog ── */}
+      <TallyEntryDialog
+        manifestId={tallyManifestId}
+        ledgerId={tallyLedgerId}
+        isOpen={isTallyOpen}
+        onClose={() => {
+          setIsTallyOpen(false);
+          if (refetch) refetch();
+        }}
+      />
     </div>
   );
 }
