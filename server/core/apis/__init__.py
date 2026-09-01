@@ -93,6 +93,7 @@ from core.apis.project.carton_packaging import carton_packaging_resources
 from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
 from core.apis.security.daily_wager_api import daily_wager_resources
 from core.apis.project.Task_management import task_management_api
+from core.apis.reports import reports_bp
 
 ALL_API_ROUTES = [
     (task_management_api, "/task-management"),
@@ -166,4 +167,5 @@ ALL_API_ROUTES = [
     (carton_packaging_resources, "/project/carton"),
     (Broadway_file_processing_resources, "/project/broadway"),
     (daily_wager_resources, "/security/daily-wager"),
+    (reports_bp, "/api/reports"),
 ]

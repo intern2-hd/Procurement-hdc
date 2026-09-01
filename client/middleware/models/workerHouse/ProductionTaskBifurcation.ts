@@ -14,7 +14,17 @@ export type ProductionTask = {
   assigned_qty: number;
   completed_qty: number;
 
-  status: "assigned" | "in_progress" | "completed";
+  status: "assigned" | "in_progress" | "completed" | "paused";
 
   created_at: string;
+
+  flow_type?: "parallel" | "sequential";
+  group_id?: string | null;
+  step_number?: number;
+  is_last_stage?: boolean;
+  total_seconds?: number;
+
+  // Worker replacement tracking
+  is_replaced?: boolean;
+  replaced_at?: string | null;
 };
