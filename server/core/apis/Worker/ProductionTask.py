@@ -21,10 +21,10 @@ from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 import json
 from core.libs import helpers
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, aliased
 from datetime import datetime, timedelta
 from core.models.Worker.TaskSession import TaskSession
-from sqlalchemy import func, Date, cast, case, or_
+from sqlalchemy import func, Date, cast, case, or_, and_, not_
 from core.models.Worker.ProductionRemarks import ProductionRemark
 from core.models.product.bombing import ProductBombing
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
@@ -522,10 +522,7 @@ def update_task_status(user_id, user_role, task_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@Production_Task_Routes.route("/admin/all-tasks", methods=["GET"], strict_slashes=False)
-@check_jwt
-@role_required([1, 2, 7, 10, 4])
-def get_admin_tasks(user_id, user_role):
+def _get_admin_tasks_impl(user_id, user_role, is_completed_view=False):
     try:
         worker_filter = request.args.get("worker_id")
         now = datetime.utcnow()
@@ -579,6 +576,28 @@ def get_admin_tasks(user_id, user_role):
             .join(User, ProductionTask.worker_id == User.id)
             .options(joinedload(ProductionTask.sku), joinedload(ProductionTask.worker))
         )
+
+        # 4. Partition by completed status
+        PT_sub = aliased(ProductionTask)
+        completed_group_subquery = (
+            db.session.query(PT_sub.id)
+            .filter(
+                PT_sub.group_id == ProductionTask.group_id,
+                PT_sub.is_last_stage == True,
+                PT_sub.status == "completed"
+            )
+            .exists()
+        )
+
+        is_completed_cond = or_(
+            and_(ProductionTask.flow_type != "sequential", ProductionTask.status == "completed"),
+            and_(ProductionTask.flow_type == "sequential", completed_group_subquery)
+        )
+
+        if is_completed_view:
+            query = query.filter(is_completed_cond)
+        else:
+            query = query.filter(not_(is_completed_cond))
 
         req_user = User.get_by_id(user_id)
         location = request.args.get("location")
@@ -635,6 +654,13 @@ def get_admin_tasks(user_id, user_role):
                     "created_at": (
                         task.created_at.isoformat() if task.created_at else None
                     ),
+                    "flow_type": task.flow_type,
+                    "group_id": task.group_id,
+                    "step_number": task.step_number,
+                    "is_last_stage": task.is_last_stage,
+                    "total_seconds": total_time,
+                    "is_replaced": task.is_replaced or False,
+                    "replaced_at": task.replaced_at.isoformat() if task.replaced_at else None,
                 }
             )
 
@@ -643,6 +669,20 @@ def get_admin_tasks(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Production_Task_Routes.route("/admin/all-tasks", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 4])
+def get_admin_tasks(user_id, user_role):
+    return _get_admin_tasks_impl(user_id, user_role, is_completed_view=False)
+
+
+@Production_Task_Routes.route("/admin/completed-tasks", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 4])
+def get_completed_tasks(user_id, user_role):
+    return _get_admin_tasks_impl(user_id, user_role, is_completed_view=True)
 
 
 @Production_Task_Routes.route(
@@ -1593,6 +1633,175 @@ def admin_manage_task(user_id, user_role, task_id):
                 },
                 200,
             )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+
+@Production_Task_Routes.route(
+    "/admin/replace-worker/<int:task_id>",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def admin_replace_worker(user_id, user_role, task_id):
+    """Replace the assigned worker for a production task.
+    No progress: simple worker_id swap.
+    Partial progress: old task flagged is_replaced=True, new task created with remaining qty.
+    """
+    try:
+        task = db.session.get(ProductionTask, task_id)
+        if not task:
+            return APIResponse.respond({"error": "Task not found"}, 404)
+
+        data = request.get_json()
+        new_worker_id = data.get("new_worker_id")
+        if not new_worker_id:
+            return APIResponse.respond({"error": "new_worker_id is required"}, 400)
+
+        new_worker = db.session.get(User, new_worker_id)
+        if not new_worker:
+            return APIResponse.respond({"error": "New worker not found"}, 404)
+
+        now = datetime.utcnow()
+
+        if task.status == "assigned" and (task.completed_qty or 0) == 0:
+            task.worker_id = new_worker_id
+            db.session.commit()
+            return APIResponse.respond(
+                {"status": "success", "message": f"Worker updated to {new_worker.name}"},
+                200,
+            )
+
+        active_session = TaskSession.query.filter_by(task_id=task_id, status="active").first()
+        if active_session:
+            active_session.status = "paused"
+            active_session.end_time = now
+            duration = now - active_session.start_time
+            active_session.total_seconds = int(duration.total_seconds())
+            task.status = "paused"
+
+        task.is_replaced = True
+        task.replaced_at = now
+
+        remaining_qty = max((task.assigned_qty or 0) - (task.completed_qty or 0), 0)
+
+        new_task = ProductionTask(
+            mfg_link_id=task.mfg_link_id,
+            ticket_id=task.ticket_id,
+            sku_id=task.sku_id,
+            worker_id=new_worker_id,
+            assigned_qty=remaining_qty if remaining_qty > 0 else task.assigned_qty,
+            completed_qty=0,
+            status="assigned",
+            priority=task.priority,
+            work_type=task.work_type,
+            flow_type=task.flow_type,
+            group_id=task.group_id,
+            step_number=task.step_number,
+            is_last_stage=task.is_last_stage,
+            is_replaced=False,
+        )
+        db.session.add(new_task)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "status": "success",
+                "message": f"Worker replaced with {new_worker.name}. Old progress preserved.",
+                "new_task_id": new_task.id,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Production_Task_Routes.route(
+    "/admin/convert-to-sequential/<int:task_id>",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def admin_convert_to_sequential(user_id, user_role, task_id):
+    """
+    Convert a normal/parallel task (in any state: pending, in_progress, paused, completed)
+    to a sequential flow or add additional sequential worker steps to an existing sequential flow.
+    Preserves same mfg_link_id for all newly created worker tasks.
+    """
+    try:
+        task = db.session.get(ProductionTask, task_id)
+        if not task:
+            return APIResponse.respond({"error": "Task not found"}, 404)
+
+        data = request.get_json() or {}
+        worker_ids = data.get("worker_ids", [])
+        if not worker_ids or not isinstance(worker_ids, list):
+            return APIResponse.respond({"error": "worker_ids list is required"}, 400)
+
+        # 1. Determine group_id and current max step number
+        if task.flow_type == "sequential" and task.group_id:
+            group_id = task.group_id
+            existing_tasks = ProductionTask.query.filter_by(group_id=group_id).all()
+            max_step = max([t.step_number or 1 for t in existing_tasks], default=1)
+            # Set all existing tasks in group to is_last_stage = False
+            for t in existing_tasks:
+                t.is_last_stage = False
+        else:
+            # Converting a parallel/normal task to sequential
+            group_id = str(task.id)
+            task.flow_type = "sequential"
+            task.group_id = group_id
+            task.step_number = 1
+            task.is_last_stage = False
+            max_step = 1
+
+        # 2. Create new sequential worker tasks
+        created_tasks = []
+        for idx, w_id in enumerate(worker_ids):
+            worker_obj = db.session.get(User, w_id)
+            if not worker_obj:
+                continue
+
+            step_num = max_step + idx + 1
+            is_last = (idx == len(worker_ids) - 1)
+
+            new_task = ProductionTask(
+                mfg_link_id=task.mfg_link_id,  # Requirement: use the same mfg_link_id for all new workers
+                ticket_id=task.ticket_id,
+                sku_id=task.sku_id,
+                worker_id=w_id,
+                assigned_qty=task.assigned_qty,
+                completed_qty=0,
+                status="assigned",
+                priority=task.priority,
+                work_type=task.work_type,
+                flow_type="sequential",
+                group_id=group_id,
+                step_number=step_num,
+                is_last_stage=is_last,
+                is_replaced=False,
+            )
+            db.session.add(new_task)
+            created_tasks.append(new_task)
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "status": "success",
+                "message": f"Successfully converted task to sequential and added {len(created_tasks)} worker(s).",
+                "group_id": group_id,
+            },
+            200,
+        )
 
     except Exception as e:
         db.session.rollback()

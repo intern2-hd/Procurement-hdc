@@ -60,6 +60,17 @@ export class ProductionTaskServices {
       },
     });
   }
+  public static getAdminCompletedTasks(location?: string): CancelablePromise<ProductionTask[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/productionTask/admin/completed-tasks`,
+      query: { location },
+      errors: {
+        403: `Forbidden`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
   
 
   public static getSkuRemarks(
@@ -339,5 +350,65 @@ public static updateTaskProgressQty(
     });
   }
 
+  /**
+   * Get list of available production workers for assignment/replacement.
+   */
+  public static getWorkerList(location?: string): CancelablePromise<Array<{
+    id: number;
+    name: string;
+    email: string;
+    phone_number: string;
+    department: string | null;
+    location: string;
+  }>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/user/worker-list`,
+      query: { location },
+      errors: {
+        403: `Forbidden`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+  /**
+   * Admin: Replace the worker for a task.
+   * - If no progress (assigned, 0 qty): swaps worker in place.
+   * - If started: flags old task as replaced, creates new task with remaining qty.
+   */
+  public static replaceWorker(taskId: number, new_worker_id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/productionTask/admin/replace-worker/${taskId}`,
+      body: { new_worker_id },
+      errors: {
+        400: `Bad Request`,
+        404: `Task or worker not found`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
+  /**
+   * Admin: Convert a normal task to sequential or add sequential worker steps to an existing sequential flow.
+   * Uses same mfg_link_id for all newly created worker tasks.
+   */
+  public static convertToSequential(taskId: number, workerIds: number[]): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/productionTask/admin/convert-to-sequential/${taskId}`,
+      body: { worker_ids: workerIds },
+      errors: {
+        400: `Bad Request`,
+        404: `Task not found`,
+        500: `Internal Server Error`,
+      },
+    });
+  }
+
 }
+
+
+
 
