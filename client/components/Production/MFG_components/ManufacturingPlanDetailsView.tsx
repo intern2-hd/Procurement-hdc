@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,13 +19,18 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+} from "@/components/ui/dialog";
 import { 
   Edit3, Save, X, Image as ImageIcon, 
   FileUp, Loader2, CheckCircle2, Factory, ListChecks,
   PackagePlus, Type, FileStack, AlertCircle, Info,
   ClipboardList,
   UserCheck,
-  ChevronDown, ChevronUp, Boxes, Trash2
+  ChevronDown, ChevronUp, Boxes, Trash2,
+  Lock, ShieldAlert, Package, Layers
 } from "lucide-react";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
@@ -49,6 +54,14 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
   const [sfgSelectedIds, setSfgSelectedIds] = useState<number[]>([]);
   const [sfgCustomBatchQtys, setSfgCustomBatchQtys] = useState<Record<number, number>>({});
   const [expandedRows, setExpandedRows] = useState([]);
+  // --- SFG Lock State: { [skuId]: BomComponent[] } — populated by BOMStatusTable callbacks ---
+  const [lockedFgItems, setLockedFgItems] = useState<Record<number, any[]>>({});
+  // --- Lock Dialog ---
+  const [lockDialogInfo, setLockDialogInfo] = useState<{
+    violations: any[];
+    lockedFgIds: number[];
+    readyFgIds: number[];
+  } | null>(null);
 
   // --- Helpers ---
   const selectableItems = plan.items.filter(item => !item.is_fully_assigned);
@@ -153,7 +166,6 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
         .filter(i => selectedIds.includes(i.id))
         .map(i => ({
           sku_id: i.sku_id,
-          // 🚀 Logic: Use custom qty if entered, otherwise default to remaining_qty
           batch_qty: customBatchQtys[i.id] !== undefined ? customBatchQtys[i.id] : i.remaining_qty 
         }));
       
@@ -178,8 +190,18 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
       setCustomBatchQtys({});
       setSfgCustomBatchQtys({});
       onRefresh();
-    } catch (error) {
-      toast.error(error.message || "Failed to assign daily tasks");
+    } catch (error: any) {
+      const payload = error?.body?.data ?? error?.body ?? error;
+
+      if (payload?.error === "SFG_BATCH_LOCK" && Array.isArray(payload?.violations) && payload.violations.length > 0) {
+        setLockDialogInfo({
+          violations: payload.violations,
+          lockedFgIds: payload.locked_fg_ids || [],
+          readyFgIds: payload.ready_fg_ids || [],
+        });
+      } else {
+        toast.error(payload?.message || error?.message || "Failed to create batch");
+      }
     } finally {
       setIsCreatingBatch(false);
     }
@@ -325,15 +347,29 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                   return (
                     <React.Fragment key={item.id}>
                     <TableRow 
-                      className={`h-24 transition-colors ${isSelected ? 'bg-indigo-50/30' : ''} ${isComplete ? 'opacity-50 bg-slate-50' : ''}`}
+                      className={`h-24 transition-colors ${isSelected ? 'bg-indigo-50/30' : ''} ${isComplete ? 'opacity-50 bg-slate-50' : ''} ${lockedFgItems[item.sku_id]?.length > 0 ? 'bg-rose-50/20' : ''}`}
                     >
                       <TableCell className="pl-8">
-                        <Checkbox 
-                          checked={isSelected} 
-                          onCheckedChange={() => toggleSelect(item.id)} 
-                          disabled={isComplete || isEditing}
-                          className="h-5 w-5 rounded-md"
-                        />
+                        {lockedFgItems[item.sku_id]?.length > 0 ? (
+                          <button
+                            onClick={() => setLockDialogInfo({
+                              violations: lockedFgItems[item.sku_id],
+                              lockedFgIds: [item.sku_id],
+                              readyFgIds: []
+                            })}
+                            className="h-5 w-5 flex items-center justify-center text-rose-500 hover:text-rose-700 transition-colors"
+                            title="BOM material shortage — click to view details"
+                          >
+                            <Lock size={14} />
+                          </button>
+                        ) : (
+                          <Checkbox 
+                            checked={isSelected} 
+                            onCheckedChange={() => toggleSelect(item.id)} 
+                            disabled={isComplete || isEditing}
+                            className="h-5 w-5 rounded-md"
+                          />
+                        )}
                       </TableCell>
                       <TableCell>
                         <HoverCard>
@@ -372,6 +408,11 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                             ) : isPartial ? (
                               <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-none h-4 text-[8px] font-black uppercase tracking-widest px-2">Partial</Badge>
                             ) : null}
+                            {lockedFgItems[item.sku_id]?.length > 0 && (
+                              <Badge className="bg-rose-100 text-rose-600 hover:bg-rose-100 border-none h-4 text-[8px] font-black uppercase tracking-widest px-2 gap-0.5 flex items-center">
+                                <Lock size={7} className="mr-0.5" />BOM Short
+                              </Badge>
+                            )}
                           </div>
                           <span className="text-sm font-black text-slate-700 line-clamp-1 uppercase tracking-tight">{item.product_name}</span>
                         </div>
@@ -493,11 +534,18 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                         <TableCell colSpan={8} className="p-0 border-b border-indigo-100">
                               <BOMStatusTable 
                                 planId={plan.id} 
-                                skuId={item.sku_id} 
+                                skuId={item.sku_id}
+                                parentSkuCode={item.sku_code}
                                 sfgSelectedIds={sfgSelectedIds}
                                 setSfgSelectedIds={setSfgSelectedIds}
                                 sfgCustomBatchQtys={sfgCustomBatchQtys}
                                 setSfgCustomBatchQtys={setSfgCustomBatchQtys}
+                                onLockStatusChange={(skuId, shortages) => {
+                                  setLockedFgItems(prev => ({
+                                    ...prev,
+                                    [skuId]: shortages,
+                                  }));
+                                }}
                               />
                             </TableCell>
                       </TableRow>
@@ -514,7 +562,128 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
               <div className="flex items-center gap-2"><div className="h-2 w-2 rounded-full bg-indigo-500" /> Planned</div>
               <div className="flex items-center gap-2"><div className="h-2 w-2 rounded-full bg-green-500" /> Fully Assigned</div>
               <div className="flex items-center gap-2"><div className="h-2 w-2 rounded-full bg-amber-500" /> Partially Assigned</div>
+              <div className="flex items-center gap-2"><Lock size={8} className="text-rose-500" /> BOM Material Short — Create sub-batch first</div>
           </div>
+
+          {/* 🔴 BOM SHORTAGE & PRE-FLIGHT CHECKLIST DIALOG */}
+          <Dialog open={!!lockDialogInfo} onOpenChange={() => setLockDialogInfo(null)}>
+            <DialogContent className="max-w-xl rounded-3xl border-0 shadow-2xl p-0 overflow-hidden">
+              {/* Header */}
+              <div className="bg-gradient-to-br from-rose-600 to-rose-700 p-6 text-white">
+                <div className="flex items-center gap-3 mb-2">
+                  <div className="bg-white/20 p-2.5 rounded-2xl">
+                    <ShieldAlert className="h-6 w-6" />
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-black uppercase tracking-widest text-rose-200">Pre-flight Checklist Failed</p>
+                    <h2 className="text-xl font-black">
+                      {lockDialogInfo?.lockedFgIds.length || Object.keys(
+                        (lockDialogInfo?.violations || []).reduce((acc: any, v: any) => {
+                          acc[v.fg_sku] = true;
+                          return acc;
+                        }, {})
+                      ).length} SKU(s) Locked
+                    </h2>
+                  </div>
+                </div>
+                <p className="text-xs text-rose-100 font-medium leading-relaxed">
+                  Sub-assembly (SFG) requirements are incomplete. Each SFG component must have available stock or a completed Tally Entry in this plan before the parent FG batch can be dispatched.
+                </p>
+              </div>
+
+              {/* Body */}
+              <div className="p-6 space-y-4 max-h-[60vh] overflow-y-auto">
+                {Object.entries(
+                  (lockDialogInfo?.violations || []).reduce((acc: any, v: any) => {
+                    acc[v.fg_sku] = acc[v.fg_sku] || [];
+                    acc[v.fg_sku].push(v);
+                    return acc;
+                  }, {})
+                ).map(([fgSku, issues]: [string, any]) => (
+                  <div key={fgSku} className="rounded-2xl border border-rose-100 bg-rose-50/20 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Badge className="bg-rose-100 text-rose-700 hover:bg-rose-100 border-none font-black text-xs">
+                          {fgSku}
+                        </Badge>
+                        <span className="text-xs font-bold text-rose-600">
+                          {issues.length} Shortage{issues.length > 1 ? "s" : ""}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      {issues.map((s: any, idx: number) => (
+                        <div key={idx} className="flex items-center justify-between bg-white p-3 rounded-xl border border-rose-100">
+                          <div className="flex items-center gap-3">
+                            <div className="p-2 rounded-lg bg-purple-100 text-purple-700">
+                              <Layers size={14} />
+                            </div>
+                            <div>
+                              <p className="font-mono text-xs font-black text-slate-800">{s.sfg_sku}</p>
+                              <p className="text-[10px] font-semibold text-slate-500 truncate max-w-[200px]">{s.sfg_name}</p>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            {s.lock_reason === "tally_pending" ? (
+                              <Badge className="bg-amber-100 text-amber-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                Tally Pending
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-rose-100 text-rose-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                No Batch
+                              </Badge>
+                            )}
+                            <p className="text-[9px] font-bold text-slate-400 mt-0.5">Stock: {s.available_stock}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+
+                {/* If there are ready SKUs */}
+                {lockDialogInfo?.readyFgIds && lockDialogInfo.readyFgIds.length > 0 && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-black text-emerald-800 uppercase tracking-wide">
+                        {lockDialogInfo.readyFgIds.length} SKU(s) Ready to Dispatch
+                      </p>
+                      <p className="text-[10px] font-semibold text-emerald-600">
+                        You can create the daily batch for the cleared SKUs now.
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="p-4 bg-slate-50 border-t flex items-center justify-end gap-3">
+                <button
+                  onClick={() => setLockDialogInfo(null)}
+                  className="px-5 h-11 bg-white border border-slate-200 text-slate-700 font-black rounded-2xl hover:bg-slate-100 transition-colors text-xs uppercase tracking-wider"
+                >
+                  Close
+                </button>
+                {lockDialogInfo?.readyFgIds && lockDialogInfo.readyFgIds.length > 0 && (
+                  <button
+                    onClick={() => {
+                      const lockedIds = lockDialogInfo.lockedFgIds;
+                      setSelectedIds((prev) => prev.filter((id) => {
+                        const item = plan.items.find((i: any) => i.id === id);
+                        return item && !lockedIds.includes(item.sku_id);
+                      }));
+                      setLockDialogInfo(null);
+                      toast.info("Unselected locked SKUs. Click CREATE DAILY DISPATCH to proceed with ready items.");
+                    }}
+                    className="px-6 h-11 bg-emerald-600 text-white font-black rounded-2xl hover:bg-emerald-700 transition-colors text-xs uppercase tracking-wider shadow-md"
+                  >
+                    Proceed with {lockDialogInfo.readyFgIds.length} Ready SKU(s)
+                  </button>
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
         </TabsContent>
 
         <TabsContent value="mra">
@@ -544,14 +713,36 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
   );
 }
 
-function BOMStatusTable({ planId, skuId, sfgSelectedIds, setSfgSelectedIds, sfgCustomBatchQtys, setSfgCustomBatchQtys }) {
+// ─────────────────────────────────────────────────────────────────────────────
+// BOM STATUS TABLE — shows sub-assembly/RM components + stock + lock detection
+// ─────────────────────────────────────────────────────────────────────────────
+function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSelectedIds, sfgCustomBatchQtys, setSfgCustomBatchQtys, onLockStatusChange }) {
   const [bomData, setBomData] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    setLoading(true);
     ManufacturingPlanService.getBomStatus(planId, skuId)
     .then(data => {
-      setBomData(Array.isArray(data) ? data : (data?.data || []));
+      const arr = Array.isArray(data) ? data : (data?.data || []);
+      setBomData(arr);
+
+      // ── Lock detection: find SFGs with zero stock AND tally not complete ──
+      const shortages = arr.filter(b => {
+        const isSfg = b.product_type === 'Semi Finished';
+        const hasNoStock = (b.available_stock ?? 0) <= 0;
+        const tallyNotDone = !b.sfg_tally_complete;
+        return isSfg && hasNoStock && tallyNotDone;
+      }).map(b => ({
+        fg_sku: parentSkuCode,
+        fg_sku_id: skuId,
+        sfg_sku: b.sku_code,
+        sfg_name: b.product_name,
+        available_stock: b.available_stock,
+        lock_reason: !b.has_batch_in_plan ? "no_batch" : "tally_pending"
+      }));
+
+      onLockStatusChange?.(skuId, shortages);
       setLoading(false);
     })
     .catch(err => {
@@ -560,104 +751,181 @@ function BOMStatusTable({ planId, skuId, sfgSelectedIds, setSfgSelectedIds, sfgC
     });
   }, [planId, skuId]);
 
-  if (loading) return <div className="p-4 text-center text-xs text-slate-400"><Loader2 className="h-4 w-4 animate-spin mx-auto mb-2" />Loading BOM data...</div>;
-  if (!bomData.length) return <div className="p-4 text-center text-xs text-slate-400">No BOM components found.</div>;
+  if (loading) return (
+    <div className="p-5 flex items-center justify-center gap-2 text-xs text-slate-400">
+      <Loader2 className="h-4 w-4 animate-spin" />Loading BOM components...
+    </div>
+  );
+  if (!bomData.length) return (
+    <div className="p-5 text-center text-xs text-slate-400">No BOM components found for this SKU.</div>
+  );
+
+  const isSfg = (type: string) => type === 'Semi Finished';
 
   return (
-    <div className="p-4 bg-slate-50 rounded-xl border-y border-slate-200 shadow-inner space-y-4">
-      <div className="flex items-center gap-2 mb-1 px-2">
-        <Boxes className="h-4 w-4 text-indigo-500" />
-        <h4 className="font-bold text-sm text-slate-700">Sub-Assembly BOM Status</h4>
+    <div className="p-4 bg-slate-50/80 border-y border-indigo-100 space-y-3">
+      {/* Header */}
+      <div className="flex items-center gap-2 px-1">
+        <div className="p-1.5 bg-indigo-100 rounded-lg">
+          <Boxes className="h-3.5 w-3.5 text-indigo-600" />
+        </div>
+        <h4 className="font-black text-xs text-slate-700 uppercase tracking-widest">BOM Components — {parentSkuCode}</h4>
+        <div className="ml-auto text-[9px] font-bold text-slate-400 uppercase tracking-widest">
+          {bomData.filter(b => isSfg(b.product_type)).length} SFG &middot; {bomData.filter(b => !isSfg(b.product_type)).length} Material
+        </div>
       </div>
-      <Table>
-        <TableHeader>
-          <TableRow className="bg-white hover:bg-white border-none">
-            <TableHead className="w-10 rounded-l-lg">
-              <input
-                type="checkbox"
-                className="h-3 w-3 accent-indigo-600 cursor-pointer"
-                checked={bomData.length > 0 && bomData.every(b => sfgSelectedIds.includes(b.component_id))}
-                onChange={(e) => {
-                  if (e.target.checked) {
-                    setSfgSelectedIds(prev => [...new Set([...prev, ...bomData.map(b => b.component_id)])]);
-                  } else {
-                    const idsToRemove = bomData.map(b => b.component_id);
-                    setSfgSelectedIds(prev => prev.filter(id => !idsToRemove.includes(id)));
-                  }
-                }}
-              />
-            </TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400">Component</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400">Batch Qty</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400">RM Issued</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400">Extra RM</TableHead>
-            <TableHead className="text-[10px] font-black uppercase text-slate-400 rounded-r-lg">Production Completed</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {bomData.map((bom) => (
-            <TableRow key={bom.component_id} className="border-b border-slate-100 hover:bg-white/50 transition-colors">
-              <TableCell>
+
+      <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden shadow-sm">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-slate-50 hover:bg-slate-50 border-b border-slate-200">
+              <TableHead className="w-8 pl-4">
                 <input
                   type="checkbox"
                   className="h-3 w-3 accent-indigo-600 cursor-pointer"
-                  checked={sfgSelectedIds.includes(bom.component_id)}
+                  checked={bomData.length > 0 && bomData.every(b => sfgSelectedIds.includes(b.component_id))}
                   onChange={(e) => {
-                    if (e.target.checked) setSfgSelectedIds(p => [...p, bom.component_id]);
-                    else setSfgSelectedIds(p => p.filter(id => id !== bom.component_id));
-                  }}
-                />
-              </TableCell>
-              <TableCell>
-                <div className="flex flex-col">
-                  <span className="font-mono text-[10px] font-black text-indigo-600">{bom.sku_code}</span>
-                  <span className="text-[9px] font-bold text-slate-500 max-w-[150px] truncate">{bom.product_name}</span>
-                </div>
-              </TableCell>
-              <TableCell>
-                <Input
-                  type="number"
-                  min="1"
-                  placeholder="Qty"
-                  value={sfgCustomBatchQtys[bom.component_id] || ""}
-                  onChange={(e) => {
-                    const val = e.target.value ? parseInt(e.target.value) : undefined;
-                    if (val !== undefined) {
-                      setSfgCustomBatchQtys(prev => ({ ...prev, [bom.component_id]: val }));
+                    if (e.target.checked) {
+                      setSfgSelectedIds(prev => [...new Set([...prev, ...bomData.map(b => b.component_id)])]);
                     } else {
-                      const newQtys = { ...sfgCustomBatchQtys };
-                      delete newQtys[bom.component_id];
-                      setSfgCustomBatchQtys(newQtys);
+                      const idsToRemove = bomData.map(b => b.component_id);
+                      setSfgSelectedIds(prev => prev.filter(id => !idsToRemove.includes(id)));
                     }
                   }}
-                  className="w-16 h-7 text-xs px-1 text-center font-bold"
                 />
-              </TableCell>
-              <TableCell>
-                {bom.raw_material_issued ? (
-                  <Badge className="bg-green-100 text-green-700 hover:bg-green-100 text-[10px] border-none font-bold uppercase tracking-wider">Issued ({bom.issued_qty})</Badge>
-                ) : (
-                  <Badge className="bg-slate-100 text-slate-500 hover:bg-slate-100 text-[10px] border-none font-bold uppercase tracking-wider">Pending</Badge>
-                )}
-              </TableCell>
-              <TableCell>
-                {bom.is_extra_material_submitted ? (
-                  <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 text-[10px] border-none font-bold uppercase tracking-wider">Yes ({bom.extra_issued_qty})</Badge>
-                ) : (
-                  <span className="text-[10px] text-slate-300 font-black">-</span>
-                )}
-              </TableCell>
-              <TableCell>
-                {bom.production_completed ? (
-                  <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 text-[10px] border-none font-bold uppercase tracking-wider">{bom.production_status_text}</Badge>
-                ) : (
-                  <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">{bom.production_status_text}</span>
-                )}
-              </TableCell>
+              </TableHead>
+              <TableHead className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Component</TableHead>
+              <TableHead className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Type</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Available Stock</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Tally Status</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Batch Qty</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">RM Issued</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider rounded-r-lg">Production</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {bomData.map((bom) => {
+              const isLockRow = isSfg(bom.product_type) && (bom.available_stock ?? 0) <= 0 && !bom.sfg_tally_complete;
+              const isSelected = sfgSelectedIds.includes(bom.component_id);
+              return (
+                <TableRow
+                  key={bom.component_id}
+                  className={`border-b border-slate-100 transition-colors ${
+                    isLockRow ? 'bg-rose-50/40 hover:bg-rose-50/60' : 'hover:bg-slate-50/80'
+                  } ${ isSelected ? 'bg-indigo-50/30' : '' }`}
+                >
+                  <TableCell className="pl-4">
+                    <input
+                      type="checkbox"
+                      className="h-3 w-3 accent-indigo-600 cursor-pointer"
+                      checked={isSelected}
+                      onChange={(e) => {
+                        if (e.target.checked) setSfgSelectedIds(p => [...p, bom.component_id]);
+                        else setSfgSelectedIds(p => p.filter(id => id !== bom.component_id));
+                      }}
+                    />
+                  </TableCell>
+
+                  {/* Component info */}
+                  <TableCell>
+                    <div className="flex flex-col">
+                      <span className={`font-mono text-[10px] font-black uppercase ${ isLockRow ? 'text-rose-600' : 'text-indigo-600' }`}>{bom.sku_code}</span>
+                      <span className="text-[9px] font-semibold text-slate-500 max-w-[160px] truncate">{bom.product_name}</span>
+                    </div>
+                  </TableCell>
+
+                  {/* Type badge */}
+                  <TableCell>
+                    <Badge className={`border-none text-[8px] font-black uppercase tracking-wider ${
+                      bom.product_type === 'Semi Finished' ? 'bg-purple-100 text-purple-700 hover:bg-purple-100' :
+                      bom.product_type === 'Raw Material' ? 'bg-amber-100 text-amber-700 hover:bg-amber-100' :
+                      bom.product_type === 'Packaging' ? 'bg-sky-100 text-sky-700 hover:bg-sky-100' :
+                      'bg-slate-100 text-slate-600 hover:bg-slate-100'
+                    }`}>
+                      {bom.product_type ?? 'Unknown'}
+                    </Badge>
+                  </TableCell>
+
+                  {/* Available stock */}
+                  <TableCell className="text-center">
+                    <span className={`text-sm font-black ${ (bom.available_stock ?? 0) <= 0 ? 'text-rose-600' : 'text-emerald-600' }`}>
+                      {bom.available_stock ?? 0}
+                    </span>
+                    {isLockRow && (
+                      <p className="text-[8px] font-black text-rose-500 uppercase tracking-wider">Short</p>
+                    )}
+                  </TableCell>
+
+                  {/* Tally status */}
+                  <TableCell className="text-center">
+                    {isSfg(bom.product_type) ? (
+                      bom.sfg_tally_complete ? (
+                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-none text-[8px] font-black uppercase">Tally Done</Badge>
+                      ) : bom.has_batch_in_plan ? (
+                        <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-none text-[8px] font-black uppercase">Tally Pending</Badge>
+                      ) : (
+                        <Badge className="bg-rose-100 text-rose-600 hover:bg-rose-100 border-none text-[8px] font-black uppercase">No Batch</Badge>
+                      )
+                    ) : (
+                      <span className="text-[9px] text-slate-300 font-black">—</span>
+                    )}
+                  </TableCell>
+
+                  {/* Batch qty input */}
+                  <TableCell className="text-center">
+                    <Input
+                      type="number"
+                      min="1"
+                      placeholder="Qty"
+                      value={sfgCustomBatchQtys[bom.component_id] || ""}
+                      onChange={(e) => {
+                        const val = e.target.value ? parseInt(e.target.value) : undefined;
+                        if (val !== undefined) setSfgCustomBatchQtys(prev => ({ ...prev, [bom.component_id]: val }));
+                        else { const n = { ...sfgCustomBatchQtys }; delete n[bom.component_id]; setSfgCustomBatchQtys(n); }
+                      }}
+                      className="w-16 h-7 text-xs px-1 text-center font-bold mx-auto"
+                    />
+                  </TableCell>
+
+                  {/* RM Issued */}
+                  <TableCell className="text-center">
+                    {bom.raw_material_issued ? (
+                      <Badge className="bg-green-100 text-green-700 hover:bg-green-100 text-[8px] border-none font-bold uppercase">✓ {bom.issued_qty}</Badge>
+                    ) : (
+                      <span className="text-[9px] text-slate-400 font-black">Pending</span>
+                    )}
+                  </TableCell>
+
+                  {/* Production status */}
+                  <TableCell className="text-center">
+                    {bom.production_completed ? (
+                      <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 text-[8px] border-none font-bold uppercase">Done</Badge>
+                    ) : bom.has_batch_in_plan ? (
+                      <span className="text-[8px] font-black uppercase tracking-wider text-indigo-500">{bom.production_status_text}</span>
+                    ) : (
+                      <span className="text-[9px] text-slate-300 font-black">{bom.production_status_text}</span>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
+
+      {/* Lock warning footer if any SFG is short */}
+      {bomData.some(b => isSfg(b.product_type) && (b.available_stock ?? 0) <= 0 && !b.sfg_tally_complete) && (
+        <div className="flex items-start gap-3 bg-rose-50 border border-rose-200 rounded-2xl p-3.5">
+          <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-[10px] font-black text-rose-700 uppercase tracking-wider mb-0.5">Batch Locked for {parentSkuCode}</p>
+            <p className="text-[10px] font-semibold text-rose-600 leading-relaxed">
+              Sub-assemblies require completed Tally Entry before batching {parentSkuCode}.
+              Select them above and create their batch first, then submit their Tally Entry.
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
