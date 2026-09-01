@@ -33,27 +33,45 @@ const AdminSkeleton = () => (
 export default function ProductionDashboardPage() {
   const selectedLocation = useStore((state) => state.selectedLocation);
 
-  // 🛰️ Fetch all production tasks for Admin
-  // Note: You'll need to create getAdminProductionTasks in your service
+  // 🛰️ Fetch all active production tasks for Admin
   const { 
     data: tasksRes, 
-    isLoading, 
-    isRefetching, 
-    refetch 
+    isLoading: isTasksLoading, 
+    isRefetching: isTasksRefetching, 
+    refetch: refetchTasks
   } = useQuery({
     queryKey: ["admin-production-monitor", selectedLocation],
     queryFn: () => ProductionTaskServices.getAdminProductionTasks(selectedLocation || undefined),
     staleTime: 1000 * 30, // Refresh every 30 seconds
   });
 
-  const handleRefresh = () => refetch();
+  // 🛰️ Fetch all completed production tasks for Admin
+  const { 
+    data: completedTasksRes, 
+    isLoading: isCompletedLoading, 
+    isRefetching: isCompletedRefetching, 
+    refetch: refetchCompleted
+  } = useQuery({
+    queryKey: ["admin-production-completed", selectedLocation],
+    queryFn: () => ProductionTaskServices.getAdminCompletedTasks(selectedLocation || undefined),
+    staleTime: 1000 * 30,
+  });
+
+  const handleRefresh = () => {
+    refetchTasks();
+    refetchCompleted();
+  };
+
+  const isLoading = isTasksLoading || isCompletedLoading;
+  const isRefetching = isTasksRefetching || isCompletedRefetching;
 
   if (isLoading) return <AdminSkeleton />;
 
-console.log("RAW RESPONSE:", tasksRes);
+  console.log("RAW ACTIVE RESPONSE:", tasksRes);
+  console.log("RAW COMPLETED RESPONSE:", completedTasksRes);
 
-// If your APIResponse.respond adds a 'data' wrapper:
-const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
+  const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
+  const completedTasks = Array.isArray(completedTasksRes) ? completedTasksRes : completedTasksRes?.data || [];
 
   return (
     <div className="min-h-screen bg-slate-50/50 pb-20">
@@ -89,6 +107,7 @@ const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
       <div className="max-w-[1600px] mx-auto px-6 -mt-12">
         <AdminMonitoring 
           tasks={tasks} 
+          completedTasks={completedTasks}
           onRefresh={handleRefresh} 
         />
       </div>
