@@ -30,7 +30,7 @@ import {
   ClipboardList,
   UserCheck,
   ChevronDown, ChevronUp, Boxes, Trash2,
-  Lock, ShieldAlert, Package, Layers
+  Lock, ShieldAlert, Package, Layers, Mail
 } from "lucide-react";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
@@ -62,6 +62,7 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
     lockedFgIds: number[];
     readyFgIds: number[];
   } | null>(null);
+  const [isSendingMail, setIsSendingMail] = useState(false);
 
   // --- Helpers ---
   const selectableItems = plan.items.filter(item => !item.is_fully_assigned);
@@ -204,6 +205,23 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
       }
     } finally {
       setIsCreatingBatch(false);
+    }
+  };
+
+  const handleSendShortageMail = async () => {
+    if (!lockDialogInfo) return;
+    try {
+      setIsSendingMail(true);
+      await ManufacturingPlanService.sendShortageMail({
+        plan_id: plan.id,
+        plan_name: plan.plan_name,
+        violations: lockDialogInfo.violations,
+      });
+      toast.success("Shortage report sent successfully!");
+    } catch (error: any) {
+      toast.error(error.message || "Failed to send mail");
+    } finally {
+      setIsSendingMail(false);
     }
   };
 
@@ -566,7 +584,15 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
           </div>
 
           {/* 🔴 BOM SHORTAGE & PRE-FLIGHT CHECKLIST DIALOG */}
-          <Dialog open={!!lockDialogInfo} onOpenChange={() => setLockDialogInfo(null)}>
+          <Dialog open={!!lockDialogInfo} onOpenChange={(open) => {
+            if (!open) {
+              setLockDialogInfo(null);
+              setSelectedIds([]);
+              setSfgSelectedIds([]);
+              setCustomBatchQtys({});
+              setSfgCustomBatchQtys({});
+            }
+          }}>
             <DialogContent className="max-w-xl rounded-3xl border-0 shadow-2xl p-0 overflow-hidden">
               {/* Header */}
               <div className="bg-gradient-to-br from-rose-600 to-rose-700 p-6 text-white">
@@ -625,7 +651,15 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                             </div>
                           </div>
                           <div className="text-right">
-                            {s.lock_reason === "tally_pending" ? (
+                            {s.lock_reason === "raw_material_pending" ? (
+                              <Badge className="bg-red-100 text-red-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                RM Issue Pending
+                              </Badge>
+                            ) : s.lock_reason === "production_pending" ? (
+                              <Badge className="bg-orange-100 text-orange-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                Production Pending
+                              </Badge>
+                            ) : s.lock_reason === "tally_pending" ? (
                               <Badge className="bg-amber-100 text-amber-800 border-none font-black text-[9px] uppercase tracking-wider">
                                 Tally Pending
                               </Badge>
@@ -660,7 +694,21 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
               {/* Footer */}
               <div className="p-4 bg-slate-50 border-t flex items-center justify-end gap-3">
                 <button
-                  onClick={() => setLockDialogInfo(null)}
+                  onClick={handleSendShortageMail}
+                  disabled={isSendingMail}
+                  className="px-5 h-11 bg-indigo-100 text-indigo-700 font-black rounded-2xl hover:bg-indigo-200 transition-colors text-xs uppercase tracking-wider disabled:opacity-50 flex items-center gap-2"
+                >
+                  {isSendingMail ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail size={16} />}
+                  Send Mail
+                </button>
+                <button
+                  onClick={() => {
+                    setLockDialogInfo(null);
+                    setSelectedIds([]);
+                    setSfgSelectedIds([]);
+                    setCustomBatchQtys({});
+                    setSfgCustomBatchQtys({});
+                  }}
                   className="px-5 h-11 bg-white border border-slate-200 text-slate-700 font-black rounded-2xl hover:bg-slate-100 transition-colors text-xs uppercase tracking-wider"
                 >
                   Close
