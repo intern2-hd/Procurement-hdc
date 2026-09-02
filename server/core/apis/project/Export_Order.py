@@ -2491,7 +2491,7 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
 
         left_declarations = [
             Paragraph(
-                "ADDITIONAL SHIPMENT/INVOICE INFO, ANY IF ANY: 1. Supply meant for export on payment of IGST<br/>2. We hereby declare that we intend to claim benefits under the RoDTEP scheme for the goods covered under this invoice and undertake to comply with all applicable provisions, conditions, restrictions, and timelines of the scheme.",
+                "ADDITIONAL SHIPMENT/INVOICE INFO, ANY IF ANY: 1. Supply meant for export on payment of IGST",
                 small,
             ),
             Spacer(1, 1 * mm),
@@ -2633,3 +2633,5 @@ def get_live_exchange_rate(user_id, user_role, base_currency):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+      
+    

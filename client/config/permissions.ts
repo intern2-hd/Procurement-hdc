@@ -110,6 +110,11 @@ export const mainNavLinks: NavLink[] = [
     url: "/procurement/process",
     roles: [7, 12],
   },
+  {
+    name: "Daily Wager",
+    url: "/security/daily-wager",
+    roles: [7, 12],
+  },
 ];
 
 export const productNavLinks: NavLink[] = [
@@ -271,6 +276,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/Unallocated_Skus_list",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
+  {
+    name: "Tally Voucher Dashboard",
+    url: "/worker_page/tally-dashboard",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  }
 ];
 
 export const warehouseNavLinks: NavLink[] = [
@@ -292,6 +302,11 @@ export const warehouseNavLinks: NavLink[] = [
   {
     name: "Cycle Count",
     url: "/warehouse/cycle-count",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "Task Management",
+    url: "/warehouse/task-management",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
 ];
@@ -397,6 +412,13 @@ export const mainActionCards: ActionCard[] = [
     description: "Verify dispatch OTPs for outgoing vehicles.",
     url: "/security/dashboard",
     icon: ShieldCheck,
+    roles: [7, 12],
+  },
+  {
+    title: "Daily Wager",
+    description: "Keep track of clock in and clock out of daily workers.",
+    url: "/security/daily-wager",
+    icon: Calendar,
     roles: [7, 12],
   },
 ];

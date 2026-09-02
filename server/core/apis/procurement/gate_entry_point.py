@@ -2892,15 +2892,9 @@ def save_batch_items(user_id, user_role):
             entry = GateEntry.query.get(batch.gate_entry_id)
             if entry and entry.material_type:
                 email_mapping = {
-                    "1": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
+                    "1": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
                     "2": ["inv.ahmd@hairdramacompany.com"],
-                    "3": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
+                    "3": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
                     "4": ["inv.ahmd@hairdramacompany.com"],
                     "5": ["nagji@hairdramacompany.com"],
                 }

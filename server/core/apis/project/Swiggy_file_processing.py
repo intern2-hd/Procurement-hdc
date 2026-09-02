@@ -278,7 +278,8 @@ def upload_swiggy_file(user_id, user_role, ticket_id):
 
         db.session.commit()
 
-        os.remove(temp_path)
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
         return APIResponse.respond(
             {
@@ -314,6 +315,9 @@ def get_swiggy_files(user_id, user_role, ticket_id):
             .all()
         )
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         response = []
 
         for f in files:
@@ -343,11 +347,19 @@ def get_swiggy_files(user_id, user_role, ticket_id):
                     "total_items": total_items,
                     "mapped_items": mapped_items,
                     "unmapped_items": unmapped_items,
-                    "is_dispatched_approved": f.is_dispatch_approved,
-                    "dispatched_approved_at": (
-                        f.approved_at.isoformat() if f.approved_at else None
-                    ),
+                    "is_dispatch_approved": f.is_dispatch_approved,
+                    "approved_at": (
+                        f.approved_at.isoformat() if hasattr(f.approved_at, "isoformat") else str(f.approved_at)
+                    ) if f.approved_at else None,
                     "approval_remarks": f.approval_remarks,
+                    "is_courier_charge_available": f.is_courier_charge_available,
+                    "courier_charges": f.courier_charges,
+                    "security_otp": f.security_otp,
+                    "ticket_deadline": (
+                        ticket.deadline_date.isoformat()
+                        if ticket and ticket.deadline_date
+                        else None
+                    ),
                 }
             )
 
@@ -448,6 +460,8 @@ def get_swiggy_file_details(user_id, user_role, file_id):
                 "comparison_status": vinculum_invoice.comparison_status,
                 "comparison_remarks": vinculum_invoice.comparison_remarks,
                 "raw_data": vinculum_invoice.raw_data,
+                "uploaded_vinculum_url": vinculum_invoice.uploaded_vinculum_url,
+                "vinculum_filename": vinculum_invoice.vinculum_filename,
                 "created_at": (
                     vinculum_invoice.created_at.isoformat()
                     if vinculum_invoice.created_at
@@ -469,19 +483,61 @@ def get_swiggy_file_details(user_id, user_role, file_id):
             "processing_status": file.processing_status,
             "mapping_status": file.mapping_status,
             "generated_excel_url": get_sas_url((file.generated_excel_url)),
-            "is_dispatched_approved": file.is_dispatch_approved,
-            "dispatched_approved_at": (
-                file.approved_at.isoformat() if file.approved_at else None
-            ),
+            "is_dispatch_approved": file.is_dispatch_approved,
+            "approved_at": (
+                file.approved_at.isoformat() if hasattr(file.approved_at, "isoformat") else str(file.approved_at)
+            ) if file.approved_at else None,
             "approval_remarks": file.approval_remarks,
+            "is_courier_charge_available": file.is_courier_charge_available,
+            "courier_charges": file.courier_charges,
+            "security_otp": file.security_otp,
+            "remaining_qty_remark": file.remaining_qty_remark,
             "items": items_response,
             "vinculum_invoice": vinculum_response,
         }
+
+        print("response file ",response)
 
         return APIResponse.respond(response, 200)
 
     except Exception as e:
 
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ---------------------------------------------------------------------------
+# ENDPOINT: POST /swiggy/remaining-qty-remark/<file_id>
+# ---------------------------------------------------------------------------
+
+@Swiggy_file_processing_resources.route(
+    "/remaining-qty-remark/<int:file_id>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_remaining_qty_remark(user_id, user_role, file_id):
+    """
+    Save a remark explaining why some PO quantity was not packed in cartons.
+    Required before OTP/force-dispatch when remaining qty > 0.
+    """
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+
+        file = SwiggyPOFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        file.remaining_qty_remark = remark
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Remark saved", "remaining_qty_remark": remark}, 200
+        )
+
+    except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
@@ -1017,7 +1073,8 @@ def update_swiggy_file(user_id, user_role, file_id):
 
         db.session.commit()
 
-        os.remove(temp_path)
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
 
         # ---------------------------------------------------
         # RESPONSE
@@ -1160,6 +1217,8 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             taxable_amount=extracted.get("taxable_amount"),
             gst_amount=extracted.get("gst_amount"),
             raw_data=extracted,
+            uploaded_vinculum_url=view_url,
+            vinculum_filename=pdf_file.filename,
         )
 
         db.session.add(invoice)
@@ -1212,14 +1271,14 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
 
             total_match = abs(po_total - invoice_total) < 2
 
-            # -------------------------------------------
-            # PO NUMBER
-            # -------------------------------------------
+            # Compare PO file's po_number against vinculum's external_order_no (primary)
+            # and fall back to vinculum's po_number field if external_order_no is absent
+            file_po = str(swiggy_file.po_number or "").strip().upper()
+            inv_po = str(
+                extracted.get("external_order_no") or extracted.get("po_number") or ""
+            ).strip().upper()
 
-            po_match = (
-                str(swiggy_file.po_number or "").strip()
-                == str(extracted.get("po_number") or "").strip()
-            )
+            po_match = file_po == inv_po
 
             # -------------------------------------------
             # FINAL COMPARISON
@@ -1228,7 +1287,7 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             comparison = {
                 "po_number": {
                     "po": swiggy_file.po_number,
-                    "invoice": extracted.get("po_number"),
+                    "invoice": extracted.get("external_order_no") or extracted.get("po_number"),
                     "match": po_match,
                 },
                 "gst_no": {"po": po_gst, "invoice": invoice_gst, "match": gst_match},
@@ -1314,7 +1373,10 @@ def process_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
                 "message": "Swiggy Vinculum invoice processed successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": get_sas_url(view_url)},
+                "pdf": {
+                    "view_url": get_sas_url(view_url),
+                    "filename": pdf_file.filename
+                },
             },
             200,
         )
@@ -1508,7 +1570,7 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
             comparison = {
                 "po_number": {
                     "po": swiggy_file.po_number,
-                    "invoice": extracted.get("po_number"),
+                    "invoice": extracted.get("external_order_no"),
                     "match": po_match,
                 },
                 "gst_no": {"po": po_gst, "invoice": invoice_gst, "match": gst_match},
@@ -1549,7 +1611,10 @@ def update_swiggy_vinculum_invoice(user_id, user_role, swiggy_file_id):
                 "message": "Swiggy Vinculum invoice updated successfully",
                 "invoice_id": invoice.id,
                 "comparison": comparison,
-                "pdf": {"view_url": get_sas_url(view_url)},
+                "pdf": {
+                    "view_url": get_sas_url(view_url),
+                    "filename": pdf_file.filename
+                },
             },
             200,
         )
@@ -1822,6 +1887,8 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
         force_approve = data.get("force_approve", False)
         user_remarks = data.get("remarks", "")
         delay_remark = data.get("delay_remark", "")
+        is_courier_charge_available = data.get("is_courier_charge_available")
+        courier_charges = data.get("courier_charges")
 
         swiggy_file = SwiggyPOFile.query.get_or_404(file_id)
         ticket = Ticket.query.get(swiggy_file.ticket_id)
@@ -1875,6 +1942,15 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
             if e_comp.get("place_of_delivery", {}).get("match") is False:
                 errors.append("E-Way Place of Delivery Mismatch")
 
+        if is_courier_charge_available:
+            if courier_charges is None:
+                errors.append("Courier charges amount is required when available")
+            else:
+                try:
+                    float(courier_charges)
+                except ValueError:
+                    errors.append("Invalid courier charges amount")
+
         if errors and not force_approve:
             return APIResponse.respond(
                 {
@@ -1886,17 +1962,23 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
                 400,
             )
 
-        # EXECUTE APPROVAL & STATUS UPDATE
+        import random
+        import string
+
+        otp = "".join(random.choices(string.digits, k=6))
+
         swiggy_file.is_dispatch_approved = True
         swiggy_file.approved_at = full_now
         swiggy_file.approved_by = user_id
         swiggy_file.approval_remarks = user_remarks
-
-        # Update Ticket Fields
-        previous_status = ticket.status
-        ticket.status = "Completed"
-        ticket.state = "completed"
-        ticket.completion_date = full_now
+        swiggy_file.security_otp = otp
+        swiggy_file.otp_generated_at = full_now
+        
+        swiggy_file.is_courier_charge_available = is_courier_charge_available
+        if is_courier_charge_available and courier_charges is not None:
+            swiggy_file.courier_charges = float(courier_charges)
+            swiggy_file.courier_charges_added_by = user_id
+            swiggy_file.courier_charges_added_at = full_now
 
         final_status_remark = f"Approved by {user_id}. {user_remarks}"
         if delay_remark:
@@ -1908,15 +1990,135 @@ def approve_swiggy_dispatch(user_id, user_role, file_id):
 
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
+
         ticket.add_log(
-            f"Status changed: {previous_status} → Completed (Swiggy Dispatch Approved)",
-            updater_email,
+            "Swiggy Dispatch Approved. Executive approved dispatch, OTP generated.",
+            updater_email
         )
 
         db.session.commit()
+
         return APIResponse.respond(
-            {"message": "Successfully Approved & Ticket Completed"}, 200
+            {
+                "status": "success",
+                "message": "Dispatch approved and OTP generated",
+                "security_otp": otp
+            },
+            200,
         )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Swiggy_file_processing_resources.route("/ready-for-security", methods=["GET"])
+@check_jwt
+@role_required([1, 7, 12])
+def get_ready_for_security(user_id, user_role):
+    try:
+        from core.models.Project.Ticket_carton import TicketCarton
+        
+        # Fetch Swiggy files that have excel generated but ticket not yet dispatched
+        files = (
+            SwiggyPOFile.query.join(Ticket)
+            .filter(
+                SwiggyPOFile.generated_excel_url.isnot(None),
+                db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
+                Ticket.status.notin_(
+                    ["Completed", "Cancelled", "completed", "cancelled"]
+                ),
+            )
+            .all()
+        )
+
+        results = []
+        for f in files:
+            cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
+            
+            results.append(
+                {
+                    "file_id": f.id,
+                    "ticket_id": f.ticket_id,
+                    "project_name": Ticket.query.get(f.ticket_id).project_name if Ticket.query.get(f.ticket_id) else "",
+                    "courier_charges": f.courier_charges,
+                    "otp_generated_at": (
+                        f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30") if hasattr(f.otp_generated_at, "strftime") else str(f.otp_generated_at)
+                    ) if f.otp_generated_at else None,
+                    "approved_by": f.approved_by,
+                    "total_cartons_count": total_cartons_count,
+                    "unscanned_cartons_count": unscanned_cartons_count,
+                }
+            )
+
+        return APIResponse.respond({"data": results}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@Swiggy_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 7, 12])
+def verify_security_otp(user_id, user_role, file_id):
+    try:
+        data = request.get_json()
+        otp = data.get("otp")
+
+        if not otp:
+            return APIResponse.respond({"message": "OTP is required"}, 400)
+
+        swiggy_file = SwiggyPOFile.query.get(file_id)
+        if not swiggy_file:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        if swiggy_file.security_otp != str(otp):
+            return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Validate that all cartons (if any) have been scanned
+        from core.models.Project.Ticket_carton import TicketCarton
+
+        cartons = TicketCarton.query.filter_by(ticket_id=swiggy_file.ticket_id).all()
+        if cartons:
+            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
+            if unscanned_count > 0:
+                return APIResponse.respond(
+                    {
+                        "message": f"{unscanned_count} carton(s) have not been scanned by security."
+                    },
+                    400,
+                )
+
+        # Mark ticket as dispatched
+        ticket = Ticket.query.get(swiggy_file.ticket_id)
+        if ticket:
+            ticket.is_dispatched = True
+            ticket.is_dispatched_at = get_ist_now()
+            ticket.is_dispatched_by = user_id
+
+            # Mark the ticket as Completed
+            ticket.status = "Completed"
+            ticket.state = "completed"
+            ticket.completion_date = get_ist_now()
+
+            # Update sub-tickets
+            db.session.query(Ticket).filter(
+                Ticket.parent_id == ticket.project_id
+            ).update(
+                {"status": "Completed", "state": "completed", "completion_date": get_ist_now()}, synchronize_session=False
+            )
+
+            from core.models.user.user import User
+            updater = User.query.get(user_id)
+            updater_email = updater.email if updater else f"User {user_id}"
+
+            ticket.add_log(
+                "Ticket Dispatched. Security confirmed OTP and dispatched the order.",
+                updater_email
+            )
+
+        db.session.commit()
+        return APIResponse.respond({"message": "OTP verified and ticket dispatched successfully"}, 200)
 
     except Exception as e:
         db.session.rollback()

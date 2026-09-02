@@ -95,6 +95,22 @@ public static updateSwiggyFile(fileId: string, file: File): CancelablePromise<an
     });
 }
 
+    public static saveRemainingQtyRemark(
+        fileId: number,
+        remark: string
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/swiggy/remaining-qty-remark/${fileId}`,
+            body: { remark },
+            mediaType: "application/json",
+            errors: {
+                500: "Internal Server Error",
+                400: "Bad Request",
+            },
+        });
+    }
+
 public static processSwiggyVinculumInvoice(
         swiggyFileId: string,
         file: File
@@ -192,8 +208,10 @@ public static processSwiggyVinculumInvoice(
         fileId: number,
         force_approve: boolean = false,
         remarks: string = "",
-        delay_remark: string = ""
-    ): CancelablePromise<{ status: string; message: string; details?: string[] }> {
+        delay_remark: string = "",
+        is_courier_charge_available: boolean | null = null,
+        courier_charges: number | null = null
+    ): CancelablePromise<{ status: string; message: string; details?: string[], security_otp?: string }> {
         return __request(OpenAPI, {
             method: "POST",
             url: `/project/swiggy/approve-dispatch/${fileId}`,
@@ -201,10 +219,40 @@ public static processSwiggyVinculumInvoice(
                 force_approve,
                 remarks,
                 delay_remark,
+                is_courier_charge_available,
+                courier_charges
             },
             errors: {
                 400: "Validation Failed",
                 404: "Record Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static getReadyForSecurity(): CancelablePromise<{ data: any[] }> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/swiggy/ready-for-security`,
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static verifySecurityOtp(
+        file_id: number,
+        otp: string
+    ): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/swiggy/verify-otp/${file_id}`,
+            body: {
+                otp: otp,
+            },
+            errors: {
+                400: "Invalid OTP",
+                404: "File Not Found",
                 500: "Internal Server Error",
             },
         });

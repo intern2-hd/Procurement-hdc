@@ -23,6 +23,7 @@ class ManufacturingTicketLink(db.Model):
     is_material_issued = db.Column(db.Boolean, default=False)
     is_production_complete = db.Column(db.Boolean, default=False)
     is_extra_material_submitted = db.Column(db.Boolean, default=False)
+    auto_transfer = db.Column(db.Boolean, default=False)
     
     # Tally / Procurement / QC
     bom_updated_procure = db.Column(db.String(50), default="Pending") # "Pending", "Done", "NA"
@@ -31,6 +32,8 @@ class ManufacturingTicketLink(db.Model):
     tally_voucher_no = db.Column(db.String(200), nullable=True)
     is_qc_complete = db.Column(db.Boolean, default=False)
     is_vinculum_updated = db.Column(db.Boolean, default=False)
+    has_variance = db.Column(db.Boolean, default=False)
+    is_variance_resolved = db.Column(db.Boolean, default=False)
 
     # --- METADATA ---
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)

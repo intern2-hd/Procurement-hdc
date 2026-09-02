@@ -3,6 +3,10 @@
 import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
+import { BroadwayServices } from "@/middleware/services/project-house/BroadwayServices";
+import { SwiggyServices } from "@/middleware/services/project-house/SwiggyServices";
+import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonServices";
+import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 import { toast } from "sonner";
 import { ShieldCheck, Truck, Clock, ShieldAlert, KeyRound, Loader2, RefreshCw, Barcode } from "lucide-react";
 
@@ -17,18 +21,23 @@ export default function SecurityDashboard() {
 
   const loadTickets = async () => {
     setLoading(true);
-    try {-``
-      const [blinkitRes, hamleysRes] = await Promise.all([
+    try {
+      const [blinkitRes, hamleysRes, broadwayRes, swiggyRes, amazonRes] = await Promise.all([
         BlinkitServices.getReadyForSecurity(),
-        HamleysServices.getReadyForSecurity().catch(() => ({ data: [] }))
+        HamleysServices.getReadyForSecurity().catch(() => ({ data: [] })),
+        BroadwayServices.getReadyForSecurity().catch(() => ({ data: [] })),
+        SwiggyServices.getReadyForSecurity().catch(() => ({ data: [] })),
+        AmazonFbaServices.getReadyForSecurity().catch(() => ({ data: [] })),
       ]);
       
       const combined = [
         ...(blinkitRes.data || []).map((t: any) => ({ ...t, source: "blinkit" })),
         ...(hamleysRes.data || []).map((t: any) => ({ ...t, source: "hamleys" })),
+        ...(broadwayRes.data || []).map((t: any) => ({ ...t, source: "broadway" })),
+        ...(swiggyRes.data || []).map((t: any) => ({ ...t, source: "swiggy" })),
+        // Amazon now returns { data: [] } like other channels
+        ...(amazonRes?.data || []).map((t: any) => ({ ...t, source: "amazon" })),
       ];
-
-      console.log("New things added .",combined)
       
       combined.sort((a, b) => b.ticket_id - a.ticket_id);
       
@@ -56,6 +65,12 @@ export default function SecurityDashboard() {
     try {
       if (source === "hamleys") {
         await HamleysServices.verifySecurityOtp(fileId, otp);
+      } else if (source === "broadway") {
+        await BroadwayServices.verifySecurityOtp(fileId, otp);
+      } else if (source === "swiggy") {
+        await SwiggyServices.verifySecurityOtp(fileId, otp);
+      } else if (source === "amazon") {
+        await AmazonFbaServices.verifySecurityOtp(fileId, otp);
       } else {
         await BlinkitServices.verifySecurityOtp(fileId, otp);
       }
@@ -78,7 +93,7 @@ export default function SecurityDashboard() {
 
     setScanning((prev) => ({ ...prev, [ticketId]: true }));
     try {
-      await BlinkitServices.scanCarton(ticketId, barcode);
+      await CartonPackagingService.scanCarton(ticketId, barcode);
       toast.success("Carton scanned successfully!");
       setScanInputs((prev) => ({ ...prev, [ticketId]: "" }));
       loadTickets(); // Refresh list
@@ -177,8 +192,8 @@ export default function SecurityDashboard() {
                       )}
                     </div>
 
-                    {/* Scan Cartons or OTP Input Section */}
-                    {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0 ? (
+                    {/* Scan Cartons Section */}
+                    {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0 && (
                       <div className="p-5 bg-amber-50 dark:bg-amber-900/10 mt-auto border-t border-amber-100 dark:border-amber-900">
                         <label className="text-xs font-bold uppercase text-amber-600 dark:text-amber-400 mb-2 block">Scan Cartons ({t.unscanned_cartons_count} remaining)</label>
                         <div className="flex gap-2">
@@ -204,31 +219,33 @@ export default function SecurityDashboard() {
                           </button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="p-5 bg-gray-50 dark:bg-gray-800/50 mt-auto border-t border-gray-100 dark:border-gray-800">
-                        <label className="text-xs font-bold uppercase text-gray-500 dark:text-gray-400 mb-2 block">Enter Security OTP</label>
-                        <div className="flex gap-2">
-                          <div className="relative flex-1">
-                            <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-                            <input 
-                              type="text" 
-                              maxLength={6}
-                              placeholder="000000"
-                              value={otpInputs[t.file_id] || ""}
-                              onChange={(e) => setOtpInputs(prev => ({ ...prev, [t.file_id]: e.target.value.replace(/\D/g, "") }))}
-                              className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-emerald-500 transition-all"
-                            />
-                          </div>
-                          <button 
-                            onClick={() => handleVerify(t.file_id)}
-                            disabled={verifying[t.file_id] || (otpInputs[t.file_id] || "").length < 6}
-                            className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white px-5 rounded-xl font-bold transition-all shadow-md active:scale-95 disabled:active:scale-100 flex items-center justify-center min-w-[100px]"
-                          >
-                            {verifying[t.file_id] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
-                          </button>
-                        </div>
-                      </div>
                     )}
+                    
+                    {/* OTP Input Section */}
+                    <div className="p-5 bg-gray-50 dark:bg-gray-800/50 mt-auto border-t border-gray-100 dark:border-gray-800">
+                      <label className="text-xs font-bold uppercase text-gray-500 dark:text-gray-400 mb-2 block">Enter Security OTP</label>
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
+                          <input 
+                            type="text" 
+                            maxLength={6}
+                            placeholder="000000"
+                            value={otpInputs[itemKey] || ""}
+                            onChange={(e) => setOtpInputs(prev => ({ ...prev, [itemKey]: e.target.value.replace(/\D/g, "") }))}
+                            disabled={t.total_cartons_count > 0 && t.unscanned_cartons_count > 0}
+                            className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono font-bold tracking-widest outline-none focus:ring-2 focus:ring-emerald-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                          />
+                        </div>
+                        <button 
+                          onClick={() => handleVerify(t.file_id, t.source)}
+                          disabled={verifying[itemKey] || (otpInputs[itemKey] || "").length < 6 || (t.total_cartons_count > 0 && t.unscanned_cartons_count > 0)}
+                          className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white px-5 rounded-xl font-bold transition-all shadow-md active:scale-95 disabled:active:scale-100 flex items-center justify-center min-w-[100px]"
+                        >
+                          {verifying[itemKey] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
+                        </button>
+                      </div>
+                    </div>
                   </>
                 ) : (
                   <div className="p-5 flex-1 flex flex-col items-center justify-center text-center space-y-3 bg-gray-50 dark:bg-gray-800/20">

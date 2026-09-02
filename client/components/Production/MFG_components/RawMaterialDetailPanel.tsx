@@ -12,7 +12,7 @@ import {
   Save, Info, Package2, Loader2, CheckCircle2, 
   AlertTriangle, TrendingDown, ScanBarcode, Zap,
   Maximize2, Lock, ShieldCheck, History, ArrowRight,
-  Trash2
+  Trash2, FileText, User, Clock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
@@ -23,6 +23,8 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
   const [isScanning, setIsScanning] = useState(false);
   const [localChanges, setLocalChanges] = useState({});
   const [hoveredImg, setHoveredImg] = useState<string | null>(null);
+  const [savingVoucher, setSavingVoucher] = useState<{[lineId: number]: boolean}>({});
+  const [voucherInputs, setVoucherInputs] = useState<{[key: string]: string}>({});
   const scannerRef = useRef<HTMLInputElement>(null);
 
   const materials = useMemo(() => skuData?.materials || [], [skuData]);
@@ -100,6 +102,30 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
       onRefresh();
     } catch (err: any) {
       toast.error(err?.message || "Failed to remove raw material");
+    }
+  };
+
+  // ── TALLY VOUCHER SAVE ──
+  const handleSaveTallyVoucher = async (lineId: number, type: "issue" | "return") => {
+    const key = `${lineId}_${type}`;
+    const voucher = (voucherInputs[key] || "").trim();
+    if (!voucher) return toast.error("Please enter a voucher number");
+    setSavingVoucher((p) => ({ ...p, [key]: true }));
+    try {
+      await ManufacturingPlanService.saveTallyVoucher(lineId, voucher, type);
+      toast.success(`Tally ${type} voucher saved: ${voucher}`);
+      setVoucherInputs((p) => ({ ...p, [key]: "" }));
+      onRefresh();
+    } catch (err: any) {
+      if (err?.status === 409) {
+        toast.error(`Already recorded: ${err?.body?.existing_voucher || "voucher exists"}`, {
+          description: "Duplicate prevented.",
+        });
+      } else {
+        toast.error(err?.body?.message || "Failed to save voucher");
+      }
+    } finally {
+      setSavingVoucher((p) => ({ ...p, [key]: false }));
     }
   };
 
@@ -182,8 +208,10 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
               <TableHead className="text-[10px] font-black uppercase text-slate-400 pl-4 tracking-widest">Component Material</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">BOM Target</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-indigo-600 tracking-widest">Issued</TableHead>
+              <TableHead className="text-center text-[10px] font-black uppercase text-indigo-400 tracking-widest">Tally Issue Voucher</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-amber-600 tracking-widest">Extra Issued</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-rose-600 tracking-widest">Returned</TableHead>
+              <TableHead className="text-center text-[10px] font-black uppercase text-rose-400 tracking-widest">Tally Return Voucher</TableHead>
               <TableHead className="text-center text-[10px] font-black uppercase text-slate-900 tracking-widest">Consumption</TableHead>
               <TableHead className="text-right pr-8 text-[10px] font-black uppercase text-slate-400 tracking-widest">Status</TableHead>
               <TableHead className="w-[80px] text-center text-[10px] font-black uppercase text-slate-400 tracking-widest">Action</TableHead>
@@ -192,7 +220,7 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
           <TableBody>
             {materials.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} className="h-80 text-center">
+                <TableCell colSpan={10} className="h-80 text-center">
                   <div className="flex flex-col items-center gap-4 opacity-10 py-20">
                     <Package2 size={120} strokeWidth={1} />
                     <p className="text-xs font-black uppercase tracking-[0.8em]">Workspace Empty</p>
@@ -231,6 +259,7 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                       {mat.required !== undefined ? mat.required.toFixed(2) : "0.00"} {mat.uom}
                     </TableCell>
 
+                    {/* ISSUED QTY */}
                     <TableCell>
                        <Input type="number" placeholder={mat.issued?.toString()} 
                           disabled={isDisabled}
@@ -239,6 +268,55 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                        />
                     </TableCell>
 
+                    {/* TALLY ISSUE VOUCHER */}
+                    <TableCell className="text-center">
+                      {mat.tally_issue_voucher_no ? (
+                        <div className="flex flex-col items-center gap-1">
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl w-fit">
+                            <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
+                            <span className="font-mono font-black text-[10px] text-emerald-700">{mat.tally_issue_voucher_no}</span>
+                          </div>
+                          {(mat.tally_issue_voucher_added_by || mat.tally_issue_voucher_added_at) && (
+                            <div className="flex flex-col items-center gap-0.5">
+                              {mat.tally_issue_voucher_added_by && (
+                                <div className="flex items-center gap-1 text-[9px] text-slate-400 font-bold">
+                                  <User size={9} />
+                                  <span>{mat.tally_issue_voucher_added_by}</span>
+                                </div>
+                              )}
+                              {mat.tally_issue_voucher_added_at && (
+                                <div className="flex items-center gap-1 text-[9px] text-slate-400 font-bold">
+                                  <Clock size={9} />
+                                  <span>{mat.tally_issue_voucher_added_at}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : liveIssued > 0 ? (
+                        <div className="flex items-center justify-center gap-1">
+                          <input
+                            type="text"
+                            placeholder="Voucher no"
+                            value={voucherInputs[`${mat.line_id}_issue`] || ""}
+                            onChange={(e) => setVoucherInputs((p) => ({ ...p, [`${mat.line_id}_issue`]: e.target.value }))}
+                            onKeyDown={(e) => e.key === "Enter" && handleSaveTallyVoucher(mat.line_id, "issue")}
+                            className="h-9 w-28 px-2 text-[10px] font-mono font-bold rounded-xl border-2 border-indigo-100 bg-indigo-50/30 focus:border-indigo-400 outline-none text-slate-800 placeholder:text-slate-300"
+                          />
+                          <button
+                            onClick={() => handleSaveTallyVoucher(mat.line_id, "issue")}
+                            disabled={savingVoucher[`${mat.line_id}_issue`] || !(voucherInputs[`${mat.line_id}_issue`] || "").trim()}
+                            className="h-9 px-2 text-[9px] font-black uppercase rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white transition-all active:scale-95 disabled:opacity-40 flex items-center gap-1"
+                          >
+                            {savingVoucher[`${mat.line_id}_issue`] ? <Loader2 size={11} className="animate-spin" /> : <FileText size={11} />}
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-300 font-bold">—</span>
+                      )}
+                    </TableCell>
+
+                    {/* EXTRA ISSUED */}
                     <TableCell>
                        <Input type="number" placeholder={(mat.extra_issued ?? 0).toString()} 
                           disabled={isDisabled}
@@ -247,12 +325,61 @@ export default function RawMaterialDetailPanel({ manifestId, skuData, onRefresh 
                        />
                     </TableCell>
 
+                    {/* RETURNED QTY */}
                     <TableCell>
                        <Input type="number" placeholder={mat.returned?.toString()} 
                           disabled={isDisabled}
                           className={`h-12 w-28 mx-auto text-center font-black rounded-2xl text-base shadow-inner border-2 transition-all ${isDisabled ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed' : 'bg-rose-50/40 border-rose-100 focus:border-rose-500'}`} 
                           onChange={(e) => handleInputChange(mat.line_id, 'returned_qty', e.target.value)} 
                        />
+                    </TableCell>
+
+                    {/* TALLY RETURN VOUCHER */}
+                    <TableCell className="text-center">
+                      {mat.tally_return_voucher_no ? (
+                        <div className="flex flex-col items-center gap-1">
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 rounded-xl w-fit">
+                            <CheckCircle2 size={11} className="text-emerald-600 shrink-0" />
+                            <span className="font-mono font-black text-[10px] text-emerald-700">{mat.tally_return_voucher_no}</span>
+                          </div>
+                          {(mat.tally_return_voucher_added_by || mat.tally_return_voucher_added_at) && (
+                            <div className="flex flex-col items-center gap-0.5">
+                              {mat.tally_return_voucher_added_by && (
+                                <div className="flex items-center gap-1 text-[9px] text-slate-400 font-bold">
+                                  <User size={9} />
+                                  <span>{mat.tally_return_voucher_added_by}</span>
+                                </div>
+                              )}
+                              {mat.tally_return_voucher_added_at && (
+                                <div className="flex items-center gap-1 text-[9px] text-slate-400 font-bold">
+                                  <Clock size={9} />
+                                  <span>{mat.tally_return_voucher_added_at}</span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ) : liveReturned > 0 ? (
+                        <div className="flex items-center justify-center gap-1">
+                          <input
+                            type="text"
+                            placeholder="Voucher no"
+                            value={voucherInputs[`${mat.line_id}_return`] || ""}
+                            onChange={(e) => setVoucherInputs((p) => ({ ...p, [`${mat.line_id}_return`]: e.target.value }))}
+                            onKeyDown={(e) => e.key === "Enter" && handleSaveTallyVoucher(mat.line_id, "return")}
+                            className="h-9 w-28 px-2 text-[10px] font-mono font-bold rounded-xl border-2 border-rose-100 bg-rose-50/30 focus:border-rose-400 outline-none text-slate-800 placeholder:text-slate-300"
+                          />
+                          <button
+                            onClick={() => handleSaveTallyVoucher(mat.line_id, "return")}
+                            disabled={savingVoucher[`${mat.line_id}_return`] || !(voucherInputs[`${mat.line_id}_return`] || "").trim()}
+                            className="h-9 px-2 text-[9px] font-black uppercase rounded-xl bg-rose-600 hover:bg-rose-700 text-white transition-all active:scale-95 disabled:opacity-40 flex items-center gap-1"
+                          >
+                            {savingVoucher[`${mat.line_id}_return`] ? <Loader2 size={11} className="animate-spin" /> : <FileText size={11} />}
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-slate-300 font-bold">—</span>
+                      )}
                     </TableCell>
 
                     <TableCell className="text-center font-black text-[16px] text-slate-900 tracking-tighter">

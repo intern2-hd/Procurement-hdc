@@ -145,6 +145,14 @@ public static approveHamleysDispatch(
     });
 }
 
+public static saveRemainingQtyRemark(file_id: number, remark: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+        method: "POST",
+        url: `/project/hamleys/hamleys-remaining-qty-remark/${file_id}`,
+        body: { remark },
+    });
+}
+
 public static addCourierCharges(
     file_id: number,
     courier_charges: number,

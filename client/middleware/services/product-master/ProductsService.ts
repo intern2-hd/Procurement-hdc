@@ -526,7 +526,7 @@ export class ProductsService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/product/pending/barcode-export",
-      responseType: "blob",
+
       errors: {
         404: "No products pending barcode generation",
         500: "Internal Server Error",
@@ -561,7 +561,7 @@ export class ProductsService {
       method: "POST",
       url: "/product/pending/vinculum-export",
       body: { hierarchy_mapping: hierarchyMapping },
-      responseType: "blob",
+
       errors: {
         403: "Unauthorized",
         404: "No products pending vinculum generation",

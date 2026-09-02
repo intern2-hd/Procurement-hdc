@@ -1,0 +1,304 @@
+from flask import Blueprint, request
+from core.libs.response import APIResponse
+from core.libs.jwt import check_jwt
+from core.libs.user_helper import role_required
+from core import db
+from core.libs import helpers
+from core.models.security.daily_wager import Worker, WorkerAttendance
+from sqlalchemy import func
+from sqlalchemy.orm import joinedload
+from datetime import datetime, date as date_type
+
+daily_wager_resources = Blueprint("daily_wager_resources", __name__)
+
+@daily_wager_resources.route("/daily-workers", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])  # Assuming security/admin roles
+def get_daily_workers(user_id, user_role):
+    try:
+        workers = Worker.query.filter_by(is_daily=True).all()
+        result = []
+        for w in workers:
+            result.append({
+                "id": w.id,
+                "name": w.name,
+                "mobile_number": w.mobile_number,
+                "is_daily": w.is_daily
+            })
+        return APIResponse.respond({"workers": result}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/today", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def get_today_entries(user_id, user_role):
+    try:
+        # joinedload avoids N+1: fetches worker in same query
+        attendances = (
+            WorkerAttendance.query
+            .options(joinedload(WorkerAttendance.worker))
+            .filter(WorkerAttendance.clock_out == None)
+            .all()
+        )
+        
+        result = []
+        for a in attendances:
+            w = a.worker
+            result.append({
+                "id": a.id,
+                "worker_id": w.id,
+                "worker_name": w.name,
+                "mobile_number": w.mobile_number,
+                "is_daily": w.is_daily,
+                "date": a.date.isoformat() if a.date else (a.clock_in.date().isoformat() if a.clock_in else None),
+                "clock_in": a.clock_in.isoformat() if a.clock_in else None,
+                "clock_out": a.clock_out.isoformat() if a.clock_out else None,
+            })
+        return APIResponse.respond({"entries": result}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/add-worker", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def add_worker(user_id, user_role):
+    try:
+        data = request.get_json()
+        name = data.get("name")
+        mobile = data.get("mobile_number")
+        add_to_daily = data.get("add_to_daily", False)
+
+        if not name or not mobile:
+            return APIResponse.respond({"message": "Name and mobile number are required"}, 400)
+
+        worker = Worker.query.filter_by(mobile_number=mobile).first()
+        if worker:
+            worker.name = name
+            if add_to_daily:
+                worker.is_daily = True
+        else:
+            worker = Worker(name=name, mobile_number=mobile, is_daily=add_to_daily)
+            db.session.add(worker)
+            
+        db.session.commit()
+        return APIResponse.respond({
+            "message": "Worker saved successfully",
+            "worker": {
+                "id": worker.id,
+                "name": worker.name,
+                "mobile_number": worker.mobile_number,
+                "is_daily": worker.is_daily
+            }
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/clock-in", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def clock_in(user_id, user_role):
+    try:
+        data = request.get_json()
+        worker_id = data.get("worker_id")
+        
+        # If worker_id is missing but we have name/mobile, handle it
+        if not worker_id:
+            name = data.get("name")
+            mobile = data.get("mobile_number")
+            if not name or not mobile:
+                return APIResponse.respond({"message": "worker_id or name/mobile is required"}, 400)
+                
+            worker = Worker.query.filter_by(mobile_number=mobile).first()
+            if not worker:
+                worker = Worker(name=name, mobile_number=mobile, is_daily=False)
+                db.session.add(worker)
+                db.session.flush() # get ID
+            else:
+                worker.name = name
+            worker_id = worker.id
+
+        # Check if already clocked in today without clock out
+        active_attendance = WorkerAttendance.query.filter_by(worker_id=worker_id, clock_out=None).first()
+        if active_attendance:
+            return APIResponse.respond({"message": "Worker is already clocked in"}, 400)
+            
+        now_dt = helpers.get_ist_now_datetime()
+        attendance = WorkerAttendance(
+            worker_id=worker_id,
+            date=now_dt.date(),
+            clock_in=now_dt
+        )
+        db.session.add(attendance)
+        db.session.commit()
+        
+        return APIResponse.respond({"message": "Clocked in successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/clock-out/<int:attendance_id>", methods=["POST", "PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def clock_out(user_id, user_role, attendance_id):
+    try:
+        attendance = WorkerAttendance.query.get(attendance_id)
+        if not attendance:
+            return APIResponse.respond({"message": "Attendance record not found"}, 404)
+            
+        attendance.clock_out = helpers.get_ist_now_datetime()
+        db.session.commit()
+        
+        return APIResponse.respond({"message": "Clocked out successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/history", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def get_history(user_id, user_role):
+    try:
+        search = request.args.get('search', '').strip()
+        page = int(request.args.get('page', 1))
+        limit_str = request.args.get('limit', '10')
+        limit = int(limit_str) if limit_str.lower() != 'all' else 999999
+        offset = (page - 1) * limit
+
+        query = (
+            WorkerAttendance.query
+            .join(Worker)
+            .options(joinedload(WorkerAttendance.worker))
+            .filter(WorkerAttendance.clock_out != None)
+        )
+        
+        if search:
+            query = query.filter(
+                db.or_(
+                    Worker.name.ilike(f"%{search}%"),
+                    Worker.mobile_number.ilike(f"%{search}%"),
+                    db.func.cast(WorkerAttendance.date, db.String).ilike(f"%{search}%")
+                )
+            )
+
+        query = query.order_by(WorkerAttendance.id.desc())
+        
+        total = query.count()
+        attendances = query.offset(offset).limit(limit).all()
+
+        result = [
+            {
+                "id": a.id,
+                "worker_id": a.worker.id,
+                "worker_name": a.worker.name,
+                "mobile_number": a.worker.mobile_number,
+                "is_daily": a.worker.is_daily,
+                "date": a.date.isoformat() if a.date else (a.clock_in.date().isoformat() if a.clock_in else None),
+                "clock_in": a.clock_in.isoformat() if a.clock_in else None,
+                "clock_out": a.clock_out.isoformat() if a.clock_out else None,
+            }
+            for a in attendances
+        ]
+        
+        return APIResponse.respond({
+            "entries": result,
+            "total": total,
+            "page": page,
+            "limit": limit
+        }, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/worker/<int:worker_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def edit_worker(user_id, user_role, worker_id):
+    try:
+        worker = Worker.query.get(worker_id)
+        if not worker:
+            return APIResponse.respond({"message": "Worker not found"}, 404)
+        
+        data = request.get_json()
+        if "name" in data:
+            worker.name = data["name"]
+        if "mobile_number" in data:
+            worker.mobile_number = data["mobile_number"]
+            
+        db.session.commit()
+        return APIResponse.respond({"message": "Worker updated successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/worker/<int:worker_id>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def delete_worker(user_id, user_role, worker_id):
+    try:
+        worker = Worker.query.get(worker_id)
+        if not worker:
+            return APIResponse.respond({"message": "Worker not found"}, 404)
+        
+        worker.is_daily = False
+        db.session.commit()
+        return APIResponse.respond({"message": "Worker removed from daily list successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/history/<int:attendance_id>", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def edit_history(user_id, user_role, attendance_id):
+    try:
+        attendance = WorkerAttendance.query.get(attendance_id)
+        if not attendance:
+            return APIResponse.respond({"message": "Attendance record not found"}, 404)
+            
+        data = request.get_json()
+        
+        # Update worker name/phone if provided
+        if "worker_name" in data and data["worker_name"]:
+            attendance.worker.name = data["worker_name"]
+        if "mobile_number" in data and data["mobile_number"]:
+            attendance.worker.mobile_number = data["mobile_number"]
+        
+        # Update date
+        if "date" in data and data["date"]:
+            attendance.date = datetime.strptime(data["date"], "%Y-%m-%d").date()
+        
+        # For clock_in: accept time-only string like "HH:MM" and merge with existing date
+        if "clock_in_time" in data and data["clock_in_time"]:
+            base_date = attendance.date or (attendance.clock_in.date() if attendance.clock_in else datetime.today().date())
+            h, m = map(int, data["clock_in_time"].split(":"))
+            attendance.clock_in = datetime.combine(base_date, datetime.min.time().replace(hour=h, minute=m))
+        
+        # For clock_out: accept time-only string like "HH:MM" and merge with existing date
+        if "clock_out_time" in data and data["clock_out_time"]:
+            base_date = attendance.date or (attendance.clock_in.date() if attendance.clock_in else datetime.today().date())
+            h, m = map(int, data["clock_out_time"].split(":"))
+            attendance.clock_out = datetime.combine(base_date, datetime.min.time().replace(hour=h, minute=m))
+            
+        db.session.commit()
+        return APIResponse.respond({"message": "Attendance record updated successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/history/<int:attendance_id>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def delete_history(user_id, user_role, attendance_id):
+    try:
+        attendance = WorkerAttendance.query.get(attendance_id)
+        if not attendance:
+            return APIResponse.respond({"message": "Attendance record not found"}, 404)
+            
+        db.session.delete(attendance)
+        db.session.commit()
+        return APIResponse.respond({"message": "Attendance record deleted successfully"}, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+

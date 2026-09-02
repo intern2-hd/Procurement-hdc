@@ -25,6 +25,20 @@ export class ManufacturingPlanService {
         });
     }
 
+    public static bulkAutoTransfer(linkIds: number[]): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/worker/manufacturing-plan/bulk-auto-transfer`,
+            body: { link_ids: linkIds },
+            errors: {
+                400: "Bad Request",
+                404: "Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+    
+
     /**
      * Get a list of all manufacturing plans (Fast List).
      */
@@ -77,6 +91,21 @@ export class ManufacturingPlanService {
             method: "GET",
             url: "/worker/manufacturing-plan/get-bom-status",
             query: { plan_id: planId, sku_id: skuId },
+            errors: {
+                400: "Bad Request",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+     * Send email notification about shortage (lock) issues
+     */
+    public static sendShortageMail(data: { plan_id: number; plan_name: string; violations: any[] }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/send-shortage-email",
+            body: data,
             errors: {
                 400: "Bad Request",
                 500: "Internal Server Error",
@@ -149,10 +178,7 @@ public static updatePlanItems(
         return __request(OpenAPI, {
             method: "POST",
             url: `/worker/manufacturing-plan/upload-mra/${planId}`,
-            body: formData,
-            // request helper usually handles FormData headers automatically, 
-            // but we ensure it knows this isn't a standard JSON body
-            formData: true, 
+            formData: { file },
             errors: {
                 400: "Invalid File Format",
                 404: "Manufacturing Plan Not Found",
@@ -192,6 +218,8 @@ public static updatePlanItems(
             errors: {
                 400: "Invalid Quantity or Missing Data",
                 404: "Plan or SKU Not Found",
+                // NOTE: 409 is intentionally NOT listed here — we handle SFG_BATCH_LOCK
+                // via the generic !result.ok path which preserves error.body (full JSON payload).
                 500: "Internal Server Error",
             },
         });
@@ -526,4 +554,99 @@ public static getRepairTicketSkus(ticketId: number): CancelablePromise<Array<any
     });
 }
 
+/**
+ * Get all dispatches with issued raw materials (issued_qty > 0).
+ * Used for the Tally Issue Voucher Dashboard.
+ */
+public static getTallyIssueDashboard(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/tally-issue-dashboard",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
 }
+
+/**
+ * Get dispatches with issued_completed status and returned_qty > 0.
+ * Used for the Tally Return Voucher Dashboard.
+ */
+public static getTallyReturnDashboard(): CancelablePromise<Array<any>> {
+    return __request(OpenAPI, {
+        method: "GET",
+        url: "/worker/manufacturing-plan/tally-return-dashboard",
+        errors: {
+            500: "Internal Server Error",
+        },
+    });
+}
+
+/**
+ * Save a Tally voucher number to a material issue line (or multiple lines).
+ * Returns 409 if the voucher is already saved (duplicate prevention).
+ * @param lineIds  The material_issue_line ID(s)
+ * @param voucherNo  Tally voucher number string
+ * @param voucherType  'issue' | 'return'
+ */
+public static saveTallyVoucher(
+    lineIds: number | number[],
+    voucherNo: string,
+    voucherType: "issue" | "return"
+): CancelablePromise<any> {
+    const ids = Array.isArray(lineIds) ? lineIds : [lineIds];
+    return __request(OpenAPI, {
+        method: "PATCH",
+        url: "/worker/manufacturing-plan/save-tally-voucher",
+        body: {
+            line_ids: ids,
+            voucher_no: voucherNo,
+            voucher_type: voucherType,
+        },
+        errors: {
+            400: "Bad Request",
+            404: "Line Not Found",
+            409: "Voucher Already Exists (Duplicate Prevention)",
+            500: "Internal Server Error",
+        },
+    });
+}
+
+    public static saveVarianceRemark(payload: { manifest_id: number; remark: string }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/variance-remark",
+            body: payload,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static resetBatchManifest(payload: { manifest_id: number; reason: string }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/reset-batch",
+            body: payload,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static removeSkuFromPlan(planId: number, skuId: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/worker/manufacturing-plan/remove-sku/${planId}/${skuId}`,
+            errors: {
+                400: "Bad Request",
+                404: "Not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+}

@@ -85,6 +85,10 @@ export default function MfgPlanLedgerPage() {
     return Array.isArray(ledgerRes) ? ledgerRes : ledgerRes?.data || [];
   }, [ledgerRes, activeTab]);
 
+  const lastAutoTransferTime = useMemo(() => {
+    return !Array.isArray(ledgerRes) ? ledgerRes?.last_auto_transfer_time : null;
+  }, [ledgerRes]);
+
   console.log("Ledger Data:", ledgerData);
 
   // Filter logic
@@ -96,7 +100,8 @@ export default function MfgPlanLedgerPage() {
       result = result.filter((item: any) => item.batch_type?.toUpperCase() === "SFG");
       
       if (activeTab === "sfg_process") {
-         result = result.filter((item: any) => !(item.is_material_issued && item.is_production_complete && item.is_extra_material_submitted));
+        // Stay in process tab until tally entry is submitted (tally is the final gate)
+        result = result.filter((item: any) => !item.tally_production_entry);
       } else {
          // for sfg_completed, they might already be returned by getMfgPlanCompletedLedger, but just in case we filter
          result = result.filter((item: any) => (item.is_material_issued && item.is_production_complete && item.is_extra_material_submitted));
@@ -183,6 +188,7 @@ export default function MfgPlanLedgerPage() {
                   activeTab={activeTab}
                   setActiveTab={setActiveTab}
                   refetch={refetch}
+                  lastAutoTransferTime={lastAutoTransferTime}
                 />
             </div>
         </div>

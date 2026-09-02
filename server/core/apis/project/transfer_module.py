@@ -273,6 +273,7 @@ def send_transfer(user_id, user_role, transfer_id):
         transfer.updated_by = user_id
 
         mail_items = []
+        pending_tasks = []
         user = db.session.query(User).get(user_id)
         updater_email = user.email if user else "Unknown"
 
@@ -356,6 +357,11 @@ def send_transfer(user_id, user_role, transfer_id):
                                     incomplete.append("Tally Entry")
                                 else:
                                     completed.append("Tally Entry")
+                                    
+                                if link.has_variance and not link.is_variance_resolved:
+                                    incomplete.append("Variance Resolution")
+                                elif link.has_variance and link.is_variance_resolved:
+                                    completed.append("Variance Resolution")
 
                                 if incomplete:
                                     product = product_map.get(sku_id)
@@ -366,9 +372,17 @@ def send_transfer(user_id, user_role, transfer_id):
                                     completed_str = (
                                         ", ".join(completed) if completed else "None"
                                     )
-                                    msg = f"Cannot send full quantity ({new_qty}/{ticket_sku.qty}) for {sku_code}. The following manufacturing workflow checkmarks are pending: {pending_str}. (Completed: {completed_str})"
-                                    db.session.rollback()
-                                    return APIResponse.respond({"message": msg}, 400)
+                                    pending_tasks.append({
+                                        "ticket_id": tt.ticket_id,
+                                        "sku_code": sku_code,
+                                        "pending": incomplete,
+                                        "completed": completed
+                                    })
+                                    # We don't rollback/return here anymore, we collect them.
+
+                        if pending_tasks:
+                            # Skip the rest of the updates for this SKU if we already know we're gonna fail
+                            continue
 
                         ticket_sku.sent_qty = new_qty
                         ticket_sku.sent_qty_added_at = transfer.sent_at
@@ -409,6 +423,13 @@ def send_transfer(user_id, user_role, transfer_id):
             if is_final_for_ticket:
                 log_msg += " (marked as final)"
             ticket.add_log(log_msg, updater_email)
+
+        if pending_tasks:
+            db.session.rollback()
+            return APIResponse.respond({
+                "message": "Cannot send full quantity. Some manufacturing workflow checkmarks are pending.",
+                "pending_tasks": pending_tasks
+            }, 400)
 
         db.session.commit()
 
@@ -695,8 +716,13 @@ def get_transfer_details(user_id, user_role, transfer_id):
                 .filter(TicketSku.ticket_id.in_(ticket_ids))
                 .all()
             )
+            all_tickets = db.session.query(Ticket).filter(Ticket.project_id.in_(ticket_ids)).all()
         else:
             all_ticket_skus = []
+            all_tickets = []
+            
+        ticket_map = {t.project_id: t for t in all_tickets}
+        ticket_names = {t.project_id: t.project_name for t in all_tickets}
 
         # 2. Gather all sku IDs and bulk fetch Products
         sku_ids = [tsku.sku_id for tsku in all_ticket_skus]
@@ -752,6 +778,7 @@ def get_transfer_details(user_id, user_role, transfer_id):
                 "id": transfer.id,
                 "status": transfer.status,
                 "tickets_final": tickets_final,
+                "ticket_names": ticket_names,
                 "skus": skus_details,
             },
             200,
@@ -847,3 +874,107 @@ def delete_transfer(user_id, user_role, transfer_id):
     except Exception as e:
         db.session.rollback()
         raise HDCoError(message=str(e), status_code=500)
+
+def auto_create_draft_transfer(mfg_link, user_id):
+    """
+    Automatically creates a Draft transfer for a completed manufacturing ticket link.
+    """
+    ticket = db.session.query(Ticket).get(mfg_link.ticket_id)
+    if not ticket:
+        raise HDCoError(message=f"Ticket {mfg_link.ticket_id} not found.", status_code=404)
+        
+    if ticket.is_locked:
+        raise HDCoError(
+            message=f"Ticket {mfg_link.ticket_id} is currently locked by a previous transfer. Please unlock it before marking production complete.",
+            status_code=400
+        )
+        
+    new_transfer = Transfer(status="Draft", created_by=user_id, updated_by=user_id)
+    db.session.add(new_transfer)
+    db.session.flush()
+    
+    tt = TransferTicket(
+        transfer_id=new_transfer.id,
+        ticket_id=ticket.project_id,
+        skus_payload={
+            str(mfg_link.sku_id): {
+                "sent_qty": mfg_link.completed_qty or mfg_link.qty
+            }
+        }
+    )
+    db.session.add(tt)
+
+
+@project_transfer_bp.route("/<int:transfer_id>/send-pending-mail", methods=["POST"])
+@check_jwt
+def send_pending_mail(user_id, user_role, transfer_id):
+    try:
+        data = request.json
+        pending_tasks = data.get("pending_tasks", [])
+
+        if not pending_tasks:
+            return APIResponse.respond({"message": "No pending tasks provided."}, 400)
+
+        mail = helpers.setup_mail()
+
+        recipients = [
+            "utsav@hairdramacompany.com",
+            "Preksha@hairdramacompany.com",
+            "inv.ahmd@hairdramacompany.com",
+            "bhaskar@hairdramacompany.com",
+        ]
+
+        user = db.session.query(User).get(user_id)
+        sender_email = user.email if user else "Unknown"
+
+        cc_list = [sender_email] if sender_email != "Unknown" else []
+
+        table_rows = ""
+        for task in pending_tasks:
+            ticket_id = task.get("ticket_id", "")
+            sku = task.get("sku_code", "")
+            pending = ", ".join(task.get("pending", []))
+            table_rows += f"""
+            <tr>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{ticket_id}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center;">{sku}</td>
+                <td style="padding:8px; border:1px solid #ddd; text-align:center; color: red;">{pending}</td>
+            </tr>
+            """
+
+        html_body = f"""
+        <p>Hello Team,</p>
+        <p>From production, the following items are ready to transfer (Transfer ID: <b>{transfer_id}</b>) but have pending manufacturing tasks.</p>
+        <p><b>Please complete your remaining tasks as soon as possible</b> so the transfer can be completed.</p>
+        <p><b>Sender:</b> {sender_email}</p>
+        
+        <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd; margin-top: 20px;">
+            <thead>
+                <tr style="background-color: #f2f2f2;">
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">Ticket ID</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">SKU</th>
+                    <th style="padding:8px; border:1px solid #ddd; text-align:center;">Pending Tasks</th>
+                </tr>
+            </thead>
+            <tbody>{table_rows}</tbody>
+        </table>
+        <br/>
+        <p>Regards,<br><b>Tech Team – HDC</b></p>
+        """
+
+        msg = Message(
+            subject=f"URGENT: Pending Manufacturing Tasks for Transfer #{transfer_id}",
+            recipients=list(set(recipients)),
+            cc=list(set(cc_list)),
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return APIResponse.respond({"message": "Reminder email sent successfully"}, 200)
+    except Exception as e:
+        print(f"❌ Mail failed: {e}")
+        return APIResponse.respond({"message": str(e)}, 500)
+

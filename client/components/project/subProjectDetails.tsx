@@ -80,7 +80,15 @@ const CustomizationSection = dynamic(
 const HamleysSection = dynamic(
   () => import("@/components/project/HamleysFileSection"),
   {
-    loading: () => <p className="text-gray-400">Loading PMN section</p>,
+    loading: () => <p className="text-gray-400">Loading Hamleys section</p>,
+    ssr: false,
+  },
+);
+
+const BroadwaySection = dynamic(
+  () => import("@/components/project/BroadwayFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Broadway section</p>,
     ssr: false,
   },
 );
@@ -517,6 +525,10 @@ export default function SubProjectDetails({
     mainTicket.channel?.toLowerCase() === "hamleys-stores" ||
     children.some((t) => t.channel?.toLowerCase() === "hamleys-stores");
 
+  const hasBroadway =
+    mainTicket.channel?.toLowerCase() === "broadway" ||
+    children.some((t) => t.channel?.toLowerCase() === "broadway");
+
   const hasCustomization =
     mainTicket.ticket_type?.toLowerCase() === "customization" ||
     children.some((t) => t.ticket_type?.toLowerCase() === "customization") ||
@@ -741,11 +753,11 @@ export default function SubProjectDetails({
   const handleExportVinculumAdj = async (ticketId: number) => {
     try {
       const response = await TicketServices.exportVinculumAdj(ticketId); // force reload
-      console.log("chekcing api",response)
+      console.log("chekcing api", response)
       const url = window.URL.createObjectURL(response);
       // Open the object URL in a new tab. The browser will handle the download.
       window.open(url, "_blank");
-      
+
       // Revoke the object URL after a short delay
       setTimeout(() => window.URL.revokeObjectURL(url), 5000);
       toast.success("Vinculum Adj. downloaded successfully!");
@@ -1362,14 +1374,22 @@ export default function SubProjectDetails({
           />
           <CartonPackagingSection
             ticketId={mainTicket.project_id}
+            channel="blinkit"
             allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
           />
         </div>
       )}
 
       {hasAmazonFBA && (
-        <div className="mt-10">
+        <div className="mt-10 space-y-10">
           <AmazonFBASection ticketId={mainTicket.project_id} allSkus={allSkus} />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="amazon-fba"
+            allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
+          />
         </div>
       )}
 
@@ -1380,14 +1400,38 @@ export default function SubProjectDetails({
       )}
 
       {hasHamleys && (
-        <div className="mt-10">
+        <div className="mt-10 space-y-10">
           <HamleysSection
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
           />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="hamleys-stores"
+            allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
+          />
         </div>
       )}
+
+      {hasBroadway && (
+        <div className="mt-10 space-y-10">
+          <BroadwaySection
+            ticketId={mainTicket.project_id}
+            allSkus={allSkus}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="broadway"
+            allSkus={mainTicket.skus}
+            projectName={mainTicket.project_name}
+          />
+        </div>
+      )}
+
+
 
       {hasCustomization && (
         <div className="mt-10">
@@ -1405,6 +1449,11 @@ export default function SubProjectDetails({
         <div className="mt-10">
           <SwiggyPOSection
             ticketId={mainTicket.project_id}
+          />
+          <CartonPackagingSection
+            ticketId={mainTicket.project_id}
+            channel="swiggy"
+            allSkus={allSkus}
           />
         </div>
       )}

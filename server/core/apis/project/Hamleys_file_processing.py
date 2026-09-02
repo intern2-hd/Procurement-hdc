@@ -234,6 +234,9 @@ def get_hamleys_data(user_id, user_role, ticket_id):
         if not files:
             return APIResponse.respond([], 200)
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         result = []
         for file_record in files:
             # 2. Query items for each file
@@ -284,11 +287,18 @@ def get_hamleys_data(user_id, user_role, ticket_id):
                         if file_record.dispatched_approved_at
                         else None
                     ),
+                    "is_courier_charge_available": file_record.is_courier_charge_available,
                     "courier_charges": file_record.courier_charges,
                     "security_otp": file_record.security_otp,
+                    "remaining_qty_remark": file_record.remaining_qty_remark,
                     "otp_generated_at": (
                         file_record.otp_generated_at.isoformat()
                         if file_record.otp_generated_at
+                        else None
+                    ),
+                    "ticket_deadline": (
+                        ticket.deadline_date.isoformat()
+                        if ticket and ticket.deadline_date
                         else None
                     ),
                     "total_qty": file_record.total_qty,
@@ -1006,6 +1016,26 @@ def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     return ratio >= threshold
 
 
+@Hamleys_file_processing_resources.route("/hamleys-remaining-qty-remark/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_hamleys_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = HamleysFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
 @Hamleys_file_processing_resources.route(
     "/approve-dispatch/<int:file_id>", methods=["POST"]
 )
@@ -1230,7 +1260,7 @@ def get_ready_for_security(user_id, user_role):
             HamleysFile.query.join(Ticket)
             .filter(
                 HamleysFile.generated_excel_url.isnot(None),
-                Ticket.is_dispatched == False,
+                db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
                 ),
@@ -1239,7 +1269,13 @@ def get_ready_for_security(user_id, user_role):
         )
 
         results = []
+        from core.models.Project.Ticket_carton import TicketCarton
+
         for f in files:
+            cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
+            
             results.append(
                 {
                     "file_id": f.id,
@@ -1252,6 +1288,8 @@ def get_ready_for_security(user_id, user_role):
                         else None
                     ),
                     "approved_by": f.dispatched_approved_by,
+                    "total_cartons_count": total_cartons_count,
+                    "unscanned_cartons_count": unscanned_cartons_count,
                 }
             )
 
@@ -1277,6 +1315,20 @@ def verify_security_otp(user_id, user_role, file_id):
 
         if hamleys_file.security_otp != str(otp):
             return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Validate that all cartons (if any) have been scanned
+        from core.models.Project.Ticket_carton import TicketCarton
+
+        cartons = TicketCarton.query.filter_by(ticket_id=hamleys_file.ticket_id).all()
+        if cartons:
+            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
+            if unscanned_count > 0:
+                return APIResponse.respond(
+                    {
+                        "message": f"{unscanned_count} carton(s) have not been scanned by security."
+                    },
+                    400,
+                )
 
         # Mark ticket as dispatched
         ticket = Ticket.query.get(hamleys_file.ticket_id)

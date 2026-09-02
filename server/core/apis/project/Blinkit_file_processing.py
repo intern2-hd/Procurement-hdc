@@ -273,6 +273,9 @@ def get_blinkit_file(user_id, user_role, ticket_id):
         if not file_record:
             return APIResponse.respond({"message": "No Blinkit file found"}, 404)
 
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
         # Fetch All Items with Product joined
         from sqlalchemy.orm import joinedload
 
@@ -312,9 +315,15 @@ def get_blinkit_file(user_id, user_role, ticket_id):
                 else None
             ),
             "security_otp": file_record.security_otp,
+            "remaining_qty_remark": file_record.remaining_qty_remark,
             "otp_generated_at": (
                 file_record.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
                 if file_record.otp_generated_at
+                else None
+            ),
+            "ticket_deadline": (
+                ticket.deadline_date.isoformat()
+                if ticket and ticket.deadline_date
                 else None
             ),
             "total_qty": total_qty,
@@ -1386,6 +1395,26 @@ def is_similar(str1: str, str2: str, threshold: float = 0.7) -> bool:
     # Calculate similarity ratio
     ratio = SequenceMatcher(None, s1, s2).ratio()
     return ratio >= threshold
+
+
+@Blinkit_file_processing_resources.route("/blinkit-remaining-qty-remark/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def save_blinkit_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
+    try:
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = BlinkitFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
 
 
 @Blinkit_file_processing_resources.route(

@@ -26,6 +26,8 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
   const [selectedTicketId, setSelectedTicketId] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [showPendingDialog, setShowPendingDialog] = useState(false);
+  const [pendingTasks, setPendingTasks] = useState<any[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -122,7 +124,24 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
       toast.success("Transfer Dispatched Successfully");
       onClose();
     } catch (e: any) {
-      toast.error(e?.body?.data?.message || e?.body?.message || "Failed to dispatch");
+      if (e?.body?.pending_tasks || e?.body?.data?.pending_tasks) {
+        setPendingTasks(e?.body?.pending_tasks || e?.body?.data?.pending_tasks);
+        setShowPendingDialog(true);
+      } else {
+        toast.error(e?.body?.data?.message || e?.body?.message || "Failed to dispatch");
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendPendingMail = async () => {
+    try {
+      setLoading(true);
+      await TransferServices.sendPendingMail(transferId, pendingTasks);
+      toast.success("Reminder email sent successfully!");
+    } catch (e: any) {
+      toast.error(e?.body?.message || "Failed to send email");
     } finally {
       setLoading(false);
     }
@@ -152,6 +171,12 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
       groupedSkus[curr.ticket_id] = [curr];
     }
   });
+
+  const groupedPendingTasks = pendingTasks.reduce((acc: any, task: any) => {
+    if (!acc[task.ticket_id]) acc[task.ticket_id] = [];
+    acc[task.ticket_id].push(task);
+    return acc;
+  }, {});
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
@@ -197,7 +222,9 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
           {Object.entries(groupedSkus).map(([ticketId, ticketSkus]) => (
             <div key={ticketId} className="mb-6 border border-gray-200 rounded-lg overflow-hidden">
               <div className="bg-gray-100 p-3 flex justify-between items-center">
-                <span className="font-bold">Ticket #{ticketId}</span>
+                <span className="font-bold">
+                  Ticket #{ticketId} {details?.ticket_names?.[ticketId] ? `- ${details.ticket_names[ticketId]}` : ""}
+                </span>
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium">Final Dispatch?</span>
@@ -270,6 +297,44 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
           )}
         </DialogFooter>
       </DialogContent>
+
+      {/* Pending Tasks Dialog */}
+      <Dialog open={showPendingDialog} onOpenChange={setShowPendingDialog}>
+        <DialogContent className="sm:max-w-[700px] bg-white dark:bg-gray-900 border border-gray-700 shadow-2xl rounded-2xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-semibold text-red-600">Pending Manufacturing Tasks</DialogTitle>
+            <DialogDescription>
+              The transfer cannot be completed because some SKUs have incomplete manufacturing tasks. 
+              Please review them below and send a reminder to the team.
+            </DialogDescription>
+          </DialogHeader>
+          <ScrollArea className="h-[300px] mt-4 pr-2">
+            {Object.entries(groupedPendingTasks).map(([ticketId, tasks]: [string, any]) => (
+              <div key={ticketId} className="mb-4">
+                <h3 className="font-bold mb-2">
+                  Ticket #{ticketId} {details?.ticket_names?.[ticketId] ? `- ${details.ticket_names[ticketId]}` : ""}
+                </h3>
+                <div className="space-y-2">
+                  {tasks.map((t: any, idx: number) => (
+                    <div key={idx} className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md">
+                      <p className="font-medium">{t.sku_code}</p>
+                      <p className="text-sm text-red-600 dark:text-red-400">
+                        Pending: {t.pending.join(", ")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </ScrollArea>
+          <DialogFooter className="mt-4 gap-3">
+            <Button variant="secondary" onClick={() => setShowPendingDialog(false)}>Close</Button>
+            <Button onClick={handleSendPendingMail} disabled={loading} className="bg-orange-500 hover:bg-orange-600 text-white">
+              Send Reminder Mail
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }

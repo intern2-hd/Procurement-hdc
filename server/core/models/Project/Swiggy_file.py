@@ -65,6 +65,16 @@ class SwiggyPOFile(db.Model):
 
     approval_remarks = db.Column(db.String(500), nullable=True)
 
+    is_courier_charge_available = db.Column(db.Boolean, default=False, nullable=True)
+    courier_charges = db.Column(db.Float, nullable=True)
+    courier_charges_added_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+    courier_charges_added_at = db.Column(db.DateTime, nullable=True)
+    security_otp = db.Column(db.String(10), nullable=True)
+    otp_generated_at = db.Column(db.DateTime, nullable=True)
+
+    # Remark explaining why some PO qty was not packed in cartons before dispatch
+    remaining_qty_remark = db.Column(db.String(1000), nullable=True)
+
     # ---------------- GENERATED EXCEL ----------------
     generated_excel_url = db.Column(db.String(500), nullable=True)
 

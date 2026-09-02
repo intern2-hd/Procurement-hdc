@@ -42,6 +42,7 @@ class HamleysFile(db.Model):
     courier_charges_added_at = db.Column(db.DateTime, nullable=True)
     security_otp = db.Column(db.String(20), nullable=True)
     otp_generated_at = db.Column(db.DateTime, nullable=True)
+    remaining_qty_remark = db.Column(db.String(1000), nullable=True)  # Reason for remaining unpacked qty at dispatch
     total_qty = db.Column(db.Integer, nullable=True)
     charge_per_qty = db.Column(db.Float, nullable=True)
 
@@ -99,4 +100,4 @@ class HamleysFileItem(db.Model):
     igst_rate = db.Column(db.Float, nullable=True)
 
     # Courier charge allocation per item
-    allocated_courier_charge = db.Column(db.Float, nullable=True)
+    allocated_courier_charge = db.Column(db.Float, nullable=True)

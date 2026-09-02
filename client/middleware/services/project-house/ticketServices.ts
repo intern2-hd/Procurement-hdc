@@ -525,7 +525,7 @@ export class TicketServices {
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/ticket/export-vinculum-adj/${ticketId}`,
-      responseType: "blob",
+
     });
   } // forces nextjs cache clear
 

@@ -969,6 +969,7 @@ def draw_swiggy_final_label(
     barcode_data,
     po_number,
     month_year,
+    carton_barcode="",
     copies=1,
     x_offset=10,
     y_offset=10,
@@ -1142,54 +1143,8 @@ def draw_swiggy_final_label(
             "Makarba, Ahmedabad, Gujarat India-380051",
         )
 
-        # =====================================================
-        # MANUFACTURED BY
-        # =====================================================
-
-        y -= 20
-
-        c.setFont("Helvetica-Bold", 9)
-
-        c.drawString(
-            left_x,
-            y,
-            "Manufactured by :",
-        )
-
-        y -= 15
-
-        c.setFont("Helvetica-Bold", 11)
-
-        c.drawString(
-            left_x,
-            y,
-            "KAPCO INTERNATIONAL LTD.",
-        )
-
-        
-
-        # =====================================================
-        # ADDRESS 2
-        # =====================================================
-
-        y -= 16
-
-        c.drawString(
-            left_x,
-            y,
-            "Plot no:10-11, sector 3, Parwanoo,",
-        )
-
-        y -= 14
-
-        c.drawString(
-            left_x,
-            y,
-            "Dist. Solan, Himachal Pradesh, India-173220",
-        )
-        
-
-        y -= 22
+        y -= 32
+        y -= 32
 
         c.setFont("Helvetica-Bold", 10)
 
@@ -1198,7 +1153,6 @@ def draw_swiggy_final_label(
          y,
          "CONSUMER CARE:",
 )
-
         
 
         # =====================================================
@@ -1238,6 +1192,50 @@ def draw_swiggy_final_label(
             y,
             "Country of origin: INDIA",
         )
+
+        # =====================================================
+        # CARTON BARCODE
+        # =====================================================
+
+        y -= 50
+        carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
+        
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, y - 12, carton_val)
+
+        # =====================================================
+        # CARTON BARCODE
+        # =====================================================
+
+        y -= 50
+        carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
+        
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, y - 12, carton_val)
 
         # =====================================================
         # END PAGE
@@ -1689,8 +1687,20 @@ def draw_blinkit_master_carton(
         # ========================================================
         # NEW CARTON BARCODE (BOX-...)
         # ========================================================
-        y -= 30
+        y -= 45
         carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
 
         c.setFont("Helvetica-Bold", 12)
         c.drawCentredString(
@@ -1700,3 +1710,322 @@ def draw_blinkit_master_carton(
         )
 
         c.showPage()
+
+
+def draw_master_carton(
+    c, width, height, product_name, mrp, sku, barcode_data, qty, carton_barcode, copies=1, x_offset=10, y_offset=10
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
+
+    for _ in range(int(copies)):
+        left_x = x_offset
+        colon_x = 118
+        value_x = 140
+        y = height - 26
+
+        # SKU
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(left_x, y, "SKU")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(sku))
+
+        # MRP
+        y -= 26
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y, "MRP")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, f"Rs. {mrp}/-")
+
+        # Inclusive tax text
+        y -= 12
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(value_x, y, "(Inclusive of all taxes)")
+
+        # QTY
+        y -= 24
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y, "QTY")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(qty))
+
+        # EAN LABEL
+        y -= 36
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y + 10, "EAN barcode")
+        c.drawString(colon_x, y + 10, ":")
+
+        barcode_value = clean_barcode(barcode_data)
+        barcode = code128.Code128(barcode_value, barHeight=28, barWidth=0.82)
+        barcode.drawOn(c, value_x, y)
+        c.setFont("Helvetica", 10)
+        c.drawCentredString(value_x + (barcode.width / 2), y - 10, barcode_value)
+
+        # MONTH YEAR
+        y -= 36
+        c.setFont("Helvetica-Bold", 11)
+        month_text = datetime.now().strftime("%b %Y").upper()
+        c.drawString(left_x, y, f"MONTH & YEAR OF MANUFACTURE: {month_text}")
+
+        # MARKETED BY
+        y -= 32
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(left_x, y, "MARKETED BY:")
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(110, y, "HAIRDRAMACO INDIA PVT. LTD.")
+
+        # ADDRESS
+        y -= 18
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(left_x, y, "1001-1002, 10th floor, Kataria Arcade,")
+        y -= 14
+        c.drawString(left_x, y, "Makarba, Ahmedabad, Gujarat India-380051")
+
+        # CONSUMER CARE
+        y -= 22
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(left_x, y, "CONSUMER CARE:")
+
+        y -= 18
+        c.drawString(left_x, y, "PH: 7228956411")
+
+        y -= 20
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(left_x, y, "E-mail: contact@hairdramacompany.com")
+
+        y -= 18
+        c.drawString(left_x, y, "Country of origin: INDIA")
+
+        # CARTON BARCODE
+        y -= 45
+        carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
+        
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, y - 12, carton_val)
+
+        c.showPage()
+
+
+def draw_amazon_master_carton(
+    c, width, height, product_name, mrp, sku, item_code, barcode_data, qty, carton_barcode, copies=1, x_offset=10, y_offset=10
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import code128
+
+    for _ in range(int(copies)):
+        left_x = x_offset
+        colon_x = 118
+        value_x = 140
+        y = height - 26
+
+        # SKU
+        c.setFont("Helvetica-Bold", 18)
+        c.drawString(left_x, y, "SKU")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(sku))
+
+        # ITEM ID (FNSKU/ASIN)
+        y -= 26
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y, "FNSKU/ASIN")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(item_code))
+
+        # MRP
+        y -= 26
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y, "MRP")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, f"Rs. {mrp}/-")
+
+        # QTY
+        y -= 24
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y, "QTY")
+        c.drawString(colon_x, y, ":")
+        c.drawString(value_x, y, str(qty))
+
+        # EAN/UPC LABEL
+        y -= 36
+        c.setFont("Helvetica-Bold", 14)
+        c.drawString(left_x, y + 10, "Barcode")
+        c.drawString(colon_x, y + 10, ":")
+
+        barcode_value = clean_barcode(barcode_data)
+        barcode = code128.Code128(barcode_value, barHeight=28, barWidth=0.82)
+        barcode.drawOn(c, value_x, y)
+        c.setFont("Helvetica", 10)
+        c.drawCentredString(value_x + (barcode.width / 2), y - 10, barcode_value)
+
+        # MONTH YEAR
+        y -= 36
+        c.setFont("Helvetica-Bold", 11)
+        month_text = datetime.now().strftime("%b %Y").upper()
+        c.drawString(left_x, y, f"MONTH & YEAR OF MANUFACTURE: {month_text}")
+
+        # MARKETED BY
+        y -= 32
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(left_x, y, "MARKETED BY:")
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(110, y, "HAIRDRAMACO INDIA PVT. LTD.")
+
+        # ADDRESS
+        y -= 18
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(left_x, y, "1001-1002, 10th floor, Kataria Arcade,")
+        y -= 14
+        c.drawString(left_x, y, "Makarba, Ahmedabad, Gujarat India-380051")
+
+        # CONSUMER CARE
+        y -= 22
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(left_x, y, "CONSUMER CARE:")
+
+        y -= 18
+        c.drawString(left_x, y, "PH: 7228956411")
+
+        y -= 20
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(left_x, y, "E-mail: contact@hairdramacompany.com")
+
+        y -= 18
+        c.drawString(left_x, y, "Country of origin: INDIA")
+
+        # CARTON BARCODE
+        y -= 45
+        carton_val = clean_barcode(carton_barcode)
+
+        from reportlab.graphics.barcode import qr
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.graphics import renderPDF
+        
+        qr_size = 45
+        qr_code = qr.QrCodeWidget(carton_val)
+        qr_code.barWidth = qr_size
+        qr_code.barHeight = qr_size
+        d = Drawing(qr_size, qr_size)
+        d.add(qr_code)
+        renderPDF.draw(d, c, width / 2 - (qr_size / 2), y)
+        
+        c.setFont("Helvetica-Bold", 12)
+        c.drawCentredString(width / 2, y - 12, carton_val)
+
+        c.showPage()
+
+
+def draw_multi_sku_master_carton(
+    c, width, height, items_list, carton_barcode, project_name="", copies=1, x_offset=10, y_offset=10
+):
+    from datetime import datetime
+    from reportlab.graphics.barcode import qr
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics import renderPDF
+
+    max_items = 5
+    total_items = len(items_list)
+    if total_items == 0:
+        total_items = 1
+        items_list = [{"sku": "N/A", "qty": 0}]
+    
+    pages = max(1, (total_items + max_items - 1) // max_items)
+    month_text = datetime.now().strftime("%b %Y").upper()
+    
+    for _ in range(int(copies)):
+        for page in range(pages):
+            start_idx = page * max_items
+            end_idx = min(start_idx + max_items, total_items)
+            page_items = items_list[start_idx:end_idx]
+
+            # --- PROJECT NAME ---
+            c.setFont("Helvetica-Bold", 14)
+            c.drawCentredString(width / 2, height - y_offset - 5, project_name)
+
+            upper_border_y_top = height - y_offset - 25
+            
+            # --- Table Header ---
+            y = upper_border_y_top - 18
+            c.setFont("Helvetica-Bold", 14)
+            c.drawString(x_offset + 10, y, "SKU")
+            c.drawRightString(width - x_offset - 10, y, "QTY")
+            
+            y -= 8
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- Table Items ---
+            y -= 16
+            c.setFont("Helvetica-Bold", 12)
+            for item in page_items:
+                sku_str = str(item.get("sku", ""))
+                if len(sku_str) > 28:
+                    sku_str = sku_str[:25] + "..."
+                c.drawString(x_offset + 10, y, sku_str)
+                c.drawRightString(width - x_offset - 10, y, str(item.get("qty", "")))
+                y -= 24
+            
+            # Fixed Y coordinate for details section to ensure consistent layout
+            y = 220
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- CONSUMER CARE ---
+            y -= 12
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(x_offset + 10, y, "CONSUMER CARE")
+            
+            y -= 12
+            c.setFont("Helvetica", 9)
+            c.drawString(x_offset + 10, y, "PH: 7228956411   |   E-mail: contact@hairdramacompany.com")
+            
+            y -= 12
+            c.drawString(x_offset + 10, y, "Website: https://hairdramacompany.com")
+            
+            y -= 8
+            c.line(x_offset, y, width - x_offset, y)
+            
+            # --- COUNTRY OF ORIGIN ---
+            y -= 12
+            c.setFont("Helvetica-Bold", 9)
+            c.drawString(x_offset + 10, y, "COUNTRY OF ORIGIN")
+            
+            y -= 12
+            c.setFont("Helvetica-Bold", 11)
+            c.drawString(x_offset + 10, y, "INDIA")
+            
+            upper_border_y_bottom = y - 8
+            # Draw outer border for the upper details
+            c.rect(x_offset, upper_border_y_bottom, width - 2 * x_offset, upper_border_y_top - upper_border_y_bottom)
+            
+            # QR CODE
+            qr_size = 55
+            qr_y = upper_border_y_bottom - qr_size - 10
+            carton_val = clean_barcode(carton_barcode)
+            
+            qr_code = qr.QrCodeWidget(carton_val)
+            qr_code.barWidth = qr_size
+            qr_code.barHeight = qr_size
+            d = Drawing(qr_size, qr_size)
+            d.add(qr_code)
+            
+            renderPDF.draw(d, c, width / 2 - (qr_size / 2), qr_y)
+            
+            c.setFont("Helvetica-Bold", 12)
+            c.drawCentredString(width / 2, qr_y - 15, carton_val)
+            
+            if pages > 1:
+                c.setFont("Helvetica", 8)
+                c.drawRightString(width - x_offset, 10, f"Page {page + 1} of {pages}")
+
+            c.showPage()
+

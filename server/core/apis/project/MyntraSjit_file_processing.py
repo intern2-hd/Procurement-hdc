@@ -141,28 +141,26 @@ def parse_myntra_sjit_excel(file_path):
             unit_cost = get_float("unit cost") or get_float("unit_cost")
 
             if style_id or sku_code:
-                items.append(
-                    {
-                        "style_id": style_id,
-                        "sku_code": sku_code,
-                        "quantity": quantity,
-                        "vendor_article_no": vendor_article_no,
-                        "vendor_article_name": vendor_article_name,
-                        "size": size,
-                        "gender": gender,
-                        "brand_name": brand_name,
-                        "article_type_name": article_type_name,
-                        "hsn_code": hsn_code,
-                        "source_wh": source_wh,
-                        "destination_wh": destination_wh,
-                        "mrp": mrp,
-                        "list_price": list_price,
-                        "landed_price": landed_price,
-                        "igst_rate": igst_rate,
-                        "igst_amount": igst_amount,
-                        "unit_cost": unit_cost,
-                    }
-                )
+                items.append({
+                    "style_id": style_id,
+                    "sku_code": sku_code,
+                    "quantity": quantity,
+                    "vendor_article_no": vendor_article_no,
+                    "vendor_article_name": vendor_article_name,
+                    "size": size,
+                    "gender": gender,
+                    "brand_name": brand_name,
+                    "article_type_name": article_type_name,
+                    "hsn_code": hsn_code,
+                    "source_wh": source_wh,
+                    "destination_wh": destination_wh,
+                    "mrp": mrp,
+                    "list_price": list_price,
+                    "landed_price": landed_price,
+                    "igst_rate": igst_rate,
+                    "igst_amount": igst_amount,
+                    "unit_cost": unit_cost
+                })
         return items
     except Exception as e:
         print(f"Error parsing Myntra-Sjit excel: {e}")
@@ -281,7 +279,7 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
                 landed_price=r["landed_price"],
                 igst_rate=r["igst_rate"],
                 igst_amount=r["igst_amount"],
-                unit_cost=r["unit_cost"],
+                unit_cost=r["unit_cost"]
             )
             db.session.add(item)
 
@@ -598,64 +596,62 @@ def generate_myntra_sjit_excel(user_id, user_role, file_id):
             product = Product.query.get(item.sku_id) if item.sku_id else None
             sku = product.sku if product else (item.sku_code or "")
 
-            ws.append(
-                [
-                    file.external_order_number or "",  # External Order Number
-                    "Prepaid",  # Order Type
-                    "HAIR",  # Order Owner
-                    "INR",  # Order Currency
-                    customer_code,  # Customer Code
-                    "Offline Orders",  # Site Location
-                    "",  # Customer_TinNo
-                    "",  # Discount Code
-                    "",  # Discount Amt
-                    "",  # Address Type
-                    ship_to_name,  # Ship To Name
-                    ship_address_1,  # Ship Address 1
-                    ship_address_2,  # Ship Address 2
-                    ship_phone,  # Ship Phone1
-                    ship_email,  # Ship Email1
-                    ship_country,  # Ship Country
-                    ship_state,  # Ship State
-                    ship_city,  # Ship City
-                    ship_pincode,  # Ship Pincode
-                    "YES",  # Bill Address Same as Ship Address Flag
-                    "",  # Bill To Name
-                    "",  # Bill To Address 1
-                    "",  # Bill To Address 2
-                    "",  # Bill To Phone1
-                    "",  # Bill To Email1
-                    "",  # Bill To Country
-                    "",  # Bill To State
-                    "",  # Bill To City
-                    "",  # Bill To Pincode
-                    "",  # Disc Credit Coupan
-                    "",  # Shipping Charges
-                    "",  # Other Charge1
-                    "",  # Other Charge2
-                    "",  # Email Notification Flag
-                    "",  # Source Wh Location
-                    "",  # Is Hold
-                    "",  # Payment Fees
-                    "",  # Commissions
-                    "",  # Shipping Fees
-                    "Confirmed",  # Status
-                    order_date,  # Order Date
-                    sku,  # SKU
-                    "",  # Alternate SKU Code
-                    item.quantity or 0,  # Order Qty
-                    "01",  # UOM
-                    item.unit_cost or 0.0,  # Unit Cost
-                    "",  # Tax Percent
-                    "",  # Discount Amount
-                    item.mrp or 0.0,  # MRP
-                    "",  # MFG Date
-                    "",  # lineLevelUdf3
-                    "",  # lineLevelUdf4
-                    "",  # lineLevelUdf5
-                    "Normal",  # Priority
-                ]
-            )
+            ws.append([
+                file.external_order_number or "",  # External Order Number
+                "Prepaid",                         # Order Type
+                "HAIR",                            # Order Owner
+                "INR",                             # Order Currency
+                customer_code,                     # Customer Code
+                "Offline Orders",                  # Site Location
+                "",                                # Customer_TinNo
+                "",                                # Discount Code
+                "",                                # Discount Amt
+                "",                                # Address Type
+                ship_to_name,                      # Ship To Name
+                ship_address_1,                    # Ship Address 1
+                ship_address_2,                    # Ship Address 2
+                ship_phone,                        # Ship Phone1
+                ship_email,                        # Ship Email1
+                ship_country,                      # Ship Country
+                ship_state,                        # Ship State
+                ship_city,                         # Ship City
+                ship_pincode,                      # Ship Pincode
+                "YES",                             # Bill Address Same as Ship Address Flag
+                "",                                # Bill To Name
+                "",                                # Bill To Address 1
+                "",                                # Bill To Address 2
+                "",                                # Bill To Phone1
+                "",                                # Bill To Email1
+                "",                                # Bill To Country
+                "",                                # Bill To State
+                "",                                # Bill To City
+                "",                                # Bill To Pincode
+                "",                                # Disc Credit Coupan
+                "",                                # Shipping Charges
+                "",                                # Other Charge1
+                "",                                # Other Charge2
+                "",                                # Email Notification Flag
+                "",                                # Source Wh Location
+                "",                                # Is Hold
+                "",                                # Payment Fees
+                "",                                # Commissions
+                "",                                # Shipping Fees
+                "Confirmed",                       # Status
+                order_date,                        # Order Date
+                sku,                               # SKU
+                "",                                # Alternate SKU Code
+                item.quantity or 0,                # Order Qty
+                "01",                              # UOM
+                item.unit_cost or 0.0,                   # Unit Cost
+                "",                                # Tax Percent
+                "",                                # Discount Amount
+                item.mrp or 0.0,                               # MRP
+                "",                                # MFG Date
+                "",                                # lineLevelUdf3
+                "",                                # lineLevelUdf4
+                "",                                # lineLevelUdf5
+                "Normal",                          # Priority
+            ])
 
         output = io.BytesIO()
         wb.save(output)
@@ -765,7 +761,7 @@ def update_myntra_sjit_file(user_id, user_role, file_id):
                 landed_price=r["landed_price"],
                 igst_rate=r["igst_rate"],
                 igst_amount=r["igst_amount"],
-                unit_cost=r["unit_cost"],
+                unit_cost=r["unit_cost"]
             )
             db.session.add(item)
 
@@ -822,11 +818,7 @@ def ensure_schema():
             if col_name.lower() not in existing_columns:
                 print(f"Adding column {col_name} to myntra_sjit_files table...")
                 db.session.execute(
-                    db.text(f"ALTER TABLE myntra_sjit_files ADD {col_name} {col_type}")
                 )
-                altered = True
-
-        if altered:
             db.session.commit()
             print("DB Schema checks passed, altered columns successfully.")
 
@@ -1094,3 +1086,5 @@ def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
         if "temp_path" in locals() and os.path.exists(temp_path):
             os.remove(temp_path)
         return HDCoError.server_error(rollback_db=True, error=e)
+
+

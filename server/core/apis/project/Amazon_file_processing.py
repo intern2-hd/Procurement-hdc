@@ -2,7 +2,7 @@ from core import db
 import os
 from uuid import uuid4
 import requests
-
+import random
 from core.models.user.user import User
 
 from core.libs.exceptions import HDCoError
@@ -180,6 +180,8 @@ def get_amazon_file(user_id, user_role, ticket_id):
 
     try:
         file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
 
         if not file_record:
             return APIResponse.respond({"message": "No Amazon FBA file found"}, 404)
@@ -203,6 +205,18 @@ def get_amazon_file(user_id, user_role, ticket_id):
             "uploaded_by": file_record.uploaded_by,
             "total_skus": file_record.total_skus,
             "total_units": file_record.total_units,
+            "is_dispatch_approved": file_record.is_dispatch_approved,
+            "approved_at": file_record.approved_at,
+            "approval_remarks": file_record.approval_remarks,
+            "is_courier_charge_available": file_record.is_courier_charge_available,
+            "courier_charges": file_record.courier_charges,
+            "security_otp": file_record.security_otp,
+            "remaining_qty_remark": file_record.remaining_qty_remark,
+            "ticket_deadline": (
+                ticket.deadline_date.isoformat()
+                if ticket and ticket.deadline_date
+                else None
+            ),
             "items": [
                 {
                     "id": i.id,
@@ -674,32 +688,173 @@ def upload_amazon_fba_label_pdf(user_id, user_role, file_id):
         )
 
 
-@Amazon_file_processing_resources.route("/close/<int:ticket_id>", methods=["POST"])
+@Amazon_file_processing_resources.route("/amazon-remaining-qty-remark/<int:file_id>", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
-def close_amazon_ticket(user_id, user_role, ticket_id):
+def save_amazon_remaining_qty_remark(user_id, user_role, file_id):
+    """Save a remark explaining why some PO quantity was not packed before dispatch."""
     try:
-        ticket = Ticket.query.get(ticket_id)
+        data = request.get_json()
+        remark = (data.get("remark") or "").strip()
+        if not remark:
+            return APIResponse.respond({"message": "Remark is required"}, 400)
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+        file.remaining_qty_remark = remark
+        db.session.commit()
+        return APIResponse.respond({"message": "Remark saved", "remaining_qty_remark": remark}, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@Amazon_file_processing_resources.route("/approve-dispatch/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def approve_amazon_dispatch(user_id, user_role, file_id):
+    try:
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        ticket = file.ticket
         if not ticket:
             return APIResponse.respond({"message": "Ticket not found"}, 404)
 
-        # Update status and log who closed it
-        previous_status = ticket.status
-        ticket.status = "Completed"
-        ticket.updated_by = user_id
-        ticket.completion_date = get_ist_now()
+        data = request.json or {}
+        
+        # 1. Handle Courier Charges
+        is_courier = data.get("is_courier_charge_available", False)
+        courier_charges = data.get("courier_charges")
 
-        # Activity Log
+        if is_courier and courier_charges is not None:
+            file.is_courier_charge_available = True
+            file.courier_charges = float(courier_charges)
+            file.courier_charges_added_by = user_id
+            file.courier_charges_added_at = get_ist_now()
+        else:
+            file.is_courier_charge_available = False
+            file.courier_charges = None
+
+        # 2. Generate Security OTP
+        otp = str(random.randint(100000, 999999))
+        file.security_otp = otp
+        file.otp_generated_at = get_ist_now()
+
+        # 3. Mark Dispatch Approved
+        file.is_dispatch_approved = True
+        file.approved_at = get_ist_now()
+        file.approved_by = user_id
+        file.approval_remarks = data.get("remarks", "")
+
+        # 4. Activity Log
         updater = User.query.get(user_id)
         updater_email = updater.email if updater else f"User {user_id}"
         ticket.add_log(
-            f"Status changed: {previous_status} → Completed (Amazon FBA Ticket Closed)",
+            f"Dispatch Approved. OTP generated for Security Gate. Courier charges {'added: Rs.' + str(courier_charges) if is_courier else 'Not Available'}.",
             updater_email,
         )
 
         db.session.commit()
-        return APIResponse.respond({"message": "Ticket closed successfully"}, 200)
+        return APIResponse.respond({
+            "message": "Dispatch approved & OTP Generated",
+            "security_otp": otp
+        }, 200)
+
     except Exception as e:
-        return HDCoError.server_error(
-            rollback_db=True, error=e, message="Failed to upload FBA Box PDF"
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Amazon_file_processing_resources.route("/ready-for-security", methods=["GET"])
+@check_jwt
+@role_required([1, 7, 12])
+def get_ready_for_security(user_id, user_role):
+    try:
+        from core.models.Project.Ticket import Ticket
+
+        files = AmazonFBAFile.query.join(Ticket).filter(
+            AmazonFBAFile.generated_excel_url.isnot(None),
+            db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
+            Ticket.status.notin_(["Completed", "Cancelled", "completed", "cancelled"])
+        ).order_by(AmazonFBAFile.id.asc()).all()
+
+        response = []
+        from core.models.Project.Ticket_carton import TicketCarton
+        
+        for file in files:
+            ticket = file.ticket
+            total_qty = file.items.with_entities(db.func.sum(AmazonFBAFileItem.shipped_qty)).scalar() or 0
+            
+            cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id).all()
+            total_cartons_count = len(cartons)
+            unscanned_cartons_count = sum(1 for c in cartons if not c.is_scanned)
+            
+            response.append({
+                "file_id": file.id,
+                "ticket_id": ticket.project_id,
+                "project_name": ticket.project_name,
+                "channel": "amazon",
+                "po_number": file.fba_shipment_id or file.original_filename,
+                "total_items": file.total_skus,
+                "total_qty": total_qty,
+                "approved_at": file.approved_at.isoformat() if file.approved_at else None,
+                "otp_generated_at": file.otp_generated_at.isoformat() if file.otp_generated_at else None,
+                "total_cartons_count": total_cartons_count,
+                "unscanned_cartons_count": unscanned_cartons_count,
+            })
+        return APIResponse.respond({"data": response}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@Amazon_file_processing_resources.route("/verify-otp/<int:file_id>", methods=["POST"])
+@check_jwt
+@role_required([1, 7, 12])
+def verify_security_otp(user_id, user_role, file_id):
+    try:
+        from core.models.Project.Ticket_carton import TicketCarton
+        
+        file = AmazonFBAFile.query.get(file_id)
+        if not file:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        ticket = file.ticket
+        if not ticket:
+            return APIResponse.respond({"message": "Ticket not found"}, 404)
+
+        data = request.json or {}
+        otp = data.get("otp")
+
+        if not otp:
+            return APIResponse.respond({"message": "OTP is required"}, 400)
+            
+        if file.security_otp != otp:
+            return APIResponse.respond({"message": "Invalid OTP"}, 400)
+
+        # Ensure all cartons are scanned
+        unscanned_cartons = TicketCarton.query.filter_by(ticket_id=ticket.project_id, is_scanned=False).count()
+        if unscanned_cartons > 0:
+            return APIResponse.respond({
+                "message": f"Cannot dispatch: {unscanned_cartons} cartons are not scanned yet."
+            }, 400)
+
+        # Clear OTP and mark complete
+        file.security_otp = None
+        ticket.is_dispatched = True
+        ticket.status = "Completed"
+        ticket.updated_by = user_id
+        ticket.completion_date = get_ist_now()
+
+        updater = User.query.get(user_id)
+        updater_email = updater.email if updater else f"User {user_id}"
+        ticket.add_log(
+            "Security Gate OTP verified. Ticket dispatched & completed.",
+            updater_email
         )
+
+        db.session.commit()
+        return APIResponse.respond({"message": "OTP Verified and Ticket Dispatched"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)

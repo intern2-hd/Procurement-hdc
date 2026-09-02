@@ -118,28 +118,23 @@ const SwiggyVinculumSection: React.FC<Props> = ({
           String(swiggyFileId)
         );
 
-      if (response) {
+      const invoiceData = response?.vinculum_invoice ?? null;
 
-        setInvoice(response);
+      setInvoice(invoiceData);
 
-        if (
-          response.comparison_remarks
-        ) {
+      if (invoiceData?.comparison_remarks) {
 
-          try {
+        try {
 
-            setComparison(
-              typeof response.comparison_remarks === "string"
-                ? JSON.parse(
-                    response.comparison_remarks
-                  )
-                : response.comparison_remarks
-            );
+          setComparison(
+            typeof invoiceData.comparison_remarks === "string"
+              ? JSON.parse(invoiceData.comparison_remarks)
+              : invoiceData.comparison_remarks
+          );
 
-          } catch {
+        } catch {
 
-            setComparison(null);
-          }
+          setComparison(null);
         }
       }
 
@@ -191,15 +186,10 @@ const SwiggyVinculumSection: React.FC<Props> = ({
       setFile(null);
 
       // -------------------------------------------
-      // RELOAD ONLY IF NO PARENT DATA
+      // RELOAD DATA
       // -------------------------------------------
 
-      if (
-        existingInvoice === undefined
-      ) {
-
-        await loadVinculum();
-      }
+      await loadVinculum();
 
     } catch (err) {
 
@@ -256,15 +246,10 @@ const SwiggyVinculumSection: React.FC<Props> = ({
       setFile(null);
 
       // -------------------------------------------
-      // RELOAD ONLY IF NO PARENT DATA
+      // RELOAD DATA
       // -------------------------------------------
 
-      if (
-        existingInvoice === undefined
-      ) {
-
-        await loadVinculum();
-      }
+      await loadVinculum();
 
     } catch (err) {
 
@@ -329,7 +314,7 @@ const SwiggyVinculumSection: React.FC<Props> = ({
         {/* --------------------------------------------------- */}
 
         {
-          !invoice && (
+          (!invoice || (!invoice.invoice_no && !invoice.external_order_no)) && (
 
             <div className="space-y-4">
 
@@ -371,7 +356,7 @@ const SwiggyVinculumSection: React.FC<Props> = ({
         {/* --------------------------------------------------- */}
 
         {
-          invoice && (
+          invoice && (invoice.invoice_no || invoice.external_order_no) && (
 
             <div className="space-y-6">
 
@@ -402,18 +387,30 @@ const SwiggyVinculumSection: React.FC<Props> = ({
 
                   </div>
 
-                  <Badge
-                    className={
-                      invoice.comparison_status === "matched"
-                        ? "bg-green-100 text-green-700"
-                        : "bg-red-100 text-red-700"
-                    }
-                  >
-                    {
-                      invoice.comparison_status ||
-                      "processed"
-                    }
-                  </Badge>
+                  <div className="flex items-center gap-3">
+                    {invoice.uploaded_vinculum_url && (
+                        <a 
+                          href={invoice.uploaded_vinculum_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-xs px-3 py-1 font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors"
+                        >
+                            View Uploaded Vinculum
+                        </a>
+                    )}
+                    <Badge
+                      className={
+                        invoice.comparison_status === "matched"
+                          ? "bg-green-100 text-green-700"
+                          : "bg-red-100 text-red-700"
+                      }
+                    >
+                      {
+                        invoice.comparison_status ||
+                        "processed"
+                      }
+                    </Badge>
+                  </div>
 
                 </div>
 

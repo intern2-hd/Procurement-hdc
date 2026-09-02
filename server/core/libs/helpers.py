@@ -824,13 +824,21 @@ def send_packaging_stock_journal_email(
 # Recipients are placeholders; update to real distribution lists.
 # ---------------------------------------------------------------------------
 
-ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
-ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
+# ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
+# ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+# ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
+# ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+# ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
+# ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
 
+
+
+ASSEMBLING_VINCULUM_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_CC = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_CC = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_TO = ["utsav@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_CC = ["utsav@hairdramacompany.com"]
 
 def send_assembling_vinculum_email(
     main_recipients,
@@ -3679,7 +3687,12 @@ def extract_city_state_pincode(address_text):
 
     for line in lines:
 
-        match = re.search(r"([A-Za-z\s]+),\s*([A-Za-z\s]+)\s*-\s*(\d{6})", line)
+        # Support both formats:
+        #   "Bangalore, Karnataka, 562114"   (comma-separated pincode)
+        #   "Bangalore, Karnataka - 562114"  (hyphen before pincode)
+        match = re.search(
+            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)[\s,\-]+(\d{6})", line
+        )
 
         if match:
 
@@ -3702,12 +3715,16 @@ def extract_city_state_pincode(address_text):
 def extract_swiggy_excel_data(file_url):
 
     # ---------------------------------------------------
-    # DOWNLOAD FILE
+    # DOWNLOAD OR READ FILE
     # ---------------------------------------------------
 
-    response = requests.get(file_url)
-
-    excel_data = BytesIO(response.content)
+    if str(file_url).startswith("http://") or str(file_url).startswith("https://"):
+        response = requests.get(file_url)
+        excel_data = BytesIO(response.content)
+    else:
+        # Assuming it's a local file path
+        with open(file_url, "rb") as f:
+            excel_data = BytesIO(f.read())
 
     # ---------------------------------------------------
     # RAW EXCEL
@@ -3832,7 +3849,16 @@ def extract_swiggy_excel_data(file_url):
 
                 seen.add(line)
 
-        ship_address = "\n".join(cleaned_lines)
+        # Stop at lines that begin with metadata tags (GSTIN, PAN, Contact, etc.)
+        TRIM_PREFIXES = ("gstin", "pan", "contact", "gst no", "gst:", "cin", "email", "tel:")
+
+        trimmed_lines = []
+        for line in cleaned_lines:
+            if any(line.lower().startswith(p) for p in TRIM_PREFIXES):
+                break
+            trimmed_lines.append(line)
+
+        ship_address = "\n".join(trimmed_lines)
 
     print("FINAL ADDRESS")
     print(ship_address)
@@ -4639,3 +4665,733 @@ def send_transfer_receive_email_combined(
         recipients=recipients,
         html=html_content,
     )
+
+
+# ---------------------------------------------------------------------------
+# Procurement Dashboard Email Templates & Helpers
+# ---------------------------------------------------------------------------
+
+PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Procurement KPI Summary Report</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      background: #f4f4f5; color: #18181b; font-size: 13px; line-height: 1.5;
+    }
+
+    /* Shell */
+    .shell { max-width: 680px; margin: 20px auto; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid #e4e4e7; }
+
+    /* Header */
+    .hdr { background: #18181b; padding: 20px 24px; }
+    .hdr-brand { font-size: 10px; color: #71717a; font-weight: 500; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
+    .hdr-title { font-size: 17px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+    .hdr-meta  { font-size: 11px; color: #a1a1aa; }
+
+    /* Body */
+    .bd { padding: 20px 24px; }
+
+    /* Section header */
+    .sec-hdr {
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .6px; color: #52525b;
+      padding-bottom: 8px; border-bottom: 1px solid #e4e4e7; margin-bottom: 14px; margin-top: 10px;
+    }
+
+    /* Stat strip */
+    .stats { margin-bottom: 16px; }
+    .stat-pill {
+      display: inline-block; padding: 4px 10px; border-radius: 4px;
+      background: #f4f4f5; color: #52525b; margin-right: 6px; margin-bottom: 6px; font-size: 11px; border: 1px solid #e4e4e7;
+    }
+    .stat-pill b { color: #18181b; }
+    .stat-pill.green b { color: #16a34a; }
+    .stat-pill.red   b { color: #dc2626; }
+    .stat-pill.amber b { color: #d97706; }
+    .stat-pill.indigo b { color: #4f46e5; }
+
+    /* KPI row table (email-safe horizontal layout) */
+    .kpi-table { width: 100%; border-collapse: separate; border-spacing: 8px 0; margin-bottom: 16px; margin-left: -4px; margin-right: -4px; }
+    .kpi-table td { vertical-align: top; width: 33.33%; padding: 0 4px; }
+    .kpi-card { border: 1px solid #e4e4e7; border-radius: 6px; padding: 14px 12px; background: #fafafa; height: 100%; }
+    .kpi-card.rose   { border-left: 3px solid #f43f5e; }
+    .kpi-card.indigo { border-left: 3px solid #6366f1; }
+    .kpi-card.amber  { border-left: 3px solid #f59e0b; }
+    .kpi-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: #94a3b8; margin-bottom: 8px; }
+    .kpi-value { font-size: 24px; font-weight: 800; color: #18181b; line-height: 1; margin-bottom: 4px; }
+    .kpi-value.red    { color: #dc2626; }
+    .kpi-value.indigo { color: #4338ca; }
+    .kpi-sub  { font-size: 10.5px; color: #71717a; }
+
+    /* Divider */
+    .divider { border: none; border-top: 1px solid #e4e4e7; margin: 24px 0; }
+
+    /* Footer */
+    .ftr { background: #fafafa; border-top: 1px solid #e4e4e7; padding: 16px 24px; text-align: center; font-size: 10.5px; color: #a1a1aa; }
+    .ftr a { color: #6366f1; }
+
+    /* Mobile */
+    @media (max-width: 500px) {
+      .shell { margin: 0; border-radius: 0; border: none; }
+      .hdr, .bd { padding: 16px; }
+      .kpi-table, .kpi-table tr, .kpi-table td { display: block; width: 100%; margin: 0; padding: 0; }
+      .kpi-card { margin-bottom: 12px; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ══ HEADER ══════════════════════════════════════════════════ -->
+  <div class="hdr">
+    <div class="hdr-brand">Hair Drama Company · Internal</div>
+    <div class="hdr-title">📋 Procurement Report (KPI Summary)</div>
+    <div class="hdr-meta">{{ period }} · {{ generated_at }}</div>
+  </div>
+
+  <div class="bd">
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 1: PR → PO PIPELINE
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">PR → PO Pipeline</div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ pr_raised }}</b></span>
+      <span class="stat-pill green">Closed <b>{{ pr_closed }}</b></span>
+      <span class="stat-pill amber">Pending <b>{{ pending_prs | length }}</b></span>
+      <span class="stat-pill red">Crossed 48H SLA <b>{{ pr_crossed_count }}/{{ pr_raised }}</b></span>
+      {% if pr_overall_avg and pr_overall_avg != 'N/A' %}
+      <span class="stat-pill indigo">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 2: INWARD PROCESSING
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Inward Processing</div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill">Inward <b>{{ ge_inward }}</b></span>
+      <span class="stat-pill green">Closed <b>{{ ge_closed }}</b></span>
+      <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
+      <span class="stat-pill red">Crossed 48H SLA <b>{{ ge_crossed_count }}/{{ ge_inward }}</b></span>
+      {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
+      <span class="stat-pill indigo">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 3: PO ANALYTICS & RISK CONTROL
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">PO Analytics &amp; Risk Control</div>
+
+    <!-- KPI row (table-based for email compat) -->
+    <table class="kpi-table">
+      <tr>
+        <!-- Pipeline Dynamics -->
+        <td>
+          <div class="kpi-card">
+            <div class="kpi-label">Pipeline Dynamics</div>
+            <div style="display:inline-block;margin-right:12px;">
+              <div class="kpi-value">{{ po_new_released }}</div>
+              <div class="kpi-sub">Released</div>
+            </div>
+            <div style="display:inline-block;margin-right:12px;">
+              <div class="kpi-value">{{ po_closed_range }}</div>
+              <div class="kpi-sub">Closed</div>
+            </div>
+            <div style="display:inline-block;">
+              <div class="kpi-value red">{{ po_live_overdue }}</div>
+              <div class="kpi-sub">Overdue</div>
+            </div>
+          </div>
+        </td>
+        <!-- Strategic Focus -->
+        <td>
+          <div class="kpi-card indigo">
+            <div class="kpi-label">Strategic Focus (New+Overdue)</div>
+            <div class="kpi-value indigo" style="font-size:20px;">₹{{ po_risk_focus_formatted }}</div>
+            <div class="kpi-sub">FG/RM/PM/JW Capital</div>
+          </div>
+        </td>
+        <!-- Tactical Risk -->
+        <td>
+          <div class="kpi-card rose">
+            <div class="kpi-label">Tactical Risk (Overdue Only)</div>
+            <div class="kpi-value red" style="font-size:20px;">₹{{ po_risk_overdue_formatted }}</div>
+            <div class="kpi-sub">Capital at Risk</div>
+          </div>
+        </td>
+      </tr>
+    </table>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 4: BULK TICKETS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Bulk Tickets — Ahmedabad</div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ bulk_tickets.ahmedabad.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ bulk_tickets.ahmedabad.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.ahmedabad.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.ahmedabad.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.ahmedabad.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.ahmedabad.sub_overdue }}</b></span>
+    </div>
+
+    <div class="sec-hdr" style="margin-top: 14px;">Bulk Tickets — Delhi</div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ bulk_tickets.delhi.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ bulk_tickets.delhi.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.delhi.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.delhi.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.delhi.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.delhi.sub_overdue }}</b></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 5: CONTENT TICKETS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Content Tickets</div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ content_tickets.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ content_tickets.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ content_tickets.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.main_overdue > 0 else '' }}">Overdue Main <b>{{ content_tickets.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ content_tickets.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ content_tickets.sub_overdue }}</b></span>
+    </div>
+
+  </div>
+
+  <!-- ══ FOOTER ══════════════════════════════════════════════════ -->
+  <div class="ftr">
+    Hair Drama Company · Procurement Report · {{ generated_at }}<br/>
+    <a href="mailto:vivek.pawar@hairdramacompany.com">vivek.pawar</a>
+    &amp; <a href="mailto:priyanka@hairdramacompany.com">priyanka</a>
+    · Auto-report · Do not reply
+  </div>
+
+</div>
+</body>
+</html>
+"""
+
+PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Procurement Detailed Report</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+      background: #f4f4f5; color: #18181b; font-size: 13px; line-height: 1.5;
+    }
+
+    /* Shell */
+    .shell { max-width: 680px; margin: 20px auto; background: #fff; border-radius: 8px; overflow: hidden; border: 1px solid #e4e4e7; }
+
+    /* Header */
+    .hdr { background: #18181b; padding: 20px 24px; }
+    .hdr-brand { font-size: 10px; color: #71717a; font-weight: 500; letter-spacing: 1px; text-transform: uppercase; margin-bottom: 4px; }
+    .hdr-title { font-size: 17px; font-weight: 600; color: #fff; margin-bottom: 4px; }
+    .hdr-meta  { font-size: 11px; color: #a1a1aa; }
+
+    /* Body */
+    .bd { padding: 20px 24px; }
+
+    /* Section header */
+    .sec-hdr {
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: .6px; color: #52525b;
+      padding-bottom: 8px; border-bottom: 1px solid #e4e4e7; margin-bottom: 14px; margin-top: 10px;
+    }
+    .sec-hdr a { color: #6366f1; font-size: 10px; font-weight: 600; text-decoration: none; float: right; }
+
+    .sub-hdr {
+      font-size: 11.5px; font-weight: 600; color: #3f3f46; margin: 16px 0 8px 0; background: #f4f4f5; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #6366f1;
+    }
+    .sub-hdr.alert {
+      border-left: 3px solid #fca5a5; background: #fef2f2; color: #991b1b;
+    }
+
+    /* Stat strip */
+    .stats { margin-bottom: 16px; }
+    .stat-pill {
+      display: inline-block; padding: 4px 10px; border-radius: 4px;
+      background: #f4f4f5; color: #52525b; margin-right: 6px; margin-bottom: 6px; font-size: 11px; border: 1px solid #e4e4e7;
+    }
+    .stat-pill b { color: #18181b; }
+    .stat-pill.green b { color: #16a34a; }
+    .stat-pill.red   b { color: #dc2626; }
+    .stat-pill.amber b { color: #d97706; }
+    .stat-pill.indigo b { color: #4f46e5; }
+
+    /* Data table wrapper for responsiveness */
+    .table-wrapper {
+      width: 100%;
+      overflow-x: auto;
+      overflow-y: auto;
+      max-height: 360px; /* ~10 rows */
+      -webkit-overflow-scrolling: touch;
+      margin-bottom: 16px;
+      border: 1px solid #e4e4e7;
+      border-radius: 6px;
+    }
+
+    /* Data table */
+    .dt { width: 100%; border-collapse: collapse; font-size: 11.5px; background: #fff; min-width: 500px; }
+    .dt thead { position: sticky; top: 0; z-index: 1; }
+    .dt th {
+      padding: 8px 10px; text-align: left; font-size: 9.5px; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .5px; color: #71717a;
+      background: #fafafa; border-bottom: 1px solid #e4e4e7; white-space: nowrap;
+    }
+    .dt td { padding: 8px 10px; border-bottom: 1px solid #f4f4f5; vertical-align: middle; color: #27272a; }
+    .dt tr:last-child td { border-bottom: none; }
+    .dt tr.ov { background: #fff7f7; }
+    .dt tr.adv { background: #fffbeb; }
+    .dt td.bold { font-weight: 700; }
+    .dt td.muted { color: #a1a1aa; font-style: italic; text-align: center; }
+    .dt td.right { text-align: right; }
+    .dt td.rose { color: #b91c1c; font-weight: 700; }
+    .dt td.amber-t { color: #d97706; font-weight: 700; }
+    .dt td.indigo-t { color: #4338ca; font-weight: 700; }
+
+    /* Tags */
+    .tag {
+      display: inline-block; padding: 2px 7px; border-radius: 4px;
+      font-size: 10px; font-weight: 600; white-space: nowrap;
+    }
+    .tag-red    { background: #fef2f2; color: #b91c1c; }
+    .tag-amber  { background: #fffbeb; color: #92400e; }
+    .tag-blue   { background: #eff6ff; color: #1d4ed8; }
+    .tag-slate  { background: #f1f5f9; color: #475569; }
+    .tag-green  { background: #f0fdf4; color: #15803d; }
+    .tag-indigo { background: #eef2ff; color: #4338ca; }
+
+    /* Bottleneck card */
+    .bn { background: #fafafa; border: 1px solid #e4e4e7; border-left: 3px solid #6366f1; border-radius: 6px; padding: 12px 14px; font-size: 11.5px; margin-top: 14px; margin-bottom: 14px; }
+    .bn-lbl { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: #94a3b8; margin-bottom: 4px; }
+    .bn-stage { font-weight: 700; color: #18181b; }
+    .bn-time  { color: #6366f1; font-weight: 700; }
+
+    /* KPI row table (email-safe horizontal layout) */
+    .kpi-table { width: 100%; border-collapse: separate; border-spacing: 8px 0; margin-bottom: 16px; margin-left: -4px; margin-right: -4px; }
+    .kpi-table td { vertical-align: top; width: 33.33%; padding: 0 4px; }
+    .kpi-card { border: 1px solid #e4e4e7; border-radius: 6px; padding: 14px 12px; background: #fafafa; height: 100%; }
+    .kpi-card.rose   { border-left: 3px solid #f43f5e; }
+    .kpi-card.indigo { border-left: 3px solid #6366f1; }
+    .kpi-card.amber  { border-left: 3px solid #f59e0b; }
+    .kpi-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: #94a3b8; margin-bottom: 8px; }
+    .kpi-value { font-size: 24px; font-weight: 800; color: #18181b; line-height: 1; margin-bottom: 4px; }
+    .kpi-value.red    { color: #dc2626; }
+    .kpi-value.indigo { color: #4338ca; }
+    .kpi-sub  { font-size: 10.5px; color: #71717a; }
+    .kpi-link { font-size: 10.5px; color: #6366f1; font-weight: 600; text-decoration: none; display: inline-block; margin-top: 4px; }
+
+    /* Divider */
+    .divider { border: none; border-top: 1px solid #e4e4e7; margin: 24px 0; }
+
+    /* All clear */
+    .all-clear { font-size: 12px; color: #16a34a; padding: 12px; font-weight: 500; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; margin-bottom: 16px; }
+
+    /* Link */
+    .lnk { color: #6366f1; font-size: 10.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+
+    /* Footer */
+    .ftr { background: #fafafa; border-top: 1px solid #e4e4e7; padding: 16px 24px; text-align: center; font-size: 10.5px; color: #a1a1aa; }
+    .ftr a { color: #6366f1; }
+
+    /* Mobile */
+    @media (max-width: 500px) {
+      .shell { margin: 0; border-radius: 0; border: none; }
+      .hdr, .bd { padding: 16px; }
+      .dt th, .dt td { padding: 6px 8px; font-size: 11px; }
+      .kpi-table, .kpi-table tr, .kpi-table td { display: block; width: 100%; margin: 0; padding: 0; }
+      .kpi-card { margin-bottom: 12px; }
+      .hide-sm { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+<div class="shell">
+
+  <!-- ══ HEADER ══════════════════════════════════════════════════ -->
+  <div class="hdr">
+    <div class="hdr-brand">Hair Drama Company · Internal</div>
+    <div class="hdr-title">📋 Procurement Report</div>
+    <div class="hdr-meta">{{ period }} · {{ generated_at }}</div>
+  </div>
+
+  <div class="bd">
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 1: PR → PO PIPELINE
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      PR → PO Pipeline
+      <a href="{{ app_base_url }}/dashboard/procurement">View Dashboard →</a>
+    </div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ pr_raised }}</b></span>
+      <span class="stat-pill green">Closed <b>{{ pr_closed }}</b></span>
+      <span class="stat-pill amber">Pending <b>{{ pending_prs | length }}</b></span>
+      {% if pr_overall_avg and pr_overall_avg != 'N/A' %}
+      <span class="stat-pill indigo">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
+      {% endif %}
+    </div>
+
+    <!-- ⚠️ Overdue PRs -->
+    {% set overdue_prs = pending_prs | selectattr("crossed_48h") | list %}
+    {% if overdue_prs %}
+    <div class="sub-hdr alert">⚠️ {{ overdue_prs | length }} PR{{ 's' if overdue_prs | length != 1 else '' }} Crossed 48H — Action Required</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>PR #</th><th>Stuck At</th><th class="hide-sm">Since</th>
+          <th>Total Time</th><th>Owner</th><th></th>
+        </tr></thead>
+        <tbody>
+          {% for pr in overdue_prs %}
+          <tr class="ov">
+            <td class="bold">{{ pr.pr_id }}</td>
+            <td>{{ pr.current_stage }}</td>
+            <td class="hide-sm">{{ pr.created_date }}</td>
+            <td><span class="tag tag-red">{{ pr.total_time }}</span></td>
+            <td><span class="tag tag-slate">{{ pr.responsible }}</span></td>
+            <td><a class="lnk" href="{{ app_base_url }}/procurement/prs?id={{ pr.pr_id }}">Open →</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Pending PRs within SLA -->
+    {% set normal_prs = pending_prs | rejectattr("crossed_48h") | list %}
+    {% if normal_prs %}
+    <div class="sub-hdr">📋 {{ normal_prs | length }} Pending PR{{ 's' if normal_prs | length != 1 else '' }}</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>PR #</th><th>Stuck At</th><th class="hide-sm">Since</th>
+          <th>Time in Stage</th><th>Owner</th><th></th>
+        </tr></thead>
+        <tbody>
+          {% for pr in normal_prs %}
+          <tr>
+            <td class="bold">{{ pr.pr_id }}</td>
+            <td>{{ pr.current_stage }}</td>
+            <td class="hide-sm">{{ pr.created_date }}</td>
+            <td><span class="tag tag-amber">{{ pr.time_in_stage }}</span></td>
+            <td><span class="tag tag-slate">{{ pr.responsible }}</span></td>
+            <td><a class="lnk" href="{{ app_base_url }}/procurement/prs?id={{ pr.pr_id }}">Open →</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% if not pending_prs %}
+    <div class="all-clear">✅ No pending PRs — all clear!</div>
+    {% endif %}
+
+    <!-- Bottleneck -->
+    {% if pr_bottleneck %}
+    <div class="bn">
+      <div class="bn-lbl">🔍 Period Bottleneck</div>
+      <span class="bn-stage">{{ pr_bottleneck.stage_name }}</span>
+      &nbsp;·&nbsp;<span class="bn-time">{{ pr_bottleneck.avg_time }}</span> avg
+      &nbsp;·&nbsp;<span class="tag tag-slate">{{ pr_bottleneck.actionable_person }}</span>
+    </div>
+    {% endif %}
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 2: INWARD PROCESSING
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Inward Processing</div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill">Inward <b>{{ ge_inward }}</b></span>
+      <span class="stat-pill green">Closed <b>{{ ge_closed }}</b></span>
+      <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
+      {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
+      <span class="stat-pill indigo">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
+      {% endif %}
+    </div>
+
+    <!-- ⚠️ Overdue GEs -->
+    {% set overdue_ges = pending_ges | selectattr("crossed_48h") | list %}
+    {% if overdue_ges %}
+    <div class="sub-hdr alert">⚠️ {{ overdue_ges | length }} GE{{ 's' if overdue_ges | length != 1 else '' }} Crossed 48H — Action Required</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>GE #</th><th>Vendor</th><th>Status</th>
+          <th class="hide-sm">In Since</th><th>Total</th><th>Owner</th>
+        </tr></thead>
+        <tbody>
+          {% for ge in overdue_ges %}
+          <tr class="ov">
+            <td class="bold">{{ ge.gate_entry_no }}</td>
+            <td>{{ ge.vendor_name }}</td>
+            <td><span class="tag tag-red">{{ ge.current_status }}</span></td>
+            <td class="hide-sm">{{ ge.in_since }}</td>
+            <td><span class="tag tag-red">{{ ge.total_time }}</span></td>
+            <td><span class="tag tag-slate">{{ ge.responsible }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <!-- Pending GEs within SLA -->
+    {% set normal_ges = pending_ges | rejectattr("crossed_48h") | list %}
+    {% if normal_ges %}
+    <div class="sub-hdr">📥 {{ normal_ges | length }} Pending GE{{ 's' if normal_ges | length != 1 else '' }}</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>GE #</th><th>Vendor</th><th>Status</th>
+          <th class="hide-sm">In Since</th><th>Time in Stage</th><th>Owner</th>
+        </tr></thead>
+        <tbody>
+          {% for ge in normal_ges %}
+          <tr>
+            <td class="bold">{{ ge.gate_entry_no }}</td>
+            <td>{{ ge.vendor_name }}</td>
+            <td><span class="tag tag-blue">{{ ge.current_status }}</span></td>
+            <td class="hide-sm">{{ ge.in_since }}</td>
+            <td><span class="tag tag-amber">{{ ge.time_in_stage }}</span></td>
+            <td><span class="tag tag-slate">{{ ge.responsible }}</span></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    {% if not pending_ges %}
+    <div class="all-clear">✅ No pending gate entries — all clear!</div>
+    {% endif %}
+
+    {% if ge_bottleneck %}
+    <div class="bn">
+      <div class="bn-lbl">🔍 Period Bottleneck</div>
+      <span class="bn-stage">{{ ge_bottleneck.stage_name }}</span>
+      &nbsp;·&nbsp;<span class="bn-time">{{ ge_bottleneck.avg_time }}</span> avg
+      &nbsp;·&nbsp;<span class="tag tag-slate">{{ ge_bottleneck.actionable_person }}</span>
+    </div>
+    {% endif %}
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 3: PO ANALYTICS & RISK CONTROL
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      PO Analytics &amp; Risk Control
+      <a href="{{ app_base_url }}/dashboard/procurement#overdue-table">Audit →</a>
+    </div>
+
+    <!-- KPI row (table-based for email compat) -->
+    <table class="kpi-table">
+      <tr>
+        <!-- Pipeline Dynamics -->
+        <td>
+          <div class="kpi-card">
+            <div class="kpi-label">Pipeline Dynamics</div>
+            <div style="display:inline-block;margin-right:12px;">
+              <div class="kpi-value">{{ po_new_released }}</div>
+              <div class="kpi-sub">Released</div>
+            </div>
+            <div style="display:inline-block;margin-right:12px;">
+              <div class="kpi-value">{{ po_closed_range }}</div>
+              <div class="kpi-sub">Closed</div>
+            </div>
+            <div style="display:inline-block;">
+              <div class="kpi-value red">{{ po_live_overdue }}</div>
+              <div class="kpi-sub">Overdue</div>
+            </div>
+          </div>
+        </td>
+        <!-- Strategic Focus -->
+        <td>
+          <div class="kpi-card indigo">
+            <div class="kpi-label">Strategic Focus (New+Overdue)</div>
+            <div class="kpi-value indigo" style="font-size:20px;">₹{{ po_risk_focus_formatted }}</div>
+            <div class="kpi-sub">FG/RM/PM/JW Capital</div>
+          </div>
+        </td>
+        <!-- Tactical Risk -->
+        <td>
+          <div class="kpi-card rose">
+            <div class="kpi-label">Tactical Risk (Overdue Only)</div>
+            <div class="kpi-value red" style="font-size:20px;">₹{{ po_risk_overdue_formatted }}</div>
+            <div class="kpi-sub">Capital at Risk</div>
+            <a class="kpi-link" href="{{ app_base_url }}/dashboard/procurement#overdue-table">Audit Dashboard →</a>
+          </div>
+        </td>
+      </tr>
+    </table>
+
+    <!-- Advance Risk POs (where payment made) -->
+    {% if po_advance_risk %}
+    <div class="sub-hdr" style="border-left-color: #d97706;">💰 {{ po_advance_risk | length }} PO{{ 's' if po_advance_risk | length != 1 else '' }} with Advance Payment at Risk</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>PO #</th><th class="hide-sm">Vendor</th><th>Type</th>
+          <th>Due On</th><th class="right">Aging</th>
+          <th class="hide-sm">Owner</th><th class="right">Adv. Risk</th>
+        </tr></thead>
+        <tbody>
+          {% for po in po_advance_risk %}
+          <tr class="{{ 'ov' if po.is_overdue else 'adv' }}">
+            <td class="bold">{{ po.order_number }}</td>
+            <td class="hide-sm">{{ po.party_name }}</td>
+            <td><span class="tag tag-{{ 'red' if po.is_overdue else 'amber' }}">{{ po.po_type }}</span></td>
+            <td>{{ po.due_on }}</td>
+            <td class="right {{ 'rose' if po.is_overdue else '' }}">
+              {% if po.days_overdue > 0 %}{{ po.days_overdue }}d overdue{% else %}On time{% endif %}
+            </td>
+            <td class="hide-sm"><span class="tag tag-slate">{{ po.owner_name }}</span></td>
+            <td class="right amber-t">₹{{ "%.0f"|format(po.advance_at_risk) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="all-clear">✅ No POs with advance payments at risk.</div>
+    {% endif %}
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 4: BULK TICKETS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      Bulk Tickets — Ahmedabad
+      <a href="{{ app_base_url }}/tickets">View All →</a>
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ bulk_tickets.ahmedabad.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ bulk_tickets.ahmedabad.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.ahmedabad.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.ahmedabad.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.ahmedabad.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.ahmedabad.sub_overdue }}</b></span>
+    </div>
+
+    <div class="sec-hdr" style="margin-top: 14px;">
+      Bulk Tickets — Delhi
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ bulk_tickets.delhi.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ bulk_tickets.delhi.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.delhi.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.delhi.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.delhi.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.delhi.sub_overdue }}</b></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 5: CONTENT TICKETS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      Content Tickets
+      <a href="{{ app_base_url }}/social-tickets">View All →</a>
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill">Raised <b>{{ content_tickets.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
+      <span class="stat-pill green">Closed <b>{{ content_tickets.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
+      <span class="stat-pill indigo">Open Main <b>{{ content_tickets.main_total }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.main_overdue > 0 else '' }}">Overdue Main <b>{{ content_tickets.main_overdue }}</b></span>
+      <span class="stat-pill amber">Open Sub <b>{{ content_tickets.sub_total }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ content_tickets.sub_overdue }}</b></span>
+    </div>
+
+  </div>
+
+  <!-- ══ FOOTER ══════════════════════════════════════════════════ -->
+  <div class="ftr">
+    Hair Drama Company · Procurement Report · {{ generated_at }}<br/>
+    <a href="mailto:vivek.pawar@hairdramacompany.com">vivek.pawar</a>
+    &amp; <a href="mailto:priyanka@hairdramacompany.com">priyanka</a>
+    · Auto-report · Do not reply
+  </div>
+
+</div>
+</body>
+</html>
+"""
+
+
+def send_procurement_kpi_report_email(recipients, **context):
+    """
+    Renders the KPI summary procurement report and sends it to recipients.
+    """
+    if not recipients:
+        return False
+    html = render_template_string(PROCUREMENT_KPI_REPORT_TEMPLATE, **context)
+    period = context.get("period", "")
+    generated_at = context.get("generated_at", "")
+    subject = f"📋 Procurement Report (KPI Summary) — {period} [{generated_at}]"
+
+    mail = setup_mail()
+    msg = Message(subject=subject, recipients=recipients, html=html)
+    with mail.connect() as conn:
+        conn.send(msg)
+    return True
+
+
+def send_procurement_detailed_report_email(recipients, **context):
+    """
+    Renders the Detailed procurement report and sends it to recipients.
+    """
+    if not recipients:
+        return False
+    html = render_template_string(PROCUREMENT_DETAILED_REPORT_TEMPLATE, **context)
+    period = context.get("period", "")
+    generated_at = context.get("generated_at", "")
+    subject = f"📋 Procurement Report — {period} [{generated_at}]"
+
+    mail = setup_mail()
+    msg = Message(subject=subject, recipients=recipients, html=html)
+    with mail.connect() as conn:
+        conn.send(msg)
+    return True
