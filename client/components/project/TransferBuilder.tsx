@@ -222,7 +222,9 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
           {Object.entries(groupedSkus).map(([ticketId, ticketSkus]) => (
             <div key={ticketId} className="mb-6 border border-gray-200 rounded-lg overflow-hidden">
               <div className="bg-gray-100 p-3 flex justify-between items-center">
-                <span className="font-bold">Ticket #{ticketId}</span>
+                <span className="font-bold">
+                  Ticket #{ticketId} {details?.ticket_names?.[ticketId] ? `- ${details.ticket_names[ticketId]}` : ""}
+                </span>
                 <div className="flex items-center gap-4">
                   <div className="flex items-center gap-2">
                     <span className="text-sm font-medium">Final Dispatch?</span>
@@ -309,7 +311,9 @@ export default function TransferBuilder({ open, onClose, transferId }: TransferB
           <ScrollArea className="h-[300px] mt-4 pr-2">
             {Object.entries(groupedPendingTasks).map(([ticketId, tasks]: [string, any]) => (
               <div key={ticketId} className="mb-4">
-                <h3 className="font-bold mb-2">Ticket #{ticketId}</h3>
+                <h3 className="font-bold mb-2">
+                  Ticket #{ticketId} {details?.ticket_names?.[ticketId] ? `- ${details.ticket_names[ticketId]}` : ""}
+                </h3>
                 <div className="space-y-2">
                   {tasks.map((t: any, idx: number) => (
                     <div key={idx} className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md">

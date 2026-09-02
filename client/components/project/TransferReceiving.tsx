@@ -136,7 +136,9 @@ export default function TransferReceiving({ open, onClose, transferId }: Transfe
           {Object.entries(groupedSkus).map(([ticketId, ticketSkus]) => (
             <div key={ticketId} className="mb-6 border border-gray-200 rounded-lg overflow-hidden">
               <div className="bg-gray-100 p-2 pl-4">
-                <span className="font-bold text-gray-700">Ticket #{ticketId}</span>
+                <span className="font-bold text-gray-700">
+                  Ticket #{ticketId} {details?.ticket_names?.[ticketId] ? `- ${details.ticket_names[ticketId]}` : ""}
+                </span>
               </div>
               <div className="p-2">
                 {ticketSkus.map((item) => (

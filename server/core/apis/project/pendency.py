@@ -1443,6 +1443,7 @@ def update_priority(user_id, user_role):
 
     """
     data = request.get_json()
+    print("pendency data ", data)
     if not data or "items" not in data or "priority_flag" not in data:
         return APIResponse.respond(
             {"message": "Missing 'items' or 'priority_flag' in payload"}, 400
@@ -1455,11 +1456,7 @@ def update_priority(user_id, user_role):
     now_ts = datetime.now(pytz.utc)
     actionable_date_obj = None
 
-    if priority_flag:
-        if not actionable_date_str:
-            return APIResponse.respond(
-                {"message": "Actionable date required for priority"}, 400
-            )
+    if actionable_date_str:
         try:
             if actionable_date_str.endswith("Z"):
                 actionable_date_str = actionable_date_str[:-1] + "+00:00"
@@ -1471,6 +1468,11 @@ def update_priority(user_id, user_role):
                 ).replace(tzinfo=pytz.utc)
             except ValueError:
                 return APIResponse.respond({"message": "Invalid date format"}, 400)
+
+    if priority_flag and not actionable_date_obj:
+        return APIResponse.respond(
+            {"message": "Actionable date required for priority"}, 400
+        )
 
     transporter = data.get("transporter")
 
@@ -1529,10 +1531,13 @@ def update_priority(user_id, user_role):
                 updater_email=updater_email,
                 action_date=actionable_date_str,
             )
-        cache.delete("all-pendency:sensitive")
-        cache.delete("all-pendency:non-sensitive")
-        cache.delete("actions:sensitive")
-        cache.delete("actions:non-sensitive")
+        try:
+            cache.delete("all-pendency:sensitive")
+            cache.delete("all-pendency:non-sensitive")
+            cache.delete("actions:sensitive")
+            cache.delete("actions:non-sensitive")
+        except Exception as cache_err:
+            print(f"Failed to clear cache: {cache_err}")
 
         return APIResponse.respond(
             {

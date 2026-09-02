@@ -438,6 +438,15 @@ def update_task_status(user_id, user_role, task_id):
             return APIResponse.respond({"error": "Unauthorized"}, 404)
 
         if new_status == "in_progress":
+            # 🚀 NEW LOCK: Prevent starting newly assigned production tasks if RM is not issued
+            if task.status == "assigned" and task.work_type not in ["qc_rework", "repair_maintenance", "Repair-Maintenance"]:
+                if task.mfg_link_id:
+                    link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
+                    if link and not link.is_material_issued:
+                        return APIResponse.respond({
+                            "error": "Raw Material Issue is pending. You cannot start this newly assigned task until materials are issued by the store."
+                        }, 403)
+
             # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
             active_sessions = TaskSession.query.filter_by(
                 worker_id=user_id, status="active"
