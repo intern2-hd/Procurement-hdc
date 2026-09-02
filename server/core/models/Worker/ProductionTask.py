@@ -43,6 +43,10 @@ class ProductionTask(db.Model):
 
     is_last_stage = db.Column(db.Boolean, default=True)
 
+    # Worker replacement tracking
+    is_replaced = db.Column(db.Boolean, default=False)
+    replaced_at = db.Column(db.DateTime, nullable=True)
+
     sku = db.relationship("Product")
     worker = db.relationship("User")
     ticket = db.relationship("Ticket")
