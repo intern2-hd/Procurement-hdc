@@ -178,9 +178,12 @@ function PendencyCard({
   }, [isHighlighted]);
 
   const handleUpdate = async () => {
-    setIsUpdatingDate(true);
-    await onUpdateActionable(updateDate, updateTransporter);
-    setIsUpdatingDate(false);
+    try {
+      setIsUpdatingDate(true);
+      await onUpdateActionable(updateDate, updateTransporter);
+    } finally {
+      setIsUpdatingDate(false);
+    }
   };
 
   const totalQty = item.skus.reduce((sum, s) => sum + (s.total_qty || 0), 0);
@@ -538,6 +541,7 @@ function DashboardSection({
   ticketItems,
   onAddPendencyRemark,
   onAddTicketRemark,
+  onUpdatePendencyActionable,
   submittingKey,
   highlightedKeys = new Set(),
   defaultOpen = true,

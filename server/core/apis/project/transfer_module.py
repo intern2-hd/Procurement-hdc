@@ -716,8 +716,13 @@ def get_transfer_details(user_id, user_role, transfer_id):
                 .filter(TicketSku.ticket_id.in_(ticket_ids))
                 .all()
             )
+            all_tickets = db.session.query(Ticket).filter(Ticket.project_id.in_(ticket_ids)).all()
         else:
             all_ticket_skus = []
+            all_tickets = []
+            
+        ticket_map = {t.project_id: t for t in all_tickets}
+        ticket_names = {t.project_id: t.project_name for t in all_tickets}
 
         # 2. Gather all sku IDs and bulk fetch Products
         sku_ids = [tsku.sku_id for tsku in all_ticket_skus]
@@ -773,6 +778,7 @@ def get_transfer_details(user_id, user_role, transfer_id):
                 "id": transfer.id,
                 "status": transfer.status,
                 "tickets_final": tickets_final,
+                "ticket_names": ticket_names,
                 "skus": skus_details,
             },
             200,

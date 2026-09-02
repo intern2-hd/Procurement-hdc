@@ -499,23 +499,44 @@ def transfer_to_commercial(user_id, user_role):
                     else:
                         next_seq = shared_seq
                     
+                    cat_code = category.three_letter_code or (
+                        category.code[:3].upper() if category.code else "XXX"
+                    )
+                    
                     old_prefix_part = old_sku.split('-')[0] if '-' in old_sku else old_sku
                     
-                    if old_prefix_part.startswith(sample_prefix):
-                        new_prefix_part = old_prefix_part[len(sample_prefix):]
+                    # Safely remove the sample prefix from the string before the category code
+                    # to handle cases like MSEBND -> MEBND (where 'S' is in the middle of the prefix)
+                    if cat_code in old_prefix_part:
+                        pre_cat, post_cat = old_prefix_part.split(cat_code, 1)
+                        if sample_prefix in pre_cat:
+                            pre_cat = pre_cat.replace(sample_prefix, "", 1)
+                        new_prefix_part = pre_cat + cat_code + post_cat
                     else:
-                        new_prefix_part = old_prefix_part
+                        if sample_prefix in old_prefix_part:
+                            new_prefix_part = old_prefix_part.replace(sample_prefix, "", 1)
+                        else:
+                            new_prefix_part = old_prefix_part
                     
                     new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
                     p.sku = new_sku
                     p.main_product_type_id = 2
                     
                     # Reset Approval
-                    p.is_product_approved = False
-                    p.approved_by_id = None
-                    p.approved_at = None
-                    p.updated_by = user_id
-                    p.requires_barcode_sku = True
+                    if p.id != product_id:
+                        # It is a BOM component (SFG), so automatically approve it
+                        p.is_product_approved = True
+                        p.approved_by_id = user_id
+                        import datetime
+                        p.approved_at = datetime.datetime.utcnow()
+                        p.updated_by = user_id
+                    else:
+                        # Main product requires manual approval and barcode
+                        p.is_product_approved = False
+                        p.approved_by_id = None
+                        p.approved_at = None
+                        p.updated_by = user_id
+                        p.requires_barcode_sku = True
                     
                     transferred_skus.append((old_sku, new_sku))
             

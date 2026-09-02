@@ -11,6 +11,7 @@ export type TransferDetails = {
   id: number;
   status: "Draft" | "Sent" | "Completed" | "Cancelled";
   tickets_final: Record<string, boolean>;
+  ticket_names?: Record<string, string>;
   skus: {
     transfer_ticket_id: number;
     ticket_id: number;
