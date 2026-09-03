@@ -200,4 +200,18 @@ export class ExportOrderServices {
             },
         });
     }
+
+    public static getCommercialInvoices(
+        month?: string,
+        channel?: string
+    ): CancelablePromise<any[]> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/exportOrder/commercial-invoices`,
+            query: { month, channel },
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
 }
