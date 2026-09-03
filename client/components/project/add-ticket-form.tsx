@@ -71,6 +71,7 @@ const channelTypes = [
   { label: "Promotional", value: "Promotional" },
   { label: "Offline-Order", value: "Offline-Order" },
   { label: "Broadway", value: "Broadway" },
+  { label: "Aza Fashion", value: "Aza-Fashion" },
   { label: "Other", value: "Other" },
 ];
 
@@ -916,7 +917,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                       />
                     </div>
 
-                    {/* Channel (Visible only for Bulk) */}
+                    {/* Channel (Visible only for Bulk, Customization) */}
                     {["Bulk", "Customization"].includes(currentTicketType) && (
                       <div>
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -930,7 +931,14 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                             <Combobox
                               options={channelTypes}
                               value={field.value || ""}
-                              onChange={field.onChange}
+                              onChange={(val) => {
+                                field.onChange(val);
+                                if (val === "Aza-Fashion") {
+                                  form.setValue(`tickets.${index}.shipped_to_state_id`, "14");
+                                  handleStateChange("14");
+                                  form.setValue(`tickets.${index}.shipped_to_city`, "Mumbai");
+                                }
+                              }}
                               placeholder="Select Channel"
                               className="w-full"
                             />
@@ -945,13 +953,14 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                       </div>
                     )}
 
-                    {/* State Dropdown (ONLY when Bulk) */}
-                    {[
+                    {/* State Dropdown (ONLY when Bulk/Customization and specific channels) */}
+                    {["Bulk", "Customization"].includes(currentTicketType) && [
                       "Blinkit",
                       "Amazon-Fba",
                       "Hamleys-Stores",
                       "Swiggy",
                       "Myntra-Sjit",
+                      "Aza-Fashion",
                     ].includes(currentChannelType) && (
                         <>
                           <div>
@@ -989,7 +998,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                         </>
                       )}
 
-                    {["Amazon-Fba", "Hamleys-Stores", "Myntra-Sjit"].includes(
+                    {["Bulk", "Customization"].includes(currentTicketType) && ["Amazon-Fba", "Hamleys-Stores", "Myntra-Sjit", "Aza-Fashion"].includes(
                       currentChannelType,
                     ) && (
                         <div>
@@ -1013,7 +1022,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                         </div>
                       )}
 
-                    {currentChannelType === "Hamleys-Stores" && (
+                    {["Bulk", "Customization"].includes(currentTicketType) && currentChannelType === "Hamleys-Stores" && (
                       <div className="col-span-1 md:col-span-1">
                         <label className="block text-sm font-medium text-gray-900 dark:text-white">
                           Select Hamleys Store *
@@ -1047,7 +1056,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                     )}
 
                     {/* Broadway Store Fields */}
-                    {currentChannelType === "Broadway" && (
+                    {["Bulk", "Customization"].includes(currentTicketType) && currentChannelType === "Broadway" && (
                       <>
                         <div>
                           <label className="block text-sm font-medium text-gray-900 dark:text-white">
@@ -1097,7 +1106,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                     )}
 
                     {/* Export Orders Specific Fields */}
-                    {["Export-orders", "Amazon-Exports"].includes(
+                    {["Bulk", "Customization"].includes(currentTicketType) && ["Export-orders", "Amazon-Exports"].includes(
                       currentChannelType || "",
                     ) && (
                         <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6">
@@ -1289,7 +1298,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                       )}
 
                     {/* Exports-Exclusive Specific Fields */}
-                    {currentChannelType === "Exports-Exclusive" && (
+                    {["Bulk", "Customization"].includes(currentTicketType) && currentChannelType === "Exports-Exclusive" && (
                       <div className="col-span-4 mt-4 p-6 bg-blue-50/50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800 space-y-6 animate-in fade-in slide-in-from-top-1">
                         {/* --- PART 1: RECIPIENT DETAILS --- */}
                         <div className="space-y-4">

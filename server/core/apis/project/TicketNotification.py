@@ -20,10 +20,21 @@ def get_ticket_notifications(user_id, user_role):
     Fetches all notifications for the currently logged-in user, sorted by date.
     """
     try:
+        limit = request.args.get("limit", 50, type=int)
+        unread_count = (
+            db.session.query(db.func.count(TicketNotification.id))
+            .filter(
+                TicketNotification.recipient_id == user_id,
+                TicketNotification.is_read == False,
+            )
+            .scalar()
+            or 0
+        )
         notifications = (
             db.session.query(TicketNotification)
             .filter(TicketNotification.recipient_id == user_id)
             .order_by(TicketNotification.created_at.desc())
+            .limit(limit)
             .all()
         )
 
@@ -31,12 +42,11 @@ def get_ticket_notifications(user_id, user_role):
             # ✅ Return a clean empty response that frontend can easily parse
             return APIResponse.respond({
                 "notifications": [],
-                "unread_count": 0,
+                "unread_count": unread_count,
                 "message": "No notifications found for this user."
             }, 200)
 
         result = []
-        unread_count = 0
 
         for n in notifications:
             item = {
