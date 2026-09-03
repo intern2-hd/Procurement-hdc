@@ -1948,7 +1948,7 @@ def update_material_allocation(user_id, user_role):
 
             # Checks for Dashboard Sync
             is_fully_issued = (
-                all(l.issued_qty > 0 for l in all_lines) if all_lines else False
+                any((l.issued_qty or 0) > 0 or (l.extra_issued_qty or 0) > 0 for l in all_lines) if all_lines else False
             )
             # Check if returns are done for every line that was issued
             is_fully_returned = (
