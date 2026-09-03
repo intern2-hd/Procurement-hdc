@@ -2633,5 +2633,54 @@ def get_live_exchange_rate(user_id, user_role, base_currency):
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-      
-    
+
+
+@Export_Order_File_Processing.route(
+    "/commercial-invoices", methods=["GET"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_commercial_invoices(user_id, user_role):
+    try:
+        month_str = request.args.get("month")
+        channel = request.args.get("channel")
+
+        query = db.session.query(ExportOrderFile, Ticket).join(
+            Ticket, ExportOrderFile.ticket_id == Ticket.project_id
+        )
+
+        if channel and channel != "All":
+            query = query.filter(Ticket.channel == channel)
+        else:
+            query = query.filter(Ticket.channel.in_(["Export-orders", "Exports-Exclusive"]))
+
+        if month_str:
+            try:
+                start_date = datetime.strptime(month_str, "%Y-%m")
+                if start_date.month == 12:
+                    end_date = start_date.replace(year=start_date.year + 1, month=1)
+                else:
+                    end_date = start_date.replace(month=start_date.month + 1)
+                
+                query = query.filter(ExportOrderFile.uploaded_at >= start_date, ExportOrderFile.uploaded_at < end_date)
+            except ValueError:
+                pass
+
+        results = query.all()
+        response_data = []
+
+        for file_record, ticket in results:
+            if file_record.commercial_invoice_pdf_url:
+                response_data.append({
+                    "id": file_record.id,
+                    "ticket_id": ticket.project_id,
+                    "external_order_number": file_record.external_order_number,
+                    "commercial_invoice_number": file_record.commercial_invoice_number,
+                    "channel": ticket.channel,
+                    "uploaded_at": file_record.uploaded_at.strftime("%Y-%m-%d %H:%M:%S") if file_record.uploaded_at else None,
+                    "commercial_invoice_pdf_url": get_sas_url(file_record.commercial_invoice_pdf_url)
+                })
+
+        return APIResponse.respond(response_data, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
