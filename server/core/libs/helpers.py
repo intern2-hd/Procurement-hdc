@@ -4742,6 +4742,13 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
       .kpi-table, .kpi-table tr, .kpi-table td { display: block; width: 100%; margin: 0; padding: 0; }
       .kpi-card { margin-bottom: 12px; }
     }
+
+    /* Week tag — marks period-scoped KPIs */
+    .wk { display: inline-block; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: #6366f1; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 3px; padding: 0px 5px; vertical-align: middle; margin-left: 3px; line-height: 16px; }
+
+    /* Blink-alert for critical numbers */
+    @keyframes blink-red { 0%,100%{color:#dc2626;} 50%{color:#fca5a5;} }
+    .blink-alert { animation: blink-red 1.4s ease-in-out infinite; font-weight: 800; }
   </style>
 </head>
 <body>
@@ -4750,141 +4757,133 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
   <!-- ══ HEADER ══════════════════════════════════════════════════ -->
   <div class="hdr">
     <div class="hdr-brand">Hair Drama Company · Internal</div>
-    <div class="hdr-title">📋 Procurement Report (KPI Summary)</div>
-    <div class="hdr-meta">{{ period }} · {{ generated_at }}</div>
+    <div class="hdr-title">📋 Operations Report (KPI Summary)</div>
+    <div class="hdr-meta">{{ period }}</div>
   </div>
 
   <div class="bd">
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 1: PR → PO PIPELINE
+         SECTION 1: PR → PO
     ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">PR → PO Pipeline</div>
+    <div class="sec-hdr">PR → PO</div>
 
     <!-- Stats -->
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ pr_raised }}</b></span>
-      <span class="stat-pill green">Closed <b>{{ pr_closed }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ pr_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Released <b>{{ pr_closed }}/{{ pr_raised }}</b></span>
       <span class="stat-pill amber">Pending <b>{{ pending_prs | length }}</b></span>
-      <span class="stat-pill red">Crossed 48H SLA <b>{{ pr_crossed_count }}/{{ pr_raised }}</b></span>
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Crossed 48H SLA <b>{{ pr_crossed_count }}/{{ pr_raised }}</b></span>
       {% if pr_overall_avg and pr_overall_avg != 'N/A' %}
-      <span class="stat-pill indigo">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
+      <span class="stat-pill indigo" style="border-bottom:2px solid #6366f1;">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
       {% endif %}
     </div>
 
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 2: INWARD PROCESSING
+         SECTION 2: PO ANALYTICS
     ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">Inward Processing</div>
+    <div class="sec-hdr">PO Analytics <span style="font-size:11.5px; font-weight:normal; color:#71717a;">(FG/RM/PM/JW only)</span><span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
+
+    <div class="stats">
+      <span class="stat-pill">Released POs <b>{{ po_analytics.released_po }}</b></span>
+      <span class="stat-pill indigo">PO Amount <b>₹{{ po_analytics.total_amount_formatted }}</b></span>
+      <span class="stat-pill indigo">PO Values ≥ ₹1L <b>{{ po_analytics.high_value_pos_count }}</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.high_value_pos_amount_formatted }}</small></span>
+      <span class="stat-pill amber">Total SKUs Ordered <b>{{ po_analytics.total_skus }}</b></span>
+      <span class="stat-pill">Single Vendor SKUs <b>{{ po_analytics.single_vendor_skus_ratio }}</b></span>
+      <span class="stat-pill {{ 'red' if po_analytics.cost_increased_skus.vs_previous.count > 0 else '' }}">Price ↑ vs Prev PO <b>{{ po_analytics.cost_increased_skus.vs_previous.count }} SKUs</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.cost_increased_skus.vs_previous.total_amount_formatted }}</small></span>
+      <span class="stat-pill {{ 'red' if po_analytics.cost_increased_skus.vs_lowest.count > 0 else '' }}">Price ↑ vs Lowest Ever <b>{{ po_analytics.cost_increased_skus.vs_lowest.count }} SKUs</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.cost_increased_skus.vs_lowest.total_amount_formatted }}</small></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 3: OVERDUE PO
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Overdue PO</div>
+
+    <div class="stats">
+      <span class="stat-pill {{ 'red' if overdue_po_summary.count > 0 else '' }}">Total <b class="{{ 'blink-alert' if overdue_po_summary.count > 0 else '' }}">{{ overdue_po_summary.count }}</b></span>
+      <span class="stat-pill red">Highest Overdue <b>{{ overdue_po_summary.highest_overdue }}</b></span>
+      {% if overdue_po_summary.advance_paid.count > 0 %}
+      <span class="stat-pill amber">Adv. Paid at Risk <b>{{ overdue_po_summary.advance_paid.count }}</b><br><small style="font-size:9px; color:#71717a;">₹{{ overdue_po_summary.advance_paid.total_amount_formatted }} · Highest {{ overdue_po_summary.advance_paid.highest_overdue }}</small></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 4: PARCEL RECIEVED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Parcel Recieved</div>
 
     <!-- Stats -->
     <div class="stats">
-      <span class="stat-pill">Inward <b>{{ ge_inward }}</b></span>
-      <span class="stat-pill green">Closed <b>{{ ge_closed }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Inward <b>{{ ge_inward }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ ge_closed }}/{{ ge_inward }}</b></span>
       <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
-      <span class="stat-pill red">Crossed 48H SLA <b>{{ ge_crossed_count }}/{{ ge_inward }}</b></span>
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Crossed 48H SLA <b>{{ ge_crossed_count }}/{{ ge_inward }}</b></span>
       {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
-      <span class="stat-pill indigo">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
+      <span class="stat-pill indigo" style="border-bottom:2px solid #6366f1;">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
       {% endif %}
     </div>
 
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 3: PO ANALYTICS & RISK CONTROL
+         SECTION 5: BULK TICKETS
     ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">PO Analytics &amp; Risk Control</div>
+    <div class="sec-hdr">Bulk Tickets</div>
 
-    <!-- KPI row (table-based for email compat) -->
-    <table class="kpi-table">
-      <tr>
-        <!-- Pipeline Dynamics -->
-        <td>
-          <div class="kpi-card">
-            <div class="kpi-label">Pipeline Dynamics</div>
-            <div style="display:inline-block;margin-right:12px;">
-              <div class="kpi-value">{{ po_new_released }}</div>
-              <div class="kpi-sub">Released</div>
-            </div>
-            <div style="display:inline-block;margin-right:12px;">
-              <div class="kpi-value">{{ po_closed_range }}</div>
-              <div class="kpi-sub">Closed</div>
-            </div>
-            <div style="display:inline-block;">
-              <div class="kpi-value red">{{ po_live_overdue }}</div>
-              <div class="kpi-sub">Overdue</div>
-            </div>
-          </div>
-        </td>
-        <!-- Strategic Focus -->
-        <td>
-          <div class="kpi-card indigo">
-            <div class="kpi-label">Strategic Focus (New+Overdue)</div>
-            <div class="kpi-value indigo" style="font-size:20px;">₹{{ po_risk_focus_formatted }}</div>
-            <div class="kpi-sub">FG/RM/PM/JW Capital</div>
-          </div>
-        </td>
-        <!-- Tactical Risk -->
-        <td>
-          <div class="kpi-card rose">
-            <div class="kpi-label">Tactical Risk (Overdue Only)</div>
-            <div class="kpi-value red" style="font-size:20px;">₹{{ po_risk_overdue_formatted }}</div>
-            <div class="kpi-sub">Capital at Risk</div>
-          </div>
-        </td>
-      </tr>
-    </table>
-
-    <hr class="divider"/>
-
-    <!-- ════════════════════════════════════════════════════════════
-         SECTION 4: BULK TICKETS
-    ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">Bulk Tickets — Ahmedabad</div>
+    {% set bt_raised = bulk_tickets.ahmedabad.new_raised + bulk_tickets.delhi.new_raised %}
+    {% set bt_closed = bulk_tickets.ahmedabad.closed + bulk_tickets.delhi.closed %}
+    {% set bt_open = bulk_tickets.ahmedabad.main_total + bulk_tickets.delhi.main_total %}
+    {% set bt_overdue_open = bulk_tickets.ahmedabad.overdue_open + bulk_tickets.delhi.overdue_open %}
+    {% set bt_overdue_closed = bulk_tickets.ahmedabad.overdue_closed + bulk_tickets.delhi.overdue_closed %}
 
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ bulk_tickets.ahmedabad.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ bulk_tickets.ahmedabad.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.ahmedabad.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.ahmedabad.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.ahmedabad.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.ahmedabad.sub_overdue }}</b></span>
-    </div>
-
-    <div class="sec-hdr" style="margin-top: 14px;">Bulk Tickets — Delhi</div>
-
-    <div class="stats">
-      <span class="stat-pill">Raised <b>{{ bulk_tickets.delhi.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ bulk_tickets.delhi.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.delhi.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.delhi.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.delhi.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.delhi.sub_overdue }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ bt_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ bt_closed }}/{{ bt_raised }}</b></span>
+      <span class="stat-pill indigo">Currently Open <b>{{ bt_open }}</b></span>
+      <span class="stat-pill {{ 'red' if bt_overdue_open > 0 else '' }}">Overdue (Open) <b>{{ bt_overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if bt_overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ bt_overdue_closed }}</b></span>
     </div>
 
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 5: CONTENT TICKETS
+         SECTION 6: CONTENT TICKETS
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Content Tickets</div>
 
+    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ content_tickets.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ content_tickets.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ content_tickets.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.main_overdue > 0 else '' }}">Overdue Main <b>{{ content_tickets.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ content_tickets.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ content_tickets.sub_overdue }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 7: QC FAILED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
+
+    <div class="stats">
+      <span class="stat-pill">Received for QC <b>{{ qc_kpis.parcel_received }}</b></span>
+      <span class="stat-pill {{ 'red' if qc_kpis.qc_failed > 0 else '' }}">QC Failed <b>{{ qc_kpis.qc_failed }}</b><br><small style="font-size:9px; color:#71717a;">{{ qc_kpis.qc_failed_qty }} units failed / {{ qc_kpis.qc_received_qty }} received</small></span>
     </div>
 
   </div>
 
   <!-- ══ FOOTER ══════════════════════════════════════════════════ -->
   <div class="ftr">
-    Hair Drama Company · Procurement Report · {{ generated_at }}<br/>
+    Hair Drama Company · Operations Report<br/>
     <a href="mailto:vivek.pawar@hairdramacompany.com">vivek.pawar</a>
     &amp; <a href="mailto:priyanka@hairdramacompany.com">priyanka</a>
     · Auto-report · Do not reply
@@ -5001,7 +5000,6 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
     .kpi-table td { vertical-align: top; width: 33.33%; padding: 0 4px; }
     .kpi-card { border: 1px solid #e4e4e7; border-radius: 6px; padding: 14px 12px; background: #fafafa; height: 100%; }
     .kpi-card.rose   { border-left: 3px solid #f43f5e; }
-    .kpi-card.indigo { border-left: 3px solid #6366f1; }
     .kpi-card.amber  { border-left: 3px solid #f59e0b; }
     .kpi-label { font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: #94a3b8; margin-bottom: 8px; }
     .kpi-value { font-size: 24px; font-weight: 800; color: #18181b; line-height: 1; margin-bottom: 4px; }
@@ -5032,6 +5030,13 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       .kpi-card { margin-bottom: 12px; }
       .hide-sm { display: none !important; }
     }
+
+    /* Week tag — marks period-scoped KPIs */
+    .wk { display: inline-block; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: #6366f1; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 3px; padding: 0px 5px; vertical-align: middle; margin-left: 3px; line-height: 16px; }
+
+    /* Blink-alert for critical numbers */
+    @keyframes blink-red { 0%,100%{color:#dc2626;} 50%{color:#fca5a5;} }
+    .blink-alert { animation: blink-red 1.4s ease-in-out infinite; font-weight: 800; }
   </style>
 </head>
 <body>
@@ -5040,27 +5045,27 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
   <!-- ══ HEADER ══════════════════════════════════════════════════ -->
   <div class="hdr">
     <div class="hdr-brand">Hair Drama Company · Internal</div>
-    <div class="hdr-title">📋 Procurement Report</div>
-    <div class="hdr-meta">{{ period }} · {{ generated_at }}</div>
+    <div class="hdr-title">📋 Operations Report</div>
+    <div class="hdr-meta">{{ period }}</div>
   </div>
 
   <div class="bd">
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 1: PR → PO PIPELINE
+         SECTION 1: PR → PO
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">
-      PR → PO Pipeline
+      PR → PO
       <a href="{{ app_base_url }}/dashboard/procurement">View Dashboard →</a>
     </div>
 
     <!-- Stats -->
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ pr_raised }}</b></span>
-      <span class="stat-pill green">Closed <b>{{ pr_closed }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ pr_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Released <b>{{ pr_closed }}/{{ pr_raised }}</b></span>
       <span class="stat-pill amber">Pending <b>{{ pending_prs | length }}</b></span>
       {% if pr_overall_avg and pr_overall_avg != 'N/A' %}
-      <span class="stat-pill indigo">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
+      <span class="stat-pill indigo" style="border-bottom:2px solid #6366f1;">Avg End-to-End <b>{{ pr_overall_avg }}</b></span>
       {% endif %}
     </div>
 
@@ -5133,24 +5138,87 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 2: INWARD PROCESSING
+         SECTION 2: PO ANALYTICS
     ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">Inward Processing</div>
+    <div class="sec-hdr">
+      PO Analytics <span style="font-size:11.5px; font-weight:normal; color:#71717a;">(FG/RM/PM/JW only)</span><span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span>
+      <a href="{{ app_base_url }}/dashboard/procurement">View Dashboard →</a>
+    </div>
 
-    <!-- Stats -->
     <div class="stats">
-      <span class="stat-pill">Inward <b>{{ ge_inward }}</b></span>
-      <span class="stat-pill green">Closed <b>{{ ge_closed }}</b></span>
-      <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
-      {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
-      <span class="stat-pill indigo">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
+      <span class="stat-pill">Released POs <b>{{ po_analytics.released_po }}</b></span>
+      <span class="stat-pill indigo">PO Amount <b>₹{{ po_analytics.total_amount_formatted }}</b></span>
+      <span class="stat-pill indigo">PO Values ≥ ₹1L <b>{{ po_analytics.high_value_pos_count }}</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.high_value_pos_amount_formatted }}</small></span>
+      <span class="stat-pill amber">Total SKUs Ordered <b>{{ po_analytics.total_skus }}</b></span>
+      <span class="stat-pill">Single Vendor SKUs <b>{{ po_analytics.single_vendor_skus_ratio }}</b></span>
+      <span class="stat-pill {{ 'red' if po_analytics.cost_increased_skus.vs_previous.count > 0 else '' }}">Price ↑ vs Prev PO <b>{{ po_analytics.cost_increased_skus.vs_previous.count }} SKUs</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.cost_increased_skus.vs_previous.total_amount_formatted }}</small></span>
+      <span class="stat-pill {{ 'red' if po_analytics.cost_increased_skus.vs_lowest.count > 0 else '' }}">Price ↑ vs Lowest Ever <b>{{ po_analytics.cost_increased_skus.vs_lowest.count }} SKUs</b><br><small style="font-size:9px; color:#71717a;">₹{{ po_analytics.cost_increased_skus.vs_lowest.total_amount_formatted }}</small></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 3: OVERDUE PO
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      Overdue PO
+      <a href="{{ app_base_url }}/procurement/open-purchase-order">View All →</a>
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill {{ 'red' if overdue_po_summary.count > 0 else '' }}">Total <b class="{{ 'blink-alert' if overdue_po_summary.count > 0 else '' }}">{{ overdue_po_summary.count }}</b></span>
+      <span class="stat-pill red">Highest Overdue <b>{{ overdue_po_summary.highest_overdue }}</b></span>
+      {% if overdue_po_summary.advance_paid.count > 0 %}
+      <span class="stat-pill amber">Adv. Paid at Risk <b>{{ overdue_po_summary.advance_paid.count }}</b><br><small style="font-size:9px; color:#71717a;">₹{{ overdue_po_summary.advance_paid.total_amount_formatted }} · Highest {{ overdue_po_summary.advance_paid.highest_overdue }}</small></span>
       {% endif %}
     </div>
 
-    <!-- ⚠️ Overdue GEs -->
+    {% if overdue_po_summary.items %}
+    <div class="sub-hdr alert" style="margin-top:12px;">⚠️ Top Overdue Purchase Orders</div>
+    <div class="table-wrapper">
+      <table class="dt">
+        <thead><tr>
+          <th>PO #</th><th>Vendor</th><th class="hide-sm">Due Date</th>
+          <th>Overdue</th><th>Total Value</th><th></th>
+        </tr></thead>
+        <tbody>
+          {% for po in overdue_po_summary.items[:15] %}
+          <tr class="ov">
+            <td class="bold">{{ po.order_number }}</td>
+            <td>{{ po.party_name }}</td>
+            <td class="hide-sm">{{ po.due_on }}</td>
+            <td><span class="tag tag-red">{{ po.overdue }}</span></td>
+            <td>₹{{ po.total_value_formatted }}</td>
+            <td><a class="lnk" href="{{ app_base_url }}/procurement/open-purchase-order?po={{ po.order_number }}">Open →</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 4: PARCEL RECIEVED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Parcel Recieved</div>
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Inward <b>{{ ge_inward }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ ge_closed }}/{{ ge_inward }}</b></span>
+      <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Crossed 48H SLA <b>{{ ge_crossed_count }}/{{ ge_inward }}</b></span>
+      {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
+      <span class="stat-pill indigo" style="border-bottom:2px solid #6366f1;">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
+      {% endif %}
+    </div>
+
+    <!-- ⚠️ Overdue Gate Entries -->
     {% set overdue_ges = pending_ges | selectattr("crossed_48h") | list %}
     {% if overdue_ges %}
-    <div class="sub-hdr alert">⚠️ {{ overdue_ges | length }} GE{{ 's' if overdue_ges | length != 1 else '' }} Crossed 48H — Action Required</div>
+    <div class="sub-hdr alert">⚠️ {{ overdue_ges | length }} Gate Entr{{ 'ies' if overdue_ges | length != 1 else 'y' }} Crossed 48H — Action Required</div>
     <div class="table-wrapper">
       <table class="dt">
         <thead><tr>
@@ -5215,141 +5283,67 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 3: PO ANALYTICS & RISK CONTROL
+         SECTION 5: BULK TICKETS
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">
-      PO Analytics &amp; Risk Control
-      <a href="{{ app_base_url }}/dashboard/procurement#overdue-table">Audit →</a>
-    </div>
-
-    <!-- KPI row (table-based for email compat) -->
-    <table class="kpi-table">
-      <tr>
-        <!-- Pipeline Dynamics -->
-        <td>
-          <div class="kpi-card">
-            <div class="kpi-label">Pipeline Dynamics</div>
-            <div style="display:inline-block;margin-right:12px;">
-              <div class="kpi-value">{{ po_new_released }}</div>
-              <div class="kpi-sub">Released</div>
-            </div>
-            <div style="display:inline-block;margin-right:12px;">
-              <div class="kpi-value">{{ po_closed_range }}</div>
-              <div class="kpi-sub">Closed</div>
-            </div>
-            <div style="display:inline-block;">
-              <div class="kpi-value red">{{ po_live_overdue }}</div>
-              <div class="kpi-sub">Overdue</div>
-            </div>
-          </div>
-        </td>
-        <!-- Strategic Focus -->
-        <td>
-          <div class="kpi-card indigo">
-            <div class="kpi-label">Strategic Focus (New+Overdue)</div>
-            <div class="kpi-value indigo" style="font-size:20px;">₹{{ po_risk_focus_formatted }}</div>
-            <div class="kpi-sub">FG/RM/PM/JW Capital</div>
-          </div>
-        </td>
-        <!-- Tactical Risk -->
-        <td>
-          <div class="kpi-card rose">
-            <div class="kpi-label">Tactical Risk (Overdue Only)</div>
-            <div class="kpi-value red" style="font-size:20px;">₹{{ po_risk_overdue_formatted }}</div>
-            <div class="kpi-sub">Capital at Risk</div>
-            <a class="kpi-link" href="{{ app_base_url }}/dashboard/procurement#overdue-table">Audit Dashboard →</a>
-          </div>
-        </td>
-      </tr>
-    </table>
-
-    <!-- Advance Risk POs (where payment made) -->
-    {% if po_advance_risk %}
-    <div class="sub-hdr" style="border-left-color: #d97706;">💰 {{ po_advance_risk | length }} PO{{ 's' if po_advance_risk | length != 1 else '' }} with Advance Payment at Risk</div>
-    <div class="table-wrapper">
-      <table class="dt">
-        <thead><tr>
-          <th>PO #</th><th class="hide-sm">Vendor</th><th>Type</th>
-          <th>Due On</th><th class="right">Aging</th>
-          <th class="hide-sm">Owner</th><th class="right">Adv. Risk</th>
-        </tr></thead>
-        <tbody>
-          {% for po in po_advance_risk %}
-          <tr class="{{ 'ov' if po.is_overdue else 'adv' }}">
-            <td class="bold">{{ po.order_number }}</td>
-            <td class="hide-sm">{{ po.party_name }}</td>
-            <td><span class="tag tag-{{ 'red' if po.is_overdue else 'amber' }}">{{ po.po_type }}</span></td>
-            <td>{{ po.due_on }}</td>
-            <td class="right {{ 'rose' if po.is_overdue else '' }}">
-              {% if po.days_overdue > 0 %}{{ po.days_overdue }}d overdue{% else %}On time{% endif %}
-            </td>
-            <td class="hide-sm"><span class="tag tag-slate">{{ po.owner_name }}</span></td>
-            <td class="right amber-t">₹{{ "%.0f"|format(po.advance_at_risk) }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <div class="all-clear">✅ No POs with advance payments at risk.</div>
-    {% endif %}
-
-    <hr class="divider"/>
-
-    <!-- ════════════════════════════════════════════════════════════
-         SECTION 4: BULK TICKETS
-    ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">
-      Bulk Tickets — Ahmedabad
+      Bulk Tickets
       <a href="{{ app_base_url }}/tickets">View All →</a>
     </div>
 
-    <div class="stats">
-      <span class="stat-pill">Raised <b>{{ bulk_tickets.ahmedabad.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ bulk_tickets.ahmedabad.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.ahmedabad.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.ahmedabad.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.ahmedabad.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.ahmedabad.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.ahmedabad.sub_overdue }}</b></span>
-    </div>
-
-    <div class="sec-hdr" style="margin-top: 14px;">
-      Bulk Tickets — Delhi
-    </div>
+    {% set bt_raised = bulk_tickets.ahmedabad.new_raised + bulk_tickets.delhi.new_raised %}
+    {% set bt_closed = bulk_tickets.ahmedabad.closed + bulk_tickets.delhi.closed %}
+    {% set bt_open = bulk_tickets.ahmedabad.main_total + bulk_tickets.delhi.main_total %}
+    {% set bt_overdue_open = bulk_tickets.ahmedabad.overdue_open + bulk_tickets.delhi.overdue_open %}
+    {% set bt_overdue_closed = bulk_tickets.ahmedabad.overdue_closed + bulk_tickets.delhi.overdue_closed %}
 
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ bulk_tickets.delhi.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ bulk_tickets.delhi.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ bulk_tickets.delhi.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.main_overdue > 0 else '' }}">Overdue Main <b>{{ bulk_tickets.delhi.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ bulk_tickets.delhi.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if bulk_tickets.delhi.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ bulk_tickets.delhi.sub_overdue }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ bt_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ bt_closed }}/{{ bt_raised }}</b></span>
+      <span class="stat-pill indigo">Currently Open <b>{{ bt_open }}</b></span>
+      <span class="stat-pill {{ 'red' if bt_overdue_open > 0 else '' }}">Overdue (Open) <b>{{ bt_overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if bt_overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ bt_overdue_closed }}</b></span>
     </div>
 
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 5: CONTENT TICKETS
+         SECTION 6: CONTENT TICKETS
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">
       Content Tickets
       <a href="{{ app_base_url }}/social-tickets">View All →</a>
     </div>
 
+    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+
     <div class="stats">
-      <span class="stat-pill">Raised <b>{{ content_tickets.new_raised }}</b> <small style="font-size:9.5px; color:#71717a;">(Last week)</small></span>
-      <span class="stat-pill green">Closed <b>{{ content_tickets.closed }}</b> <small style="font-size:9.5px; color:#15803d;">(Last week)</small></span>
-      <span class="stat-pill indigo">Open Main <b>{{ content_tickets.main_total }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.main_overdue > 0 else '' }}">Overdue Main <b>{{ content_tickets.main_overdue }}</b></span>
-      <span class="stat-pill amber">Open Sub <b>{{ content_tickets.sub_total }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.sub_overdue > 0 else '' }}">Overdue Sub <b>{{ content_tickets.sub_overdue }}</b></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 7: QC FAILED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span>
+      <a href="{{ app_base_url }}/procurement/gate-entry">View GE →</a>
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill">Received for QC <b>{{ qc_kpis.parcel_received }}</b></span>
+      <span class="stat-pill {{ 'red' if qc_kpis.qc_failed > 0 else '' }}">QC Failed <b>{{ qc_kpis.qc_failed }}</b><br><small style="font-size:9px; color:#71717a;">{{ qc_kpis.qc_failed_qty }} units failed / {{ qc_kpis.qc_received_qty }} received</small></span>
     </div>
 
   </div>
 
   <!-- ══ FOOTER ══════════════════════════════════════════════════ -->
   <div class="ftr">
-    Hair Drama Company · Procurement Report · {{ generated_at }}<br/>
+    Hair Drama Company · Operations Report<br/>
     <a href="mailto:vivek.pawar@hairdramacompany.com">vivek.pawar</a>
     &amp; <a href="mailto:priyanka@hairdramacompany.com">priyanka</a>
     · Auto-report · Do not reply
@@ -5363,14 +5357,13 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
 
 def send_procurement_kpi_report_email(recipients, **context):
     """
-    Renders the KPI summary procurement report and sends it to recipients.
+    Renders the KPI summary operations report and sends it to recipients.
     """
     if not recipients:
         return False
     html = render_template_string(PROCUREMENT_KPI_REPORT_TEMPLATE, **context)
     period = context.get("period", "")
-    generated_at = context.get("generated_at", "")
-    subject = f"📋 Procurement Report (KPI Summary) — {period} [{generated_at}]"
+    subject = f"📋 Operations Report (KPI Summary) — {period}"
 
     mail = setup_mail()
     msg = Message(subject=subject, recipients=recipients, html=html)
@@ -5381,14 +5374,13 @@ def send_procurement_kpi_report_email(recipients, **context):
 
 def send_procurement_detailed_report_email(recipients, **context):
     """
-    Renders the Detailed procurement report and sends it to recipients.
+    Renders the Detailed operations report and sends it to recipients.
     """
     if not recipients:
         return False
     html = render_template_string(PROCUREMENT_DETAILED_REPORT_TEMPLATE, **context)
     period = context.get("period", "")
-    generated_at = context.get("generated_at", "")
-    subject = f"📋 Procurement Report — {period} [{generated_at}]"
+    subject = f"📋 Operations Report — {period}"
 
     mail = setup_mail()
     msg = Message(subject=subject, recipients=recipients, html=html)
