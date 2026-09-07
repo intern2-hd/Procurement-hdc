@@ -715,9 +715,8 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
     Returns location-wise (Ahmedabad & Delhi) breakdown metrics for Bulk Tickets:
       - ticket_type == 'Bulk'
       - Open main: status == 'Raised', parent_id IS NULL
-      - Open main overdue: status == 'Raised', parent_id IS NULL, deadline_date < today
-      - Open sub: status == 'Raised', parent_id IS NOT NULL
-      - Open sub overdue: status == 'Raised', parent_id IS NOT NULL, deadline_date < today
+      - overdue_open: open tickets (status == 'Raised') where deadline < today
+      - overdue_closed: tickets closed in the period (start_dt..end_dt) that missed their deadline
       - newly raised in period (last 7 days)
       - closed in period (last 7 days)
     """
@@ -737,16 +736,24 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
             Ticket.created_at <= end_dt,
         ).count()
 
-        closed_period = Ticket.query.filter(
+        # Closed from this week's cohort (created in period and closed)
+        closed_tickets_period = Ticket.query.filter(
             Ticket.ticket_type == "Bulk",
             loc_filter,
+            Ticket.created_at >= start_dt,
+            Ticket.created_at <= end_dt,
             Ticket.status != "Raised",
-            or_(
-                and_(Ticket.created_at >= start_dt, Ticket.created_at <= end_dt),
-                and_(Ticket.updated_at >= start_dt, Ticket.updated_at <= end_dt),
-            ),
-        ).count()
+        ).all()
+        closed_period = len(closed_tickets_period)
 
+        # Overdue (Closed): tickets created in period and closed that missed their deadline
+        overdue_closed = sum(
+            1 for t in closed_tickets_period
+            if (t.revised_deadline or t.deadline_date)
+            and (t.revised_deadline or t.deadline_date) < today_date
+        )
+
+        # Currently open: only main tickets (parent_id IS NULL) with status Raised
         open_mains = Ticket.query.filter(
             Ticket.ticket_type == "Bulk",
             Ticket.status == "Raised",
@@ -754,11 +761,15 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
             loc_filter,
         ).all()
         main_total = len(open_mains)
-        main_overdue = sum(
+
+        # Overdue (Open): open main tickets where deadline < today
+        overdue_open = sum(
             1 for t in open_mains
-            if (t.revised_deadline or t.deadline_date) and (t.revised_deadline or t.deadline_date) < today_date
+            if (t.revised_deadline or t.deadline_date)
+            and (t.revised_deadline or t.deadline_date) < today_date
         )
 
+        # Keep sub counts for backward compat
         open_subs = Ticket.query.filter(
             Ticket.ticket_type == "Bulk",
             Ticket.status == "Raised",
@@ -766,18 +777,17 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
             loc_filter,
         ).all()
         sub_total = len(open_subs)
-        sub_overdue = sum(
-            1 for t in open_subs
-            if (t.revised_deadline or t.deadline_date) and (t.revised_deadline or t.deadline_date) < today_date
-        )
 
         result[loc.lower()] = {
-            "new_raised":   new_raised,
-            "closed":       closed_period,
-            "main_total":   main_total,
-            "main_overdue": main_overdue,
-            "sub_total":    sub_total,
-            "sub_overdue":  sub_overdue,
+            "new_raised":     new_raised,
+            "closed":         closed_period,
+            "main_total":     main_total,
+            "overdue_open":   overdue_open,
+            "overdue_closed": overdue_closed,
+            # kept for template compat
+            "main_overdue":   overdue_open,
+            "sub_total":      sub_total,
+            "sub_overdue":    0,
         }
 
     return result
@@ -786,6 +796,8 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
 def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.datetime) -> dict:
     """
     Returns breakdown metrics for Content Tickets (SocialTicket model).
+      - overdue_open:   currently open tickets past their deadline
+      - overdue_closed: tickets created in period and closed that were already past their deadline
     """
     from sqlalchemy import and_
     today_date = datetime.date.today()
@@ -796,21 +808,29 @@ def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.d
         SocialTicket.created_at <= end_dt,
     ).count()
 
-    closed_period = SocialTicket.query.filter(
+    # Closed from this week's cohort (created in period and completed/closed)
+    closed_tickets_period = SocialTicket.query.filter(
+        SocialTicket.created_at >= start_dt,
+        SocialTicket.created_at <= end_dt,
         SocialTicket.status.in_(["Completed", "Closed"]),
-        or_(
-            and_(SocialTicket.created_at >= start_dt, SocialTicket.created_at <= end_dt),
-            and_(SocialTicket.updated_at >= start_dt, SocialTicket.updated_at <= end_dt),
-            and_(SocialTicket.completed_at >= start_dt, SocialTicket.completed_at <= end_dt),
-        ),
-    ).count()
+    ).all()
+    closed_period = len(closed_tickets_period)
 
+    # Overdue (Closed): tickets created in period and closed that were past their deadline
+    overdue_closed = sum(
+        1 for t in closed_tickets_period
+        if t.deadline_date and t.deadline_date < today_date
+    )
+
+    # Open tickets (all-time)
     open_mains = SocialTicket.query.filter(
         SocialTicket.parent_id.is_(None),
         SocialTicket.status.notin_(closed_statuses),
     ).all()
     main_total = len(open_mains)
-    main_overdue = sum(
+
+    # Overdue (Open): open tickets currently past their deadline
+    overdue_open = sum(
         1 for t in open_mains
         if t.deadline_date and t.deadline_date < today_date
     )
@@ -820,18 +840,111 @@ def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.d
         SocialTicket.status.notin_(closed_statuses),
     ).all()
     sub_total = len(open_subs)
-    sub_overdue = sum(
-        1 for t in open_subs
-        if t.deadline_date and t.deadline_date < today_date
-    )
 
     return {
-        "new_raised":   new_raised,
-        "closed":       closed_period,
-        "main_total":   main_total,
-        "main_overdue": main_overdue,
-        "sub_total":    sub_total,
-        "sub_overdue":  sub_overdue,
+        "new_raised":     new_raised,
+        "closed":         closed_period,
+        "main_total":     main_total,
+        "sub_total":      sub_total,
+        "overdue_open":   overdue_open,
+        "overdue_closed": overdue_closed,
+        # kept for template compat
+        "main_overdue":   overdue_open,
+        "sub_overdue":    0,
+    }
+
+
+
+# ---------------------------------------------------------------------------
+# QC KPIs
+# ---------------------------------------------------------------------------
+
+def _collect_qc_kpis(start_dt: datetime.datetime, end_dt: datetime.datetime) -> dict:
+    """
+    Returns QC metrics for the period scoped to gate entries created in [start_dt, end_dt].
+
+    - parcel_received : gate entries where is_inward=True AND has at least one QC batch
+    - qc_failed       : distinct GEs where (total_failed_qty / total_received_qty) >= 5%
+    - qc_failed_qty   : SUM of failed_qty across all QC-processed GEs in period
+    - qc_received_qty : SUM of received_qty across all QC-processed GEs in period
+
+    Threshold: a parcel is only flagged as QC Failed if its defect rate >= 5%.
+    Minor defects (< 5% failure rate) are NOT counted as failures.
+    """
+    from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+    from core.models.procurement.gate_entry_point import GateEntry
+
+    # Get all gate entries (inward) in period
+    ges_in_period = GateEntry.query.filter(
+        GateEntry.is_inward == True,
+        GateEntry.created_at >= start_dt,
+        GateEntry.created_at <= end_dt,
+    ).all()
+    ge_ids_in_period = [g.id for g in ges_in_period]
+    parcel_total = len(ge_ids_in_period)
+
+    if not ge_ids_in_period:
+        return {
+            "parcel_received": 0,
+            "qc_failed": 0,
+            "qc_failed_qty": 0,
+            "qc_received_qty": 0,
+        }
+
+    # QC batches for those GEs
+    batches = QCBatch.query.filter(
+        QCBatch.gate_entry_id.in_(ge_ids_in_period)
+    ).all()
+    batch_ids = [b.id for b in batches]
+    ge_ids_with_qc = set(b.gate_entry_id for b in batches)
+
+    if not batch_ids:
+        return {
+            "parcel_received": parcel_total,
+            "qc_failed": 0,
+            "qc_failed_qty": 0,
+            "qc_received_qty": 0,
+        }
+
+    # QC batch items
+    items = QCBatchItem.query.filter(
+        QCBatchItem.batch_id.in_(batch_ids)
+    ).all()
+
+    # Aggregate received_qty and failed_qty per GE
+    batch_to_ge = {b.id: b.gate_entry_id for b in batches}
+    ge_recv   = {}  # ge_id -> total received_qty
+    ge_fail   = {}  # ge_id -> total failed_qty
+
+    for item in items:
+        ge_id = batch_to_ge.get(item.batch_id)
+        if ge_id is None:
+            continue
+        ge_recv[ge_id] = ge_recv.get(ge_id, 0) + (item.received_qty or 0)
+        ge_fail[ge_id] = ge_fail.get(ge_id, 0) + (item.failed_qty   or 0)
+
+    # Apply 5% defect-rate threshold per GE
+    # A GE is "QC Failed" only if failed_qty / received_qty >= 5%
+    QC_FAIL_THRESHOLD = 0.05
+    ge_failed_set  = set()
+    total_recv_qty = 0
+    total_fail_qty = 0
+
+    for ge_id in ge_ids_with_qc:
+        recv   = ge_recv.get(ge_id, 0)
+        failed = ge_fail.get(ge_id, 0)
+        # Grand totals always cover all QC-processed GEs (for the sub-label)
+        total_recv_qty += recv
+        total_fail_qty += failed
+        # Flag as failed only if defect rate >= 5%
+        if recv > 0 and (failed / recv) >= QC_FAIL_THRESHOLD:
+            ge_failed_set.add(ge_id)
+
+    return {
+        "parcel_received": len(ge_ids_with_qc),  # GEs that went through QC
+        "qc_failed": len(ge_failed_set),           # GEs with defect rate >= 5%
+        "qc_failed_qty": total_fail_qty,
+        "qc_received_qty": total_recv_qty,
     }
 
 
@@ -841,172 +954,342 @@ def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.d
 
 def _collect_po_analytics(start_dt: datetime.datetime, end_dt: datetime.datetime) -> dict:
     """
-    Returns PO pipeline dynamics, capital risk KPIs, and the overdue table
-    including all POs where advance_at_risk > 0.
+    Returns PO analytics metrics scoped to Finished Goods, Raw Material,
+    Packaging Material, and Job Work POs only (excludes Services & other expenses).
+
+    Data Sources & Calculation Audit Trail
+    ─────────────────────────────────────────────────────────────
+    1. released_po
+       Table   : mr
+       Column  : vendor_informed_date
+       Filter  : vendor_informed_date >= start_dt AND <= end_dt
+                 AND type IN [1,2,3,4]  (FG/RM/PM/JW)
+                 AND po_number IS NOT NULL
+       Calc    : COUNT(DISTINCT po_number)
+
+    2. closed_po
+       Table   : mr  (same scope as released_po)
+       Column  : grn
+       Filter  : grn = True  (GRN done means PO fully closed)
+       Calc    : COUNT(DISTINCT po_number) where grn is True from released set
+
+    3. overdue_po
+       Table   : OpenPurchaseOrder
+       Columns : due_on, is_open
+       Filter  : is_open = True AND due_on < today AND order_number in allowed_po_nums
+       Calc    : COUNT(DISTINCT order_number)
+
+    4. total_amount
+       Table   : mr
+       Column  : total_amount
+       Filter  : same released_po filter
+       Calc    : SUM(total_amount) across all released MRs in date range
+
+    5. total_sku_value
+       Table   : OpenPurchaseOrder  (for unit rate)
+       Columns : rate, ordered_quantity, order_number
+       Filter  : order_number IN released PO numbers
+       Calc    : SUM(rate * ordered_quantity) per line item
+
+    6. price_increased_skus
+       Table   : OpenPurchaseOrder
+       Columns : item_name, rate, date
+       Filter  : item_name in skus from released POs; compare latest rate in
+                 range vs latest rate before range (date < start_dt)
     """
     import datetime as _dt
     from core.models.procurement.open_purchase_order import OpenPurchaseOrder
-    from core.models.procurement.payment import Payment
-    from core.models.procurement.mr_type import MRType
-    from core.models.user.user import User
+    from core.models.procurement.mr import MR
+    from core.models.procurement.rfq import RFQ
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
 
-    today_start = _dt.datetime.combine(_dt.date.today(), _dt.time.min)
+    today_date       = _dt.date.today()
+    allowed_type_ids = [1, 2, 3, 4]
 
-    # All currently open POs
-    open_pos_all = OpenPurchaseOrder.query.filter(
-        OpenPurchaseOrder.is_open == True
-    ).all()
-
-    # POs released/created in the report period (for pipeline dynamics)
-    pos_in_range = OpenPurchaseOrder.query.filter(
-        OpenPurchaseOrder.date >= start_dt.date(),
-        OpenPurchaseOrder.date <= end_dt.date(),
-    ).all()
-    new_released_in_range = len(set(p.order_number for p in pos_in_range))
-    closed_in_range       = len(set(p.order_number for p in pos_in_range if not p.is_open))
-
-    all_open_po_numbers = list(set(p.order_number for p in open_pos_all))
-
-    if not all_open_po_numbers:
-        return {
-            "new_released":     new_released_in_range,
-            "closed_in_range":  closed_in_range,
-            "live_overdue":     0,
-            "total_risk_focus": 0.0,
-            "total_risk_overdue": 0.0,
-            "oldest_due_date":  "N/A",
-            "overdue_table":    [],
-            "advance_risk_pos": [],
-        }
-
-    # MR owners & types for open POs
-    mrs_for_open = (
-        MR.query.filter(MR.po_number.in_(all_open_po_numbers)).all()
-        if all_open_po_numbers else []
+    # All-time allowed PO nums (date-independent; reused for pending/overdue)
+    allowed_po_nums_all = set(
+        p.order_number for p in OpenPurchaseOrder.query.join(
+            MR, MR.po_number == OpenPurchaseOrder.order_number
+        ).filter(
+            MR.type.in_(allowed_type_ids),
+            MR.po_number.isnot(None),
+        ).all()
     )
-    po_to_owner = {m.po_number: m.owner for m in mrs_for_open if m.po_number}
-    mr_type_ids  = list(set(m.type for m in mrs_for_open if m.type))
-    mr_types     = MRType.query.filter(MRType.id.in_(mr_type_ids)).all() if mr_type_ids else []
-    type_id_to_name = {t.id: t.name for t in mr_types}
-    po_to_type   = {
-        m.po_number: type_id_to_name.get(m.type, "Unknown")
-        for m in mrs_for_open if m.po_number
-    }
 
-    # Advance payments
-    payments = Payment.query.filter(
-        Payment.po_number.in_(all_open_po_numbers),
-        Payment.payment_type == "Advance",
-    ).all()
-    po_to_advance = {}
-    for p in payments:
-        if p.po_number:
-            po_to_advance[p.po_number] = po_to_advance.get(p.po_number, 0) + float(p.amount)
+    # Pending PO — all-time, no date filter, is_open = True
+    pending_po_count = len(set(
+        p.order_number for p in OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.order_number.in_(allowed_po_nums_all),
+            OpenPurchaseOrder.is_open == True,
+        ).all()
+    )) if allowed_po_nums_all else 0
 
-    # User map for owner names
-    owner_ids   = list(set(v for v in po_to_owner.values() if v))
-    users       = User.query.filter(User.id.in_(owner_ids)).all() if owner_ids else []
-    user_map    = {u.id: (u.email.split("@")[0] if u.email else "?") for u in users}
+    # Overdue PO — all-time, no date filter, is_open = True AND due_on < today
+    overdue_po_count = len(set(
+        p.order_number for p in OpenPurchaseOrder.query.filter(
+            OpenPurchaseOrder.order_number.in_(allowed_po_nums_all),
+            OpenPurchaseOrder.is_open == True,
+            OpenPurchaseOrder.due_on < today_date,
+        ).all()
+    )) if allowed_po_nums_all else 0
 
-    focus_types = ["finished goods", "raw material", "packaging material", "job work", "packaging"]
+    def _compute_for_range(s_dt, e_dt):
+        from collections import defaultdict
+        from core.models.procurement.sku_bifurcation import SkuBifurcation
 
-    po_groups = defaultdict(list)
-    for po in open_pos_all:
-        po_groups[po.order_number].append(po)
+        # 1. Released POs: mr.vendor_informed_date in [s_dt, e_dt]
+        released_mrs = MR.query.filter(
+            MR.vendor_informed_date.isnot(None),
+            MR.vendor_informed_date >= s_dt,
+            MR.vendor_informed_date <= e_dt,
+            MR.type.in_(allowed_type_ids),
+            MR.po_number.isnot(None),
+        ).all()
 
-    overdue_table    = []
-    advance_risk_pos = []   # All POs (overdue or not) with advance_at_risk > 0
-    total_risk_focus   = 0.0
-    total_risk_overdue = 0.0
-    oldest_due_on      = None
+        released_po_nums  = set(m.po_number for m in released_mrs)
+        released_mr_ids   = [m.id for m in released_mrs]
+        released_mr_map   = {m.id: m for m in released_mrs}
+        released_po_count = len(released_po_nums)
 
-    for order_number, pos_list in po_groups.items():
-        party_name       = pos_list[0].party_name
-        items_summary    = ", ".join(sorted(set(po.item_name for po in pos_list)))
-        ordered_quantity = sum(po.ordered_quantity for po in pos_list)
-        balance_quantity = sum(po.balance_quantity for po in pos_list)
+        # 2. Closed POs: ALL OPO lines for a released po_number must have is_open=False
+        closed_po_count = 0
+        for po_num in released_po_nums:
+            lines = OpenPurchaseOrder.query.filter(
+                OpenPurchaseOrder.order_number == po_num
+            ).all()
+            if lines and all(not p.is_open for p in lines):
+                closed_po_count += 1
 
-        due_on_dt = (
-            min(po.due_on for po in pos_list if po.due_on)
-            if any(po.due_on for po in pos_list) else None
+        # Total Amount: SUM(mr.total_amount)
+        total_amount = sum(m.total_amount or 0.0 for m in released_mrs)
+
+        # All SKUs: distinct skuid from sku_pr_bifurcation for released MR ids
+        pr_bifs = SkuPRBifurcation.query.filter(
+            SkuPRBifurcation.mrid.in_(released_mr_ids)
+        ).all() if released_mr_ids else []
+        total_skus = len(set(b.skuid for b in pr_bifs if b.skuid))
+
+        # Single Vendor SKUs: rfqid from sku_pr_bifurcation -> rfq.vendor_code has no comma
+        rfq_ids = set(b.rfqid for b in pr_bifs if b.rfqid)
+        rfqs = RFQ.query.filter(RFQ.id.in_(rfq_ids)).all() if rfq_ids else []
+        single_vendor_rfq_ids = set(
+            r.id for r in rfqs
+            if r.vendor_code and len([v.strip() for v in r.vendor_code.split(",") if v.strip()]) == 1
         )
-        days_overdue = 0
-        is_overdue   = False
-        if due_on_dt:
-            due_dt       = _dt.datetime.combine(due_on_dt, _dt.time.min)
-            days_overdue = (today_start - due_dt).days
-            if days_overdue > 0:
-                is_overdue = True
-            if not oldest_due_on or due_on_dt < oldest_due_on:
-                oldest_due_on = due_on_dt
+        single_vendor_skus_count = len(set(
+            b.skuid for b in pr_bifs
+            if b.rfqid in single_vendor_rfq_ids and b.skuid
+        ))
+        single_vendor_skus_ratio = f"{single_vendor_skus_count}/{total_skus}" if total_skus else "0/0"
 
-        advance_amount   = po_to_advance.get(order_number, 0.0)
-        received_value   = sum(
-            (p.ordered_quantity - p.balance_quantity) * (p.rate or 0)
-            for p in pos_list
-        )
-        advance_at_risk  = max(0.0, float(advance_amount) - float(received_value))
-        po_type_name     = po_to_type.get(order_number, "Unknown")
-        is_focus         = po_type_name.lower() in focus_types
-        owner_id         = po_to_owner.get(order_number)
-        owner_name       = user_map.get(owner_id, "?") if owner_id else "?"
+        # High Value POs: released MRs where total_amount >= 100,000 (1 lakh)
+        high_value_mrs = [m for m in released_mrs if (m.total_amount or 0) >= 100000]
+        high_value_pos_count = len(high_value_mrs)
+        high_value_pos_amount = sum((m.total_amount or 0.0) for m in high_value_mrs)
 
-        if is_focus:
-            total_risk_focus += advance_at_risk
-        if is_overdue and is_focus:
-            total_risk_overdue += advance_at_risk
+        # Cost Increased SKUs — two sections: vs_previous and vs_lowest
+        # Rate source: sku_bifurcation.rate (agreed unit rate per MR, no tax)
+        # Cost increase amount = sum((current_unit_rate - prev_unit_rate) * qty) for cost-increased SKUs
+        sku_bifs = SkuBifurcation.query.filter(
+            SkuBifurcation.mrid.in_(released_mr_ids)
+        ).all() if released_mr_ids else []
 
-        row = {
-            "order_number":    order_number,
-            "items_summary":   items_summary[:60],
-            "party_name":      party_name[:40],
-            "ordered_qty":     ordered_quantity,
-            "balance_qty":     balance_quantity,
-            "due_on":          due_on_dt.strftime("%d %b %Y") if due_on_dt else "—",
-            "days_overdue":    days_overdue,
-            "owner_name":      owner_name,
-            "advance_at_risk": advance_at_risk,
-            "po_type":         po_type_name,
-            "is_overdue":      is_overdue,
+        released_skuids = set(b.skuid for b in sku_bifs if b.skuid)
+        all_time_bifs = SkuBifurcation.query.filter(
+            SkuBifurcation.skuid.in_(released_skuids)
+        ).all() if released_skuids else []
+
+        # Build per-skuid history: {skuid: [SkuBifurcation, ...]} sorted by mrid asc
+        skuid_history = defaultdict(list)
+        for b in all_time_bifs:
+            if b.rate is not None and b.mrid is not None:
+                skuid_history[b.skuid].append(b)
+        for sk in skuid_history:
+            skuid_history[sk].sort(key=lambda x: x.mrid)
+
+        vs_prev_skuids = set()
+        vs_prev_amount = 0.0
+        vs_low_skuids  = set()
+        vs_low_amount  = 0.0
+
+        for b in sku_bifs:
+            if not b.skuid or b.rate is None or b.mrid is None or not b.qty:
+                continue
+
+            history = skuid_history.get(b.skuid, [])
+            if not history:
+                continue
+
+            # vs previous: compare to bif with highest mrid < current mrid for same skuid
+            prior = [h for h in history if h.mrid < b.mrid]
+            if prior:
+                prev_bif = prior[-1]
+                if b.rate > prev_bif.rate:
+                    vs_prev_skuids.add(b.skuid)
+                    vs_prev_amount += (b.rate - prev_bif.rate) * b.qty
+
+            # vs lowest: compare to absolute minimum rate ever for this skuid
+            lowest_rate = min(h.rate for h in history if h.rate is not None)
+            if b.rate > lowest_rate:
+                vs_low_skuids.add(b.skuid)
+                vs_low_amount += (b.rate - lowest_rate) * b.qty
+
+        return {
+            "released_po":              released_po_count,
+            "closed_po":                closed_po_count,
+            "total_amount":             total_amount,
+            "total_amount_formatted":   format_inr(total_amount),
+            "total_skus":               total_skus,
+            "single_vendor_skus":       single_vendor_skus_count,
+            "single_vendor_skus_ratio": single_vendor_skus_ratio,
+            "high_value_pos_count":            high_value_pos_count,
+            "high_value_pos_amount":           high_value_pos_amount,
+            "high_value_pos_amount_formatted": format_inr(high_value_pos_amount),
+            "cost_increased_skus": {
+                "vs_previous": {
+                    "count":                  len(vs_prev_skuids),
+                    "total_amount":           vs_prev_amount,
+                    "total_amount_formatted": format_inr(vs_prev_amount),
+                },
+                "vs_lowest": {
+                    "count":                  len(vs_low_skuids),
+                    "total_amount":           vs_low_amount,
+                    "total_amount_formatted": format_inr(vs_low_amount),
+                },
+            },
         }
 
-        if is_overdue:
-            overdue_table.append(row)
-
-        if advance_at_risk > 0:
-            advance_risk_pos.append(row)
-
-    overdue_table.sort(key=lambda x: x["days_overdue"], reverse=True)
-    advance_risk_pos.sort(key=lambda x: x["advance_at_risk"], reverse=True)
+    main      = _compute_for_range(start_dt, end_dt)
+    lw_end    = _dt.datetime.combine(today_date - _dt.timedelta(days=1), _dt.time.max)
+    lw_start  = _dt.datetime.combine(today_date - _dt.timedelta(days=7), _dt.time.min)
+    last_week = _compute_for_range(lw_start, lw_end)
 
     return {
-        "new_released":      new_released_in_range,
-        "closed_in_range":   closed_in_range,
-        "live_overdue":      len(overdue_table),
-        "total_risk_focus":  total_risk_focus,
-        "total_risk_overdue": total_risk_overdue,
-        "oldest_due_date":   oldest_due_on.strftime("%d %b %Y") if oldest_due_on else "N/A",
-        "overdue_table":     overdue_table,
-        "advance_risk_pos": advance_risk_pos,
+        "pending_po":  pending_po_count,
+        "overdue_po":  overdue_po_count,
+        **main,
+        "last_week":   last_week,
+    }
+
+
+def _collect_overdue_po_summary() -> dict:
+    import re
+    import datetime as _dt
+    from collections import defaultdict
+    from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+    from core.models.procurement.mr import MR
+
+    today_date = _dt.date.today()
+    allowed_type_ids = [1, 2, 3, 4]
+
+    allowed_po_nums = set(
+        p.order_number for p in OpenPurchaseOrder.query.join(
+            MR, MR.po_number == OpenPurchaseOrder.order_number
+        ).filter(
+            MR.type.in_(allowed_type_ids),
+            MR.po_number.isnot(None),
+        ).all()
+    )
+
+    overdue_lines = OpenPurchaseOrder.query.filter(
+        OpenPurchaseOrder.order_number.in_(allowed_po_nums),
+        OpenPurchaseOrder.is_open == True,
+        OpenPurchaseOrder.due_on < today_date,
+    ).all() if allowed_po_nums else []
+
+    grouped = defaultdict(list)
+    for line in overdue_lines:
+        grouped[line.order_number].append(line)
+
+    po_items = []
+    max_days_overall = 0
+    max_overdue_str_overall = "0 days"
+
+    for order_number, lines in grouped.items():
+        first = lines[0]
+        due_dates = [l.due_on for l in lines if l.due_on]
+        earliest_due = min(due_dates) if due_dates else None
+        total_val = sum(l.value or 0.0 for l in lines)
+
+        po_max_days = 0
+        po_overdue_str = ""
+        for l in lines:
+            if l.overdue:
+                match = re.search(r'\d+', l.overdue)
+                if match:
+                    d = int(match.group())
+                    if d > po_max_days:
+                        po_max_days = d
+                        po_overdue_str = f"{d} days"
+
+        if po_max_days > max_days_overall:
+            max_days_overall = po_max_days
+            max_overdue_str_overall = po_overdue_str or f"{max_days_overall} days"
+
+        po_items.append({
+            "order_number": order_number,
+            "party_name": first.party_name or "N/A",
+            "due_on": earliest_due.strftime("%Y-%m-%d") if earliest_due else "N/A",
+            "overdue": po_overdue_str or (f"{(today_date - earliest_due).days} days" if earliest_due else "N/A"),
+            "overdue_days": po_max_days or ((today_date - earliest_due).days if earliest_due else 0),
+            "total_value": total_val,
+            "total_value_formatted": format_inr(total_val),
+        })
+
+    po_items.sort(key=lambda x: x["overdue_days"], reverse=True)
+
+    # Advance Paid POs: fetch from payments table where type='Advance' and PO is overdue/open
+    from core.models.procurement.payment import Payment
+
+    today_date_for_adv = _dt.date.today()
+    # Get advance payments for POs that are currently overdue (is_open=True, due_on < today)
+    overdue_po_numbers = set(item["order_number"] for item in po_items)
+
+    adv_payments = Payment.query.filter(
+        Payment.payment_type == "Advance",
+        Payment.po_number.isnot(None),
+        Payment.po_number.in_(overdue_po_numbers),
+    ).all() if overdue_po_numbers else []
+
+    # Group by PO number
+    adv_grouped = defaultdict(list)
+    for pay in adv_payments:
+        adv_grouped[pay.po_number].append(pay)
+
+    adv_po_count = len(adv_grouped)
+    adv_total_amount = sum(float(pay.amount) for pay in adv_payments)
+
+    # Highest overdue for advance-paid POs: max days from po_items that are in adv_grouped
+    adv_max_days = 0
+    adv_highest_overdue_str = "0 days"
+    for item in po_items:
+        if item["order_number"] in adv_grouped:
+            d = item["overdue_days"]
+            if d > adv_max_days:
+                adv_max_days = d
+                adv_highest_overdue_str = item["overdue"]
+
+    return {
+        "count": len(po_items),
+        "highest_overdue": max_overdue_str_overall,
+        "items": po_items,
+        "advance_paid": {
+            "count":             adv_po_count,
+            "total_amount":      adv_total_amount,
+            "total_amount_formatted": format_inr(adv_total_amount),
+            "highest_overdue":   adv_highest_overdue_str,
+        },
     }
 
 
 APP_BASE_URL = os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
 
 
-@reports_bp.route("/procurement-dashboard", methods=["POST"], strict_slashes=False)
+@reports_bp.route("/operations-report", methods=["POST"], strict_slashes=False)
 @api_key_required
 def send_procurement_dashboard_report():
     """
-    Trigger a procurement dashboard report email.
-
-    Protected by X-API-KEY header — safe for cron jobs.
-
-    Query params (optional):
-        start_date  YYYY-MM-DD  (default: Friday of the previous calendar week)
-        end_date    YYYY-MM-DD  (default: Thursday of the current calendar week)
-
-    Default window: previous Friday → current Thursday (rolling weekly report).
+    POST /api/reports/operations-report
     """
     try:
         end_date_str   = request.args.get("end_date")
@@ -1024,8 +1307,9 @@ def send_procurement_dashboard_report():
             given_end  = datetime.datetime.strptime(end_date_str, "%Y-%m-%d").date()
             end_date   = given_end - datetime.timedelta(days=1)
             start_date = end_date - datetime.timedelta(days=6)
+        # Default: no params → end = today - 2 days, range = 7 days
         else:
-            end_date   = today_date - datetime.timedelta(days=1)
+            end_date   = today_date - datetime.timedelta(days=2)
             start_date = end_date - datetime.timedelta(days=6)
 
         # Safety guard: ensure start never exceeds end
@@ -1039,11 +1323,13 @@ def send_procurement_dashboard_report():
         generated_at = datetime.datetime.now().strftime("%d %b %Y, %I:%M %p IST")
 
         # Collect data
-        report          = _collect_report_data(start_dt, end_dt)
-        pending         = _collect_pending_items(start_dt)
-        po_data         = _collect_po_analytics(start_dt, end_dt)
-        bulk_tickets    = _collect_bulk_ticket_kpis(start_dt, end_dt)
-        content_tickets = _collect_content_ticket_kpis(start_dt, end_dt)
+        report             = _collect_report_data(start_dt, end_dt)
+        pending            = _collect_pending_items(start_dt)
+        po_data            = _collect_po_analytics(start_dt, end_dt)
+        overdue_po_summary = _collect_overdue_po_summary()
+        bulk_tickets       = _collect_bulk_ticket_kpis(start_dt, end_dt)
+        content_tickets    = _collect_content_ticket_kpis(start_dt, end_dt)
+        qc_kpis            = _collect_qc_kpis(start_dt, end_dt)
         pr      = report["pr"]
         ge      = report["ge"]
 
@@ -1061,76 +1347,161 @@ def send_procurement_dashboard_report():
         # Render and send KPI version (for CEO/founders)
         if kpi_recipients:
             send_procurement_kpi_report_email(
-                recipients        = kpi_recipients,
-                period            = period_label,
-                generated_at      = generated_at,
-                app_base_url      = APP_BASE_URL,
-                pr_raised         = pr["raised"],
-                pr_closed         = pr["closed"],
-                pr_overall_avg    = pr["overall_avg"],
-                pr_crossed_count  = pr["crossed_count"],
-                pr_bottleneck     = pr["crossed_worst_avg"],
-                ge_bottleneck     = ge["crossed_worst_avg"],
-                ge_inward         = ge["inward"],
-                ge_closed         = ge["closed"],
-                ge_overall_avg    = ge["overall_avg"],
-                ge_crossed_count  = ge["crossed_count"],
-                pending_prs       = pending["pending_prs"],
-                pending_ges       = pending["pending_ges"],
-                po_new_released   = po_data["new_released"],
-                po_closed_range   = po_data["closed_in_range"],
-                po_live_overdue   = po_data["live_overdue"],
-                po_risk_focus     = po_data["total_risk_focus"],
-                po_risk_overdue   = po_data["total_risk_overdue"],
-                po_risk_focus_formatted   = format_inr(po_data["total_risk_focus"]),
-                po_risk_overdue_formatted = format_inr(po_data["total_risk_overdue"]),
-                po_oldest_due     = po_data["oldest_due_date"],
-                po_overdue_table  = po_data["overdue_table"],
-                po_advance_risk   = po_data["advance_risk_pos"],
-                bulk_tickets      = bulk_tickets,
-                content_tickets   = content_tickets,
+                recipients         = kpi_recipients,
+                period             = period_label,
+                generated_at       = generated_at,
+                app_base_url       = APP_BASE_URL,
+                pr_raised          = pr["raised"],
+                pr_closed          = pr["closed"],
+                pr_overall_avg     = pr["overall_avg"],
+                pr_crossed_count   = pr["crossed_count"],
+                pr_bottleneck      = pr["crossed_worst_avg"],
+                ge_bottleneck      = ge["crossed_worst_avg"],
+                ge_inward          = ge["inward"],
+                ge_closed          = ge["closed"],
+                ge_overall_avg     = ge["overall_avg"],
+                ge_crossed_count   = ge["crossed_count"],
+                pending_prs        = pending["pending_prs"],
+                pending_ges        = pending["pending_ges"],
+                po_analytics       = po_data,
+                overdue_po_summary = overdue_po_summary,
+                bulk_tickets       = bulk_tickets,
+                content_tickets    = content_tickets,
+                qc_kpis            = qc_kpis,
             )
 
         # Render and send Detailed version (for other recipients)
         if detailed_recipients:
             send_procurement_detailed_report_email(
-                recipients        = detailed_recipients,
-                period            = period_label,
-                generated_at      = generated_at,
-                app_base_url      = APP_BASE_URL,
-                pr_raised         = pr["raised"],
-                pr_closed         = pr["closed"],
-                pr_overall_avg    = pr["overall_avg"],
-                pr_crossed_count  = pr["crossed_count"],
-                pr_bottleneck     = pr["crossed_worst_avg"],
-                ge_bottleneck     = ge["crossed_worst_avg"],
-                ge_inward         = ge["inward"],
-                ge_closed         = ge["closed"],
-                ge_overall_avg    = ge["overall_avg"],
-                ge_crossed_count  = ge["crossed_count"],
-                pending_prs       = pending["pending_prs"],
-                pending_ges       = pending["pending_ges"],
-                po_new_released   = po_data["new_released"],
-                po_closed_range   = po_data["closed_in_range"],
-                po_live_overdue   = po_data["live_overdue"],
-                po_risk_focus     = po_data["total_risk_focus"],
-                po_risk_overdue   = po_data["total_risk_overdue"],
-                po_risk_focus_formatted   = format_inr(po_data["total_risk_focus"]),
-                po_risk_overdue_formatted = format_inr(po_data["total_risk_overdue"]),
-                po_oldest_due     = po_data["oldest_due_date"],
-                po_overdue_table  = po_data["overdue_table"],
-                po_advance_risk   = po_data["advance_risk_pos"],
-                bulk_tickets      = bulk_tickets,
-                content_tickets   = content_tickets,
+                recipients         = detailed_recipients,
+                period             = period_label,
+                generated_at       = generated_at,
+                app_base_url       = APP_BASE_URL,
+                pr_raised          = pr["raised"],
+                pr_closed          = pr["closed"],
+                pr_overall_avg     = pr["overall_avg"],
+                pr_crossed_count   = pr["crossed_count"],
+                pr_bottleneck      = pr["crossed_worst_avg"],
+                ge_bottleneck      = ge["crossed_worst_avg"],
+                ge_inward          = ge["inward"],
+                ge_closed          = ge["closed"],
+                ge_overall_avg     = ge["overall_avg"],
+                ge_crossed_count   = ge["crossed_count"],
+                pending_prs        = pending["pending_prs"],
+                pending_ges        = pending["pending_ges"],
+                po_analytics       = po_data,
+                overdue_po_summary = overdue_po_summary,
+                bulk_tickets       = bulk_tickets,
+                content_tickets    = content_tickets,
+                qc_kpis            = qc_kpis,
             )
+
+        bt_ahm = bulk_tickets["ahmedabad"]
+        bt_del = bulk_tickets["delhi"]
 
         return APIResponse.respond(
             {
-                "message":    "Procurement report sent successfully.",
+                "message":    "Operations report sent successfully.",
                 "period":     period_label,
-                "pending_prs": len(pending["pending_prs"]),
-                "pending_ges": len(pending["pending_ges"]),
+                "start_date": start_date.isoformat(),
+                "end_date":   end_date.isoformat(),
                 "recipients": recipients,
+
+                # ── PR → PO ─────────────────────────────────────────────
+                # table: mr | period filter: created_at / po_released_at
+                "pr_to_po": {
+                    "raised":        pr["raised"],         # mr.created_at IN period
+                    "released":      pr["closed"],         # mr.po_released_at IN period
+                    "pending":       len(pending["pending_prs"]),  # mr.po_released_at IS NULL
+                    "crossed_48h":   pr["crossed_count"],  # stage elapsed > 48h
+                    "avg_end_to_end": pr["overall_avg"],
+                },
+
+                # ── PO Analytics ─────────────────────────────────────────
+                # table: mr | period filter: vendor_informed_date IN period
+                # scope: mr.type IN (1,2,3,4) = FG/RM/PM/JW
+                "po_analytics": {
+                    "_filter":             "mr.vendor_informed_date BETWEEN start AND end, mr.type IN (1,2,3,4)",
+                    "released_pos":        po_data["released_po"],          # COUNT(DISTINCT po_number)
+                    "po_amount":           po_data["total_amount_formatted"],# SUM(total_amount)
+                    "po_values_gte_1l":          po_data["high_value_pos_count"], # COUNT WHERE total_amount >= 100000
+                    "po_values_gte_1l_amount":   po_data["high_value_pos_amount_formatted"],
+                    "total_skus_ordered":  po_data["total_skus"],           # COUNT(DISTINCT skuid) in sku_pr_bifurcation
+                    "single_vendor_skus":  po_data["single_vendor_skus_ratio"],  # X/Y from rfq.vendor_code not like '%,%'
+                    "price_up_vs_prev": {
+                        "sku_count":   po_data["cost_increased_skus"]["vs_previous"]["count"],
+                        "extra_amount": po_data["cost_increased_skus"]["vs_previous"]["total_amount_formatted"],
+                        # SUM((current_rate - prev_rate) * qty) for SKUs where rate increased vs immediately previous MR
+                    },
+                    "price_up_vs_lowest": {
+                        "sku_count":   po_data["cost_increased_skus"]["vs_lowest"]["count"],
+                        "extra_amount": po_data["cost_increased_skus"]["vs_lowest"]["total_amount_formatted"],
+                        # SUM((current_rate - min_ever_rate) * qty) for SKUs where rate > all-time min
+                    },
+                },
+
+                # ── Overdue PO ────────────────────────────────────────────
+                # table: OpenPurchaseOrder | NO date filter — all-time
+                # scope: joined to mr.type IN (1,2,3,4), is_open=TRUE, due_on < today
+                "overdue_po": {
+                    "_filter":        "OpenPurchaseOrder: is_open=TRUE, due_on < today, joined mr.type IN (1,2,3,4)",
+                    "total":          overdue_po_summary["count"],
+                    "highest_overdue": overdue_po_summary["highest_overdue"],
+                    "advance_paid": {
+                        "_filter":       "payments: payment_type='Advance', po_number IN overdue_po_numbers",
+                        "count":         overdue_po_summary["advance_paid"]["count"],
+                        "total_amount":  overdue_po_summary["advance_paid"]["total_amount_formatted"],
+                        "highest_overdue": overdue_po_summary["advance_paid"]["highest_overdue"],
+                    },
+                },
+
+                # ── Parcel Received (Gate Entry) ─────────────────────────
+                # table: gate_entries | period filter: created_at IN period
+                "parcel_received": {
+                    "_filter":      "gate_entries: is_inward=TRUE, created_at IN period",
+                    "inward":       ge["inward"],        # COUNT(*) in period
+                    "closed":       ge["closed"],        # status='closed' AND updated_at IN period
+                    "pending":      len(pending["pending_ges"]),  # status != 'closed', all-time
+                    "crossed_48h":  ge["crossed_count"], # pending AND NOW()-created_at > 48h
+                    "avg_end_to_end": ge["overall_avg"],
+                },
+
+                # ── QC Failed ────────────────────────────────────────────
+                # table: gate_entries JOIN qc_batches JOIN qc_batch_items
+                # period filter: gate_entries.created_at IN period
+                "qc_failed": {
+                    "_filter":        "gate_entries.created_at IN period → qc_batch_items",
+                    "parcel_received": qc_kpis["parcel_received"],  # GEs with at least 1 qc_batch
+                    "qc_failed":       qc_kpis["qc_failed"],         # GEs where any failed_qty > 0
+                    "units_failed":    qc_kpis["qc_failed_qty"],     # SUM(qc_batch_items.failed_qty)
+                    "units_received":  qc_kpis["qc_received_qty"],   # SUM(qc_batch_items.received_qty)
+                },
+
+                # ── Bulk Tickets ─────────────────────────────────────────
+                # table: tickets | ticket_type='Bulk', combined Ahmedabad + Delhi
+                "bulk_tickets": {
+                    "_filter_period":  "tickets: ticket_type='Bulk', created_at IN period (cohort closure: status!='Raised')",
+                    "_filter_open":    "tickets: status='Raised', parent_id IS NULL (main tickets only)",
+                    "_filter_overdue": "deadline = COALESCE(revised_deadline, deadline_date) < today",
+                    "raised":          bt_ahm["new_raised"] + bt_del["new_raised"],   # period
+                    "closed":          bt_ahm["closed"] + bt_del["closed"],           # cohort closed
+                    "currently_open":  bt_ahm["main_total"] + bt_del["main_total"],  # all-time, main only
+                    "overdue_open":    bt_ahm["overdue_open"] + bt_del["overdue_open"],     # open + past deadline
+                    "overdue_closed":  bt_ahm["overdue_closed"] + bt_del["overdue_closed"], # cohort closed + missed deadline
+                },
+
+                # ── Content Tickets ───────────────────────────────────────
+                # table: social_tickets
+                "content_tickets": {
+                    "_filter_period":  "social_tickets: created_at IN period (cohort closure: status IN ('Completed','Closed'))",
+                    "_filter_open":    "social_tickets: status NOT IN ('Completed','Closed','Cancelled')",
+                    "_filter_overdue": "deadline_date < today",
+                    "raised":         content_tickets["new_raised"],   # period
+                    "closed":         content_tickets["closed"],       # cohort closed
+                    "open":           content_tickets["main_total"] + content_tickets["sub_total"],  # all-time
+                    "overdue_open":   content_tickets["overdue_open"],   # open + past deadline
+                    "overdue_closed": content_tickets["overdue_closed"], # cohort closed + missed deadline
+                },
             },
             200,
         )
