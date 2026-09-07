@@ -93,6 +93,14 @@ const BroadwaySection = dynamic(
   },
 );
 
+const AzaFashionSection = dynamic(
+  () => import("@/components/project/AzaFashionFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Aza Fashion section</p>,
+    ssr: false,
+  },
+);
+
 const ExportsSection = dynamic(() => import("@/components/project/ExportsOrders"), {
   loading: () => <p className="text-gray-400">Loading Exports-Order section</p>,
   ssr: false,
@@ -528,6 +536,10 @@ export default function SubProjectDetails({
   const hasBroadway =
     mainTicket.channel?.toLowerCase() === "broadway" ||
     children.some((t) => t.channel?.toLowerCase() === "broadway");
+
+  const hasAzaFashion =
+    mainTicket.channel?.toLowerCase() === "aza-fashion" ||
+    children.some((t) => t.channel?.toLowerCase() === "aza-fashion");
 
   const hasCustomization =
     mainTicket.ticket_type?.toLowerCase() === "customization" ||
@@ -1427,6 +1439,15 @@ export default function SubProjectDetails({
             channel="broadway"
             allSkus={mainTicket.skus}
             projectName={mainTicket.project_name}
+          />
+        </div>
+      )}
+
+      {hasAzaFashion && (
+        <div className="mt-10">
+          <AzaFashionSection
+            ticketId={mainTicket.project_id}
+            ticketDeadline={mainTicket.deadline_date}
           />
         </div>
       )}

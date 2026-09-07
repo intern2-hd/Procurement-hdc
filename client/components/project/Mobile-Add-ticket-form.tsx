@@ -119,10 +119,12 @@ export default function MobileTicketCard({
             />
           </div>
 
-          {/* Channel ONLY if Bulk */}
-          {form.watch(`tickets.${index}.ticket_type`) === "Bulk" && (
+          {/* Channel ONLY if Bulk, Customization */}
+          {["Bulk", "Customization"].includes(form.watch(`tickets.${index}.ticket_type`)) && (
             <div className="flex flex-col">
-              <label className="text-sm font-medium mb-1">Channel *</label>
+              <label className="text-sm font-medium mb-1">
+                Channel *
+              </label>
               <Controller
                 name={`tickets.${index}.channel`}
                 control={form.control}
@@ -130,7 +132,13 @@ export default function MobileTicketCard({
                   <Combobox
                     options={channelTypes}
                     value={field.value || ""}
-                    onChange={field.onChange}
+                    onChange={(val) => {
+                      field.onChange(val);
+                      if (val === "Aza-Fashion") {
+                        form.setValue(`tickets.${index}.shipped_to_state_id`, "14");
+                        form.setValue(`tickets.${index}.shipped_to_city`, "Mumbai");
+                      }
+                    }}
                     placeholder="Select Channel"
                   />
                 )}
