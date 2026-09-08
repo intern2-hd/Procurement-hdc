@@ -24,6 +24,7 @@ from core.libs.helpers import (
     get_view_date,
     get_ist_now_datetime,
     get_view_timestamp,
+    send_high_value_po_review_email,
 )
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
@@ -210,6 +211,130 @@ def send_po_release_email_in_background(**kwargs):
         except Exception as e:
             logging.error(
                 f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
+            )
+
+
+def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
+    """Sends high-value PO review email in a background thread."""
+    with app.app_context():
+        try:
+            mr = MR.get_by_id(mrid)
+            if not mr:
+                logging.warning(f"MR #{mrid} not found for high-value PO review email.")
+                return
+
+            # Condition: po_review_date and po_review_by not null, po_approved_date is null, total_amount >= 100000
+            if not (
+                mr.po_review_date
+                and mr.po_review_by
+                and mr.po_approved_date is None
+                and mr.total_amount
+                and mr.total_amount >= 100000
+            ):
+                return
+
+            vendor = User.get_by_id(mr.vendor_code)
+            vendor_name = (
+                vendor.name
+                if vendor and vendor.name
+                else (vendor.email if vendor else f"Vendor #{mr.vendor_code}")
+            )
+
+            reviewer = User.get_by_id(mr.po_review_by)
+            reviewer_name = (
+                reviewer.name
+                if reviewer and reviewer.name
+                else (reviewer.email if reviewer else f"User #{mr.po_review_by}")
+            )
+
+            owner = User.get_by_id(mr.owner)
+            owner_name = (
+                owner.name
+                if owner and owner.name
+                else (owner.email if owner else f"User #{mr.owner}")
+            )
+            owner_email = owner.email if owner and owner.email else None
+
+            # Fetch SKUs
+            sku_bifurcations = SkuBifurcation.get_by_mrid(mrid)
+            items = []
+            for bif in sku_bifurcations:
+                product = Product.query.filter_by(id=bif.skuid).first()
+                img_url = None
+                if product and product.image_url:
+                    try:
+                        img_url = get_sas_url(product.image_url, is_image=True)
+                    except Exception:
+                        img_url = product.image_url
+
+                sku_code = (
+                    product.sku if product and product.sku else f"SKU-{bif.skuid}"
+                )
+                sku_name = product.name if product and product.name else "-"
+                qty_val = bif.qty or 0
+                rate_val = bif.rate or 0
+                line_total = qty_val * rate_val
+
+                items.append(
+                    {
+                        "sku_code": sku_code,
+                        "sku_name": sku_name,
+                        "image_url": img_url,
+                        "qty": (
+                            f"{qty_val:g}"
+                            if isinstance(qty_val, (int, float))
+                            else str(qty_val)
+                        ),
+                        "rate": (
+                            f"{rate_val:,.2f}"
+                            if isinstance(rate_val, (int, float))
+                            else str(rate_val)
+                        ),
+                        "total_value": (
+                            f"{line_total:,.2f}"
+                            if isinstance(line_total, (int, float))
+                            else str(line_total)
+                        ),
+                    }
+                )
+
+            recipients = [
+                "vivek.pawar@hairdramacompany.com",
+                "priyanka@hairdramacompany.com",
+                "bhavin.solanki@hairdramacompany.com",
+                "manan@hairdramacompany.com",
+            ]
+            if owner_email:
+                recipients.append(owner_email)
+
+            # Deduplicate recipients
+            recipients = list(
+                dict.fromkeys([r.strip() for r in recipients if r and "@" in r])
+            )
+
+            app_base_url = os.getenv("APP_BASE_URL", "https://procure.hairdrama.in")
+            portal_url = f"{app_base_url}/procurement/mrs"
+
+            logging.info(
+                f"Starting to send high-value PO review email for MR #{mrid} (Total: ₹{mr.total_amount:,.2f}) to {recipients}"
+            )
+
+            send_high_value_po_review_email(
+                recipients=recipients,
+                mrid=mr.id,
+                po_number=mr.po_number,
+                vendor_name=vendor_name,
+                total_amount=f"{mr.total_amount:,.2f}",
+                owner_name=owner_name,
+                reviewer_name=reviewer_name,
+                review_date=get_view_timestamp(mr.po_review_date),
+                items=items,
+                portal_url=portal_url,
+            )
+            logging.info(f"Successfully sent high-value PO review email for MR #{mrid}")
+        except Exception as e:
+            logging.error(
+                f"Failed to send high-value PO review email for MR #{mrid}. Error: {e}"
             )
 
 
@@ -919,6 +1044,18 @@ def po_review(user_id, user_role, mrid):
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
+
+        # Check high value PO threshold (>= 1,00,000) and trigger email
+        if (
+            mr_db.total_amount
+            and mr_db.total_amount >= 100000
+            and mr_db.po_approved_date is None
+        ):
+            thread = threading.Thread(
+                target=send_po_review_high_value_email_in_background,
+                kwargs={"mrid": mrid, "reviewer_id": user_id},
+            )
+            thread.start()
 
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:
