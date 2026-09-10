@@ -6,7 +6,7 @@ from core.libs import helpers
 HERO_CHANNELS = [
     "Shopify",
     "Blinkit",
-    "Amazon UAE",
+    "Nordstrom",
     "Nykaa",
     "Nykaa Fashion",
     "Myntraa",
@@ -25,7 +25,7 @@ class HeroSKUPriorityEnum(enum.Enum):
 
 class HeroSKUTarget(db.Model):
     """
-    Stores month-wise, channel-wise target quantities for Hero SKUs.
+    Stores month-wise, channel-wise target quantities for Hero SKUs per revision.
     This is the source of truth for Hero SKU planning.
     On save, the product_mtd_sales table is also upserted with the same targets.
     """
@@ -44,6 +44,9 @@ class HeroSKUTarget(db.Model):
     month = db.Column(
         db.String(7), nullable=False, index=True
     )  # "YYYY-MM" format, e.g. "2026-06"
+    revision = db.Column(
+        db.Integer, nullable=False, default=0, server_default="0", index=True
+    )
     sales_qty = db.Column(db.Float, nullable=False, default=0.0)
     inventory_qty = db.Column(db.Float, nullable=False, default=0.0)
 
@@ -66,17 +69,52 @@ class HeroSKUTarget(db.Model):
 
     __table_args__ = (
         db.UniqueConstraint(
-            "sku", "channel_name", "month", name="unique_hero_sku_channel_month"
+            "sku",
+            "channel_name",
+            "month",
+            "revision",
+            name="unique_hero_sku_channel_month_revision",
         ),
+    )
+
+
+class HeroSKUReadyDate(db.Model):
+    """
+    Stores SKU-level channel ready-by dates for inventory delivery expectations per month revision.
+    Supports single or multiple delivery splits per channel/SKU.
+    """
+
+    __tablename__ = "hero_sku_ready_dates"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    sku = db.Column(
+        db.String(50),
+        db.ForeignKey("products.sku", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    channel_name = db.Column(db.String(100), nullable=False, index=True)
+    month = db.Column(db.String(7), nullable=False, index=True)  # "YYYY-MM"
+    revision = db.Column(db.Integer, nullable=False, default=0, index=True)
+    ready_by_date = db.Column(db.Date, nullable=False)
+    qty = db.Column(db.Float, nullable=False, default=0.0)
+
+    created_at = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now)
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=helpers.get_ist_now,
+        onupdate=helpers.get_ist_now,
+    )
+
+    product = db.relationship(
+        "Product", foreign_keys=[sku], primaryjoin="HeroSKUReadyDate.sku == Product.sku"
     )
 
 
 class HeroMonthLock(db.Model):
     """
-    Tracks months that have been manually locked by an admin.
-    A locked month is read-only for all users regardless of whether it is
-    a past, current, or future month.
-    Only admins (user_id == 11 or role == 7) can lock/unlock months.
+    Tracks months and revisions that have been manually locked by an admin.
+    Only admins can lock/unlock months for a specific revision.
     """
 
     __tablename__ = "hero_month_locks"
@@ -84,6 +122,7 @@ class HeroMonthLock(db.Model):
     month = db.Column(
         db.String(7), primary_key=True
     )  # "YYYY-MM" format, e.g. "2026-06"
+    revision = db.Column(db.Integer, primary_key=True, default=0, server_default="0")
     locked_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,

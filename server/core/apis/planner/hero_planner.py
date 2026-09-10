@@ -44,6 +44,7 @@ LightProduct = namedtuple(
         "unit_of_measure",
         "is_bundle",
         "type",
+        "vendor_lead_time",
     ],
 )
 
@@ -53,9 +54,37 @@ def _current_month():
     return datetime.now(pytz.timezone("Asia/Kolkata")).strftime("%Y-%m")
 
 
-def _is_month_locked(month: str) -> bool:
-    """Return True if the given month has been manually locked by an admin."""
-    return db.session.get(HeroMonthLock, month) is not None
+def _get_latest_revision_for_month(month: str) -> int:
+    """Return the highest locked or created revision for a month, defaulting to 0."""
+    from sqlalchemy import func
+
+    max_rev = (
+        db.session.query(func.max(HeroSKUTarget.revision))
+        .filter(HeroSKUTarget.month == month)
+        .scalar()
+    )
+    return max_rev if max_rev is not None else 0
+
+
+def _latest_rev_subquery():
+    """Return a subquery of (month, max(revision)) for filtering HeroSKUTarget queries to latest revision."""
+    from sqlalchemy import func
+
+    return (
+        db.session.query(
+            HeroSKUTarget.month.label("sub_month"),
+            func.max(HeroSKUTarget.revision).label("max_rev"),
+        )
+        .group_by(HeroSKUTarget.month)
+        .subquery()
+    )
+
+
+def _is_month_locked(month: str, revision: int = None) -> bool:
+    """Return True if the given month and revision has been manually locked by an admin."""
+    if revision is None:
+        revision = _get_latest_revision_for_month(month)
+    return db.session.get(HeroMonthLock, (month, revision)) is not None
 
 
 def _get_product_by_id(prod_id: int):
@@ -76,6 +105,7 @@ def _get_product_by_id(prod_id: int):
             Product.unit_of_measure,
             Product.is_bundle,
             Product.type,
+            Product.vendor_lead_time,
         )
         .filter(Product.id == prod_id)
         .first()
@@ -111,6 +141,7 @@ def _get_product_by_sku(sku: str):
             Product.unit_of_measure,
             Product.is_bundle,
             Product.type,
+            Product.vendor_lead_time,
         )
         .filter(Product.sku == sku)
         .first()
@@ -178,6 +209,7 @@ def _prefetch_all_products():
             Product.unit_of_measure,
             Product.is_bundle,
             Product.type,
+            Product.vendor_lead_time,
         )
 
         conds = []
@@ -280,15 +312,18 @@ ALLOWED_ROLES = [1, 2, 3, 5, 7, 10]
 def _bulk_upsert_hero(payload):
     """
     Batch upsert into hero_sku_targets using PostgreSQL ON CONFLICT DO UPDATE.
-    payload: list of dicts with keys: sku, channel_name, month, sales_qty, inventory_qty
+    payload: list of dicts with keys: sku, channel_name, month, revision, sales_qty, inventory_qty
     """
     if not payload:
         return
     for i in range(0, len(payload), 200):
         batch = payload[i : i + 200]
+        for item in batch:
+            if "revision" not in item or item["revision"] is None:
+                item["revision"] = 0
         stmt = pg_insert(HeroSKUTarget).values(batch)
         stmt = stmt.on_conflict_do_update(
-            constraint="unique_hero_sku_channel_month",
+            constraint="unique_hero_sku_channel_month_revision",
             set_={
                 "sales_qty": stmt.excluded.sales_qty,
                 "inventory_qty": stmt.excluded.inventory_qty,
@@ -296,6 +331,134 @@ def _bulk_upsert_hero(payload):
             },
         )
         db.session.execute(stmt)
+
+
+def _parse_all_ready_dates(val):
+    """
+    Parse a string or date object into a list of datetime.date objects.
+    Enforces Indian date format standard DD-MM-YYYY (e.g. 02-03-2026 is 2nd March 2026).
+    Supports multiple comma-separated split dates (e.g. "15-03-2026, 30-03-2026").
+    """
+    if not val or str(val).strip().lower() in ["nan", "none", "null", ""]:
+        return []
+    from datetime import datetime, date
+
+    if isinstance(val, date):
+        return [val]
+    if isinstance(val, datetime):
+        return [val.date()]
+
+    val_str = str(val).strip()
+    tokens = [t.strip() for t in val_str.split(",") if t.strip()]
+    parsed_dates = []
+
+    # Strict Indian format priority: DD-MM-YYYY / DD-MM-YY, DD/MM/YYYY / DD/MM/YY, ISO YYYY-MM-DD
+    date_formats = [
+        "%d-%m-%Y",
+        "%d-%m-%y",
+        "%d/%m/%Y",
+        "%d/%m/%y",
+        "%Y-%m-%d",
+        "%Y/%m/%d",
+    ]
+
+    for token in tokens:
+        d_obj = None
+        for fmt in date_formats:
+            try:
+                d_obj = datetime.strptime(token, fmt).date()
+                break
+            except ValueError:
+                continue
+        if d_obj:
+            parsed_dates.append(d_obj)
+
+    return parsed_dates
+
+
+def _parse_ready_date_str(val):
+    """
+    Parse a date string or object into a datetime.date object.
+    Supports formats like DD-MM-YYYY, DD-MM-YY, DD/MM/YYYY, DD/MM/YY, YYYY-MM-DD, YYYY/MM/DD.
+    If multiple split dates are given, returns min(dates) for single date requirements.
+    """
+    parsed = _parse_all_ready_dates(val)
+    return min(parsed) if parsed else None
+
+
+def _bulk_upsert_ready_dates(payload):
+    """
+    Batch update hero_sku_ready_dates.
+    payload: list of dicts with keys: sku, channel_name, month, revision, ready_dates (or ready_by_date), qty
+
+    Behavior:
+    For each (sku, channel_name, month, revision) provided in payload:
+    1. Delete prior ready dates for that specific (sku, channel_name, month, revision).
+    2. Insert new records for ALL parsed split dates.
+    """
+    if not payload:
+        return
+    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
+
+    keys_to_clear = set()
+    items_to_insert = []
+
+    for item in payload:
+        sku_val = item.get("sku")
+        ch_val = item.get("channel_name")
+        m_val = item.get("month")
+        rev_val = int(item.get("revision") or 0)
+        qty_val = float(item.get("qty") or 0.0)
+
+        raw_dates = item.get("ready_dates") or item.get("ready_by_date")
+        if not raw_dates:
+            continue
+
+        if isinstance(raw_dates, list):
+            parsed_dates = []
+            for d in raw_dates:
+                p = _parse_all_ready_dates(d)
+                parsed_dates.extend(p)
+        else:
+            parsed_dates = _parse_all_ready_dates(raw_dates)
+
+        if not parsed_dates:
+            continue
+
+        keys_to_clear.add((sku_val, ch_val, m_val, rev_val))
+
+        for d_obj in parsed_dates:
+            items_to_insert.append(
+                {
+                    "sku": sku_val,
+                    "channel_name": ch_val,
+                    "month": m_val,
+                    "revision": rev_val,
+                    "ready_by_date": d_obj,
+                    "qty": qty_val,
+                }
+            )
+
+    # Delete existing ready dates for updated (sku, channel_name, month, revision) pairs
+    for sku_val, ch_val, m_val, rev_val in keys_to_clear:
+        HeroSKUReadyDate.query.filter_by(
+            sku=sku_val,
+            channel_name=ch_val,
+            month=m_val,
+            revision=rev_val,
+        ).delete(synchronize_session=False)
+
+    # Insert new split date records
+    for item in items_to_insert:
+        new_rd = HeroSKUReadyDate(
+            sku=item["sku"],
+            channel_name=item["channel_name"],
+            month=item["month"],
+            revision=item["revision"],
+            ready_by_date=item["ready_by_date"],
+            qty=item["qty"],
+        )
+        db.session.add(new_rd)
 
 
 def _bulk_upsert_mtd(payload):
@@ -419,6 +582,12 @@ def get_hero_targets(user_id, user_role):
     if not month:
         return APIResponse.respond({"error": "month param required (YYYY-MM)"}, 400)
 
+    rev_param = request.args.get("revision")
+    if rev_param is not None and rev_param.isdigit():
+        revision = int(rev_param)
+    else:
+        revision = _get_latest_revision_for_month(month)
+
     rows = (
         db.session.query(
             HeroSKUTarget.sku,
@@ -427,9 +596,34 @@ def get_hero_targets(user_id, user_role):
             HeroSKUTarget.inventory_qty,
             HeroSKUTarget.priority,
         )
-        .filter(HeroSKUTarget.month == month)
+        .filter(HeroSKUTarget.month == month, HeroSKUTarget.revision == revision)
         .all()
     )
+
+    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
+
+    ready_dates = (
+        db.session.query(
+            HeroSKUReadyDate.sku,
+            HeroSKUReadyDate.channel_name,
+            HeroSKUReadyDate.ready_by_date,
+        )
+        .filter(HeroSKUReadyDate.month == month, HeroSKUReadyDate.revision == revision)
+        .all()
+    )
+    ready_date_list_map = {}
+    for rd in ready_dates:
+        if not rd.ready_by_date:
+            continue
+        key = (rd.sku, rd.channel_name)
+        if key not in ready_date_list_map:
+            ready_date_list_map[key] = []
+        ready_date_list_map[key].append(rd.ready_by_date)
+
+    ready_date_map = {
+        k: ", ".join(d.strftime("%d-%m-%Y") for d in sorted(v))
+        for k, v in ready_date_list_map.items()
+    }
 
     # Build a sku → {channel: {sales_qty, inventory_qty}} map
     # Sanitise qtys: NaN / None → 0  (prevents invalid JSON output)
@@ -437,7 +631,12 @@ def get_hero_targets(user_id, user_role):
     for r in rows:
         if r.sku not in sku_map:
             sku_map[r.sku] = {
-                ch: {"sales_qty": 0, "inventory_qty": 0, "priority": "NORMAL"}
+                ch: {
+                    "sales_qty": 0,
+                    "inventory_qty": 0,
+                    "priority": "NORMAL",
+                    "ready_by_date": None,
+                }
                 for ch in HERO_CHANNELS
             }
 
@@ -452,6 +651,7 @@ def get_hero_targets(user_id, user_role):
             "sales_qty": float(sqty),
             "inventory_qty": float(iqty),
             "priority": r.priority.name if r.priority else "NORMAL",
+            "ready_by_date": ready_date_map.get((r.sku, r.channel_name), None),
         }
 
     locked = _is_month_locked(month)
@@ -499,25 +699,25 @@ def get_hero_targets(user_id, user_role):
                 }
             )
 
-        # Fetch MTD sales data for locked month
-        mtd_rows = (
-            db.session.query(
-                ProductMTDSales.sku,
-                ProductMTDSales.channel_name,
-                ProductMTDSales.qty_mtd,
-                ProductMTDSales.sale_amount_mtd,
-            )
-            .filter(ProductMTDSales.month == month)
-            .filter(ProductMTDSales.sku.in_(list(sku_map.keys())))
-            .all()
+    # Always fetch live MTD sales data for SKUs in this month
+    mtd_rows = (
+        db.session.query(
+            ProductMTDSales.sku,
+            ProductMTDSales.channel_name,
+            ProductMTDSales.qty_mtd,
+            ProductMTDSales.sale_amount_mtd,
         )
-        for mr in mtd_rows:
-            if mr.sku not in mtd_map:
-                mtd_map[mr.sku] = {}
-            mtd_map[mr.sku][mr.channel_name] = {
-                "mtd_qty": float(mr.qty_mtd or 0),
-                "mtd_amount": float(mr.sale_amount_mtd or 0),
-            }
+        .filter(ProductMTDSales.month == month)
+        .filter(ProductMTDSales.sku.in_(list(sku_map.keys())))
+        .all()
+    )
+    for mr in mtd_rows:
+        if mr.sku not in mtd_map:
+            mtd_map[mr.sku] = {}
+        mtd_map[mr.sku][mr.channel_name] = {
+            "mtd_qty": float(mr.qty_mtd or 0),
+            "mtd_amount": float(mr.sale_amount_mtd or 0),
+        }
 
     if not sku_map:
         return APIResponse.respond(
@@ -535,8 +735,8 @@ def get_hero_targets(user_id, user_role):
     result = []
     for sku, channels in sku_map.items():
         p = product_map.get(sku)
-        # Merge MTD data into channels if locked
-        if locked and sku in mtd_map:
+        # Merge MTD data into channels
+        if sku in mtd_map:
             for ch_name in channels:
                 mtd_ch = mtd_map.get(sku, {}).get(ch_name, {})
                 channels[ch_name]["mtd_qty"] = mtd_ch.get("mtd_qty", 0)
@@ -601,6 +801,14 @@ def save_hero_targets(user_id, user_role):
     data = request.json or {}
     month = data.get("month")
     targets = data.get("targets", [])
+    revision = data.get("revision")
+    if revision is None:
+        revision = _get_latest_revision_for_month(month)
+    else:
+        try:
+            revision = int(revision)
+        except ValueError:
+            revision = 0
 
     if not month:
         return APIResponse.respond({"error": "month is required"}, 400)
@@ -615,11 +823,44 @@ def save_hero_targets(user_id, user_role):
         )
 
     # Guard: manually locked months are read-only
-    if _is_month_locked(month):
+    if _is_month_locked(month, revision):
         return APIResponse.respond(
-            {"error": f"Month {month} is locked. Unlock it first to make changes."},
+            {
+                "error": f"Month {month} revision {revision} is locked. Unlock it first to make changes."
+            },
             423,
         )
+
+    # Guard: if revision > 0, previous revision MUST be locked before editing/adding targets for new revision
+    if revision > 0 and not _is_month_locked(month, revision - 1):
+        return APIResponse.respond(
+            {
+                "error": f"Cannot save targets for Revision {revision} because Revision {revision - 1} for month {month} is not locked."
+            },
+            400,
+        )
+
+    # Guard: validate ready_by_date is not in the past and valid format
+    today_ist = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+    for t in targets:
+        r_date_val = t.get("ready_by_date")
+        if r_date_val:
+            parsed_dates = _parse_all_ready_dates(r_date_val)
+            if not parsed_dates and str(r_date_val).strip() != "":
+                return APIResponse.respond(
+                    {
+                        "error": f"Invalid ready date format '{r_date_val}' for SKU {t.get('sku')}. Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)."
+                    },
+                    400,
+                )
+            for d in parsed_dates:
+                if d < today_ist:
+                    return APIResponse.respond(
+                        {
+                            "error": f"Ready date {d.strftime('%d-%m-%Y')} for SKU {t.get('sku')} is in the past. Ready dates must be today or in the future."
+                        },
+                        400,
+                    )
 
     # Fetch ASP and status for all SKUs in one query
     skus = list({t["sku"] for t in targets})
@@ -655,6 +896,7 @@ def save_hero_targets(user_id, user_role):
 
     hero_payload = []
     mtd_payload = []
+    ready_date_payload = []
 
     for t in targets:
         sku = t.get("sku")
@@ -662,6 +904,7 @@ def save_hero_targets(user_id, user_role):
         sqty = float(t.get("sales_qty", 0))
         iqty = float(t.get("inventory_qty", 0))
         priority_str = t.get("priority", "NORMAL")
+        r_date_val = t.get("ready_by_date")
 
         if not sku or not channel:
             continue
@@ -671,11 +914,24 @@ def save_hero_targets(user_id, user_role):
                 "sku": sku,
                 "channel_name": channel,
                 "month": month,
+                "revision": revision,
                 "sales_qty": sqty,
                 "inventory_qty": iqty,
                 "priority": priority_str,
             }
         )
+
+        if r_date_val:
+            ready_date_payload.append(
+                {
+                    "sku": sku,
+                    "channel_name": channel,
+                    "month": month,
+                    "revision": revision,
+                    "ready_by_date": r_date_val,
+                    "qty": iqty,
+                }
+            )
 
         # Sync to product_mtd_sales ONLY when there is an actual sales target
         if sqty > 0:
@@ -694,10 +950,13 @@ def save_hero_targets(user_id, user_role):
 
     try:
         _bulk_upsert_hero(hero_payload)
+        _bulk_upsert_ready_dates(ready_date_payload)
         _bulk_upsert_mtd(mtd_payload)
         db.session.commit()
         cache.clear()
-        return APIResponse.respond({"message": "Targets saved successfully"}, 200)
+        return APIResponse.respond(
+            {"message": "Targets saved successfully", "revision": revision}, 200
+        )
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
@@ -775,6 +1034,47 @@ def get_hero_channels(user_id, user_role):
     return APIResponse.respond({"channels": HERO_CHANNELS}, 200)
 
 
+@hero_planner_bp.route("/planning/revisions/<string:month>", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_month_revisions(user_id, user_role, month):
+    """
+    Return all available revision numbers and their lock status for a given month.
+    """
+    from sqlalchemy import distinct
+
+    rev_rows = (
+        db.session.query(distinct(HeroSKUTarget.revision))
+        .filter(HeroSKUTarget.month == month)
+        .all()
+    )
+    revisions = sorted([r[0] for r in rev_rows if r[0] is not None])
+    if not revisions:
+        revisions = [0]
+
+    locks = (
+        db.session.query(HeroMonthLock.revision)
+        .filter(HeroMonthLock.month == month)
+        .all()
+    )
+    locked_revisions = set(l[0] for l in locks)
+
+    latest_rev = max(revisions)
+    res = []
+    for rev in revisions:
+        res.append(
+            {
+                "revision": rev,
+                "locked": rev in locked_revisions,
+                "is_latest": rev == latest_rev,
+            }
+        )
+
+    return APIResponse.respond(
+        {"month": month, "revisions": res, "latest_revision": latest_rev}, 200
+    )
+
+
 # ── GET /hero/lock-status?month=YYYY-MM ───────────────────────────────────────
 
 
@@ -782,12 +1082,18 @@ def get_hero_channels(user_id, user_role):
 @check_jwt
 @role_required(ALLOWED_ROLES)
 def get_hero_lock_status(user_id, user_role):
-    """Return whether a month is manually locked."""
+    """Return whether a month and revision is manually locked."""
     month = request.args.get("month")
     if not month:
         return APIResponse.respond({"error": "month param required (YYYY-MM)"}, 400)
-    locked = _is_month_locked(month)
-    return APIResponse.respond({"month": month, "locked": locked}, 200)
+    rev_param = request.args.get("revision")
+    rev = (
+        int(rev_param)
+        if rev_param and rev_param.isdigit()
+        else _get_latest_revision_for_month(month)
+    )
+    locked = _is_month_locked(month, rev)
+    return APIResponse.respond({"month": month, "revision": rev, "locked": locked}, 200)
 
 
 # ── POST /hero/lock-month ─────────────────────────────────────────────────────
@@ -803,14 +1109,9 @@ LOCK_ALLOWED_USER_IDS = [11]
 @role_required(ALLOWED_ROLES)
 def toggle_hero_lock_month(user_id, user_role):
     """
-    Toggle the lock state of a month.
-    Body: { "month": "2026-06" }
-    Response: { "month": "2026-06", "locked": true|false }
-
-    Only accessible to admins (role 7 or user_id 11).
-    Cannot lock past months (they are already permanently read-only).
+    Toggle the lock state of a month revision.
+    Body: { "month": "2026-06", "revision": 0 }
     """
-    # Permission check: only role 7 or user_id 11
     if user_role not in LOCK_ALLOWED_ROLES and user_id not in LOCK_ALLOWED_USER_IDS:
         return APIResponse.respond(
             {"error": "You do not have permission to lock/unlock months."},
@@ -819,10 +1120,18 @@ def toggle_hero_lock_month(user_id, user_role):
 
     data = request.json or {}
     month = data.get("month")
+    rev_val = data.get("revision")
     if not month:
         return APIResponse.respond({"error": "month is required"}, 400)
 
-    # Cannot lock past months — they are already permanently read-only
+    if rev_val is None:
+        rev_val = _get_latest_revision_for_month(month)
+    else:
+        try:
+            rev_val = int(rev_val)
+        except ValueError:
+            rev_val = 0
+
     if month < _current_month():
         return APIResponse.respond(
             {
@@ -832,33 +1141,43 @@ def toggle_hero_lock_month(user_id, user_role):
         )
 
     try:
-        existing = db.session.get(HeroMonthLock, month)
+        existing = db.session.get(HeroMonthLock, (month, rev_val))
         if existing:
-            # Unlock
-            # Check if planning is already locked for this month
-            from core.models.planner.hero_sku_targets import HeroSKUPlan
-
-            plans = db.session.query(HeroSKUPlan.months).all()
-            plan_exists = any(p.months and month in p.months for p in plans)
-            if plan_exists:
+            # Unlock: Cannot unlock if higher revision is locked
+            higher_locked = (
+                db.session.query(HeroMonthLock)
+                .filter(HeroMonthLock.month == month, HeroMonthLock.revision > rev_val)
+                .first()
+            )
+            if higher_locked:
                 return APIResponse.respond(
                     {
-                        "error": f"Cannot unlock {month} because procurement planning has already been locked for it."
+                        "error": f"Cannot unlock Revision {rev_val} for month {month} because Revision {higher_locked.revision} is locked. Unlock higher revisions first."
                     },
                     400,
                 )
-
             db.session.delete(existing)
             db.session.commit()
             cache.clear()
-            return APIResponse.respond({"month": month, "locked": False}, 200)
+            return APIResponse.respond(
+                {"month": month, "revision": rev_val, "locked": False}, 200
+            )
         else:
-            # Lock
-            lock = HeroMonthLock(month=month, locked_by=user_id)
+            # Lock: Cannot lock if previous revision is not locked (for revision > 0)
+            if rev_val > 0 and not _is_month_locked(month, rev_val - 1):
+                return APIResponse.respond(
+                    {
+                        "error": f"Cannot lock Revision {rev_val} for month {month} because Revision {rev_val - 1} is not locked."
+                    },
+                    400,
+                )
+            lock = HeroMonthLock(month=month, revision=rev_val, locked_by=user_id)
             db.session.add(lock)
             db.session.commit()
             cache.clear()
-            return APIResponse.respond({"month": month, "locked": True}, 200)
+            return APIResponse.respond(
+                {"month": month, "revision": rev_val, "locked": True}, 200
+            )
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
@@ -875,7 +1194,7 @@ REQUIRED_COLS = {"sku", "month"}
 def bulk_upload_hero_targets(user_id, user_role):
     """
     Accept a CSV or XLSX file with columns:
-        SKU | Month | Shopify | Blinkit | Amazon UAE | Nykaa | Nykaa Fashion |
+        SKU | Month | Shopify | Blinkit | Nordstrom | Nykaa | Nykaa Fashion |
         Myntraa | AJIODS | Amazon.in | Flipkart | Offline Orders
 
     Month column: YYYY-MM format (e.g. 2026-07).
@@ -910,7 +1229,7 @@ def bulk_upload_hero_targets(user_id, user_role):
 
     channel_cols_map = {ch.lower(): ch for ch in HERO_CHANNELS}
 
-    # Check if there are any valid channel columns (either direct name or _sales/_inventory suffix)
+    # Check if there are any valid channel columns (either direct name or _sales/_inventory/_ready_date suffix)
     has_valid_channel_col = False
     for col in df.columns:
         if (
@@ -921,6 +1240,14 @@ def bulk_upload_hero_targets(user_id, user_role):
             and col[:-10] in channel_cols_map
             or col.endswith("_priority")
             and col[:-9] in channel_cols_map
+            or col.endswith("_ready_date")
+            and col[:-11] in channel_cols_map
+            or col.endswith("_ready_dates")
+            and col[:-12] in channel_cols_map
+            or col.endswith("_readydate")
+            and col[:-10] in channel_cols_map
+            or col.endswith("_ready_by_date")
+            and col[:-14] in channel_cols_map
         ):
             has_valid_channel_col = True
             break
@@ -928,7 +1255,7 @@ def bulk_upload_hero_targets(user_id, user_role):
     if not has_valid_channel_col:
         return APIResponse.respond(
             {
-                "error": "No valid channel columns found. Expected format like 'Shopify_Sales' or 'Shopify_Inventory'."
+                "error": "No valid channel columns found. Expected format like 'Shopify_Sales', 'Shopify_Inventory', or 'Shopify_Ready_Date'."
             },
             400,
         )
@@ -976,50 +1303,123 @@ def bulk_upload_hero_targets(user_id, user_role):
             400,
         )
 
-    saved = 0
-    skipped = 0
-    errors = []
-
     hero_payload = []
     mtd_payload = []
-    past_month_skipped = 0
+    ready_date_payload = []
+    today_ist = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+    cur_m = _current_month()
+    validation_errors = []
 
-    # ── Phase 1: Parse & validate rows into payloads (zero DB queries) ────
+    # ── Phase 1: All-or-Nothing Pre-validation (Zero DB writes) ───────────────
     for idx, row in df.iterrows():
         sku = str(row.get("sku") or "").strip().upper()
         month = str(row.get("month") or "").strip()
+        rev_raw = str(row.get("revision") or row.get("rev") or "0").strip()
+
+        if not sku and not month:
+            continue
 
         if not sku or not month:
-            skipped += 1
+            validation_errors.append(f"Row {idx + 2}: SKU and Month are required.")
             continue
 
-        # Basic month format check: YYYY-MM
         if not re.match(r"^\d{4}-\d{2}$", month):
-            errors.append(
-                f"Row {idx + 2}: invalid month '{month}' — use YYYY-MM format"
+            validation_errors.append(
+                f"Row {idx + 2}: invalid month '{month}' — use YYYY-MM format."
             )
-            skipped += 1
             continue
 
-        # Guard: skip past-month rows
-        if month < _current_month():
-            errors.append(
-                f"Row {idx + 2}: month '{month}' is in the past — read-only, skipped"
+        try:
+            rev_val = int(float(rev_raw)) if rev_raw and rev_raw.lower() != "nan" else 0
+        except ValueError:
+            validation_errors.append(
+                f"Row {idx + 2}: invalid revision number '{rev_raw}'."
             )
-            past_month_skipped += 1
             continue
 
-        # Guard: skip locked-month rows
-        if _is_month_locked(month):
-            errors.append(f"Row {idx + 2}: month '{month}' is locked — skipped")
-            skipped += 1
+        if month < cur_m:
+            validation_errors.append(
+                f"Row {idx + 2}: month '{month}' is in the past (read-only)."
+            )
+            continue
+
+        if _is_month_locked(month, rev_val):
+            validation_errors.append(
+                f"Row {idx + 2}: Month {month} (Rev {rev_val}) is locked. Cannot upload to locked revision."
+            )
+            continue
+
+        if rev_val > 0 and not _is_month_locked(month, rev_val - 1):
+            validation_errors.append(
+                f"Row {idx + 2}: Revision {rev_val} cannot be uploaded for month {month} because Revision {rev_val - 1} is not locked."
+            )
             continue
 
         if sku not in valid_skus:
-            errors.append(f"Row {idx + 2}: SKU '{sku}' not found in products")
-            skipped += 1
+            validation_errors.append(
+                f"Row {idx + 2}: SKU '{sku}' does not exist in product master."
+            )
             continue
 
+        if status_map.get(sku) != ProductStatusEnum.active:
+            validation_errors.append(
+                f"Row {idx + 2}: SKU '{sku}' is inactive in product master."
+            )
+            continue
+
+        # Check ready date rules: must not be in the past
+        for ch in HERO_CHANNELS:
+            ch_lower = ch.lower()
+            raw_rd = str(
+                row.get(f"{ch_lower}_ready_date")
+                or row.get(f"{ch_lower}_ready_dates")
+                or row.get(f"{ch_lower}_readydate")
+                or row.get(f"{ch_lower}_ready_by_date")
+                or ""
+            ).strip()
+
+            if raw_rd and raw_rd.lower() != "nan":
+                parsed_dates = _parse_all_ready_dates(raw_rd)
+                if not parsed_dates:
+                    validation_errors.append(
+                        f"Row {idx + 2}, channel '{ch}': invalid date format '{raw_rd}' — use DD-MM-YYYY."
+                    )
+                else:
+                    target_year, target_month = map(int, month.split("-"))
+                    for d in parsed_dates:
+                        if d < today_ist:
+                            validation_errors.append(
+                                f"Row {idx + 2}, channel '{ch}': ready date {d.strftime('%d-%m-%Y')} is in the past. Ready dates must be current or future dates."
+                            )
+                        elif d.year > target_year or (
+                            d.year == target_year and d.month > target_month
+                        ):
+                            validation_errors.append(
+                                f"Row {idx + 2}, channel '{ch}': ready date {d.strftime('%d-%m-%Y')} is in a future month relative to the target month {month}."
+                            )
+
+    # REJECT ENTIRE SHEET IF ANY VALIDATION ERROR OCCURRED (NO PARTIAL SAVES)
+    if validation_errors:
+        return APIResponse.respond(
+            {
+                "error": f"Upload aborted ({len(validation_errors)} error{'s' if len(validation_errors) > 1 else ''} found). No rows were saved:\n• "
+                + "\n• ".join(validation_errors[:10])
+            },
+            400,
+        )
+
+    # ── Phase 2: Build Payloads for Bulk Insertion ───────────────────────────
+    saved_count = 0
+
+    for idx, row in df.iterrows():
+        sku = str(row.get("sku") or "").strip().upper()
+        month = str(row.get("month") or "").strip()
+        rev_raw = str(row.get("revision") or row.get("rev") or "0").strip()
+
+        if not sku or not month:
+            continue
+
+        rev_val = int(float(rev_raw)) if rev_raw and rev_raw.lower() != "nan" else 0
         asp = asp_map.get(sku, 0)
         row_had_value = False
 
@@ -1033,27 +1433,27 @@ def bulk_upload_hero_targets(user_id, user_role):
             raw_priority = (
                 str(row.get(f"{ch_lower}_priority") or "NORMAL").strip().upper()
             )
+            raw_ready_date = str(
+                row.get(f"{ch_lower}_ready_date")
+                or row.get(f"{ch_lower}_ready_dates")
+                or row.get(f"{ch_lower}_readydate")
+                or row.get(f"{ch_lower}_ready_by_date")
+                or ""
+            ).strip()
 
-            if (not raw_sales or raw_sales.lower() == "nan") and (
-                not raw_inv or raw_inv.lower() == "nan"
+            if (
+                (not raw_sales or raw_sales.lower() == "nan")
+                and (not raw_inv or raw_inv.lower() == "nan")
+                and (not raw_ready_date or raw_ready_date.lower() == "nan")
             ):
                 continue
 
-            try:
-                sqty = (
-                    float(raw_sales)
-                    if raw_sales and raw_sales.lower() != "nan"
-                    else 0.0
-                )
-                iqty = float(raw_inv) if raw_inv and raw_inv.lower() != "nan" else 0.0
-            except ValueError:
-                errors.append(
-                    f"Row {idx + 2}, channel '{ch}': " f"invalid number found — skipped"
-                )
-                continue
-
-            if math.isnan(sqty) or math.isnan(iqty):
-                continue
+            sqty = 0.0
+            iqty = 0.0
+            if raw_sales and raw_sales.lower() != "nan":
+                sqty = float(raw_sales)
+            if raw_inv and raw_inv.lower() != "nan":
+                iqty = float(raw_inv)
 
             row_had_value = True
 
@@ -1066,11 +1466,26 @@ def bulk_upload_hero_targets(user_id, user_role):
                     "sku": sku,
                     "channel_name": ch,
                     "month": month,
+                    "revision": rev_val,
                     "sales_qty": sqty,
                     "inventory_qty": iqty,
                     "priority": valid_priority,
                 }
             )
+
+            if raw_ready_date and raw_ready_date.lower() != "nan":
+                parsed_rds = _parse_all_ready_dates(raw_ready_date)
+                if parsed_rds:
+                    ready_date_payload.append(
+                        {
+                            "sku": sku,
+                            "channel_name": ch,
+                            "month": month,
+                            "revision": rev_val,
+                            "ready_dates": parsed_rds,
+                            "qty": iqty or sqty,
+                        }
+                    )
 
             if sqty > 0:
                 mtd_payload.append(
@@ -1086,36 +1501,25 @@ def bulk_upload_hero_targets(user_id, user_role):
                 )
 
         if row_had_value:
-            saved += 1
-        else:
-            skipped += 1
+            saved_count += 1
 
-    # ── Phase 2: Batch upsert (fast — only 2-4 SQL statements total) ─────
+    # ── Phase 3: Batch upsert inside single transaction ──────────────────────
     try:
         _bulk_upsert_hero(hero_payload)
+        _bulk_upsert_ready_dates(ready_date_payload)
         _bulk_upsert_mtd(mtd_payload)
         db.session.commit()
         cache.clear()
         return APIResponse.respond(
             {
-                "message": f"Bulk upload complete: {saved} saved, {skipped} skipped"
-                + (
-                    f", {past_month_skipped} past-month rows ignored"
-                    if past_month_skipped
-                    else ""
-                )
-                + ".",
-                "saved": saved,
-                "skipped": skipped,
-                "past_month_skipped": past_month_skipped,
-                "created_skus_count": created_skus_count,
-                "errors": errors[:20],
+                "message": f"Bulk upload successful: {saved_count} rows saved.",
+                "saved": saved_count,
             },
             200,
         )
     except Exception as e:
         db.session.rollback()
-        return APIResponse.respond({"error": str(e)}, 500)
+        return APIResponse.respond({"error": f"Database commit failed: {str(e)}"}, 500)
 
 
 # ── GET /hero/planning ────────────────────────────────────────────────────────
@@ -1172,11 +1576,20 @@ def get_hero_planning(user_id, user_role):
         [s.strip() for s in skus_param.split(",") if s.strip()] if skus_param else None
     )
 
-    selected_targets_query = db.session.query(
-        HeroSKUTarget.sku,
-        func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
-        func.array_agg(HeroSKUTarget.priority).label("priorities"),
-    ).filter(HeroSKUTarget.month.in_(selected_months))
+    subq = _latest_rev_subquery()
+    selected_targets_query = (
+        db.session.query(
+            HeroSKUTarget.sku,
+            func.sum(HeroSKUTarget.inventory_qty).label("total_target"),
+            func.array_agg(HeroSKUTarget.priority).label("priorities"),
+        )
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
+        )
+        .filter(HeroSKUTarget.month.in_(selected_months))
+    )
     if filter_skus:
         selected_targets_query = selected_targets_query.filter(
             HeroSKUTarget.sku.in_(filter_skus)
@@ -1366,6 +1779,11 @@ def get_hero_planning(user_id, user_role):
             HeroSKUTarget.sku,
             HeroSKUTarget.month,
             func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
+        )
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
         )
         .filter(HeroSKUTarget.month < earliest_selected)
         .filter(HeroSKUTarget.sku.in_(skus))
@@ -1652,6 +2070,132 @@ def get_hero_planning(user_id, user_role):
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
                 "priority": rm_priorities.get(rm_prod.sku, "NORMAL"),
             }
+
+    # ── Post-process lead times and replenishment status for procured and in-house lists ──
+    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
+    from datetime import datetime, timedelta
+    import math
+
+    rev_param = request.args.get("revision")
+    rd_query = db.session.query(
+        HeroSKUReadyDate.sku,
+        HeroSKUReadyDate.ready_by_date,
+    ).filter(HeroSKUReadyDate.month.in_(selected_months))
+    if rev_param is not None and rev_param.isdigit():
+        rd_query = rd_query.filter(HeroSKUReadyDate.revision == int(rev_param))
+    ready_date_rows = rd_query.all()
+    ready_date_map = {}
+    for r_sku, r_date in ready_date_rows:
+        if r_date:
+            if r_sku not in ready_date_map or r_date < ready_date_map[r_sku]:
+                ready_date_map[r_sku] = r_date
+
+    today = datetime.now().date()
+
+    rm_lead_time_map = {}
+    if raw_materials_catalog:
+        rm_skus = list(raw_materials_catalog.keys())
+        rm_prods = Product.query.filter(Product.sku.in_(rm_skus)).all()
+        rm_lead_time_map = {rp.sku: int(rp.vendor_lead_time or 14) for rp in rm_prods}
+
+    for item in procured_list:
+        p = product_map.get(item["sku"])
+        v_lt = int(p.vendor_lead_time or 14) if p else 14
+        rm_lt = 0
+        p_qty = item.get("net_required", 0)
+        is_bundle = p.is_bundle if p else False
+        asm_lt = math.ceil(p_qty / 1000.0) * 8 if is_bundle and p_qty > 0 else 0
+        buf_days = 3
+        tot_lt = v_lt + rm_lt + asm_lt + buf_days
+
+        r_date = ready_date_map.get(item["sku"])
+        item["vendor_lead_time"] = v_lt
+        item["rm_lead_time"] = rm_lt
+        item["assembly_lead_time"] = asm_lt
+        item["buffer_days"] = buf_days
+        item["total_lead_time"] = tot_lt
+        item["ready_by_date"] = r_date.isoformat() if r_date else None
+
+        if r_date:
+            rec_start = r_date - timedelta(days=tot_lt)
+            item["recommended_start_date"] = rec_start.isoformat()
+            if rec_start > today:
+                item["status_code"] = "HOLD"
+                item["status_text"] = (
+                    f"Hold (Start by {rec_start.strftime('%d %b %Y')})"
+                )
+            elif rec_start <= today <= r_date:
+                item["status_code"] = "PROCURE_NOW"
+                item["status_text"] = "Procure Now"
+            else:
+                item["status_code"] = "DELAYED"
+                item["status_text"] = f"Delayed ({tot_lt}d lead time)"
+        else:
+            item["recommended_start_date"] = today.isoformat()
+            if item.get("net_required", 0) > 0:
+                item["status_code"] = "PROCURE_NOW"
+                item["status_text"] = "Procure Now (No Target Date)"
+            else:
+                item["status_code"] = "HOLD"
+                item["status_text"] = "Hold (Stock Available)"
+
+    for item in inhouse_list:
+        p = product_map.get(item["sku"])
+        v_lt = int(p.vendor_lead_time or 14) if p else 14
+
+        shortfall_rm_lead_times = []
+        if p:
+            comps = _get_direct_components_optimized(p.id, p.sku)
+            for c in comps:
+                c_prod = _get_product_by_id(c["component_id"])
+                if c_prod and c_prod.sku in raw_materials_catalog:
+                    rm_cat = raw_materials_catalog[c_prod.sku]
+                    tot_req = rm_cat.get("total_required", 0)
+                    avail = rm_cat.get("available_stock", 0)
+                    if tot_req > avail:
+                        shortfall_rm_lead_times.append(
+                            rm_lead_time_map.get(
+                                c_prod.sku,
+                                int(getattr(c_prod, "vendor_lead_time", 14) or 14),
+                            )
+                        )
+
+        rm_lt = max(shortfall_rm_lead_times) if shortfall_rm_lead_times else 0
+        p_qty = item.get("net_required", 0)
+        asm_lt = math.ceil(p_qty / 1000.0) * 8 if p_qty > 0 else 0
+        buf_days = 3
+        tot_lt = v_lt + rm_lt + asm_lt + buf_days
+
+        r_date = ready_date_map.get(item["sku"])
+        item["vendor_lead_time"] = v_lt
+        item["rm_lead_time"] = rm_lt
+        item["assembly_lead_time"] = asm_lt
+        item["buffer_days"] = buf_days
+        item["total_lead_time"] = tot_lt
+        item["ready_by_date"] = r_date.isoformat() if r_date else None
+
+        if r_date:
+            rec_start = r_date - timedelta(days=tot_lt)
+            item["recommended_start_date"] = rec_start.isoformat()
+            if rec_start > today:
+                item["status_code"] = "HOLD"
+                item["status_text"] = (
+                    f"Hold (Start by {rec_start.strftime('%d %b %Y')})"
+                )
+            elif rec_start <= today <= r_date:
+                item["status_code"] = "PRODUCE_NOW"
+                item["status_text"] = "Produce Now"
+            else:
+                item["status_code"] = "DELAYED"
+                item["status_text"] = f"Delayed ({tot_lt}d lead time)"
+        else:
+            item["recommended_start_date"] = today.isoformat()
+            if item.get("net_required", 0) > 0:
+                item["status_code"] = "PRODUCE_NOW"
+                item["status_text"] = "Produce Now (No Target Date)"
+            else:
+                item["status_code"] = "HOLD"
+                item["status_text"] = "Hold (Stock Available)"
 
     # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
     try:
@@ -2238,11 +2782,17 @@ def _calculate_live_prior_target_deduction_map(skus, earliest_selected):
         return {}
 
     current_month_str = _current_month()
+    subq = _latest_rev_subquery()
     prior_targets_query = (
         db.session.query(
             HeroSKUTarget.sku,
             HeroSKUTarget.month,
             func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
+        )
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
         )
         .filter(HeroSKUTarget.month >= current_month_str)
         .filter(HeroSKUTarget.month < earliest_selected)
@@ -2328,11 +2878,17 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     )
 
     # Re-calculate targets for these months to show in the locked view
+    subq = _latest_rev_subquery()
     raw_targets_query = (
         db.session.query(
             HeroSKUTarget.sku,
             func.sum(HeroSKUTarget.inventory_qty).label("total_qty"),
             func.array_agg(HeroSKUTarget.priority).label("priorities"),
+        )
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
         )
         .filter(HeroSKUTarget.month.in_(plan_months))
         .group_by(HeroSKUTarget.sku)
@@ -2819,9 +3375,16 @@ def get_hero_unallocated(user_id, user_role):
     if not buckets:
         return APIResponse.respond([], 200)
 
-    # Pre-fetch current/future targets to calculate unfulfilled qty and priority
-    now_str = datetime.datetime.now().strftime("%Y-%m")
-    direct_targets = HeroSKUTarget.query.filter(HeroSKUTarget.month >= now_str).all()
+    subq = _latest_rev_subquery()
+    direct_targets = (
+        HeroSKUTarget.query.join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
+        )
+        .filter(HeroSKUTarget.month >= now_str)
+        .all()
+    )
 
     # --- BATCH 1: Allocation sums in a single query (replaces N+1) ---
     alloc_sums = (
@@ -3044,11 +3607,14 @@ def get_allocation_context(user_id, user_role, sku):
     from core.models.planner.hero_sku_targets import HeroSKUPlan
 
     # 3. Targets Matrix
-    now_str = now.strftime("%Y-%m")
+    subq = _latest_rev_subquery()
     all_future_targets = (
-        HeroSKUTarget.query.filter(
-            HeroSKUTarget.sku == sku, HeroSKUTarget.month >= now_str
+        HeroSKUTarget.query.join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
         )
+        .filter(HeroSKUTarget.sku == sku, HeroSKUTarget.month >= now_str)
         .order_by(HeroSKUTarget.month.asc())
         .all()
     )
@@ -4042,6 +4608,7 @@ def export_channel_report(user_id, user_role):
         data = request.get_json()
         month = data.get("month")
         channels = data.get("channels", [])
+        rev_param = data.get("revision")
 
         if not month:
             return APIResponse.respond({"error": "month is required"}, 400)
@@ -4049,6 +4616,14 @@ def export_channel_report(user_id, user_role):
             return APIResponse.respond(
                 {"error": "channels must be a non-empty list"}, 400
             )
+
+        if rev_param is None:
+            revision = _get_latest_revision_for_month(month)
+        else:
+            try:
+                revision = int(rev_param)
+            except ValueError:
+                revision = 0
 
         # Validate channels against known list
         valid_channels = [ch for ch in channels if ch in HERO_CHANNELS]
@@ -4061,7 +4636,16 @@ def export_channel_report(user_id, user_role):
             .order_by(TopSalesData.metric_date.desc())
             .first()
         )
-        # ── Fetch targeted SKUs for this month, scoped to the selected channels ──
+        # Find effective target revision (fallback to highest available revision <= requested revision)
+        target_rev = (
+            db.session.query(func.max(HeroSKUTarget.revision))
+            .filter(HeroSKUTarget.month == month, HeroSKUTarget.revision <= revision)
+            .scalar()
+        )
+        if target_rev is None:
+            target_rev = revision
+
+        # ── Fetch targeted SKUs for this month and revision, scoped to the selected channels ──
         all_targets = (
             db.session.query(
                 HeroSKUTarget.sku,
@@ -4072,6 +4656,7 @@ def export_channel_report(user_id, user_role):
             )
             .filter(
                 HeroSKUTarget.month == month,
+                HeroSKUTarget.revision == target_rev,
                 HeroSKUTarget.channel_name.in_(valid_channels),
             )
             .all()
@@ -4137,6 +4722,39 @@ def export_channel_report(user_id, user_role):
             if a.channel_name not in alloc_map[a.sku]:
                 alloc_map[a.sku][a.channel_name] = []
             alloc_map[a.sku][a.channel_name].append(a)
+
+        # ── Fetch ready dates for targeted SKUs for this month and revision ──
+        from core.models.planner.hero_sku_targets import HeroSKUReadyDate
+
+        rd_rev = (
+            db.session.query(func.max(HeroSKUReadyDate.revision))
+            .filter(
+                HeroSKUReadyDate.month == month, HeroSKUReadyDate.revision <= revision
+            )
+            .scalar()
+        )
+        if rd_rev is None:
+            rd_rev = revision
+
+        ready_dates = (
+            db.session.query(
+                HeroSKUReadyDate.sku,
+                HeroSKUReadyDate.channel_name,
+                HeroSKUReadyDate.ready_by_date,
+            )
+            .filter(
+                HeroSKUReadyDate.month == month,
+                HeroSKUReadyDate.revision == rd_rev,
+                HeroSKUReadyDate.channel_name.in_(valid_channels),
+            )
+            .all()
+        )
+        ready_date_map = {
+            (rd.sku, rd.channel_name): (
+                rd.ready_by_date.strftime("%d-%m-%Y") if rd.ready_by_date else "—"
+            )
+            for rd in ready_dates
+        }
 
         # ── Collect all SKUs we need product info for ──
         all_skus = set()
@@ -4262,9 +4880,11 @@ def export_channel_report(user_id, user_role):
         headers = [
             "SKU",
             "Product Name",
+            "Revision",
             "Live Stock",
             "Is Targeted",
             "Priority",
+            "Target Ready Date",
             "Inv Target",
             "Allocation Qty",
             "Allocation %",
@@ -4285,7 +4905,9 @@ def export_channel_report(user_id, user_role):
             ws.merge_cells(
                 start_row=1, start_column=1, end_row=1, end_column=len(headers)
             )
-            title_cell = ws.cell(row=1, column=1, value=f"{ch} — {format_month_label}")
+            title_cell = ws.cell(
+                row=1, column=1, value=f"{ch} — {format_month_label} (Rev {revision})"
+            )
             title_cell.font = title_font
             title_cell.fill = title_fill
             title_cell.alignment = center_align
@@ -4295,7 +4917,9 @@ def export_channel_report(user_id, user_role):
                 start_row=2, start_column=1, end_row=2, end_column=len(headers)
             )
             sub_cell = ws.cell(
-                row=2, column=1, value=f"Progress Date: {progress_date_str}"
+                row=2,
+                column=1,
+                value=f"Progress Date: {progress_date_str} | Revision: {revision}",
             )
             sub_cell.font = subtitle_font
             sub_cell.alignment = center_align
@@ -4334,9 +4958,11 @@ def export_channel_report(user_id, user_role):
                     {
                         "sku": sku,
                         "name": product_name_map.get(sku, sku),
+                        "revision": revision,
                         "live_stock": product_stock_map.get(sku, 0),
                         "is_targeted": "Yes",
                         "priority": t["priority"],
+                        "target_ready_date": ready_date_map.get((sku, ch), "—"),
                         "inv_target": inv_target,
                         "alloc_qty": alloc_qty,
                         "alloc_pct": round(alloc_pct, 1),
@@ -4358,9 +4984,11 @@ def export_channel_report(user_id, user_role):
                     {
                         "sku": sku,
                         "name": product_name_map.get(sku, sku),
+                        "revision": revision,
                         "live_stock": product_stock_map.get(sku, 0),
                         "is_targeted": "No",
                         "priority": "—",
+                        "target_ready_date": "—",
                         "inv_target": 0,
                         "alloc_qty": 0,
                         "alloc_pct": "—",
@@ -4389,9 +5017,11 @@ def export_channel_report(user_id, user_role):
                 values = [
                     row_data["sku"],
                     row_data["name"],
+                    row_data["revision"],
                     row_data["live_stock"],
                     row_data["is_targeted"],
                     row_data["priority"],
+                    row_data["target_ready_date"],
                     row_data["inv_target"],
                     row_data["alloc_qty"],
                     row_data["alloc_pct"],

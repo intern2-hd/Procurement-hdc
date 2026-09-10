@@ -19,5 +19,6 @@ from .planner.hero_sku_targets import (
     HeroSKUPlanItem,
     HeroSKUPlanDocument,
     HeroSKUAllocationLog,
+    HeroSKUReadyDate,
 )
 from .security import *

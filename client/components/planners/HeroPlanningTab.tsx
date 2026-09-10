@@ -186,7 +186,110 @@ interface PlanData {
   ticket_completion_qty?: number;
   current_ticket_completion_qty?: number;
   ticket_ids?: number[];
+  ready_by_date?: string | null;
+  vendor_lead_time?: number;
+  rm_lead_time?: number;
+  assembly_lead_time?: number;
+  buffer_days?: number;
+  total_lead_time?: number;
+  recommended_start_date?: string | null;
+  status_code?: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
+  status_text?: string;
 }
+
+const StatusBadge = ({ item }: { item: PlanData }) => {
+  const code =
+    item.status_code ||
+    (item.net_required > 0
+      ? item.is_inhouse
+        ? "PRODUCE_NOW"
+        : "PROCURE_NOW"
+      : "HOLD");
+  const text = item.status_text || code;
+
+  let badgeVariant: "default" | "secondary" | "destructive" | "outline" = "default";
+  let badgeClass = "";
+
+  if (code === "HOLD") {
+    badgeClass =
+      "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300";
+    badgeVariant = "outline";
+  } else if (code === "PROCURE_NOW") {
+    badgeClass = "bg-emerald-600 text-white font-bold hover:bg-emerald-700";
+  } else if (code === "PRODUCE_NOW") {
+    badgeClass = "bg-blue-600 text-white font-bold hover:bg-blue-700";
+  } else if (code === "DELAYED") {
+    badgeClass = "bg-red-600 text-white font-bold hover:bg-red-700";
+    badgeVariant = "destructive";
+  }
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <div className="cursor-help inline-flex items-center gap-1">
+          <Badge
+            variant={badgeVariant}
+            className={cn("text-[10px] px-2 py-0.5 whitespace-nowrap", badgeClass)}
+          >
+            {code === "HOLD" && "HOLD"}
+            {code === "PROCURE_NOW" && "PROCURE NOW"}
+            {code === "PRODUCE_NOW" && "PRODUCE NOW"}
+            {code === "DELAYED" && "DELAYED"}
+          </Badge>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-64 p-3 z-50 text-xs space-y-2">
+        <div className="font-bold border-b pb-1 flex items-center justify-between">
+          <span>Replenishment Timing</span>
+          <Badge variant="outline" className="text-[10px]">
+            {code}
+          </Badge>
+        </div>
+        <p className="text-muted-foreground text-[11px]">{text}</p>
+        <div className="space-y-1 text-[11px]">
+          {item.ready_by_date && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Target Ready Date:</span>
+              <span className="font-semibold">{item.ready_by_date}</span>
+            </div>
+          )}
+          {item.recommended_start_date && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Recommended Start:</span>
+              <span className="font-semibold text-primary">
+                {item.recommended_start_date}
+              </span>
+            </div>
+          )}
+          <div className="flex justify-between border-t pt-1 font-medium">
+            <span>Total Lead Time:</span>
+            <span>{item.total_lead_time || 0} Days</span>
+          </div>
+          <div className="pl-2 space-y-0.5 text-[10px] text-muted-foreground">
+            <div className="flex justify-between">
+              <span>- Vendor LT:</span>
+              <span>{item.vendor_lead_time || 0}d</span>
+            </div>
+            {item.is_inhouse && (
+              <div className="flex justify-between">
+                <span>- Shortfall RM Max LT:</span>
+                <span>{item.rm_lead_time || 0}d</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span>- Assembly / Prod LT:</span>
+              <span>{item.assembly_lead_time || 0}d</span>
+            </div>
+            <div className="flex justify-between">
+              <span>- Safety Buffer:</span>
+              <span>{item.buffer_days || 3}d</span>
+            </div>
+          </div>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
 
 interface LockedPlan {
   sku: string;
@@ -1604,6 +1707,9 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
+                        <TableHead className="text-center">
+                          Status & Timing
+                        </TableHead>
                         <TableHead className="text-right">
                           {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
                         </TableHead>
@@ -1817,6 +1923,9 @@ export default function HeroPlanningTab() {
                                 )}
                             </div>
                           </TableCell>
+                          <TableCell className="text-center">
+                            <StatusBadge item={item} />
+                          </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
                               {isPlanReadOnly ? (
@@ -1904,6 +2013,9 @@ export default function HeroPlanningTab() {
                         )}
                         <TableHead className="text-right font-bold">
                           Net Required
+                        </TableHead>
+                        <TableHead className="text-center">
+                          Status & Timing
                         </TableHead>
                         <TableHead className="text-right">
                           {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
@@ -2116,6 +2228,9 @@ export default function HeroPlanningTab() {
                                     </span>
                                   )}
                               </div>
+                            </TableCell>
+                            <TableCell className="text-center">
+                              <StatusBadge item={item} />
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex justify-end">
