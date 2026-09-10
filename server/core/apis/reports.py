@@ -36,6 +36,7 @@ from core.libs.helpers import (
 )
 from core.models.Project.Ticket import Ticket
 from core.models.Project.Social_Ticket import SocialTicket
+from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 
 reports_bp = Blueprint("reports_bp", __name__)
 
@@ -778,12 +779,32 @@ def _collect_bulk_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.date
         ).all()
         sub_total = len(open_subs)
 
+        # Highest overdue (Open): max days past deadline among open main tickets
+        overdue_open_days = [
+            (today_date - (t.revised_deadline or t.deadline_date)).days
+            for t in open_mains
+            if (t.revised_deadline or t.deadline_date)
+            and (t.revised_deadline or t.deadline_date) < today_date
+        ]
+        highest_overdue_open_days = max(overdue_open_days) if overdue_open_days else 0
+
+        # Highest overdue (Closed): max days past deadline among cohort-closed tickets
+        overdue_closed_days = [
+            (today_date - (t.revised_deadline or t.deadline_date)).days
+            for t in closed_tickets_period
+            if (t.revised_deadline or t.deadline_date)
+            and (t.revised_deadline or t.deadline_date) < today_date
+        ]
+        highest_overdue_closed_days = max(overdue_closed_days) if overdue_closed_days else 0
+
         result[loc.lower()] = {
             "new_raised":     new_raised,
             "closed":         closed_period,
             "main_total":     main_total,
             "overdue_open":   overdue_open,
             "overdue_closed": overdue_closed,
+            "highest_overdue_open_days":   highest_overdue_open_days,
+            "highest_overdue_closed_days": highest_overdue_closed_days,
             # kept for template compat
             "main_overdue":   overdue_open,
             "sub_total":      sub_total,
@@ -841,6 +862,22 @@ def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.d
     ).all()
     sub_total = len(open_subs)
 
+    # Highest overdue (Open): max days past deadline among open main content tickets
+    overdue_open_days = [
+        (today_date - t.deadline_date).days
+        for t in open_mains
+        if t.deadline_date and t.deadline_date < today_date
+    ]
+    highest_overdue_open_days = max(overdue_open_days) if overdue_open_days else 0
+
+    # Highest overdue (Closed): max days past deadline among cohort-closed tickets
+    overdue_closed_days = [
+        (today_date - t.deadline_date).days
+        for t in closed_tickets_period
+        if t.deadline_date and t.deadline_date < today_date
+    ]
+    highest_overdue_closed_days = max(overdue_closed_days) if overdue_closed_days else 0
+
     return {
         "new_raised":     new_raised,
         "closed":         closed_period,
@@ -848,6 +885,8 @@ def _collect_content_ticket_kpis(start_dt: datetime.datetime, end_dt: datetime.d
         "sub_total":      sub_total,
         "overdue_open":   overdue_open,
         "overdue_closed": overdue_closed,
+        "highest_overdue_open_days":   highest_overdue_open_days,
+        "highest_overdue_closed_days": highest_overdue_closed_days,
         # kept for template compat
         "main_overdue":   overdue_open,
         "sub_overdue":    0,
@@ -947,6 +986,57 @@ def _collect_qc_kpis(start_dt: datetime.datetime, end_dt: datetime.datetime) -> 
         "qc_received_qty": total_recv_qty,
     }
 
+
+
+# ---------------------------------------------------------------------------
+# Production Insights — BOM vs Actuals
+# ---------------------------------------------------------------------------
+
+def _collect_production_insights(start_dt: datetime.datetime, end_dt: datetime.datetime) -> dict:
+    """
+    Returns Production Insights KPIs sourced from mfg_plan_ticket_links:
+
+    - sku_variance_count : COUNT(DISTINCT sku_id) WHERE has_variance=True AND
+                           created_at IN [start_dt, end_dt]
+    - highest_variance_pct : MAX( abs(issued_qty - qty) / qty * 100 ) among
+                             variance links in the period (proxy for worst BOM deviation)
+    - highest_variance_is_over : True if the worst deviation is an over-consumption
+    - unresolved_total : COUNT(*) of links with has_variance=True and
+                         is_variance_resolved=False (all-time — backlog)
+    """
+    # Period-scoped links
+    period_links = ManufacturingTicketLink.query.filter(
+        ManufacturingTicketLink.has_variance == True,
+        ManufacturingTicketLink.created_at >= start_dt,
+        ManufacturingTicketLink.created_at <= end_dt,
+    ).all()
+
+    sku_ids_with_variance = set(lnk.sku_id for lnk in period_links if lnk.sku_id)
+    sku_variance_count = len(sku_ids_with_variance)
+
+    # Compute highest variance % as proxy using issued_qty vs qty (BOM required)
+    highest_variance_pct = 0.0
+    highest_variance_is_over = True  # True = over-consumption, False = under
+    for lnk in period_links:
+        if lnk.qty and lnk.qty > 0:
+            deviation = (lnk.issued_qty or 0) - lnk.qty
+            pct = abs(deviation / lnk.qty) * 100
+            if pct > highest_variance_pct:
+                highest_variance_pct = pct
+                highest_variance_is_over = deviation >= 0
+
+    # All-time unresolved variance (pending BOM correction)
+    unresolved_total = ManufacturingTicketLink.query.filter(
+        ManufacturingTicketLink.has_variance == True,
+        ManufacturingTicketLink.is_variance_resolved == False,
+    ).count()
+
+    return {
+        "sku_variance_count":     sku_variance_count,
+        "highest_variance_pct":   round(highest_variance_pct, 1),
+        "highest_variance_is_over": highest_variance_is_over,
+        "unresolved_total":        unresolved_total,
+    }
 
 
 # PO Analytics & Risk Control — mirrors overview.py Section 3
@@ -1323,76 +1413,66 @@ def send_procurement_dashboard_report():
         generated_at = datetime.datetime.now().strftime("%d %b %Y, %I:%M %p IST")
 
         # Collect data
-        report             = _collect_report_data(start_dt, end_dt)
-        pending            = _collect_pending_items(start_dt)
-        po_data            = _collect_po_analytics(start_dt, end_dt)
-        overdue_po_summary = _collect_overdue_po_summary()
-        bulk_tickets       = _collect_bulk_ticket_kpis(start_dt, end_dt)
-        content_tickets    = _collect_content_ticket_kpis(start_dt, end_dt)
-        qc_kpis            = _collect_qc_kpis(start_dt, end_dt)
+        report              = _collect_report_data(start_dt, end_dt)
+        pending             = _collect_pending_items(start_dt)
+        po_data             = _collect_po_analytics(start_dt, end_dt)
+        overdue_po_summary  = _collect_overdue_po_summary()
+        bulk_tickets        = _collect_bulk_ticket_kpis(start_dt, end_dt)
+        content_tickets     = _collect_content_ticket_kpis(start_dt, end_dt)
+        qc_kpis             = _collect_qc_kpis(start_dt, end_dt)
+        production_insights = _collect_production_insights(start_dt, end_dt)
         pr      = report["pr"]
         ge      = report["ge"]
 
         # Classify recipients
         recipients = [
-            "vivek.pawar@hairdramacompany.com",
-            "priyanka@hairdramacompany.com",
-            "shiva@hairdramacompany.com"
+            # "vivek.pawar@hairdramacompany.com",
+            # "priyanka@hairdramacompany.com",
+            # "shiva@hairdramacompany.com"
+            "dhruvinvirani07@gmail.com"
         ]
-        ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com"}
+        # ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com"}
+        ceo_founder_emails = {"dhruvinvirani07@gmail.com"}
         kpi_recipients = [r for r in recipients if r in ceo_founder_emails]
         detailed_recipients = [r for r in recipients if r not in ceo_founder_emails]
+
+        # Bundle all template context into a single dict — used for emails AND screenshot
+        report_context = {
+            "period":             period_label,
+            "generated_at":       generated_at,
+            "app_base_url":       APP_BASE_URL,
+            "pr_raised":          pr["raised"],
+            "pr_closed":          pr["closed"],
+            "pr_overall_avg":     pr["overall_avg"],
+            "pr_crossed_count":   pr["crossed_count"],
+            "pr_bottleneck":      pr["crossed_worst_avg"],
+            "ge_bottleneck":      ge["crossed_worst_avg"],
+            "ge_inward":          ge["inward"],
+            "ge_closed":          ge["closed"],
+            "ge_overall_avg":     ge["overall_avg"],
+            "ge_crossed_count":   ge["crossed_count"],
+            "pending_prs":        pending["pending_prs"],
+            "pending_ges":        pending["pending_ges"],
+            "po_analytics":       po_data,
+            "overdue_po_summary": overdue_po_summary,
+            "bulk_tickets":       bulk_tickets,
+            "content_tickets":    content_tickets,
+            "qc_kpis":            qc_kpis,
+            "production_insights": production_insights,
+        }
 
         # Render and send KPI version (for CEO/founders)
         if kpi_recipients:
             send_procurement_kpi_report_email(
-                recipients         = kpi_recipients,
-                period             = period_label,
-                generated_at       = generated_at,
-                app_base_url       = APP_BASE_URL,
-                pr_raised          = pr["raised"],
-                pr_closed          = pr["closed"],
-                pr_overall_avg     = pr["overall_avg"],
-                pr_crossed_count   = pr["crossed_count"],
-                pr_bottleneck      = pr["crossed_worst_avg"],
-                ge_bottleneck      = ge["crossed_worst_avg"],
-                ge_inward          = ge["inward"],
-                ge_closed          = ge["closed"],
-                ge_overall_avg     = ge["overall_avg"],
-                ge_crossed_count   = ge["crossed_count"],
-                pending_prs        = pending["pending_prs"],
-                pending_ges        = pending["pending_ges"],
-                po_analytics       = po_data,
-                overdue_po_summary = overdue_po_summary,
-                bulk_tickets       = bulk_tickets,
-                content_tickets    = content_tickets,
-                qc_kpis            = qc_kpis,
+                recipients=kpi_recipients,
+                **report_context
             )
 
         # Render and send Detailed version (for other recipients)
         if detailed_recipients:
             send_procurement_detailed_report_email(
-                recipients         = detailed_recipients,
-                period             = period_label,
-                generated_at       = generated_at,
-                app_base_url       = APP_BASE_URL,
-                pr_raised          = pr["raised"],
-                pr_closed          = pr["closed"],
-                pr_overall_avg     = pr["overall_avg"],
-                pr_crossed_count   = pr["crossed_count"],
-                pr_bottleneck      = pr["crossed_worst_avg"],
-                ge_bottleneck      = ge["crossed_worst_avg"],
-                ge_inward          = ge["inward"],
-                ge_closed          = ge["closed"],
-                ge_overall_avg     = ge["overall_avg"],
-                ge_crossed_count   = ge["crossed_count"],
-                pending_prs        = pending["pending_prs"],
-                pending_ges        = pending["pending_ges"],
-                po_analytics       = po_data,
-                overdue_po_summary = overdue_po_summary,
-                bulk_tickets       = bulk_tickets,
-                content_tickets    = content_tickets,
-                qc_kpis            = qc_kpis,
+                recipients=detailed_recipients,
+                **report_context
             )
 
         bt_ahm = bulk_tickets["ahmedabad"]
@@ -1500,6 +1580,19 @@ def send_procurement_dashboard_report():
                     "open":           content_tickets["main_total"] + content_tickets["sub_total"],  # all-time
                     "overdue_open":   content_tickets["overdue_open"],   # open + past deadline
                     "overdue_closed": content_tickets["overdue_closed"], # cohort closed + missed deadline
+                    "highest_overdue_open_days":   content_tickets["highest_overdue_open_days"],
+                    "highest_overdue_closed_days": content_tickets["highest_overdue_closed_days"],
+                },
+
+                # ── Production Insights ───────────────────────────────────
+                # table: mfg_plan_ticket_links | period filter: created_at IN period
+                # scope: has_variance=True
+                "production_insights": {
+                    "_filter": "mfg_plan_ticket_links: has_variance=True, created_at IN period",
+                    "sku_variance_count":     production_insights["sku_variance_count"],     # COUNT(DISTINCT sku_id)
+                    "highest_variance_pct":   production_insights["highest_variance_pct"],  # MAX abs((issued-bom)/bom)*100
+                    "highest_variance_is_over": production_insights["highest_variance_is_over"],
+                    "unresolved_total":        production_insights["unresolved_total"],     # all-time unresolved
                 },
             },
             200,
