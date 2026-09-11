@@ -1428,13 +1428,12 @@ def send_procurement_dashboard_report():
 
         # Classify recipients
         recipients = [
-            # "vivek.pawar@hairdramacompany.com",
-            # "priyanka@hairdramacompany.com",
-            # "shiva@hairdramacompany.com"
+            "vivek.pawar@hairdramacompany.com",
+            "priyanka@hairdramacompany.com",
+            "shiva@hairdramacompany.com"
             "dhruvinvirani07@gmail.com"
         ]
-        # ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com"}
-        ceo_founder_emails = {"dhruvinvirani07@gmail.com"}
+        ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com", "dhruvinvirani07@gmail.com"}
         kpi_recipients = [r for r in recipients if r in ceo_founder_emails]
         detailed_recipients = [r for r in recipients if r not in ceo_founder_emails]
 
