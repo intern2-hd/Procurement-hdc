@@ -4818,7 +4818,6 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Parcel Recieved</div>
 
-    <!-- Stats -->
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Inward <b>{{ ge_inward }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ ge_closed }}/{{ ge_inward }}</b></span>
@@ -4867,6 +4866,7 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
 
     {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
 
+    <!-- Stats -->
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
@@ -4899,6 +4899,23 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
          SECTION 8: PRODUCTION INSIGHTS
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Production Insights <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
+
+    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 7: QC FAILED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
 
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
