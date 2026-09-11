@@ -4925,6 +4925,52 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
       <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
       <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+      {% if content_tickets.highest_overdue_open_days > 0 %}
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ content_tickets.highest_overdue_open_days }}d</b></span>
+      {% endif %}
+      {% if content_tickets.highest_overdue_closed_days > 0 %}
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ content_tickets.highest_overdue_closed_days }}d</b></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 7: QC FAILED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">QC Failed &ge;5% <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
+
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
+        BOM vs Actuals &ge;5%
+        <b>{{ production_insights.sku_variance_count }} SKU{{ 's' if production_insights.sku_variance_count != 1 else '' }}</b>
+        {% if production_insights.sku_variance_count > 0 and production_insights.highest_variance_pct > 0 %}
+        <br><small style="font-size:9px; color:#71717a;">
+          Highest: {{ '+' if production_insights.highest_variance_is_over else '-' }}{{ production_insights.highest_variance_pct }}%
+          {{ 'over-consumed' if production_insights.highest_variance_is_over else 'under-consumed' }}
+        </small>
+        {% endif %}
+      </span>
+      {% if production_insights.unresolved_total > 0 %}
+      <span class="stat-pill amber">Unresolved <b>{{ production_insights.unresolved_total }}</b><br><small style="font-size:9px; color:#71717a;">all-time pending</small></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 8: PRODUCTION INSIGHTS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Production Insights <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
+
+    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
     </div>
 
     <hr class="divider"/>
@@ -5244,7 +5290,7 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       {% endif %}
     </div>
 
-    {% if overdue_po_summary.items %}
+    {% if overdue_po_summary['items'] %}
     <div class="sub-hdr alert" style="margin-top:12px;">⚠️ Top Overdue Purchase Orders</div>
     <div class="table-wrapper">
       <table class="dt">
@@ -5253,7 +5299,7 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
           <th>Overdue</th><th>Total Value</th><th></th>
         </tr></thead>
         <tbody>
-          {% for po in overdue_po_summary.items[:15] %}
+          {% for po in overdue_po_summary['items'][:15] %}
           <tr class="ov">
             <td class="bold">{{ po.order_number }}</td>
             <td>{{ po.party_name }}</td>
@@ -5498,6 +5544,107 @@ def send_procurement_detailed_report_email(recipients, **context):
     with mail.connect() as conn:
         conn.send(msg)
     return True
+
+
+# ---------------------------------------------------------------------------
+# Temporary report image token store
+# Maps UUID token → absolute path of the temp PNG file.
+# Populated by save_procurement_report_screenshot(), consumed + deleted by
+# the /report-tmp/<token> Flask route in core/__init__.py
+# ---------------------------------------------------------------------------
+_REPORT_TMP_STORE: dict = {}
+
+
+def save_procurement_report_screenshot(template_type="kpi", **context):
+    """
+    Renders the procurement KPI report HTML and saves it to an OS temp file.
+
+    Instead of writing to server/upload/, this stores the PNG in the OS temp
+    directory (/tmp on Linux/Docker) and registers it under a UUID token.
+    The /report-tmp/<token> Flask route serves the file to BhashSMS once,
+    then immediately deletes it — no persistent storage, no cleanup timers.
+
+    Args:
+        template_type : "kpi" (default) or "detailed"
+        **context     : All Jinja2 template variables (same as email context)
+
+    Returns:
+        dict: {"token": str, "path": str, "public_url": str}
+    """
+    import imgkit
+    import logging
+    import tempfile
+    import uuid
+    import threading
+
+    template_str = (
+        PROCUREMENT_KPI_REPORT_TEMPLATE
+        if template_type == "kpi"
+        else PROCUREMENT_DETAILED_REPORT_TEMPLATE
+    )
+    rendered_html = render_template_string(template_str, **context)
+
+    # ── Locate wkhtmltoimage binary ──────────────────────────────────────────
+    import shutil
+    wkhtmltoimage_bin = (
+        os.getenv("WKHTMLTOIMAGE_PATH")
+        or shutil.which("wkhtmltoimage")
+        or "/usr/bin/wkhtmltoimage"
+    )
+
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        else None
+    )
+
+    options = {
+        "format":                   "png",
+        "width":                    750,
+        "quiet":                    "",
+        "enable-local-file-access": "",
+    }
+
+    # Write to an OS temp file (auto-deleted by route after BhashSMS fetches it)
+    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="ops_report_")
+    os.close(fd)  # imgkit opens it by path; release the fd now
+
+    try:
+        imgkit.from_string(rendered_html, tmp_path, options=options, config=config)
+        logging.info(f"Report screenshot saved to temp → {tmp_path}")
+    except Exception as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        logging.error(f"imgkit screenshot failed: {e}")
+        raise
+
+    # Register token → path so the Flask route can serve + delete it
+    token = uuid.uuid4().hex
+    _REPORT_TMP_STORE[token] = tmp_path
+
+    # Safety net: if BhashSMS never fetches it, delete after 15 minutes
+    def _expire_token(t, p):
+        try:
+            _REPORT_TMP_STORE.pop(t, None)
+            if os.path.exists(p):
+                os.remove(p)
+                logging.info(f"Expired unused report screenshot → {p}")
+        except Exception:
+            pass
+
+    expire_timer = threading.Timer(900, _expire_token, args=[token, tmp_path])
+    expire_timer.daemon = True
+    expire_timer.start()
+
+    base_url = context.get("app_base_url") or os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
+    public_url = f"{base_url.rstrip('/')}/report-tmp/{token}"
+
+    return {"token": token, "path": tmp_path, "public_url": public_url}
+
+
+
 
 
 # ---------------------------------------------------------------------------
