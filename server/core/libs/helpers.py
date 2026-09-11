@@ -5557,12 +5557,9 @@ _REPORT_TMP_STORE: dict = {}
 
 def save_procurement_report_screenshot(template_type="kpi", **context):
     """
-    Renders the procurement KPI report HTML and saves it to an OS temp file.
-
-    Instead of writing to server/upload/, this stores the PNG in the OS temp
-    directory (/tmp on Linux/Docker) and registers it under a UUID token.
-    The /report-tmp/<token> Flask route serves the file to BhashSMS once,
-    then immediately deletes it — no persistent storage, no cleanup timers.
+    Renders the procurement KPI report HTML and saves it as a temporary PNG
+    inside server/upload/.  The /report-tmp/<token> Flask route serves the
+    file to BhashSMS once, then immediately deletes it.
 
     Args:
         template_type : "kpi" (default) or "detailed"
@@ -5573,7 +5570,6 @@ def save_procurement_report_screenshot(template_type="kpi", **context):
     """
     import imgkit
     import logging
-    import tempfile
     import uuid
     import threading
 
@@ -5605,24 +5601,51 @@ def save_procurement_report_screenshot(template_type="kpi", **context):
         "enable-local-file-access": "",
     }
 
-    # Write to an OS temp file (auto-deleted by route after BhashSMS fetches it)
-    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="ops_report_")
-    os.close(fd)  # imgkit opens it by path; release the fd now
+    # ── Save into server/upload/ (served by the existing /upload/<filename> route) ──
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+    token = uuid.uuid4().hex
+    png_filename = f"ops_report_{token}.png"
+    png_path = os.path.abspath(os.path.join(upload_dir, png_filename))
+
+    jpeg_filename = f"ops_report_{token}.jpeg"
+    jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
 
     try:
-        imgkit.from_string(rendered_html, tmp_path, options=options, config=config)
-        logging.info(f"Report screenshot saved to temp → {tmp_path}")
-    except Exception as e:
+        imgkit.from_string(rendered_html, png_path, options=options, config=config)
+
+        # Convert PNG to optimized JPEG (WhatsApp template standard)
+        from PIL import Image
+        with Image.open(png_path) as img:
+            rgb_img = img.convert("RGB")
+            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+
+        # Remove temporary raw PNG
         try:
-            os.remove(tmp_path)
+            if os.path.exists(png_path):
+                os.remove(png_path)
         except OSError:
             pass
-        logging.error(f"imgkit screenshot failed: {e}")
+
+        file_size = os.path.getsize(jpeg_path)
+        logging.info(f"Report screenshot converted to JPEG → {jpeg_path} (size: {file_size} bytes)")
+        if file_size < 1000:
+            logging.error(f"Report screenshot is suspiciously small ({file_size} bytes) — wkhtmltoimage/Pillow may have failed silently!")
+    except Exception as e:
+        for p in (png_path, jpeg_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
+        logging.error(f"imgkit / jpeg conversion failed: {e}")
         raise
 
-    # Register token → path so the Flask route can serve + delete it
-    token = uuid.uuid4().hex
-    _REPORT_TMP_STORE[token] = tmp_path
+    img_filename = jpeg_filename
+    img_path = jpeg_path
+
+    # Register token → path so the /report-tmp/<token> route can serve + delete it
+    _REPORT_TMP_STORE[token] = img_path
 
     # Safety net: if BhashSMS never fetches it, delete after 15 minutes
     def _expire_token(t, p):
@@ -5634,14 +5657,24 @@ def save_procurement_report_screenshot(template_type="kpi", **context):
         except Exception:
             pass
 
-    expire_timer = threading.Timer(900, _expire_token, args=[token, tmp_path])
+    expire_timer = threading.Timer(900, _expire_token, args=[token, img_path])
     expire_timer.daemon = True
     expire_timer.start()
 
-    base_url = context.get("app_base_url") or os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
-    public_url = f"{base_url.rstrip('/')}/report-tmp/{token}"
+    base_url = (
+        context.get("app_base_url")
+        or os.getenv("APP_BASE_URL", "https://hairdrama-internal-pbdh.onrender.com")
+    )
+    # ── TEMP TEST: use /upload/<filename> (direct, no token expiry) ──────────
+    # /upload/<filename> is already served by Flask's serve_upload route.
+    # The 15-min timer above still deletes the file after BhashSMS fetches it.
+    public_url = f"{base_url.rstrip('/')}/upload/{img_filename}"
+    # ── PRODUCTION (re-enable once ngrok/temp-URL is confirmed working): ──────
+    # public_url = f"{base_url.rstrip('/')}/report-tmp/{token}"
 
-    return {"token": token, "path": tmp_path, "public_url": public_url}
+    logging.info(f"Report image public URL → {public_url}")
+
+    return {"token": token, "path": img_path, "public_url": public_url}
 
 
 

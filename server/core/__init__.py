@@ -147,28 +147,52 @@ def serve_upload(filename):
 @app.route("/report-tmp/<token>")
 def serve_report_tmp(token):
     """
-    One-shot route that serves a temporary report screenshot to BhashSMS,
-    then immediately deletes the file and removes the token from memory.
+    One-shot route that serves a temporary report screenshot to BhashSMS/WhatsApp.
+    The file is kept alive for 60 seconds after the first request so that WhatsApp
+    can make multiple fetches (message delivery + thumbnail/preview generation).
+    After 60 seconds the file is deleted by a background thread.
+
     The image is created by save_procurement_report_screenshot() in helpers.py
-    and is only accessible for 15 minutes (safety-net timer).
+    and the 15-min safety-net timer in that function acts as a final cleanup.
     """
-    import mimetypes
-    from flask import abort, send_file
+    import io
+    import threading
+    from flask import abort, Response
     from core.libs.helpers import _REPORT_TMP_STORE
 
-    tmp_path = _REPORT_TMP_STORE.pop(token, None)
-    if not tmp_path or not os.path.exists(tmp_path):
+    img_path = _REPORT_TMP_STORE.get(token)
+    if not img_path or not os.path.exists(img_path):
         abort(404)
 
-    try:
-        response = send_file(tmp_path, mimetype="image/png", as_attachment=False)
-        return response
-    finally:
+    # Read into memory so the file handle is closed immediately
+    with open(img_path, "rb") as f:
+        img_bytes = f.read()
+
+    # Schedule deletion 60 s from now — WhatsApp fetches image multiple times
+    # (message delivery + thumbnail generation). Deleting immediately causes 404
+    # on the second fetch, resulting in a broken image in the WhatsApp chat.
+    def _delayed_delete():
         try:
-            os.remove(tmp_path)
-            logging.info(f"Served and deleted report screenshot → {tmp_path}")
+            _REPORT_TMP_STORE.pop(token, None)
+            if os.path.exists(img_path):
+                os.remove(img_path)
+                logging.info(f"Deleted report screenshot (60s delay) → {img_path}")
         except OSError as e:
-            logging.warning(f"Could not delete temp report screenshot {tmp_path}: {e}")
+            logging.warning(f"Could not delete report screenshot {img_path}: {e}")
+
+    # Only schedule deletion on the FIRST successful fetch
+    if token in _REPORT_TMP_STORE:
+        _REPORT_TMP_STORE.pop(token)   # remove from store so next fetch falls through to file check
+        t = threading.Timer(60, _delayed_delete)
+        t.daemon = True
+        t.start()
+        # Re-add the path keyed by token so subsequent fetches within 60s still get 200
+        # (the timer will clean it up; if file is gone already it 404s naturally)
+        _REPORT_TMP_STORE[token] = img_path
+
+    return Response(img_bytes, mimetype="image/png")
+
+
 
 
 # @socketio.on("join")
