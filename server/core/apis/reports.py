@@ -1430,7 +1430,7 @@ def send_procurement_dashboard_report():
         recipients = [
             "vivek.pawar@hairdramacompany.com",
             "priyanka@hairdramacompany.com",
-            "shiva@hairdramacompany.com"
+            "shiva@hairdramacompany.com",
             "dhruvinvirani07@gmail.com"
         ]
         ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com", "dhruvinvirani07@gmail.com"}
