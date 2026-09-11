@@ -4818,7 +4818,6 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Parcel Recieved</div>
 
-    <!-- Stats -->
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Inward <b>{{ ge_inward }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ ge_closed }}/{{ ge_inward }}</b></span>
@@ -4848,6 +4847,14 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
       <span class="stat-pill indigo">Currently Open <b>{{ bt_open }}</b></span>
       <span class="stat-pill {{ 'red' if bt_overdue_open > 0 else '' }}">Overdue (Open) <b>{{ bt_overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if bt_overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ bt_overdue_closed }}</b></span>
+      {% set bt_ho_open  = [bulk_tickets.ahmedabad.highest_overdue_open_days,  bulk_tickets.delhi.highest_overdue_open_days]  | max %}
+      {% set bt_ho_closed = [bulk_tickets.ahmedabad.highest_overdue_closed_days, bulk_tickets.delhi.highest_overdue_closed_days] | max %}
+      {% if bt_ho_open > 0 %}
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ bt_ho_open }}d</b></span>
+      {% endif %}
+      {% if bt_ho_closed > 0 %}
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ bt_ho_closed }}d</b></span>
+      {% endif %}
     </div>
 
     <hr class="divider"/>
@@ -4856,6 +4863,42 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
          SECTION 6: CONTENT TICKETS
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Content Tickets</div>
+
+    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+
+    <!-- Stats -->
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
+      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
+      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
+      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+      {% if content_tickets.highest_overdue_open_days > 0 %}
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ content_tickets.highest_overdue_open_days }}d</b></span>
+      {% endif %}
+      {% if content_tickets.highest_overdue_closed_days > 0 %}
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ content_tickets.highest_overdue_closed_days }}d</b></span>
+      {% endif %}
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 7: QC FAILED
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">QC Failed &ge;5% <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
+
+    <div class="stats">
+      <span class="stat-pill">Received for QC <b>{{ qc_kpis.parcel_received }}</b></span>
+      <span class="stat-pill {{ 'red' if qc_kpis.qc_failed > 0 else '' }}">QC Failed <b>{{ qc_kpis.qc_failed }}</b><br><small style="font-size:9px; color:#71717a;">{{ qc_kpis.qc_failed_qty }} units failed / {{ qc_kpis.qc_received_qty }} received</small></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 8: PRODUCTION INSIGHTS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">Production Insights <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
 
     {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
 
@@ -4875,8 +4918,19 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     <div class="sec-hdr">QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
 
     <div class="stats">
-      <span class="stat-pill">Received for QC <b>{{ qc_kpis.parcel_received }}</b></span>
-      <span class="stat-pill {{ 'red' if qc_kpis.qc_failed > 0 else '' }}">QC Failed <b>{{ qc_kpis.qc_failed }}</b><br><small style="font-size:9px; color:#71717a;">{{ qc_kpis.qc_failed_qty }} units failed / {{ qc_kpis.qc_received_qty }} received</small></span>
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
+        BOM vs Actuals &ge;5%
+        <b>{{ production_insights.sku_variance_count }} SKU{{ 's' if production_insights.sku_variance_count != 1 else '' }}</b>
+        {% if production_insights.sku_variance_count > 0 and production_insights.highest_variance_pct > 0 %}
+        <br><small style="font-size:9px; color:#71717a;">
+          Highest: {{ '+' if production_insights.highest_variance_is_over else '-' }}{{ production_insights.highest_variance_pct }}%
+          {{ 'over-consumed' if production_insights.highest_variance_is_over else 'under-consumed' }}
+        </small>
+        {% endif %}
+      </span>
+      {% if production_insights.unresolved_total > 0 %}
+      <span class="stat-pill amber">Unresolved <b>{{ production_insights.unresolved_total }}</b><br><small style="font-size:9px; color:#71717a;">all-time pending</small></span>
+      {% endif %}
     </div>
 
   </div>
@@ -5302,6 +5356,14 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       <span class="stat-pill indigo">Currently Open <b>{{ bt_open }}</b></span>
       <span class="stat-pill {{ 'red' if bt_overdue_open > 0 else '' }}">Overdue (Open) <b>{{ bt_overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if bt_overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ bt_overdue_closed }}</b></span>
+      {% set bt_ho_open  = [bulk_tickets.ahmedabad.highest_overdue_open_days,  bulk_tickets.delhi.highest_overdue_open_days]  | max %}
+      {% set bt_ho_closed = [bulk_tickets.ahmedabad.highest_overdue_closed_days, bulk_tickets.delhi.highest_overdue_closed_days] | max %}
+      {% if bt_ho_open > 0 %}
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ bt_ho_open }}d</b></span>
+      {% endif %}
+      {% if bt_ho_closed > 0 %}
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ bt_ho_closed }}d</b></span>
+      {% endif %}
     </div>
 
     <hr class="divider"/>
@@ -5322,6 +5384,12 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
       <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
+      {% if content_tickets.highest_overdue_open_days > 0 %}
+      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ content_tickets.highest_overdue_open_days }}d</b></span>
+      {% endif %}
+      {% if content_tickets.highest_overdue_closed_days > 0 %}
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ content_tickets.highest_overdue_closed_days }}d</b></span>
+      {% endif %}
     </div>
 
     <hr class="divider"/>
@@ -5330,13 +5398,39 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
          SECTION 7: QC FAILED
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">
-      QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span>
+      QC Failed &ge;5% <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span>
       <a href="{{ app_base_url }}/procurement/gate-entry">View GE →</a>
     </div>
 
     <div class="stats">
       <span class="stat-pill">Received for QC <b>{{ qc_kpis.parcel_received }}</b></span>
       <span class="stat-pill {{ 'red' if qc_kpis.qc_failed > 0 else '' }}">QC Failed <b>{{ qc_kpis.qc_failed }}</b><br><small style="font-size:9px; color:#71717a;">{{ qc_kpis.qc_failed_qty }} units failed / {{ qc_kpis.qc_received_qty }} received</small></span>
+    </div>
+
+    <hr class="divider"/>
+
+    <!-- ════════════════════════════════════════════════════════════
+         SECTION 8: PRODUCTION INSIGHTS
+    ═════════════════════════════════════════════════════════════ -->
+    <div class="sec-hdr">
+      Production Insights
+      <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span>
+    </div>
+
+    <div class="stats">
+      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
+        BOM vs Actuals &ge;5%
+        <b>{{ production_insights.sku_variance_count }} SKU{{ 's' if production_insights.sku_variance_count != 1 else '' }}</b>
+        {% if production_insights.sku_variance_count > 0 and production_insights.highest_variance_pct > 0 %}
+        <br><small style="font-size:9px; color:#71717a;">
+          Highest: {{ '+' if production_insights.highest_variance_is_over else '-' }}{{ production_insights.highest_variance_pct }}%
+          {{ 'over-consumed' if production_insights.highest_variance_is_over else 'under-consumed' }}
+        </small>
+        {% endif %}
+      </span>
+      {% if production_insights.unresolved_total > 0 %}
+      <span class="stat-pill amber">Unresolved <b>{{ production_insights.unresolved_total }}</b><br><small style="font-size:9px; color:#71717a;">all-time pending</small></span>
+      {% endif %}
     </div>
 
   </div>
