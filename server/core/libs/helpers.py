@@ -5210,7 +5210,7 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       {% endif %}
     </div>
 
-    {% if overdue_po_summary.items %}
+    {% if overdue_po_summary['items'] %}
     <div class="sub-hdr alert" style="margin-top:12px;">⚠️ Top Overdue Purchase Orders</div>
     <div class="table-wrapper">
       <table class="dt">
@@ -5219,7 +5219,7 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
           <th>Overdue</th><th>Total Value</th><th></th>
         </tr></thead>
         <tbody>
-          {% for po in overdue_po_summary.items[:15] %}
+          {% for po in overdue_po_summary['items'][:15] %}
           <tr class="ov">
             <td class="bold">{{ po.order_number }}</td>
             <td>{{ po.party_name }}</td>
@@ -5464,6 +5464,107 @@ def send_procurement_detailed_report_email(recipients, **context):
     with mail.connect() as conn:
         conn.send(msg)
     return True
+
+
+# ---------------------------------------------------------------------------
+# Temporary report image token store
+# Maps UUID token → absolute path of the temp PNG file.
+# Populated by save_procurement_report_screenshot(), consumed + deleted by
+# the /report-tmp/<token> Flask route in core/__init__.py
+# ---------------------------------------------------------------------------
+_REPORT_TMP_STORE: dict = {}
+
+
+def save_procurement_report_screenshot(template_type="kpi", **context):
+    """
+    Renders the procurement KPI report HTML and saves it to an OS temp file.
+
+    Instead of writing to server/upload/, this stores the PNG in the OS temp
+    directory (/tmp on Linux/Docker) and registers it under a UUID token.
+    The /report-tmp/<token> Flask route serves the file to BhashSMS once,
+    then immediately deletes it — no persistent storage, no cleanup timers.
+
+    Args:
+        template_type : "kpi" (default) or "detailed"
+        **context     : All Jinja2 template variables (same as email context)
+
+    Returns:
+        dict: {"token": str, "path": str, "public_url": str}
+    """
+    import imgkit
+    import logging
+    import tempfile
+    import uuid
+    import threading
+
+    template_str = (
+        PROCUREMENT_KPI_REPORT_TEMPLATE
+        if template_type == "kpi"
+        else PROCUREMENT_DETAILED_REPORT_TEMPLATE
+    )
+    rendered_html = render_template_string(template_str, **context)
+
+    # ── Locate wkhtmltoimage binary ──────────────────────────────────────────
+    import shutil
+    wkhtmltoimage_bin = (
+        os.getenv("WKHTMLTOIMAGE_PATH")
+        or shutil.which("wkhtmltoimage")
+        or "/usr/bin/wkhtmltoimage"
+    )
+
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        else None
+    )
+
+    options = {
+        "format":                   "png",
+        "width":                    750,
+        "quiet":                    "",
+        "enable-local-file-access": "",
+    }
+
+    # Write to an OS temp file (auto-deleted by route after BhashSMS fetches it)
+    fd, tmp_path = tempfile.mkstemp(suffix=".png", prefix="ops_report_")
+    os.close(fd)  # imgkit opens it by path; release the fd now
+
+    try:
+        imgkit.from_string(rendered_html, tmp_path, options=options, config=config)
+        logging.info(f"Report screenshot saved to temp → {tmp_path}")
+    except Exception as e:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        logging.error(f"imgkit screenshot failed: {e}")
+        raise
+
+    # Register token → path so the Flask route can serve + delete it
+    token = uuid.uuid4().hex
+    _REPORT_TMP_STORE[token] = tmp_path
+
+    # Safety net: if BhashSMS never fetches it, delete after 15 minutes
+    def _expire_token(t, p):
+        try:
+            _REPORT_TMP_STORE.pop(t, None)
+            if os.path.exists(p):
+                os.remove(p)
+                logging.info(f"Expired unused report screenshot → {p}")
+        except Exception:
+            pass
+
+    expire_timer = threading.Timer(900, _expire_token, args=[token, tmp_path])
+    expire_timer.daemon = True
+    expire_timer.start()
+
+    base_url = context.get("app_base_url") or os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
+    public_url = f"{base_url.rstrip('/')}/report-tmp/{token}"
+
+    return {"token": token, "path": tmp_path, "public_url": public_url}
+
+
+
 
 
 # ---------------------------------------------------------------------------

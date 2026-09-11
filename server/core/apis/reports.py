@@ -33,7 +33,9 @@ from core.libs.user_helper import api_key_required
 from core.libs.helpers import (
     send_procurement_kpi_report_email,
     send_procurement_detailed_report_email,
+    save_procurement_report_screenshot,
 )
+from core.libs.sms import send_operations_report_whatsapp
 from core.models.Project.Ticket import Ticket
 from core.models.Project.Social_Ticket import SocialTicket
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
@@ -1468,12 +1470,43 @@ def send_procurement_dashboard_report():
                 **report_context
             )
 
-        # Render and send Detailed version (for other recipients)
-        if detailed_recipients:
-            send_procurement_detailed_report_email(
-                recipients=detailed_recipients,
-                **report_context
-            )
+        # Detailed version disabled — uncomment when detailed template is ready
+        # if detailed_recipients:
+        #     send_procurement_detailed_report_email(
+        #         recipients=detailed_recipients,
+        #         **report_context
+        #     )
+
+        # ── WhatsApp / Screenshot background thread ────────────────────────────
+        import threading
+        import logging
+        from flask import current_app
+
+        _app = current_app._get_current_object()
+
+        def _save_screenshot_bg():
+            with _app.app_context():
+                try:
+                    # ── PRODUCTION: generate screenshot and send via temp URL ──
+                    screenshot_info = save_procurement_report_screenshot(
+                        template_type="kpi",
+                        **report_context
+                    )
+                    image_url = screenshot_info.get("public_url") if isinstance(screenshot_info, dict) else None
+
+                    if image_url:
+                        send_operations_report_whatsapp(
+                            phone_numbers=["8660043836", "7016898637", "971501247643"],
+                            image_url=image_url,
+                            period=period_label,
+                            template_name="operation_report",
+                        )
+                except Exception as img_err:
+                    logging.error(f"Error sending report WhatsApp: {img_err}")
+
+
+
+        threading.Thread(target=_save_screenshot_bg, daemon=True).start()
 
         bt_ahm = bulk_tickets["ahmedabad"]
         bt_del = bulk_tickets["delhi"]

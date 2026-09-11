@@ -144,6 +144,33 @@ def serve_upload(filename):
     return send_from_directory(upload_folder, filename)
 
 
+@app.route("/report-tmp/<token>")
+def serve_report_tmp(token):
+    """
+    One-shot route that serves a temporary report screenshot to BhashSMS,
+    then immediately deletes the file and removes the token from memory.
+    The image is created by save_procurement_report_screenshot() in helpers.py
+    and is only accessible for 15 minutes (safety-net timer).
+    """
+    import mimetypes
+    from flask import abort, send_file
+    from core.libs.helpers import _REPORT_TMP_STORE
+
+    tmp_path = _REPORT_TMP_STORE.pop(token, None)
+    if not tmp_path or not os.path.exists(tmp_path):
+        abort(404)
+
+    try:
+        response = send_file(tmp_path, mimetype="image/png", as_attachment=False)
+        return response
+    finally:
+        try:
+            os.remove(tmp_path)
+            logging.info(f"Served and deleted report screenshot → {tmp_path}")
+        except OSError as e:
+            logging.warning(f"Could not delete temp report screenshot {tmp_path}: {e}")
+
+
 # @socketio.on("join")
 # def on_join(data):
 #     # The client sends the email address as 'userId'
