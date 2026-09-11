@@ -162,12 +162,14 @@ interface PlanData {
   name: string;
   image_url: string;
   total_target: number;
+  sold_qty?: number;
   available_stock: number;
   current_available_stock?: number;
   open_po_qty: number;
   current_open_po_qty?: number;
   pr_pending_qty: number;
   current_pr_pending_qty?: number;
+  planned_pipeline_qty?: number;
   prior_target_deduction: number;
   current_prior_target_deduction?: number;
   net_required: number;
@@ -1760,14 +1762,26 @@ export default function HeroPlanningTab() {
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            {item.total_target.toLocaleString("en-IN")}
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {item.total_target.toLocaleString("en-IN")}
+                              </span>
+                              {(item.sold_qty ?? 0) > 0 && (
+                                <span
+                                  className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
+                                  title="Units sold this month (MTD)"
+                                >
+                                  -{item.sold_qty!.toLocaleString("en-IN")} sold
+                                </span>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex flex-col items-end gap-0.5">
                               <span>
                                 {item.available_stock.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_available_stock !== undefined &&
                                 item.current_available_stock !==
                                   item.available_stock && (
@@ -1816,7 +1830,7 @@ export default function HeroPlanningTab() {
                                   {item.open_po_qty.toLocaleString("en-IN")}
                                 </span>
                               )}
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_open_po_qty !== undefined &&
                                 item.current_open_po_qty !== item.open_po_qty && (
                                   <span
@@ -1836,7 +1850,7 @@ export default function HeroPlanningTab() {
                               <span>
                                 {item.pr_pending_qty.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_pr_pending_qty !== undefined &&
                                 item.current_pr_pending_qty !==
                                   item.pr_pending_qty && (
@@ -1878,7 +1892,7 @@ export default function HeroPlanningTab() {
                                   "en-IN",
                                 )}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_prior_target_deduction !== undefined &&
                                 item.current_prior_target_deduction !==
                                   item.prior_target_deduction && (
@@ -1908,7 +1922,7 @@ export default function HeroPlanningTab() {
                               <span>
                                 {item.net_required.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_net_required !== undefined &&
                                 item.current_net_required !== item.net_required && (
                                   <span
@@ -2105,14 +2119,26 @@ export default function HeroPlanningTab() {
                               </div>
                             </TableCell>
                             <TableCell className="text-right">
-                              {item.total_target.toLocaleString("en-IN")}
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  {item.total_target.toLocaleString("en-IN")}
+                                </span>
+                                {(item.sold_qty ?? 0) > 0 && (
+                                  <span
+                                    className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
+                                    title="Units sold this month (MTD)"
+                                  >
+                                    -{item.sold_qty!.toLocaleString("en-IN")} sold
+                                  </span>
+                                )}
+                              </div>
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex flex-col items-end gap-0.5">
                                 <span>
                                   {item.available_stock.toLocaleString("en-IN")}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_available_stock !== undefined &&
                                   item.current_available_stock !==
                                     item.available_stock && (
@@ -2135,7 +2161,7 @@ export default function HeroPlanningTab() {
                                     "en-IN",
                                   ) || 0}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_ticket_requested_qty !== undefined &&
                                   item.current_ticket_requested_qty !==
                                     item.ticket_requested_qty && (
@@ -2182,7 +2208,7 @@ export default function HeroPlanningTab() {
                                     "en-IN",
                                   )}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_prior_target_deduction !==
                                     undefined &&
                                   item.current_prior_target_deduction !==
@@ -2213,7 +2239,7 @@ export default function HeroPlanningTab() {
                                 <span>
                                   {item.net_required.toLocaleString("en-IN")}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_net_required !== undefined &&
                                   item.current_net_required !==
                                     item.net_required && (

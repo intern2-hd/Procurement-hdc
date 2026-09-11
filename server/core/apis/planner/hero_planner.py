@@ -1638,6 +1638,9 @@ def get_hero_planning(user_id, user_role):
         )
     resolved_targets = {}
     resolved_priorities = {}
+    # resolved_sold tracks total MTD sold qty per component/individual SKU
+    # (bundle_sold × bom_qty summed + individual sold) for display in the UI.
+    resolved_sold = {}
     target_skus = list(raw_targets.keys())
     if target_skus:
         prefetched_prods = Product.query.filter(Product.sku.in_(target_skus)).all()
@@ -1674,6 +1677,23 @@ def get_hero_planning(user_id, user_role):
                     }
                 )
 
+    # Fetch MTD sold quantities for ALL target SKUs for the current month.
+    # For future months there is no sold data yet (returns 0 from DB).
+    # We only need current-month sold to deduct from the target before exploding
+    # bundles and computing net required.
+    _curr_month_str = _current_month()
+    mtd_sold_rows = (
+        db.session.query(
+            ProductMTDSales.sku,
+            func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
+        )
+        .filter(ProductMTDSales.sku.in_(target_skus))
+        .filter(ProductMTDSales.month == _curr_month_str)
+        .group_by(ProductMTDSales.sku)
+        .all()
+    )
+    raw_mtd_sold = {r.sku: float(r.total_sold or 0) for r in mtd_sold_rows}
+
     # Raw-material demand contributed directly by bundle components (bundles can
     # include raw materials directly, not just finished/semi-finished goods).
     # Keyed by product_id for merging into raw_reqs; sku map kept for the response
@@ -1689,11 +1709,12 @@ def get_hero_planning(user_id, user_role):
             continue
 
         if prod.is_bundle:
-            # Net the bundle's own available_stock before exploding into components —
-            # pre-assembled bundle stock directly fulfills target without needing any
-            # more of its components/raw materials.
+            # Deduct already-sold qty (current month MTD) and pre-assembled bundle
+            # stock before exploding into components. Sold units are already out the
+            # door; assembled stock directly fulfills remaining target.
+            bundle_sold = raw_mtd_sold.get(sku, 0.0)
             bundle_available = float(prod.available_stock or 0)
-            effective_target_qty = max(0.0, target_qty - bundle_available)
+            effective_target_qty = max(0.0, target_qty - bundle_sold - bundle_available)
             if effective_target_qty <= 0:
                 continue
             comps = _get_direct_components_optimized(prod.id, prod.sku)
@@ -1701,7 +1722,11 @@ def get_hero_planning(user_id, user_role):
                 c_prod = _get_product_by_id(comp["component_id"])
                 if not c_prod:
                     continue
-                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
+                bom_qty = comp["qty_per_unit"] or 1
+                comp_qty = effective_target_qty * bom_qty
+                # Propagate sold contribution: each bundle unit sold implies
+                # bom_qty units of this component were also sold.
+                comp_sold = bundle_sold * bom_qty
                 if c_prod.type == TypeEnum.raw_material:
                     bundle_rm_demand[c_prod.id] = (
                         bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
@@ -1711,12 +1736,17 @@ def get_hero_planning(user_id, user_role):
                     resolved_targets[c_prod.sku] = (
                         resolved_targets.get(c_prod.sku, 0.0) + comp_qty
                     )
+                    resolved_sold[c_prod.sku] = (
+                        resolved_sold.get(c_prod.sku, 0.0) + comp_sold
+                    )
                     resolved_priorities[c_prod.sku] = _max_priority(
                         resolved_priorities.get(c_prod.sku, "NORMAL"),
                         raw_priorities.get(sku, "NORMAL"),
                     )
         else:
+            sku_sold = raw_mtd_sold.get(sku, 0.0)
             resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
+            resolved_sold[sku] = resolved_sold.get(sku, 0.0) + sku_sold
             resolved_priorities[sku] = _max_priority(
                 resolved_priorities.get(sku, "NORMAL"),
                 raw_priorities.get(sku, "NORMAL"),
@@ -1792,6 +1822,23 @@ def get_hero_planning(user_id, user_role):
     )
     current_month_str = _current_month()
 
+    # Fetch MTD sold for the prior-month SKUs so we can use target - sold
+    # for the current month's prior deduction (instead of a per-day estimate).
+    prior_skus = list({r.sku for r in prior_targets_query})
+    prior_mtd_sold_map: dict = {}
+    if prior_skus:
+        prior_sold_rows = (
+            db.session.query(
+                ProductMTDSales.sku,
+                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
+            )
+            .filter(ProductMTDSales.sku.in_(prior_skus))
+            .filter(ProductMTDSales.month == current_month_str)
+            .group_by(ProductMTDSales.sku)
+            .all()
+        )
+        prior_mtd_sold_map = {r.sku: float(r.total_sold or 0) for r in prior_sold_rows}
+
     prior_target_map = {}
     for r in prior_targets_query:
         sku = r.sku
@@ -1800,20 +1847,15 @@ def get_hero_planning(user_id, user_role):
 
         deduction = 0.0
         if month < current_month_str:
+            # Past months are fully consumed — no forward deduction needed.
             deduction = 0.0
         elif month == current_month_str:
-            import calendar
-            from datetime import datetime
-            import pytz
-            import math
-
-            now = datetime.now(pytz.timezone("Asia/Kolkata"))
-            _, total_days = calendar.monthrange(now.year, now.month)
-            elapsed_days = now.day - 1
-            remaining_days = total_days - elapsed_days
-            per_day_target = target_qty / total_days if total_days > 0 else 0
-            deduction = math.ceil(per_day_target * remaining_days)
+            # Remaining demand for current month = target minus what's already sold.
+            # This replaces the incorrect per-day proportional estimate.
+            month_sold = prior_mtd_sold_map.get(sku, 0.0)
+            deduction = max(0.0, target_qty - month_sold)
         else:
+            # Future prior month — full target is still outstanding.
             deduction = target_qty
 
         prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
@@ -1934,32 +1976,43 @@ def get_hero_planning(user_id, user_role):
 
         open_po_qty = po_data["qty"]
         pr_pending_qty = pr_data["qty"]
+        # Ticket pending = requested - completion (completion qty is already added
+        # to live stock by the production process, so counting it again would
+        # double-count.  Net pending = what is still being worked on.)
         ticket_requested_qty = ticket_data["requested_qty"]
+        ticket_completion_qty = ticket_data["completion_qty"]
+        ticket_pending_qty = max(0.0, ticket_requested_qty - ticket_completion_qty)
         planned_pipeline_qty = planned_pipeline_map.get(sku, 0.0)
 
-        # Cumulative Pipeline Deduction
+        # Cumulative Prior-Month Target Deduction
         prior_target = prior_target_map.get(sku, 0.0)
-
-        # Total pipeline currently available for future use
-        total_pipeline = (
-            live_stock
-            + open_po_qty
-            + pr_pending_qty
-            + ticket_requested_qty
-            + planned_pipeline_qty
-        )
-
-        # Deduct what was already "planned/targeted" in prior months
-        effective_pipeline = max(0.0, total_pipeline - prior_target)
-
-        # Net required for the selected months
-        net_required = max(0.0, total_target - effective_pipeline)
 
         p_types = sku_proc_types.get(sku, [])
         if not p_types:
             p_types = ["Procured"]
 
         is_inhouse = any(t.lower() == "in-house" for t in p_types)
+
+        # Pipeline is strictly scoped by procurement type to avoid mixing
+        # procurement artefacts that don't apply to the SKU's flow.
+        if is_inhouse:
+            # In-House: ticket pending (req - completion) + planned pipeline.
+            # Open POs and pending PRs are not relevant for in-house production.
+            type_pipeline = ticket_pending_qty + planned_pipeline_qty
+        else:
+            # Procured: open PO + pending PR + planned pipeline.
+            # Tickets are not raised for procured items.
+            type_pipeline = open_po_qty + pr_pending_qty + planned_pipeline_qty
+
+        # Total pipeline = live stock + type-specific pipeline
+        total_pipeline = live_stock + type_pipeline
+
+        # Deduct what was already reserved for prior months
+        effective_pipeline = max(0.0, total_pipeline - prior_target)
+
+        # Net required = remaining demand after deducting sold qty and effective pipeline
+        sold_qty = resolved_sold.get(sku, 0.0)
+        net_required = max(0.0, total_target - sold_qty - effective_pipeline)
 
         item = {
             "product_id": p.id,
@@ -1968,6 +2021,7 @@ def get_hero_planning(user_id, user_role):
             "image_url": safe_image_url(p.image_url),
             "moq": p.moq or 0,
             "total_target": total_target,
+            "sold_qty": round(sold_qty, 2),
             "available_stock": live_stock,
             "open_po_qty": open_po_qty,
             "pr_pending_qty": pr_pending_qty,
@@ -1985,8 +2039,8 @@ def get_hero_planning(user_id, user_role):
             has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
             item["has_bom"] = has_bom
 
-            item["ticket_requested_qty"] = ticket_data["requested_qty"]
-            item["ticket_completion_qty"] = ticket_data["completion_qty"]
+            item["ticket_requested_qty"] = ticket_requested_qty
+            item["ticket_completion_qty"] = ticket_completion_qty
             item["ticket_ids"] = ticket_data["ids"]
 
             # Remove rm_multipliers as it is now computed securely via the bulk raw materials logic
@@ -2773,10 +2827,7 @@ def get_locked_hero_planning(user_id, user_role):
 def _calculate_live_prior_target_deduction_map(skus, earliest_selected):
     from sqlalchemy import func
     from core.models.planner.hero_sku_targets import HeroSKUTarget
-    import calendar
-    from datetime import datetime
-    import pytz
-    import math
+    from core.models.sales.sales_data import ProductMTDSales
 
     if not skus:
         return {}
@@ -2801,6 +2852,24 @@ def _calculate_live_prior_target_deduction_map(skus, earliest_selected):
         .all()
     )
 
+    # Fetch MTD sold for current month to use target - sold instead of per-day estimate
+    current_month_skus = list(
+        {r.sku for r in prior_targets_query if r.month == current_month_str}
+    )
+    live_mtd_sold_map: dict = {}
+    if current_month_skus:
+        sold_rows = (
+            db.session.query(
+                ProductMTDSales.sku,
+                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
+            )
+            .filter(ProductMTDSales.sku.in_(current_month_skus))
+            .filter(ProductMTDSales.month == current_month_str)
+            .group_by(ProductMTDSales.sku)
+            .all()
+        )
+        live_mtd_sold_map = {r.sku: float(r.total_sold or 0) for r in sold_rows}
+
     prior_target_map = {}
     for r in prior_targets_query:
         sku = r.sku
@@ -2811,12 +2880,9 @@ def _calculate_live_prior_target_deduction_map(skus, earliest_selected):
         if month < current_month_str:
             deduction = 0.0
         elif month == current_month_str:
-            now = datetime.now(pytz.timezone("Asia/Kolkata"))
-            _, total_days = calendar.monthrange(now.year, now.month)
-            elapsed_days = now.day - 1
-            remaining_days = max(0, total_days - elapsed_days)
-            per_day_target = target_qty / total_days if total_days > 0 else 0
-            deduction = math.ceil(per_day_target * remaining_days)
+            # Remaining demand = target - already sold this month (not a per-day estimate)
+            month_sold = live_mtd_sold_map.get(sku, 0.0)
+            deduction = max(0.0, target_qty - month_sold)
         else:
             deduction = target_qty
 
@@ -3066,6 +3132,22 @@ def get_locked_planning_data(user_id, user_role, plan_id):
     procured_list = []
     inhouse_list = []
 
+    # Fetch live MTD sold for all locked SKUs (current month only)
+    from core.models.sales.sales_data import ProductMTDSales
+
+    _curr_month_str = _current_month()
+    locked_sold_rows = (
+        db.session.query(
+            ProductMTDSales.sku,
+            func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
+        )
+        .filter(ProductMTDSales.sku.in_(list(skus_locked.keys())))
+        .filter(ProductMTDSales.month == _curr_month_str)
+        .group_by(ProductMTDSales.sku)
+        .all()
+    )
+    live_sold_map = {r.sku: float(r.total_sold or 0) for r in locked_sold_rows}
+
     for sku, sku_data in skus_locked.items():
         planned_qty = sku_data["planned_qty"]
         net_req = sku_data["net_required_qty"]
@@ -3083,14 +3165,26 @@ def get_locked_planning_data(user_id, user_role, plan_id):
             sku, {"requested_qty": 0.0, "completion_qty": 0.0, "ids": []}
         )
 
-        effective_pipeline = max(
-            0.0,
-            float(p.available_stock or 0)
-            + po_data["qty"]
-            + pr_data["qty"]
-            - sku_data["snapshot_prior_target_deduction"],
+        live_stock = float(p.available_stock or 0)
+        live_po_qty = po_data["qty"]
+        live_pr_qty = pr_data["qty"]
+        live_ticket_req = ticket_data["requested_qty"]
+        live_ticket_comp = ticket_data["completion_qty"]
+        live_ticket_pending = max(0.0, live_ticket_req - live_ticket_comp)
+        live_sold = live_sold_map.get(sku, 0.0)
+        snapshot_prior = sku_data["snapshot_prior_target_deduction"]
+        live_prior = live_prior_target_map.get(sku, 0.0)
+
+        # Current net required: procurement-type-aware pipeline, minus sold and prior deduction
+        if is_inhouse:
+            live_type_pipeline = live_ticket_pending
+        else:
+            live_type_pipeline = live_po_qty + live_pr_qty
+
+        live_effective_pipeline = max(0.0, live_stock + live_type_pipeline - live_prior)
+        current_net_req = max(
+            0.0, resolved_targets.get(sku, 0.0) - live_sold - live_effective_pipeline
         )
-        current_net_req = max(0.0, resolved_targets.get(sku, 0.0) - effective_pipeline)
 
         item_data = {
             "product_id": p.id,
@@ -3104,43 +3198,47 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                 else resolved_targets.get(sku, 0.0)
             ),
             "current_total_target": resolved_targets.get(sku, 0.0),
+            # For DRAFT plans, always show live values (not snapshot)
+            # For CONFIRMED/locked plans, show snapshot with live comparison fields
             "available_stock": (
                 sku_data["snapshot_available_stock"]
                 if plan.status != HeroSKUPlanStatusEnum.DRAFT
-                else float(p.available_stock or 0)
+                else live_stock
             ),
-            "current_available_stock": float(p.available_stock or 0),
+            "current_available_stock": live_stock,
             "open_po_qty": (
                 sku_data["snapshot_open_po_qty"]
                 if plan.status != HeroSKUPlanStatusEnum.DRAFT
-                else po_data["qty"]
+                else live_po_qty
             ),
-            "current_open_po_qty": po_data["qty"],
+            "current_open_po_qty": live_po_qty,
             "po_numbers": po_data["numbers"],
             "pr_pending_qty": (
                 sku_data["snapshot_pr_pending_qty"]
                 if plan.status != HeroSKUPlanStatusEnum.DRAFT
-                else pr_data["qty"]
+                else live_pr_qty
             ),
-            "current_pr_pending_qty": pr_data["qty"],
+            "current_pr_pending_qty": live_pr_qty,
             "pr_ids": pr_data["ids"],
             "ticket_requested_qty": (
                 sku_data["snapshot_ticket_requested_qty"]
                 if plan.status != HeroSKUPlanStatusEnum.DRAFT
-                else ticket_data["requested_qty"]
+                else live_ticket_req
             ),
-            "current_ticket_requested_qty": ticket_data["requested_qty"],
+            "current_ticket_requested_qty": live_ticket_req,
             "ticket_completion_qty": (
                 sku_data["snapshot_ticket_completion_qty"]
                 if plan.status != HeroSKUPlanStatusEnum.DRAFT
-                else ticket_data["completion_qty"]
+                else live_ticket_comp
             ),
-            "current_ticket_completion_qty": ticket_data["completion_qty"],
+            "current_ticket_completion_qty": live_ticket_comp,
             "ticket_ids": ticket_data["ids"],
-            "prior_target_deduction": sku_data["snapshot_prior_target_deduction"],
-            "current_prior_target_deduction": live_prior_target_map.get(sku, 0.0),
+            "prior_target_deduction": snapshot_prior,
+            "current_prior_target_deduction": live_prior,
             "net_required": net_req,
             "current_net_required": current_net_req,
+            # sold_qty is always live (current MTD); shown below target in the UI
+            "sold_qty": live_sold,
             "planned_qty": planned_qty,
             "procurement_types": p_types,
             "is_inhouse": is_inhouse,
@@ -3364,6 +3462,8 @@ def get_hero_unallocated(user_id, user_role):
     from core.models.product.product import Product
     import datetime
 
+    now_str = _current_month()
+
     # 1. Fetch all buckets with product uom
     buckets = (
         db.session.query(HeroAllocationBucket, Product.unit_of_measure)
@@ -3551,6 +3651,7 @@ def get_allocation_context(user_id, user_role, sku):
     import datetime
 
     now = datetime.datetime.now()
+    now_str = now.strftime("%Y-%m")
     start_of_current_month = now.replace(
         day=1, hour=0, minute=0, second=0, microsecond=0
     )
@@ -3740,8 +3841,9 @@ def allocate_hero_stock(user_id, user_role):
                 {"error": f"Month {t_month} is not part of any Plan."}, 400
             )
 
+        rev = _get_latest_revision_for_month(t_month)
         target = HeroSKUTarget.query.filter_by(
-            sku=sku, month=t_month, channel_name=t_channel
+            sku=sku, month=t_month, channel_name=t_channel, revision=rev
         ).first()
         if not target or target.inventory_qty <= 0:
             return APIResponse.respond(
@@ -3759,11 +3861,20 @@ def allocate_hero_stock(user_id, user_role):
         if future_months_attempted:
             now_str = datetime.datetime.now().strftime("%Y-%m")
             for m in future_months_attempted:
-                earlier_targets = HeroSKUTarget.query.filter(
-                    HeroSKUTarget.sku == sku,
-                    HeroSKUTarget.month >= now_str,
-                    HeroSKUTarget.month < m,
-                ).all()
+                subq = _latest_rev_subquery()
+                earlier_targets = (
+                    HeroSKUTarget.query.join(
+                        subq,
+                        (HeroSKUTarget.month == subq.c.sub_month)
+                        & (HeroSKUTarget.revision == subq.c.max_rev),
+                    )
+                    .filter(
+                        HeroSKUTarget.sku == sku,
+                        HeroSKUTarget.month >= now_str,
+                        HeroSKUTarget.month < m,
+                    )
+                    .all()
+                )
                 for et in earlier_targets:
                     if et.inventory_qty > 0:
                         alloc_sum = (
