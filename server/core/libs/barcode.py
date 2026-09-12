@@ -30,8 +30,8 @@ def draw_general_label(c, width, height, mrp, sku, barcode_data, category, copie
         x_offset = 14
 
     for _ in range(copies):
-        # 1. TOP ROW - Shifted down significantly to clear the top margin
-        top_y = height - y_offset - 20 
+        # 1. TOP ROW - Shifted up to utilize upper space and prevent bottom cutting
+        top_y = height - y_offset - 8 
         
         mrp_text = f"MRP: Rs. {mrp}/-"
         c.setFont("Helvetica-Bold", 10)

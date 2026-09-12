@@ -2690,4 +2690,4 @@ def get_commercial_invoices(user_id, user_role):
 
         return APIResponse.respond(response_data, 200)
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)
+        return HDCoError.server_error(rollback_db=False, error=e)

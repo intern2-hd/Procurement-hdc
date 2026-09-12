@@ -132,3 +132,74 @@ def send_payment_notification(
         )
     except Exception as e:
         logging.error(f"Error sending Payment Notification to {vendor_name}: {e}")
+
+
+def send_operations_report_whatsapp(
+    phone_numbers=("8660043836", "7016898637", "971501247643"),
+    image_url=None,
+    period="",
+    template_name="operation_report",
+    stype="normal",
+):
+    """
+    Sends the Operations & Procurement KPI report screenshot image via WhatsApp (BhashSMS).
+
+    Approved BhashSMS Template:
+      Template Name: operation_report
+      Header: Image (htype=image)
+      Body:
+        Operations & Procurement KPI Report for {{1}}.
+
+        Thank you,
+        The Hair Drama Company
+      Params: {{1}} period (e.g., "01 Sep 2026 – 07 Sep 2026")
+    """
+    if not image_url:
+        logging.warning("send_operations_report_whatsapp: No image_url provided, skipping WhatsApp send.")
+        return False
+
+    # Sanitize phone number(s) — strip +91, non-digits, or leading 0
+    def _clean_phone(raw):
+        digits = "".join(filter(str.isdigit, str(raw)))
+        if len(digits) == 12 and digits.startswith("91"):
+            return digits[2:]
+        if len(digits) == 11 and digits.startswith("0"):
+            return digits[1:]
+        return digits
+
+    if isinstance(phone_numbers, (list, tuple, set)):
+        target_phones = [_clean_phone(p) for p in phone_numbers if p]
+    else:
+        target_phones = [_clean_phone(p) for p in str(phone_numbers).split(",") if p.strip()]
+
+    # Single parameter {{1}} for the approved template: period
+    params_value = str(period).strip()
+
+    all_success = True
+    for phone_num in target_phones:
+        if not phone_num:
+            continue
+        payload = {
+            "user": user,
+            "pass": password,
+            "sender": sender,
+            "phone": phone_num,
+            "text": template_name,
+            "priority": priority,
+            "stype": stype,
+            "params": params_value,
+            "htype": "image",
+            "url": image_url,
+        }
+
+        try:
+            response = requests.get(api_url, params=payload, timeout=30)
+            logging.info(
+                f"Operations Report WhatsApp sent to {phone_num}: status {response.status_code}, response: {response.text.strip()!r}"
+            )
+        except Exception as e:
+            logging.error(f"Error sending Operations Report WhatsApp to {phone_num}: {e}")
+            all_success = False
+
+    return all_success
+
