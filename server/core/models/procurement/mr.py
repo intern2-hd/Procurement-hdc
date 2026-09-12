@@ -33,6 +33,7 @@ class MR(db.Model):
     purchase_state = db.Column(db.String(100), nullable=False)
     total_amount = db.Column(db.Float, nullable=False)
     po_due_date = db.Column(db.Date(), nullable=False)
+    revised_po_due_date = db.Column(db.Date(), nullable=True)
 
     type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=False, index=True)
     department = db.Column(

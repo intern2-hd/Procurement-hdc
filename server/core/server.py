@@ -121,9 +121,9 @@ def after_request_logging(response):
     start_mem = getattr(request, 'start_mem', end_mem)
     mem_delta = end_mem - start_mem
     
-    # 🚨 ONLY log if it took longer than 1.5 seconds OR consumed more than 5 MB of memory
+    # ONLY log if it took longer than 1.5 seconds OR consumed more than 5 MB of memory
     if duration >= 1.5 or mem_delta >= 5.0:
-        print(f"[🔥 BOTTLENECK DETECTED] {request.method} {request.path} | Duration: {duration:.2f}s | Memory Added: +{mem_delta:.2f} MB (Total: {end_mem:.2f} MB)", flush=True)
+        print(f"[BOTTLENECK DETECTED] {request.method} {request.path} | Duration: {duration:.2f}s | Memory Added: +{mem_delta:.2f} MB (Total: {end_mem:.2f} MB)", flush=True)
     
     return response
 

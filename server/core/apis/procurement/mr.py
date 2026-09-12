@@ -59,7 +59,7 @@ from core.models.procurement.open_purchase_order import (
 )
 from flask import Blueprint, make_response, request, send_file, session, current_app
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
-from sqlalchemy import update
+from sqlalchemy import update, func, or_
 from sqlalchemy.sql import text
 
 # from core import task_queue
@@ -1009,6 +1009,95 @@ def po_create(user_id, user_role, mrid):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+def get_vendor_overdue_pos(vendor_id, vendor_name, current_po_number=None):
+    """
+    Check if a vendor has any overdue open purchase orders.
+    Returns a list of dicts with unique PO details.
+    Uses revised_due_on if available, otherwise falls back to due_on.
+    """
+    today = dt_date.today()
+
+    conditions = [OpenPurchaseOrder.is_open == True]
+
+    # Effective due date: revised_due_on if set, else due_on
+    effective_due = func.coalesce(
+        OpenPurchaseOrder.revised_due_on, OpenPurchaseOrder.due_on
+    )
+
+    # Overdue condition: effective_due < today OR (effective_due is null and overdue has value)
+    conditions.append(
+        or_(
+            effective_due < today,
+            (effective_due.is_(None))
+            & (OpenPurchaseOrder.overdue.isnot(None))
+            & (OpenPurchaseOrder.overdue != ""),
+        )
+    )
+
+    vendor_conditions = []
+    if vendor_name:
+        vendor_conditions.append(
+            func.lower(func.trim(OpenPurchaseOrder.party_name))
+            == vendor_name.strip().lower()
+        )
+
+    # Also match PO numbers created for this vendor_code in MR table
+    if vendor_id:
+        vendor_po_numbers = [
+            p[0]
+            for p in db.session.query(MR.po_number)
+            .filter(MR.vendor_code == vendor_id, MR.po_number.isnot(None))
+            .distinct()
+            .all()
+        ]
+        if vendor_po_numbers:
+            vendor_conditions.append(OpenPurchaseOrder.order_number.in_(vendor_po_numbers))
+
+    if not vendor_conditions:
+        return []
+
+    conditions.append(or_(*vendor_conditions))
+
+    if current_po_number:
+        conditions.append(OpenPurchaseOrder.order_number != current_po_number)
+
+    overdue_records = OpenPurchaseOrder.query.filter(*conditions).all()
+
+    # Group by order_number
+    overdue_summary = {}
+    for r in overdue_records:
+        if r.order_number not in overdue_summary:
+            effective_date = r.revised_due_on or r.due_on
+            days = 0
+            if effective_date:
+                days = (today - effective_date).days
+            overdue_summary[r.order_number] = {
+                "order_number": r.order_number,
+                "party_name": r.party_name,
+                "original_due_on": r.due_on.strftime("%Y-%m-%d") if r.due_on else None,
+                "revised_due_on": (
+                    r.revised_due_on.strftime("%Y-%m-%d")
+                    if r.revised_due_on
+                    else None
+                ),
+                "due_on": (
+                    effective_date.strftime("%Y-%m-%d")
+                    if effective_date
+                    else "N/A"
+                ),
+                "days_overdue": max(0, days),
+                "items_summary": r.item_name or "",
+                "balance_quantity": r.balance_quantity or 0,
+            }
+        else:
+            existing = overdue_summary[r.order_number]
+            if r.item_name and r.item_name not in existing["items_summary"]:
+                existing["items_summary"] += f", {r.item_name}"
+            existing["balance_quantity"] += r.balance_quantity or 0
+
+    return list(overdue_summary.values())
+
+
 @mr_resources.route("/po-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
@@ -1024,6 +1113,43 @@ def po_review(user_id, user_role, mrid):
         return APIResponse.respond(
             {"message": f"PO of MR with ID {mrid} is not created"}, 403
         )
+
+    # Check for force review parameter
+    req_data = request.get_json(silent=True) or {}
+    force = req_data.get("force", False)
+    if not force:
+        force = request.args.get("force", "").lower() in ["true", "1"]
+
+    vendor = User.get_by_id(mr_db.vendor_code)
+    vendor_name = vendor.name if vendor else None
+
+    # Check if the vendor has overdue POs
+    overdue_pos = get_vendor_overdue_pos(
+        vendor_id=mr_db.vendor_code,
+        vendor_name=vendor_name,
+        current_po_number=mr_db.po_number,
+    )
+
+    can_force = (user_id == 1 or user_role == 7)
+
+    if overdue_pos:
+        if force:
+            if not can_force:
+                return APIResponse.respond(
+                    {"message": "You are not authorized to force review this PO."},
+                    403,
+                )
+        else:
+            return APIResponse.respond(
+                {
+                    "status": "overdue_locked",
+                    "message": f"Vendor '{vendor_name or 'Unknown'}' has {len(overdue_pos)} overdue Purchase Order(s). PO Review is locked.",
+                    "vendor_name": vendor_name,
+                    "overdue_pos": overdue_pos,
+                    "can_force_review": can_force,
+                },
+                409,
+            )
 
     try:
         po_review_query = (

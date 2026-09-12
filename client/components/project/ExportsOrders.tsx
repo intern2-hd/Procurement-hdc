@@ -51,7 +51,6 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
   const [generatingPdfId, setGeneratingPdfId] = useState<number | null>(null);
   const [generatingCiId, setGeneratingCiId] = useState<number | null>(null);
   const [savingDetailsId, setSavingDetailsId] = useState<number | null>(null);
-  const [fetchingRateId, setFetchingRateId] = useState<number | null>(null);
   const [ciData, setCiData] = useState<Record<number, {
     commercial_invoice_number: string;
     total_packages: string;
@@ -210,26 +209,6 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
     }
   };
 
-  const handleFetchLiveRate = async (fileId: number, baseCurrency: string) => {
-    setFetchingRateId(fileId);
-    try {
-      const response = await ExportOrderServices.getLiveExchangeRate(baseCurrency || "USD");
-      if (response && response.rate) {
-        setCiData((prev) => ({
-          ...prev,
-          [fileId]: {
-            ...prev[fileId],
-            exchange_rate: response.rate.toFixed(2),
-          },
-        }));
-        toast.success(`Fetched live rate: 1 ${baseCurrency} = ${response.rate.toFixed(2)} INR`);
-      }
-    } catch (error) {
-      toast.error("Failed to fetch live exchange rate");
-    } finally {
-      setFetchingRateId(null);
-    }
-  };
 
   const handleGenerateCommercialInvoice = async (fileId: number) => {
     setGeneratingCiId(fileId);
@@ -382,9 +361,16 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
                       <FileText className="h-5 w-5 text-orange-600" />
 
                       <div>
-                        <p className="text-sm font-bold">
-                          {f.external_order_number}
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className="text-sm font-bold">
+                            {f.external_order_number}
+                          </p>
+                          {f.currency && (
+                            <span className="px-2 py-0.5 text-xs font-semibold rounded bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
+                              {f.currency.toUpperCase()}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-zinc-500">
                           {f.original_filename}
                         </p>
@@ -529,28 +515,21 @@ const ExportsOrderSection: React.FC<ExportsSectionProps> = ({
 
                         {/* Exchange Rate */}
                         <div className="space-y-1">
-                          <div className="flex items-center justify-between">
-                            <label className="text-[11px] font-bold text-gray-400 uppercase">
-                              Exchange Rate
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() => handleFetchLiveRate(f.id, f.currency || "USD")}
-                              disabled={fetchingRateId === f.id}
-                              className="text-[10px] text-orange-600 hover:text-orange-500 font-bold uppercase tracking-tight flex items-center gap-1 focus:outline-none disabled:opacity-50"
-                            >
-                              {fetchingRateId === f.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <RefreshCw className="h-3 w-3" />
-                              )}
-                              Fetch Live Rate
-                            </button>
-                          </div>
+                          <label className="text-[11px] font-bold text-gray-400 uppercase">
+                            Exchange Rate ({(f.currency || "USD").toUpperCase()} &rarr; INR)
+                          </label>
                           <input
                             type="number"
                             step="0.01"
-                            placeholder="e.g. 94.90"
+                            placeholder={
+                              (f.currency || "").toUpperCase() === "EUR"
+                                ? "e.g. 102.50"
+                                : (f.currency || "").toUpperCase() === "GBP"
+                                ? "e.g. 120.00"
+                                : (f.currency || "").toUpperCase() === "INR"
+                                ? "e.g. 1.00"
+                                : "e.g. 94.90"
+                            }
                             className="w-full bg-white dark:bg-zinc-900 border dark:border-zinc-700 rounded-md px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-orange-500 text-gray-900 dark:text-white"
                             value={ciData[f.id]?.exchange_rate || ""}
                             onChange={(e) =>

@@ -1,0 +1,112 @@
+"use client";
+
+import React, { useState, useEffect } from "react";
+import RmCycleCountDashboardContent from "./RmCycleCountDashboardContent";
+import { CycleCountService } from "@/middleware/services/warehouse/CycleCountService";
+import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { toast } from "sonner";
+
+export default function RmCycleCountPage() {
+  const [batches, setBatches] = useState<any[]>([]);
+  const [loadingBatches, setLoadingBatches] = useState(true);
+  const [selectedBatch, setSelectedBatch] = useState<any | null>(null);
+  const [loadingDetails, setLoadingDetails] = useState(false);
+  const [activeTab, setActiveTab] = useState<"PENDING" | "COMPLETED" | "CLOSED">("PENDING");
+  const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+
+  const fetchBatches = async () => {
+    setLoadingBatches(true);
+    try {
+      const data = await CycleCountService.getRmBatches();
+      setBatches(data);
+    } catch (error: any) {
+      toast.error(error.message || "Error fetching batches");
+    } finally {
+      setLoadingBatches(false);
+    }
+  };
+
+  const fetchLastUploadTime = async () => {
+    try {
+      const res = await InventoryService.getLastUploadTime();
+      if (res && res.last_upload_time) {
+        setLastUploadTime(res.last_upload_time);
+      }
+    } catch (error) {
+      console.error("Error fetching last upload time:", error);
+    }
+  };
+
+  useEffect(() => {
+    fetchBatches();
+    fetchLastUploadTime();
+  }, []);
+
+  const handleSelectBatch = async (id: number) => {
+    setLoadingDetails(true);
+    try {
+      const data = await CycleCountService.getRmBatchDetails(id);
+      setSelectedBatch(data);
+    } catch (err: any) {
+      toast.error(err.message || "Error fetching batch details");
+    } finally {
+      setLoadingDetails(false);
+    }
+  };
+
+  const handleUploadInventory = async (file: File) => {
+    try {
+      toast.info("Uploading inventory via bulk processor...");
+      await InventoryService.postBulkInventory(file);
+      toast.success("Inventory updated and RM cycle count batch created successfully!");
+      fetchBatches();
+      fetchLastUploadTime();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to upload inventory");
+    }
+  };
+
+  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean }) => {
+    try {
+      toast.info("Synchronizing today's RM cycle count batch...");
+      const res = await CycleCountService.postSyncRmTodayBatch(options);
+      toast.success(res.message || "Today's RM batch synchronized!");
+      fetchBatches();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to sync today's batch");
+    }
+  };
+
+  const handleVerifySku = async (sku: string, physicalQty: number) => {
+    if (!selectedBatch) return;
+    try {
+      await CycleCountService.postVerifyRmSku(selectedBatch.id, sku, physicalQty);
+      toast.success(`SKU ${sku} verified & auto-rectified successfully!`);
+      const updated = await CycleCountService.getRmBatchDetails(selectedBatch.id);
+      setSelectedBatch(updated);
+      fetchBatches();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to verify SKU");
+      throw err;
+    }
+  };
+
+  return (
+    <div className="p-6 md:p-8 max-w-[1600px] mx-auto min-h-screen bg-slate-50 dark:bg-slate-900/50">
+      <RmCycleCountDashboardContent
+        batches={batches}
+        loadingBatches={loadingBatches}
+        selectedBatch={selectedBatch}
+        loadingDetails={loadingDetails}
+        onRefreshBatches={fetchBatches}
+        onSelectBatch={handleSelectBatch}
+        onUploadInventory={handleUploadInventory}
+        onSyncTodayBatch={handleSyncTodayBatch}
+        onVerifySku={handleVerifySku}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        lastUploadTime={lastUploadTime}
+      />
+    </div>
+  );
+}

@@ -35,6 +35,16 @@ interface ExportSkuPriceDialogProps {
   onSave: (items: ExportSkuItem[], courierCharges: number) => Promise<boolean>;
 }
 
+const getCurrencySymbol = (curr?: string) => {
+  if (!curr) return "$";
+  const c = curr.toUpperCase().trim();
+  if (c === "USD" || c === "$") return "$";
+  if (c === "EUR" || c === "€") return "€";
+  if (c === "GBP" || c === "£") return "£";
+  if (c === "INR" || c === "₹") return "₹";
+  return curr;
+};
+
 export default function ExportSkuPriceDialog({
   open,
   onClose,
@@ -46,6 +56,7 @@ export default function ExportSkuPriceDialog({
   isLoading = false,
   onSave,
 }: ExportSkuPriceDialogProps) {
+  const currencySymbol = getCurrencySymbol(currency);
   const [items, setItems] = useState<ExportSkuItem[]>([]);
   const [courierCharges, setCourierCharges] = useState<number>(0);
   const [saving, setSaving] = useState(false);
@@ -150,7 +161,7 @@ export default function ExportSkuPriceDialog({
               <div className="grid grid-cols-12 gap-3 px-3 py-2 text-[10px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wider border-b border-gray-100 dark:border-gray-800">
                 <div className="col-span-5">SKU</div>
                 <div className="col-span-2 text-center">Qty</div>
-                <div className="col-span-2 text-center">Price ({currency})</div>
+                <div className="col-span-2 text-center">Price ({currencySymbol})</div>
                 <div className="col-span-2 text-right">Total</div>
                 <div className="col-span-1 text-center"></div>
               </div>
@@ -207,7 +218,7 @@ export default function ExportSkuPriceDialog({
                     <div className="col-span-2">
                       <div className="relative">
                         <span className="absolute inset-y-0 left-0 pl-2 flex items-center text-gray-400 text-xs pointer-events-none">
-                          {currency}
+                          {currencySymbol}
                         </span>
                         <Input
                           type="number"
@@ -231,7 +242,7 @@ export default function ExportSkuPriceDialog({
                     {/* Row Total */}
                     <div className="col-span-2 text-right">
                       <span className="text-sm font-bold text-gray-900 dark:text-white">
-                        {currency}{rowTotal}
+                        {currencySymbol}{rowTotal}
                       </span>
                     </div>
 
@@ -276,7 +287,7 @@ export default function ExportSkuPriceDialog({
                   </label>
                   <div className="relative max-w-[200px]">
                     <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-gray-400 text-sm pointer-events-none">
-                      {currency}
+                      {currencySymbol}
                     </span>
                     <Input
                       type="number"
@@ -307,18 +318,18 @@ export default function ExportSkuPriceDialog({
                 </div>
                 <div className="flex justify-between text-xs text-gray-500 mb-1">
                   <span>Items Subtotal:</span>
-                  <span className="font-semibold">{currency}{itemsTotal.toFixed(2)}</span>
+                  <span className="font-semibold">{currencySymbol}{itemsTotal.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-xs text-gray-500 mb-2">
                   <span className="flex items-center gap-1">
                     <Truck className="w-3 h-3" />
                     Courier Charges:
                   </span>
-                  <span className="font-semibold">{currency}{(courierCharges || 0).toFixed(2)}</span>
+                  <span className="font-semibold">{currencySymbol}{(courierCharges || 0).toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-sm font-black text-orange-700 dark:text-orange-400 border-t border-orange-100 dark:border-orange-800 pt-2 mt-2">
                   <span>GRAND TOTAL:</span>
-                  <span>{currency}{grandTotal.toFixed(2)}</span>
+                  <span>{currencySymbol}{grandTotal.toFixed(2)}</span>
                 </div>
               </div>
             </div>
