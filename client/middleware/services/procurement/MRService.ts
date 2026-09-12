@@ -145,14 +145,19 @@ export class MRService {
   }
 
   // Review PO of an existing MR
-  public static patchPOReview(id: number): CancelablePromise<Array<MR>> {
+  public static patchPOReview(
+    id: number,
+    force: boolean = false,
+  ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/procurement/mr/po-review/${id}`,
+      body: { force },
       errors: {
         500: "Internal Server Error",
         204: "MR ID does not exist",
         403: "PO of MR is not yet created",
+        409: "Vendor has overdue Purchase Orders",
       },
     });
   }

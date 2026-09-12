@@ -53,6 +53,28 @@ export class ManufacturingPlanService {
         });
     }
 
+    public static listActivePlans(location?: string): CancelablePromise<Array<any>> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/list-active-plans",
+            query: { location },
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static listClosedPlans(location?: string): CancelablePromise<Array<any>> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: "/worker/manufacturing-plan/list-closed-plans",
+            query: { location },
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
 
     public static listOpenPlans(location?: string): CancelablePromise<Array<any>> {
         return __request(OpenAPI, {

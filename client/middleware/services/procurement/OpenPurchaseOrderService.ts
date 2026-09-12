@@ -212,4 +212,49 @@ export class OpenPurchaseOrderService {
       },
     });
   }
+
+  // Revise PO Due Date with Tally confirmation
+  public static reviseDueDate(data: {
+    order_number: string;
+    revised_due_date: string;
+    tally_confirmation: boolean;
+    remarks?: string;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/opr/revise-due-date",
+      body: data,
+      errors: {
+        400: "Bad Request",
+        403: "Forbidden",
+        404: "Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Get PO Due Date revision history
+  public static getDueDateHistory(orderNumber: string): CancelablePromise<
+    Array<{
+      id: number;
+      order_number: string;
+      mr_id: number | null;
+      previous_due_date: string | null;
+      revised_due_date: string;
+      changed_by: number;
+      changed_by_name: string | null;
+      changed_by_email: string | null;
+      tally_confirmed: boolean;
+      remarks: string | null;
+      created_at: string;
+    }>
+  > {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/opr/due-date-history/${encodeURIComponent(orderNumber)}`,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

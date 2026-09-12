@@ -8,31 +8,41 @@ import { format } from "date-fns";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 interface DatePickerProps {
-  value: Date | string | undefined;
-  onChange: (date: Date | undefined) => void;
-  placeholder: string;
+  value?: Date | string | undefined;
+  date?: Date | string | undefined;
+  onChange?: (date: Date | undefined) => void;
+  setDate?: (date: Date | undefined) => void;
+  onSelect?: (date: Date | undefined) => void;
+  placeholder?: string;
   disabled?: boolean;
+  className?: string;
 }
 
 export function DatePicker({
   value,
+  date,
   onChange,
-  placeholder,
+  setDate,
+  onSelect,
+  placeholder = "Select date",
   disabled,
+  className,
 }: DatePickerProps) {
   const [open, setOpen] = React.useState(false);
 
-  // Convert string (if any) to Date for Calendar input
+  const actualValue = value ?? date;
+  const handleChange = onChange ?? setDate ?? onSelect;
+
   // Convert string (if any) to Date for Calendar input
   let selectedDate: Date | undefined;
-  if (value) {
-    const tempDate = typeof value === "string" ? new Date(value) : value;
+  if (actualValue) {
+    const tempDate = typeof actualValue === "string" ? new Date(actualValue) : actualValue;
     selectedDate =
       tempDate instanceof Date && !isNaN(tempDate.getTime()) ? tempDate : undefined;
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={`flex flex-col gap-3 ${className || ""}`}>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -54,8 +64,10 @@ export function DatePicker({
             captionLayout="dropdown"
             fromYear={2000}
             toYear={new Date().getFullYear() + 5}
-            onSelect={(date) => {
-              onChange(date ?? undefined);
+            onSelect={(selectedDate) => {
+              if (handleChange) {
+                handleChange(selectedDate ?? undefined);
+              }
               setOpen(false);
             }}
           />

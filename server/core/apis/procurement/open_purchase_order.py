@@ -7,6 +7,7 @@ from core.libs.user_helper import role_required
 from core.models.procurement.open_purchase_order import (
     OpenPurchaseOrder,
     PurchaseOrderRemarks,
+    PODueDateHistory,
 )
 from core.models.procurement.mr import MR
 from core.models.app_settings import AppSettings
@@ -23,9 +24,11 @@ import gc
 import re
 import tempfile
 import json
-from datetime import datetime
+from datetime import datetime, date as dt_date
 from collections import defaultdict
 from flask import jsonify
+from core.models.user.user import User
+from core.libs.helpers import get_ist_now_datetime
 
 from sqlalchemy import or_
 import pytz
@@ -444,12 +447,12 @@ def process_chunk(chunk, batch_size):
             batch_keys = set(zip(batch["__order__"], batch["__item__"]))
             order_numbers_in_batch = {k[0] for k in batch_keys}
 
-            # Single lightweight query: fetch only the 2 PK columns to determine
-            # which keys already exist in the DB. No full ORM objects loaded here.
-            existing_keys_only = (
+            # Single lightweight query: fetch PK columns and revised_due_on
+            existing_records = (
                 db.session.query(
                     OpenPurchaseOrder.order_number,
                     OpenPurchaseOrder.item_name,
+                    OpenPurchaseOrder.revised_due_on,
                 )
                 .filter(
                     OpenPurchaseOrder.is_open == True,
@@ -457,14 +460,17 @@ def process_chunk(chunk, batch_size):
                 )
                 .all()
             )
-            existing_key_set = {
-                (r.order_number.strip().upper(), r.item_name.strip().upper())
-                for r in existing_keys_only
+            existing_map = {
+                (r.order_number.strip().upper(), r.item_name.strip().upper()): r.revised_due_on
+                for r in existing_records
             }
-            del existing_keys_only  # drop lightweight tuples immediately
+            existing_key_set = set(existing_map.keys())
+            del existing_records
 
             rows_to_insert = []
             update_mappings = []
+
+            today = dt_date.today()
 
             # Route each row to insert or update using the key set from the lightweight query.
             # Updates use plain dict mappings — no ORM objects ever loaded into Python.
@@ -499,8 +505,33 @@ def process_chunk(chunk, batch_size):
                     due_val = pd.to_datetime(row["due_on"], errors="coerce")
                     if due_val is not None and not pd.isnull(due_val):
                         mapping["due_on"] = due_val
-                    if pd.notna(row["overdue"]):
-                        mapping["overdue"] = str(row["overdue"])
+
+                    # Intelligent synchronization with revised_due_on:
+                    existing_revised_due = existing_map.get(key)
+                    if existing_revised_due:
+                        due_date_obj = (
+                            due_val.date()
+                            if due_val is not None and not pd.isnull(due_val)
+                            else None
+                        )
+                        if due_date_obj and due_date_obj >= existing_revised_due:
+                            # Tally has been updated to match or exceed the revised date.
+                            # Tally's official due_on is now up to date, so clear revised_due_on.
+                            mapping["revised_due_on"] = None
+                            mapping["overdue"] = (
+                                str(row["overdue"]) if pd.notna(row["overdue"]) else None
+                            )
+                        else:
+                            # Tally file still has the old date, but internal system has a future revised date.
+                            # Keep revised_due_on intact and suppress overdue if not yet expired.
+                            if existing_revised_due >= today:
+                                mapping["overdue"] = None
+                            elif pd.notna(row["overdue"]):
+                                mapping["overdue"] = str(row["overdue"])
+                    else:
+                        if pd.notna(row["overdue"]):
+                            mapping["overdue"] = str(row["overdue"])
+
                     update_mappings.append(mapping)
                 else:
                     # Insert new record
@@ -1292,6 +1323,152 @@ def update_actionable_dates(user_id, user_role, order_number):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"message": str(e)}, 500)
+
+
+@open_purchase_order_resources.route(
+    "/revise-due-date", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def revise_po_due_date(user_id, user_role):
+    """
+    Revise the due date of an open purchase order with mandatory Tally confirmation.
+    Updates OpenPurchaseOrder and matching MR record.
+    """
+    data = request.get_json(silent=True) or {}
+    order_number = data.get("order_number")
+    revised_due_date_str = data.get("revised_due_date")
+    tally_confirmation = data.get("tally_confirmation")
+
+    if not order_number:
+        return APIResponse.respond({"message": "order_number is required"}, 400)
+
+    if not revised_due_date_str:
+        return APIResponse.respond({"message": "revised_due_date is required"}, 400)
+
+    if not tally_confirmation:
+        return APIResponse.respond(
+            {
+                "message": "Please confirm that you will update this due date in Tally as well."
+            },
+            400,
+        )
+
+    try:
+        if isinstance(revised_due_date_str, str):
+            revised_due_date = datetime.strptime(
+                revised_due_date_str[:10], "%Y-%m-%d"
+            ).date()
+        else:
+            return APIResponse.respond(
+                {"message": "Invalid revised_due_date format. Expected YYYY-MM-DD."},
+                400,
+            )
+    except Exception as e:
+        return APIResponse.respond({"message": f"Invalid date format: {str(e)}"}, 400)
+
+    today = dt_date.today()
+    if revised_due_date < today:
+        return APIResponse.respond(
+            {
+                "message": f"Revised due date cannot be in the past ({revised_due_date} < {today})."
+            },
+            400,
+        )
+
+    try:
+        # 1. Update OpenPurchaseOrder rows
+        pos = OpenPurchaseOrder.query.filter_by(order_number=order_number).all()
+        if not pos:
+            return APIResponse.respond(
+                {
+                    "message": f"Purchase order '{order_number}' not found in OpenPurchaseOrder."
+                },
+                404,
+            )
+
+        user = User.get_by_id(user_id)
+        user_email = user.email if user else f"User {user_id}"
+
+        # Capture current effective due date before revision
+        previous_due_date = pos[0].revised_due_on or pos[0].due_on
+
+        for po in pos:
+            po.revised_due_on = revised_due_date
+            po.overdue = None
+
+            # Add audit remark
+            remark_entry = PurchaseOrderRemarks(
+                order_number=po.order_number,
+                item_name=po.item_name,
+                remark=f"Due date revised to {revised_due_date.strftime('%d-%m-%Y')} by {user_email}. Confirmed to update in Tally.",
+                created_at=get_ist_now_datetime(),
+            )
+            db.session.add(remark_entry)
+
+        # 2. Update MR table if matching MR exists
+        mrs = MR.query.filter_by(po_number=order_number).all()
+        for mr in mrs:
+            mr.revised_po_due_date = revised_due_date
+            mr.updated_by = user_id
+            mr.updated_at = get_ist_now_datetime()
+
+        # 3. Create PODueDateHistory record
+        history_record = PODueDateHistory(
+            order_number=order_number,
+            mr_id=mrs[0].id if mrs else None,
+            previous_due_date=previous_due_date,
+            revised_due_date=revised_due_date,
+            changed_by=user_id,
+            tally_confirmed=bool(tally_confirmation),
+            remarks=data.get("remarks")
+            or f"Due date revised to {revised_due_date.strftime('%d-%m-%Y')} with Tally confirmation.",
+            created_at=get_ist_now_datetime(),
+        )
+        db.session.add(history_record)
+
+        db.session.commit()
+
+        # Invalidate caches
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        for mr in mrs:
+            cache.delete(f"mr_{mr.id}")
+
+        return APIResponse.respond(
+            {
+                "message": f"Due date for PO '{order_number}' successfully revised to {revised_due_date.strftime('%d-%m-%Y')}.",
+                "order_number": order_number,
+                "original_due_date": (
+                    pos[0].due_on.strftime("%Y-%m-%d") if pos[0].due_on else None
+                ),
+                "previous_due_date": (
+                    previous_due_date.strftime("%Y-%m-%d")
+                    if previous_due_date
+                    else None
+                ),
+                "revised_due_date": revised_due_date.strftime("%Y-%m-%d"),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@open_purchase_order_resources.route(
+    "/due-date-history/<path:order_number>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def get_po_due_date_history(user_id, user_role, order_number):
+    """Retrieve the revision history of due dates for a purchase order."""
+    history = (
+        PODueDateHistory.query.filter_by(order_number=order_number)
+        .order_by(PODueDateHistory.created_at.desc())
+        .all()
+    )
+    return APIResponse.respond([h.to_dict() for h in history], 200)
 
 
 @open_purchase_order_resources.route("/last_upload_time", methods=["GET"])

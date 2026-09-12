@@ -285,6 +285,11 @@ export const productionNavLinks: NavLink[] = [
     name: "Tally Voucher Dashboard",
     url: "/worker_page/tally-dashboard",
     roles: [1, 2, 3, 4, 5, 7, 10],
+  },
+  {
+    name: "RM Cycle Count",
+    url: "/worker-task-master/rm-cycle-count",
+    roles: [1, 2, 3, 4, 5, 7, 10],
   }
 ];
 
@@ -307,6 +312,11 @@ export const warehouseNavLinks: NavLink[] = [
   {
     name: "Cycle Count",
     url: "/warehouse/cycle-count",
+    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
+  },
+  {
+    name: "RM Cycle Count",
+    url: "/worker-task-master/rm-cycle-count",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
   {

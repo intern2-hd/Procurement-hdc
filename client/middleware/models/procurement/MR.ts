@@ -12,6 +12,7 @@ export type MR = {
   purchase_state: string;
   total_amount: number;
   po_due_date: string;
+  revised_po_due_date?: string;
 
   type: number;
   department: number;
