@@ -258,6 +258,66 @@ def list_plans(user_id, user_role):
     )
 
 
+@Manufacturing_Plan_Routes.route("/list-active-plans", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_active_plans(user_id, user_role):
+    """List active plans (status is not Closed)."""
+    req_user = User.get_by_id(user_id)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, "location", "Ahmedabad")
+
+    query = ManufacturingPlan.query.filter(ManufacturingPlan.status != "closed",ManufacturingPlan.status != "Closed")
+    if location:
+        query = query.filter(ManufacturingPlan.location == location)
+
+    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    return APIResponse.respond(
+        [
+            {
+                "id": p.id,
+                "name": p.plan_name,
+                "month": p.plan_month,
+                "year": p.plan_year,
+                "status": p.status,
+                "created_at": p.created_at.strftime("%Y-%m-%d"),
+            }
+            for p in plans
+        ],
+        200,
+    )
+
+
+@Manufacturing_Plan_Routes.route("/list-closed-plans", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_closed_plans(user_id, user_role):
+    """List closed plans."""
+    req_user = User.get_by_id(user_id)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, "location", "Ahmedabad")
+
+    query = ManufacturingPlan.query.filter(ManufacturingPlan.status == "closed")
+    if location:
+        query = query.filter(ManufacturingPlan.location == location)
+
+    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    return APIResponse.respond(
+        [
+            {
+                "id": p.id,
+                "name": p.plan_name,
+                "month": p.plan_month,
+                "year": p.plan_year,
+                "status": p.status,
+                "created_at": p.created_at.strftime("%Y-%m-%d"),
+            }
+            for p in plans
+        ],
+        200,
+    )
+
+
 @Manufacturing_Plan_Routes.route(
     "/list-open-plans", methods=["GET"], strict_slashes=False
 )

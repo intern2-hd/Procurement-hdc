@@ -244,6 +244,15 @@ def bulk_upload(user_id, user_role):
                 except Exception as ts_err:
                     print(f"Warning: Failed to save Tally upload timestamp: {ts_err}")
 
+                # 4. Automatically sync today's Raw Material Cycle Count batch for 15-day issued materials
+                try:
+                    from core.apis.warehouse.raw_material_cycle_count import sync_rm_cycle_count_batch
+                    sync_res = sync_rm_cycle_count_batch()
+                    if sync_res:
+                        print(f"[RM-CycleCount] Auto-synced batch {sync_res['batch_id']} with {sync_res['items_count']} items.")
+                except Exception as rm_err:
+                    print(f"Warning: Failed to auto-sync RM Cycle Count batch: {rm_err}")
+
             except Exception as e:
                 print(f"Warning: Product stock synchronization failed: {e}")
                 db.session.rollback()

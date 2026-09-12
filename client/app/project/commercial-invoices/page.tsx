@@ -141,6 +141,7 @@ export default function CommercialInvoicesDashboard() {
             <thead className="bg-zinc-50 dark:bg-zinc-800/50 text-zinc-500 dark:text-zinc-400 text-xs uppercase font-semibold">
               <tr>
                 <th className="px-6 py-4 whitespace-nowrap">External Order No</th>
+                <th className="px-6 py-4 whitespace-nowrap">Currency</th>
                 <th className="px-6 py-4 whitespace-nowrap">Invoice Number</th>
                 <th className="px-6 py-4 whitespace-nowrap">Channel</th>
                 <th className="px-6 py-4 whitespace-nowrap">Uploaded At</th>
@@ -150,14 +151,14 @@ export default function CommercialInvoicesDashboard() {
             <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
               {isLoading ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center">
+                  <td colSpan={6} className="px-6 py-12 text-center">
                     <Loader2 className="h-8 w-8 animate-spin text-indigo-500 mx-auto" />
                     <p className="mt-2 text-sm text-zinc-500">Loading invoices...</p>
                   </td>
                 </tr>
               ) : invoices.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-12 text-center">
+                  <td colSpan={6} className="px-6 py-12 text-center">
                     <div className="flex flex-col items-center justify-center">
                       <div className="h-12 w-12 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center mb-3">
                         <FileDown className="h-6 w-6 text-zinc-400" />
@@ -174,6 +175,15 @@ export default function CommercialInvoicesDashboard() {
                   <tr key={inv.id} className="hover:bg-zinc-50 dark:hover:bg-zinc-800/30 transition-colors">
                     <td className="px-6 py-4 font-medium text-zinc-900 dark:text-zinc-100">
                       {inv.external_order_number || "-"}
+                    </td>
+                    <td className="px-6 py-4">
+                      {inv.currency ? (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
+                          {inv.currency.toUpperCase()}
+                        </span>
+                      ) : (
+                        <span className="text-zinc-400">-</span>
+                      )}
                     </td>
                     <td className="px-6 py-4">
                       {inv.commercial_invoice_number ? (

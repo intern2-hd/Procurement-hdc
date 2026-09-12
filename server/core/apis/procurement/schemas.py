@@ -133,6 +133,8 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     location = ma.auto_field()
     payment_terms = ma.auto_field()
     po_number = ma.auto_field()
+    po_due_date = ma.auto_field()
+    revised_po_due_date = ma.auto_field()
     jobwork_out_order_no = ma.auto_field()
     material_out_challan_no = ma.auto_field()
     po_created_date = ma.auto_field()
@@ -520,6 +522,7 @@ class OpenPurchaseOrderSchema(ma.SQLAlchemyAutoSchema):
 
     value = ma.auto_field()
     due_on = ma.auto_field()
+    revised_due_on = ma.auto_field()
     overdue = ma.auto_field()
     is_open = ma.auto_field()
 

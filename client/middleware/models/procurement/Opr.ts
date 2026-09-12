@@ -16,6 +16,7 @@ export type Opr = {
   rate?: number; // nullable
   value?: number; // nullable
   due_on?: string; // or Date, nullable
+  revised_due_on?: string; // nullable
   overdue?: string; // nullable
   is_open: boolean;
   remarks: PurchaseOrderRemark[];

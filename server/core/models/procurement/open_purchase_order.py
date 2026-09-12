@@ -18,6 +18,7 @@ class OpenPurchaseOrder(db.Model):
 
     value = db.Column(db.Float, nullable=True)
     due_on = db.Column(db.Date, nullable=True)
+    revised_due_on = db.Column(db.Date, nullable=True)
     overdue = db.Column(db.String(50), nullable=True)
     is_open = db.Column(db.Boolean, default=True, nullable=False)
 
@@ -85,4 +86,54 @@ class PurchaseOrderRemarks(db.Model):
         )
         db.session.add(purchase_order_remarks)
         db.session.commit()
-        return purchase_order_remarks    
+        return purchase_order_remarks
+
+
+class PODueDateHistory(db.Model):
+    __tablename__ = "po_due_date_history"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
+    order_number = db.Column(db.String(100), nullable=False, index=True)
+    mr_id = db.Column(db.Integer, db.ForeignKey("mr.id"), nullable=True, index=True)
+    previous_due_date = db.Column(db.Date, nullable=True)
+    revised_due_date = db.Column(db.Date, nullable=False)
+    changed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
+    tally_confirmed = db.Column(db.Boolean, default=True, nullable=False)
+    remarks = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(
+        db.DateTime(),
+        default=helpers.get_ist_now,
+        nullable=False,
+    )
+
+    user = db.relationship("User", foreign_keys=[changed_by], lazy="joined")
+
+    def __repr__(self):
+        return f"<PODueDateHistory(order={self.order_number}, revised={self.revised_due_date})>"
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "order_number": self.order_number,
+            "mr_id": self.mr_id,
+            "previous_due_date": (
+                self.previous_due_date.strftime("%Y-%m-%d")
+                if self.previous_due_date
+                else None
+            ),
+            "revised_due_date": (
+                self.revised_due_date.strftime("%Y-%m-%d")
+                if self.revised_due_date
+                else None
+            ),
+            "changed_by": self.changed_by,
+            "changed_by_name": self.user.name if self.user else None,
+            "changed_by_email": self.user.email if self.user else None,
+            "tally_confirmed": self.tally_confirmed,
+            "remarks": self.remarks,
+            "created_at": (
+                self.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                if self.created_at
+                else None
+            ),
+        }

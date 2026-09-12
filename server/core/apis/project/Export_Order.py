@@ -284,6 +284,7 @@ def get_export_file_info(user_id, user_role, ticket_id):
             {
                 "id": record.id,
                 "ticket_id": record.ticket_id,
+                "currency": (record.currency or "USD").upper().strip(),
                 "external_order_number": record.external_order_number,
                 "original_filename": record.file_name,
                 "file_url": get_sas_url(record.file_path_url),
@@ -726,11 +727,9 @@ def generate_exclusive_excel(user_id, user_role, file_id):
         # 2. Get SKUs and Rates
         items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
 
-        # Currency normalization: frontend stores "Eur" but Vinculum expects "EUR"
-        currency_map = {"Eur": "EUR", "USD": "USD", "INR": "INR", "GBP": "GBP"}
-        normalized_currency = currency_map.get(
-            file_record.currency, file_record.currency or "EUR"
-        )
+        # Currency normalization: Vinculum expects standard ISO currency codes (EUR, USD, INR, GBP)
+        raw_currency = (file_record.currency or "USD").upper().strip()
+        normalized_currency = raw_currency if raw_currency in ["EUR", "USD", "INR", "GBP"] else "USD"
 
         # 3. Excel Setup
         wb = Workbook()
@@ -1321,12 +1320,11 @@ def generate_pi_pdf(user_id, user_role, file_id):
         # --- Currency symbol map ---
         currency_symbol_map = {
             "EUR": "\u20ac",  # €
-            "Eur": "\u20ac",
             "USD": "$",
             "GBP": "\u00a3",
             "INR": "\u20b9",
         }
-        currency = file_record.currency or "USD"
+        currency = (file_record.currency or "USD").upper().strip()
         currency_sym = currency_symbol_map.get(currency, currency)
 
         # --- Setup PDF ---
@@ -1973,6 +1971,11 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 file_record.csb_type = data.get("csb_type")
             if "fedex_ewaybill_no" in data:
                 file_record.fedex_ewaybill_no = data.get("fedex_ewaybill_no")
+            if "exchange_rate" in data:
+                val = data.get("exchange_rate")
+                file_record.exchange_rate = (
+                    float(val) if (val is not None and str(val).strip() != "") else None
+                )
             db.session.flush()
 
         ticket_id = file_record.ticket_id
@@ -1993,8 +1996,8 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
         currency_symbol_map = {
             "EUR": "\u20ac",  # €
             "USD": "$",
-            "GBP": "\u00a3",
-            "INR": "\₹",
+            "GBP": "\u00a3",  # £
+            "INR": "\u20b9",  # ₹
         }
         currency = (file_record.currency or "USD").upper().strip()
         currency_sym = currency_symbol_map.get(currency, currency)
@@ -2271,7 +2274,10 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             ],
             [
                 Paragraph(f"GST PAID if any (INR): {total_igst_amount:.2f}", small),
-                Paragraph("SHIPMENT FOB VALUE (USD): Y", small),
+                Paragraph(
+                    f"SHIPMENT FOB VALUE (USD): {'Y' if currency == 'USD' else 'N'}",
+                    small,
+                ),
             ],
         ]
         exporter_mandatory_table = Table(
@@ -2674,6 +2680,7 @@ def get_commercial_invoices(user_id, user_role):
                 response_data.append({
                     "id": file_record.id,
                     "ticket_id": ticket.project_id,
+                    "currency": (file_record.currency or ticket.currency or "USD").upper().strip(),
                     "external_order_number": file_record.external_order_number,
                     "commercial_invoice_number": file_record.commercial_invoice_number,
                     "channel": ticket.channel,
@@ -2683,4 +2690,4 @@ def get_commercial_invoices(user_id, user_role):
 
         return APIResponse.respond(response_data, 200)
     except Exception as e:
-        return HDCoError.server_error(rollback_db=False, error=e)
+        return HDCoError.server_error(rollback_db=False, error=e)

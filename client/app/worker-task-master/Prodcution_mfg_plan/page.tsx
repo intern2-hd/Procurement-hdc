@@ -22,22 +22,35 @@ import CreateMfgPlanForm from "@/components/Production/MFG_components/CreateMfgP
 import useStore from "@/stores/authStore";
 
 export default function ManufacturingPlanPage() {
+  const [activeTab, setActiveTab] = useState("active");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const selectedLocation = useStore((state) => state.selectedLocation);
 
-  // 🗓️ 1. Fetch Existing Plans
+  // 🗓️ 1. Fetch Existing Active Plans
   const {
-    data: plans = [],
-    isLoading: isLoadingPlans,
-    refetch: refetchPlans,
+    data: activePlans = [],
+    isLoading: isLoadingActivePlans,
+    refetch: refetchActivePlans,
   } = useQuery({
-    queryKey: ["mfg-plans", selectedLocation],
-    queryFn: () => ManufacturingPlanService.listPlans(selectedLocation || undefined),
+    queryKey: ["active-mfg-plans", selectedLocation],
+    queryFn: () => ManufacturingPlanService.listActivePlans(selectedLocation || undefined),
     staleTime: 1000 * 60 * 2,
   });
 
-  // 📦 2. Fetch All SKUs (Cached)
+  // 🗓️ 2. Fetch Existing Closed Plans
+  const {
+    data: closedPlans = [],
+    isLoading: isLoadingClosedPlans,
+    refetch: refetchClosedPlans,
+  } = useQuery({
+    queryKey: ["closed-mfg-plans", selectedLocation],
+    queryFn: () => ManufacturingPlanService.listClosedPlans(selectedLocation || undefined),
+    staleTime: 1000 * 60 * 2,
+    enabled: activeTab === "closed",
+  });
+
+  // 📦 3. Fetch All SKUs (Cached)
   const {
     data: products = [],
     isLoading: isLoadingProducts,
@@ -48,10 +61,11 @@ export default function ManufacturingPlanPage() {
     staleTime: 1000 * 60 * 30,
   });
 
-  // 🔍 3. ENHANCED FILTERING LOGIC
-  // We use .toLowerCase() to ensure "Closed", "CLOSED", and "closed" all go to the right tab
-  const activePlans = plans.filter((p: any) => p.status?.toLowerCase() !== "closed");
-  const closedPlans = plans.filter((p: any) => p.status?.toLowerCase() === "closed");
+  const refetchPlans = () => {
+    refetchActivePlans();
+    refetchClosedPlans();
+  };
+  const totalPlansCount = activePlans.length + closedPlans.length;
 
   return (
     <div className="p-6 space-y-6 bg-white min-h-screen animate-in fade-in duration-500">
@@ -109,7 +123,7 @@ export default function ManufacturingPlanPage() {
       </div>
 
       {/* --- TABS SECTION --- */}
-      <Tabs defaultValue="active" className="w-full">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <div className="flex items-center justify-between border-b border-slate-100 pb-2 px-2">
           <TabsList className="bg-transparent border-none p-0 gap-10">
             <TabsTrigger
@@ -134,14 +148,14 @@ export default function ManufacturingPlanPage() {
           <div className="flex items-center gap-3 px-5 py-2.5 bg-slate-50 border border-slate-100 rounded-2xl shadow-inner">
             <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">Global Log Count:</span>
             <span className="text-sm font-black text-slate-800 font-mono">
-              {plans.length}
+              {totalPlansCount}
             </span>
           </div>
         </div>
 
         {/* --- TAB CONTENT --- */}
         <TabsContent value="active" className="mt-8 animate-in slide-in-from-left-4 duration-500">
-          {isLoadingPlans ? (
+          {isLoadingActivePlans ? (
             <div className="space-y-6">
               <Skeleton className="h-28 w-full rounded-[2rem]" />
               <Skeleton className="h-28 w-full rounded-[2rem]" />
@@ -156,7 +170,7 @@ export default function ManufacturingPlanPage() {
         </TabsContent>
 
         <TabsContent value="closed" className="mt-8 animate-in slide-in-from-right-4 duration-500">
-          {isLoadingPlans ? (
+          {isLoadingClosedPlans ? (
             <div className="space-y-6">
               <Skeleton className="h-28 w-full rounded-[2rem]" />
               <Skeleton className="h-28 w-full rounded-[2rem]" />

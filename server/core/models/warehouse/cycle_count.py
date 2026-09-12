@@ -42,7 +42,8 @@ class CycleCountBatch(db.Model):
     __tablename__ = "cycle_count_batches"
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    batch_date = db.Column(db.Date, unique=True, nullable=False, index=True)
+    batch_date = db.Column(db.Date, nullable=False, index=True)
+    batch_type = db.Column(db.String(50), nullable=False, default="FinishedGoods")
     batch_name = db.Column(db.String(100), nullable=False)
     status = db.Column(db.String(50), nullable=False, default="Pending")  # 'Pending', 'Completed'
     created_at = db.Column(
@@ -51,6 +52,12 @@ class CycleCountBatch(db.Model):
         nullable=False,
     )
     completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "batch_date", "batch_type", name="uq_cycle_count_batch_date_type"
+        ),
+    )
 
     # Relationship to batch items
     items = db.relationship(
