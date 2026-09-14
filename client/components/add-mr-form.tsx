@@ -107,6 +107,22 @@ const mrFormSchema = z
     is_advance: z.string().min(1, "Advance Payment selection is required"),
     advance_bifurcation: z.any(),
 
+    // Quality and Return Terms
+    apply_quality_return_terms: z.boolean().default(false),
+    quality_return_terms: z
+      .object({
+        return_allowed: z.boolean().default(true),
+        replacement_allowed: z.boolean().default(true),
+        replacement_days_limit: z.coerce.number().optional(),
+        fault_tolerance_percentage: z.coerce.number().optional(),
+        transport_cost_responsibility: z
+          .enum(["VENDOR", "COMPANY", "SPLIT"])
+          .default("VENDOR"),
+        vendor_transport_percentage: z.coerce.number().optional(),
+        company_transport_percentage: z.coerce.number().optional(),
+      })
+      .optional(),
+
     grn: z.boolean().optional(),
 
     sku_bifurcation: z
@@ -380,6 +396,16 @@ export default function AddMRForm({
     po_due_date: undefined,
     purchase_state: "",
     payment_terms: "",
+    apply_quality_return_terms: false,
+    quality_return_terms: {
+      return_allowed: true,
+      replacement_allowed: true,
+      replacement_days_limit: undefined,
+      fault_tolerance_percentage: undefined,
+      transport_cost_responsibility: "VENDOR",
+      vendor_transport_percentage: undefined,
+      company_transport_percentage: undefined,
+    },
     is_advance: "",
     advance_bifurcation: [defaultAdvanceItem],
     sku_bifurcation: [defaultSkuItem],
@@ -1169,6 +1195,263 @@ export default function AddMRForm({
               ))}
             </div>
           )}
+
+          {/* Quality and Return Terms Section */}
+          <div className="p-4 border border-gray-300 dark:border-gray-700 rounded-lg space-y-4 bg-gray-50/50 dark:bg-gray-900/30">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
+                Quality and Return Terms
+              </h3>
+              <FormField
+                control={form.control}
+                name="apply_quality_return_terms"
+                render={({ field }) => (
+                  <FormItem className="flex items-center space-x-3 space-y-0">
+                    <FormLabel className="font-medium text-sm text-gray-700 dark:text-gray-300">
+                      Apply Quality & Return Terms?
+                    </FormLabel>
+                    <Select
+                      onValueChange={(val) => field.onChange(val === "true")}
+                      value={field.value ? "true" : "false"}
+                    >
+                      <FormControl>
+                        <SelectTrigger className="w-[120px]">
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="true">Yes</SelectItem>
+                        <SelectItem value="false">No</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FormItem>
+                )}
+              />
+            </div>
+            
+            {form.watch("apply_quality_return_terms") && (
+              <div className="space-y-4 pt-2 border-t border-gray-200 dark:border-gray-800">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Question 1: Return Allowed */}
+                  <FormField
+                    control={form.control}
+                    name="quality_return_terms.return_allowed"
+                    render={({ field }) => (
+                      <FormItem className="space-y-1.5">
+                        <FormLabel className="required font-medium">Return allowed?</FormLabel>
+                        <Select
+                          onValueChange={(val) => {
+                            const isTrue = val === "true";
+                            field.onChange(isTrue);
+                            if (!isTrue) {
+                              form.setValue("quality_return_terms.replacement_allowed", false);
+                            }
+                          }}
+                          value={field.value ? "true" : "false"}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select Return policy" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="true">Yes (Return Allowed)</SelectItem>
+                            <SelectItem value="false">No (Return Not Allowed)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {!field.value && (
+                          <div className="text-xs font-semibold text-amber-700 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 p-2 rounded border border-amber-200 dark:border-amber-800">
+                            No return process — Debit note only
+                          </div>
+                        )}
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  {/* Question 2: Replacement Allowed */}
+                  <FormField
+                    control={form.control}
+                    name="quality_return_terms.replacement_allowed"
+                    render={({ field }) => (
+                      <FormItem className="space-y-1.5">
+                        <FormLabel className="required font-medium">Replacement allowed?</FormLabel>
+                        <Select
+                          disabled={!form.watch("quality_return_terms.return_allowed")}
+                          onValueChange={(val) => field.onChange(val === "true")}
+                          value={
+                            !form.watch("quality_return_terms.return_allowed")
+                              ? "false"
+                              : field.value
+                              ? "true"
+                              : "false"
+                          }
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select Replacement policy" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="true">Yes (Replacement Allowed)</SelectItem>
+                            <SelectItem value="false">No (Replacement Not Allowed)</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {form.watch("quality_return_terms.return_allowed") && !field.value && (
+                          <div className="text-xs font-semibold text-orange-700 bg-orange-50 dark:bg-orange-950/40 dark:text-orange-300 p-2 rounded border border-orange-200 dark:border-orange-800">
+                            Refund or credit — No item exchange
+                          </div>
+                        )}
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Replacement Conditions & Transport Cost */}
+                {form.watch("quality_return_terms.return_allowed") &&
+                  form.watch("quality_return_terms.replacement_allowed") && (
+                    <div className="space-y-4 pt-2 border-t border-gray-200 dark:border-gray-800">
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        {/* Replacement Days Limit */}
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.replacement_days_limit"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium">Replacement Days Limit</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type="number"
+                                  placeholder="e.g. 7, 15, 30 days"
+                                  {...field}
+                                  value={field.value ?? ""}
+                                  onChange={(e) =>
+                                    field.onChange(
+                                      e.target.value ? Number(e.target.value) : undefined
+                                    )
+                                  }
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        {/* Fault Tolerance % */}
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.fault_tolerance_percentage"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium">Fault Tolerance %</FormLabel>
+                              <FormControl>
+                                <Input
+                                  type="number"
+                                  step="0.1"
+                                  placeholder="e.g. 0%, 2%, 5%"
+                                  {...field}
+                                  value={field.value ?? ""}
+                                  onChange={(e) =>
+                                    field.onChange(
+                                      e.target.value ? Number(e.target.value) : undefined
+                                    )
+                                  }
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
+                        {/* Transport Cost Responsibility */}
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.transport_cost_responsibility"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium">Transport Cost Responsibility</FormLabel>
+                              <Select
+                                onValueChange={field.onChange}
+                                value={field.value || "VENDOR"}
+                              >
+                                <FormControl>
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select Responsibility" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value="VENDOR">VENDOR</SelectItem>
+                                  <SelectItem value="COMPANY">COMPANY</SelectItem>
+                                  <SelectItem value="SPLIT">SPLIT</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
+
+                      {/* SPLIT percentage options */}
+                      {form.watch("quality_return_terms.transport_cost_responsibility") === "SPLIT" && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3 bg-blue-50/50 dark:bg-blue-950/20 rounded border border-blue-200 dark:border-blue-800">
+                          <FormField
+                            control={form.control}
+                            name="quality_return_terms.vendor_transport_percentage"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="font-medium">Vendor Transport %</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.1"
+                                    placeholder="e.g. 50%"
+                                    {...field}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? Number(e.target.value) : undefined
+                                      )
+                                    }
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+
+                          <FormField
+                            control={form.control}
+                            name="quality_return_terms.company_transport_percentage"
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel className="font-medium">Company Transport %</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type="number"
+                                    step="0.1"
+                                    placeholder="e.g. 50%"
+                                    {...field}
+                                    value={field.value ?? ""}
+                                    onChange={(e) =>
+                                      field.onChange(
+                                        e.target.value ? Number(e.target.value) : undefined
+                                      )
+                                    }
+                                  />
+                                </FormControl>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+              </div>
+            )}
+          </div>
+
           {/* SKU Bifurcation Section */}
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

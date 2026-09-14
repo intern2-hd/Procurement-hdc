@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
 import { Download, X } from "lucide-react";
 
 interface BeforeInstallPromptEvent extends Event {
@@ -65,7 +66,8 @@ export function PwaInstallBanner() {
     setTimeout(() => setIsVisible(false), 300);
   };
 
-  if (!isVisible || isInstalled) return null;
+  const pathname = usePathname();
+  if (!isVisible || isInstalled || pathname?.startsWith("/vendor-terms")) return null;
 
   return (
     <div

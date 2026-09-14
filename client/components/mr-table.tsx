@@ -2,7 +2,7 @@ import { ColumnDef, HeaderContext } from "@tanstack/react-table";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
 import { MR as BaseMR } from "@/middleware/models/procurement/MR";
-import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2 } from "lucide-react";
+import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2, Clock, XCircle, ExternalLink } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PoReceivedDialog } from "./PoReceivedDialog";
@@ -13,6 +13,7 @@ export type MR = BaseMR & {
   po_drive_id: string | null; // Necessary for checking if PO is released
   vendor_name?: string;
   vendor_phone?: string;
+  terms_status?: string;
 };
 
 // Function to sort columns by clicking on headers
@@ -123,6 +124,103 @@ const renderVendorInformedCell = (
   return (
     <div className="flex justify-center text-gray-400 italic text-[10px]">
       Waiting for Release
+    </div>
+  );
+};
+
+const renderTermsStatusCell = (row: { original: MR }) => {
+  const mr = row.original;
+  const qTerms = mr.quality_return_terms;
+  const hasTerms = !!mr.apply_quality_return_terms || !!qTerms;
+
+  if (!hasTerms) {
+    return (
+      <div className="flex items-center justify-center">
+        <span className="text-gray-400 text-xs">—</span>
+      </div>
+    );
+  }
+
+  const status = qTerms?.status || "Pending";
+
+  if (status === "Vendor Accepted") {
+    return (
+      <div className="flex flex-col items-center justify-center gap-0.5">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
+          <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+          Accepted
+        </span>
+        {qTerms?.approval_token && (
+          <a
+            href={`/vendor-terms/${qTerms.approval_token}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+            title="View Terms"
+          >
+            View
+            <ExternalLink className="h-2.5 w-2.5" />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  if (status === "Vendor Rejected") {
+    return (
+      <div
+        className="flex flex-col items-center justify-center gap-0.5"
+        title={qTerms?.vendor_rejection_reason || "Rejected by vendor"}
+      >
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30 cursor-help">
+          <XCircle className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+          Rejected
+        </span>
+        {qTerms?.vendor_rejection_reason && (
+          <span className="text-[9px] text-rose-600 dark:text-rose-400 max-w-[90px] truncate text-center font-medium">
+            {qTerms.vendor_rejection_reason}
+          </span>
+        )}
+        {qTerms?.approval_token && (
+          <a
+            href={`/vendor-terms/${qTerms.approval_token}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+            title="View Terms"
+          >
+            View
+            <ExternalLink className="h-2.5 w-2.5" />
+          </a>
+        )}
+      </div>
+    );
+  }
+
+  // Pending State
+  return (
+    <div className="flex flex-col items-center justify-center gap-0.5">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+        <Clock className="h-3 w-3 text-amber-600 dark:text-amber-400" />
+        Pending
+      </span>
+      {qTerms?.approval_token ? (
+        <a
+          href={`/vendor-terms/${qTerms.approval_token}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+          title="Open Vendor Approval Page"
+        >
+          View
+          <ExternalLink className="h-2.5 w-2.5" />
+        </a>
+      ) : (
+        <span className="text-[9px] text-gray-400 italic">Not issued</span>
+      )}
     </div>
   );
 };
@@ -311,6 +409,11 @@ const getColumns = (
         />
       );
     },
+  },
+  {
+    accessorKey: "terms_status",
+    header: "Terms Status",
+    cell: ({ row }) => renderTermsStatusCell(row),
   },
   {
     accessorKey: "vendor_informed",

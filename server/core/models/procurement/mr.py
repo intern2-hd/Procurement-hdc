@@ -29,6 +29,9 @@ class MR(db.Model):
     amount_bifurcations = db.relationship(
         "AmountBifurcation", backref="mr", cascade="all, delete-orphan"
     )
+    quality_return_terms = db.relationship(
+        "QualityReturnTerms", backref="mr", uselist=False, cascade="all, delete-orphan"
+    )
 
     purchase_state = db.Column(db.String(100), nullable=False)
     total_amount = db.Column(db.Float, nullable=False)
@@ -96,12 +99,16 @@ class MR(db.Model):
     )
     grn = db.Column(db.Boolean, nullable=False, default=True)
 
+    # Quality and Return Terms
+    apply_quality_return_terms = db.Column(db.Boolean, nullable=False, default=False)
+
     @classmethod
     def get_by_id(cls, id):
         return (
             cls.query.options(
                 selectinload(cls.advances),
                 selectinload(cls.amount_bifurcations),
+                selectinload(cls.quality_return_terms),
                 selectinload(cls.vendor),
             )
             .filter(cls.id == id)
@@ -320,6 +327,7 @@ class MR(db.Model):
             .outerjoin(VendorAlias, VendorAlias.id == cls.vendor_code)
             .outerjoin(OwnerAlias, OwnerAlias.id == cls.owner)
             .outerjoin(MRType, MRType.id == cls.type)
+            .options(selectinload(cls.quality_return_terms))
         )
 
         if only_new:

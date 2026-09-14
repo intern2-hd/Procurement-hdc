@@ -47,6 +47,7 @@ def po_release_mail(
     vendor_email=None,
     po_filepath=None,
     challan_path=None,
+    quality_terms_link=None,
 ):
     mail = setup_mail()
 
@@ -66,6 +67,15 @@ def po_release_mail(
         <p>
             <b>Material Out Challan:</b><br>
             <a href="{challan_url}">Download Challan</a>
+        </p>
+        """
+
+    if quality_terms_link:
+        mail_body += f"""
+        <p>
+            <b>Quality & Return Terms:</b><br>
+            Quality & Return Terms have been issued for PO Requisition <b>{po_number}</b> by HairDramaCo.<br>
+            Review & approval link: <a href="{quality_terms_link}">{quality_terms_link}</a>
         </p>
         """
 
@@ -108,6 +118,30 @@ def po_release_mail(
         if is_job_work and challan_url:
             vendor_mail_body += """
             <p>Additionally, please find the Material Out Challan attached.</p>
+            """
+
+        if quality_terms_link:
+            vendor_mail_body += f"""
+            <div style="margin-top: 16px; padding: 14px 18px; border-left: 4px solid #7C3AED; background-color: #f9f7ff; border-radius: 4px; font-family: sans-serif;">
+                <p style="margin: 0 0 8px 0; font-size: 15px; font-weight: bold; color: #5B21B6;">
+                    Quality & Return Terms Acknowledgement Required
+                </p>
+                <p style="margin: 0 0 12px 0; font-size: 14px; line-height: 1.5; color: #1F2937;">
+                    Quality & Return Terms have been issued for PO Requisition <b>{po_number}</b> by HairDramaCo.
+                    Please review the terms including return policy, replacement conditions, and fault tolerance, and confirm your acceptance or rejection here:
+                </p>
+                <p style="margin: 0 0 12px 0;">
+                    <a href="{quality_terms_link}" style="display: inline-block; padding: 10px 20px; background-color: #7C3AED; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px;">
+                        Review Quality & Return Terms
+                    </a>
+                </p>
+                <p style="margin: 0 0 8px 0; font-size: 13px; color: #4B5563;">
+                    Link: <a href="{quality_terms_link}" style="color: #7C3AED;">{quality_terms_link}</a>
+                </p>
+                <p style="margin: 0; font-size: 13px; font-weight: bold; color: #DC2626;">
+                    Your response is required to proceed.
+                </p>
+            </div>
             """
 
         vendor_mail_body += """
