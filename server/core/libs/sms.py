@@ -144,7 +144,7 @@ def send_payment_notification(
 
 
 def send_operations_report_whatsapp(
-    phone_numbers=("8660043836", "7016898637", "971501247643"),
+    phone_numbers=("8660043836", "7016898637"),
     image_url=None,
     period="",
     template_name="operation_report",

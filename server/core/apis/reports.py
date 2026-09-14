@@ -11,7 +11,9 @@
 #   - GE Crossed 48H SLA with per-ticket detail & stage breakdown
 #   - GE All Stage Summary
 
-from flask import Blueprint, request
+from flask import Blueprint, request, current_app
+import threading
+import logging
 from flask_mail import Mail, Message
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import or_
@@ -364,6 +366,36 @@ def _collect_report_data(start_dt: datetime.datetime, end_dt: datetime.datetime)
     for qcb in qc_batches:
         ge_qc_map[qcb.gate_entry_id].append(qcb)
 
+    ge_pb_pending = 0
+    for ge in gate_entries:
+        if not ge.is_inward:
+            continue
+        is_closed = ge.status.lower() == "closed" or ge.closed_at is not None
+        if is_closed:
+            continue
+
+        ge_qcs = ge_qc_map.get(ge.id, [])
+        qc_done_at = max((q.end_time for q in ge_qcs if q.end_time), default=None)
+        if not qc_done_at and ge.qc_completed:
+            qc_done_at = ge.updated_at
+
+        is_qc = ge.is_qc_required if ge.is_qc_required is not None else True
+
+        grn_done = (
+            ge.grn_done_at is not None
+            or bool(ge.grn_number)
+            or ge.is_grn_required is False
+            or ge.status in ["grn_done", "pending_pb"]
+        )
+        qc_done = (not is_qc) or (qc_done_at is not None or ge.qc_completed is True)
+        pb_done = (
+            ge.purchase_booking_done_at is not None
+            or bool(ge.purchase_booking_number)
+        )
+
+        if grn_done and qc_done and not pb_done:
+            ge_pb_pending += 1
+
     ge_seconds          = []
     ge_within_seconds   = []
     ge_crossed_seconds  = []
@@ -497,6 +529,7 @@ def _collect_report_data(start_dt: datetime.datetime, end_dt: datetime.datetime)
         "outward":        ge_out,
         "closed":         ge_closed,
         "pending":        ge_pending,
+        "pb_pending":     ge_pb_pending,
         "within_count":   ge_within_count,
         "within_avg":     _fmt_sec(sum(ge_within_seconds) / len(ge_within_seconds)) if ge_within_seconds else "N/A",
         "within_min":     _fmt_sec(min(ge_within_seconds)) if ge_within_seconds else "N/A",
@@ -1374,6 +1407,180 @@ def _collect_overdue_po_summary() -> dict:
     }
 
 
+def _collect_pendency_kpis() -> dict:
+    """
+    Collects order pendency KPI metrics across aging buckets, available stock, gap, and tickets.
+    Matches logic in /api/pendency/summary (pendency.py).
+    """
+    from sqlalchemy import text
+    from core.models.Project.pendency import OrderSku
+    from core.models.product.product import Product, ProcurementType, ProductProcurementType
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+
+    order_sku_table = OrderSku.__tablename__
+    product_table = Product.__tablename__
+    procurement_type_table = ProcurementType.__tablename__
+    product_procurement_type_table = ProductProcurementType.__tablename__
+    ticket_table = Ticket.__tablename__
+    ticket_sku_table = TicketSku.__tablename__
+
+    sql_query = text(
+        f"""
+WITH product_types_cte AS (
+    SELECT
+        prod.sku,
+        prod.id AS product_id,
+        STRING_AGG(pt.name, ', ' ORDER BY pt.name) AS aggregated_procurement_types
+    FROM
+        {product_table} AS prod
+    LEFT JOIN
+        {product_procurement_type_table} AS ppt ON prod.id = ppt.product_id
+    LEFT JOIN
+        {procurement_type_table} AS pt ON ppt.procurement_type_id = pt.id
+    GROUP BY
+        prod.sku, prod.id
+),
+ticket_summary_cte AS (
+    SELECT
+        ts.sku_id,
+        SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.qty ELSE 0 END) AS total_pendency_ticket_qty,
+        SUM(CASE WHEN t.ticket_type = 'Pendency' THEN ts.completion_qty ELSE 0 END) AS total_pendency_completed_qty,
+        SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.qty ELSE 0 END) AS total_inventory_ticket_qty,
+        SUM(CASE WHEN t.ticket_type = 'Inventory' THEN ts.completion_qty ELSE 0 END) AS total_inventory_completed_qty
+    FROM
+        {ticket_sku_table} AS ts
+    JOIN
+        {ticket_table} AS t ON ts.ticket_id = t.project_id
+    WHERE
+        t.ticket_type IN ('Pendency', 'Inventory')
+        AND t.status NOT IN ('Completed', 'Cancelled')
+        AND t.parent_id IS NULL
+    GROUP BY
+        ts.sku_id
+),
+order_with_age AS (
+    SELECT
+        p.*,
+        (EXTRACT(DAY FROM NOW() - p.order_date))::int AS age_days
+    FROM
+        {order_sku_table} p
+    WHERE
+        p.app_status != 'Closed'
+)
+SELECT
+    p.sku,
+    pt_cte.aggregated_procurement_types AS procurement_types,
+    COALESCE(prod.available_stock, NULL) AS available_qty,
+    prod.name,
+    prod.image_url,
+
+    SUM(CASE WHEN p.priority_flag = TRUE THEN p.open_qty ELSE 0 END) AS priority_qty,
+
+    SUM(CASE WHEN p.age_days > 45 THEN p.open_qty ELSE 0 END) AS days_gt_45,
+
+    SUM(CASE WHEN p.age_days BETWEEN 21 AND 45 THEN p.open_qty ELSE 0 END) AS days_21_45,
+
+    SUM(CASE WHEN p.age_days BETWEEN 11 AND 20 THEN p.open_qty ELSE 0 END) AS days_11_20,
+
+    SUM(CASE WHEN p.age_days BETWEEN 5 AND 10 THEN p.open_qty ELSE 0 END) AS days_5_10,
+
+    SUM(CASE WHEN p.age_days < 5 THEN p.open_qty ELSE 0 END) AS days_lt_5,
+
+    SUM(p.open_qty) AS grand_total,
+
+    COALESCE(tsc.total_pendency_ticket_qty, 0) AS total_pendency_ticket_qty,
+    COALESCE(tsc.total_pendency_completed_qty, 0) AS total_pendency_completed_qty,
+    COALESCE(tsc.total_inventory_ticket_qty, 0) AS total_inventory_ticket_qty,
+    COALESCE(tsc.total_inventory_completed_qty, 0) AS total_inventory_completed_qty
+
+FROM
+    order_with_age p
+LEFT JOIN
+    {product_table} prod ON p.sku = prod.sku
+LEFT JOIN
+    product_types_cte pt_cte ON prod.sku = pt_cte.sku
+LEFT JOIN
+    ticket_summary_cte tsc ON pt_cte.product_id = tsc.sku_id
+
+GROUP BY
+    p.sku,
+    pt_cte.aggregated_procurement_types,
+    prod.available_stock,
+    prod.name,
+    prod.image_url,
+    tsc.total_pendency_ticket_qty,
+    tsc.total_pendency_completed_qty,
+    tsc.total_inventory_ticket_qty,
+    tsc.total_inventory_completed_qty
+"""
+    )
+
+    result = db.session.execute(sql_query).fetchall()
+
+    priority_qty = 0
+    days_gt_45 = 0
+    days_21_45 = 0
+    days_11_20 = 0
+    days_5_10 = 0
+    days_lt_5 = 0
+    grand_total = 0
+    available_qty = 0
+    gap_qty = 0
+    total_pendency_ticket_qty = 0
+    total_pendency_completed_qty = 0
+    total_inventory_ticket_qty = 0
+    total_inventory_completed_qty = 0
+
+    for row in result:
+        d = row._asdict()
+        row_priority = int(d.get("priority_qty") or 0)
+        row_gt_45 = int(d.get("days_gt_45") or 0)
+        row_21_45 = int(d.get("days_21_45") or 0)
+        row_11_20 = int(d.get("days_11_20") or 0)
+        row_5_10 = int(d.get("days_5_10") or 0)
+        row_lt_5 = int(d.get("days_lt_5") or 0)
+        row_grand = int(d.get("grand_total") or 0)
+        row_avail = int(d.get("available_qty") or 0)
+        row_pen_t_qty = int(d.get("total_pendency_ticket_qty") or 0)
+        row_pen_c_qty = int(d.get("total_pendency_completed_qty") or 0)
+        row_inv_t_qty = int(d.get("total_inventory_ticket_qty") or 0)
+        row_inv_c_qty = int(d.get("total_inventory_completed_qty") or 0)
+
+        priority_qty += row_priority
+        days_gt_45 += row_gt_45
+        days_21_45 += row_21_45
+        days_11_20 += row_11_20
+        days_5_10 += row_5_10
+        days_lt_5 += row_lt_5
+        grand_total += row_grand
+        available_qty += row_avail
+        total_pendency_ticket_qty += row_pen_t_qty
+        total_pendency_completed_qty += row_pen_c_qty
+        total_inventory_ticket_qty += row_inv_t_qty
+        total_inventory_completed_qty += row_inv_c_qty
+
+        row_gap = row_grand - row_avail - row_pen_t_qty + row_pen_c_qty
+        if row_gap > 0:
+            gap_qty += int(row_gap)
+
+    return {
+        "priority_qty": priority_qty,
+        "days_gt_45": days_gt_45,
+        "days_21_45": days_21_45,
+        "days_11_20": days_11_20,
+        "days_5_10": days_5_10,
+        "days_lt_5": days_lt_5,
+        "grand_total": grand_total,
+        "available_qty": available_qty,
+        "gap_qty": gap_qty,
+        "total_pendency_ticket_qty": total_pendency_ticket_qty,
+        "total_pendency_completed_qty": total_pendency_completed_qty,
+        "total_inventory_ticket_qty": total_inventory_ticket_qty,
+        "total_inventory_completed_qty": total_inventory_completed_qty,
+    }
+
+
 APP_BASE_URL = os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
 
 
@@ -1423,6 +1630,7 @@ def send_procurement_dashboard_report():
         content_tickets     = _collect_content_ticket_kpis(start_dt, end_dt)
         qc_kpis             = _collect_qc_kpis(start_dt, end_dt)
         production_insights = _collect_production_insights(start_dt, end_dt)
+        pendency_kpis       = _collect_pendency_kpis()
         pr      = report["pr"]
         ge      = report["ge"]
 
@@ -1431,9 +1639,9 @@ def send_procurement_dashboard_report():
             "vivek.pawar@hairdramacompany.com",
             "priyanka@hairdramacompany.com",
             "shiva@hairdramacompany.com",
-            "dhruvinvirani07@gmail.com"
+            "utsav@hairdramacompany.com"
         ]
-        ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com", "dhruvinvirani07@gmail.com"}
+        ceo_founder_emails = {"vivek.pawar@hairdramacompany.com", "priyanka@hairdramacompany.com", "shiva@hairdramacompany.com", "utsav@hairdramacompany.com"}
         kpi_recipients = [r for r in recipients if r in ceo_founder_emails]
         detailed_recipients = [r for r in recipients if r not in ceo_founder_emails]
 
@@ -1450,6 +1658,7 @@ def send_procurement_dashboard_report():
             "ge_bottleneck":      ge["crossed_worst_avg"],
             "ge_inward":          ge["inward"],
             "ge_closed":          ge["closed"],
+            "ge_pb_pending":      ge["pb_pending"],
             "ge_overall_avg":     ge["overall_avg"],
             "ge_crossed_count":   ge["crossed_count"],
             "pending_prs":        pending["pending_prs"],
@@ -1460,6 +1669,7 @@ def send_procurement_dashboard_report():
             "content_tickets":    content_tickets,
             "qc_kpis":            qc_kpis,
             "production_insights": production_insights,
+            "pendency_kpis":      pendency_kpis,
         }
 
         # Render and send KPI version (for CEO/founders)
@@ -1477,11 +1687,10 @@ def send_procurement_dashboard_report():
         #     )
 
         # ── WhatsApp / Screenshot background thread ────────────────────────────
-        import threading
-        import logging
-        from flask import current_app
-
         _app = current_app._get_current_object()
+        # Capture request.url_root here (before the background thread runs) —
+        # same pattern as mr.py PO release so the image URL reflects the real server root.
+        _url_root = request.url_root
 
         def _save_screenshot_bg():
             with _app.app_context():
@@ -1489,13 +1698,14 @@ def send_procurement_dashboard_report():
                     # ── PRODUCTION: generate screenshot and send via temp URL ──
                     screenshot_info = save_procurement_report_screenshot(
                         template_type="kpi",
+                        url_root=_url_root,
                         **report_context
                     )
                     image_url = screenshot_info.get("public_url") if isinstance(screenshot_info, dict) else None
 
                     if image_url:
                         send_operations_report_whatsapp(
-                            phone_numbers=["8660043836", "7016898637", "971501247643"],
+                            phone_numbers=["8660043836", "7016898637"],
                             image_url=image_url,
                             period=period_label,
                             template_name="operation_report",
@@ -1573,6 +1783,7 @@ def send_procurement_dashboard_report():
                     "inward":       ge["inward"],        # COUNT(*) in period
                     "closed":       ge["closed"],        # status='closed' AND updated_at IN period
                     "pending":      len(pending["pending_ges"]),  # status != 'closed', all-time
+                    "purchase_booking_pending": ge["pb_pending"], # inward in period, GRN/QC done, PB pending
                     "crossed_48h":  ge["crossed_count"], # pending AND NOW()-created_at > 48h
                     "avg_end_to_end": ge["overall_avg"],
                 },
@@ -1625,6 +1836,25 @@ def send_procurement_dashboard_report():
                     "highest_variance_pct":   production_insights["highest_variance_pct"],  # MAX abs((issued-bom)/bom)*100
                     "highest_variance_is_over": production_insights["highest_variance_is_over"],
                     "unresolved_total":        production_insights["unresolved_total"],     # all-time unresolved
+                },
+
+                # ── Order Pendency Summary ────────────────────────────────
+                # table: order_skus JOIN products JOIN ticket_skus
+                # scope: order_skus.app_status != 'Closed'
+                "pendency_summary": {
+                    "priority_qty":                pendency_kpis["priority_qty"],
+                    "days_gt_45":                  pendency_kpis["days_gt_45"],
+                    "days_21_45":                  pendency_kpis["days_21_45"],
+                    "days_11_20":                  pendency_kpis["days_11_20"],
+                    "days_5_10":                   pendency_kpis["days_5_10"],
+                    "days_lt_5":                   pendency_kpis["days_lt_5"],
+                    "grand_total":                 pendency_kpis["grand_total"],
+                    "available_qty":               pendency_kpis["available_qty"],
+                    "gap_qty":                     pendency_kpis["gap_qty"],
+                    "total_pendency_ticket_qty":    pendency_kpis["total_pendency_ticket_qty"],
+                    "total_pendency_completed_qty": pendency_kpis["total_pendency_completed_qty"],
+                    "total_inventory_ticket_qty":   pendency_kpis["total_inventory_ticket_qty"],
+                    "total_inventory_completed_qty": pendency_kpis["total_inventory_completed_qty"],
                 },
             },
             200,
