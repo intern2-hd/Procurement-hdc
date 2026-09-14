@@ -1,5 +1,7 @@
 import io
 import os
+import secrets
+from datetime import timedelta, datetime
 from uuid import uuid4
 import time
 import threading
@@ -37,12 +39,16 @@ from core.libs.one_drive import (
 )
 from flask import send_file
 from core.libs.response import APIResponse
-from core.libs.sms import po_release_sms
+from core.libs.sms import po_release_sms, send_quality_terms_approval_link
 from core.libs.user_helper import role_required
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.payment import POAdvance
 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
 from core.models.procurement.mr import MR
+from core.models.procurement.quality_return_terms import (
+    QualityReturnTerms,
+    TransportCostResponsibilityEnum,
+)
 from core.models.procurement.job_work import JobWork
 from core.models.procurement.payment import Payment
 from datetime import date as dt_date
@@ -68,16 +74,30 @@ from .schemas import mr_schema, mrs_schema, mr_light_schema
 
 mr_resources = Blueprint("mr_resources", __name__)
 
+try:
+    with app.app_context():
+        with db.engine.connect() as _conn:
+            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS apply_quality_return_terms BOOLEAN DEFAULT FALSE;"))
+            _conn.commit()
+except Exception as _db_err:
+    logging.warning(f"Auto-migration notice for mr table: {_db_err}")
+
 
 def extract_supplier_name(text):
     lines = [l.strip() for l in text.splitlines() if l.strip()]
 
     for i, line in enumerate(lines):
-        if "Supplier" in line and "Bill" in line:
+        line_upper = line.upper()
+        if (
+            ("SUPPLIER" in line_upper and "BILL" in line_upper)
+            or "VENDOR" in line_upper
+            or "PARTY NAME" in line_upper
+            or "BILL TO" in line_upper
+            or "SUPPLIER NAME" in line_upper
+        ):
             # Take ONLY the very next non-empty line
             if i + 1 < len(lines):
                 return lines[i + 1]
-            return None
 
     return None
 
@@ -107,6 +127,9 @@ def is_extraction_confident(po, vendor):
 
 
 def is_partial_vendor_match(pdf_vendor, db_vendor):
+    if not pdf_vendor or not db_vendor:
+        return False
+
     pdf_parts = pdf_vendor.split()
     db_parts = db_vendor.split()
 
@@ -125,43 +148,98 @@ def is_partial_vendor_match(pdf_vendor, db_vendor):
 
 
 def extract_po_and_vendor_from_pdf(filepath):
-    images = convert_from_path(filepath, dpi=200, first_page=1, last_page=1)
-    img = images[0].convert("L")
-    width, height = img.size
+    po, vendor = None, None
 
-    voucher_crop = img.crop(
-        (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
-    )
+    # 1. Try reading digital text directly using pypdf (no Poppler/Tesseract binaries needed)
+    try:
+        reader = PdfReader(filepath)
+        full_text = ""
+        for page in reader.pages:
+            t = page.extract_text()
+            if t:
+                full_text += t + "\n"
+        if full_text:
+            po = extract_po_number(full_text)
+            vendor = extract_supplier_name(full_text)
+    except Exception as e:
+        logging.warning(f"pypdf extraction failed: {e}")
 
-    supplier_crop = img.crop(
-        (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
-    )
+    # 2. If pypdf didn't extract both fields, try OCR via pdf2image and pytesseract
+    if not po or not vendor:
+        try:
+            poppler_path = os.getenv("POPPLER_PATH")
+            if poppler_path:
+                poppler_path = os.path.normpath(poppler_path.strip('"\''))
+                logging.info(
+                    f"Using POPPLER_PATH: {poppler_path} (exists: {os.path.exists(poppler_path)})"
+                )
+            images = convert_from_path(
+                filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
+            )
+            img = images[0].convert("L")
+            width, height = img.size
 
-    voucher_text = pytesseract.image_to_string(
-        voucher_crop, lang="eng", config="--psm 6"
-    )
+            voucher_crop = img.crop(
+                (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
+            )
 
-    supplier_text = pytesseract.image_to_string(
-        supplier_crop, lang="eng", config="--psm 6"
-    )
+            supplier_crop = img.crop(
+                (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
+            )
 
-    po = extract_po_number(voucher_text)
-    vendor = extract_supplier_name(supplier_text)
+            # Configure pytesseract command path if set in .env or in default Windows locations
+            tesseract_cmd = os.getenv("TESSERACT_PATH")
+            if not tesseract_cmd:
+                possible_paths = [
+                    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                    os.path.expanduser(
+                        r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+                    ),
+                ]
+                for p in possible_paths:
+                    if os.path.exists(p):
+                        tesseract_cmd = p
+                        break
+            if tesseract_cmd:
+                tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
+                pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
-    del images
-    del img
-    del voucher_crop
-    del supplier_crop
-    gc.collect()
+            voucher_text = pytesseract.image_to_string(
+                voucher_crop, lang="eng", config="--psm 6"
+            )
+
+            supplier_text = pytesseract.image_to_string(
+                supplier_crop, lang="eng", config="--psm 6"
+            )
+
+            if not po:
+                po = extract_po_number(voucher_text)
+            if not vendor:
+                vendor = extract_supplier_name(supplier_text)
+
+            del images
+            del img
+            del voucher_crop
+            del supplier_crop
+            gc.collect()
+        except Exception as e:
+            logging.warning(
+                f"pdf2image/OCR extraction failed (Poppler or Tesseract not installed): {e}"
+            )
 
     return po, vendor
 
 
 def normalize(val):
+    if not val:
+        return ""
     return re.sub(r"\s+", " ", val).strip().upper()
 
 
 def strict(val):
+    if not val:
+        return ""
     return val.strip()
 
 
@@ -491,6 +569,10 @@ def create(user_id, user_role):
         mremail = User.get_by_id(user_id).email
         mrowner = mremail.split("@")[0].split(".")[0]
 
+        apply_quality_return_terms = data.get("apply_quality_return_terms")
+        if apply_quality_return_terms is None:
+            apply_quality_return_terms = data.get("has_quality_return_terms", False)
+
         # Adding entry to MR Table
         mr = MR(
             details=details,
@@ -503,6 +585,7 @@ def create(user_id, user_role):
             reason=reason_db.id,
             location=location_db.id,
             payment_terms=payment_terms,
+            apply_quality_return_terms=apply_quality_return_terms,
             owner=owner_id,
             date=get_today_date(),
             created_by=user_id,
@@ -515,6 +598,47 @@ def create(user_id, user_role):
         db.session.flush()
 
         mrid = mr.id
+
+        if apply_quality_return_terms:
+            terms_data = data.get("quality_return_terms") or {}
+            raw_resp = (terms_data.get("transport_cost_responsibility") or data.get("transport_cost_bearer") or "").upper()
+            resp_enum = None
+            if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
+                resp_enum = TransportCostResponsibilityEnum[raw_resp]
+
+            token = secrets.token_urlsafe(32)
+            expires_at = get_ist_now_datetime() + timedelta(days=7)
+
+            q_terms = QualityReturnTerms(
+                mrid=mrid,
+                return_allowed=terms_data.get("return_allowed", data.get("return_allowed", True)),
+                replacement_allowed=terms_data.get("replacement_allowed", data.get("replacement_allowed", True)),
+                replacement_days_limit=terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit") or data.get("return_days_limit"),
+                fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct") or data.get("fault_tolerance_pct"),
+                transport_cost_responsibility=resp_enum,
+                vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
+                company_transport_percentage=terms_data.get("company_transport_percentage"),
+                status="Pending",
+                approval_token=token,
+                token_expires_at=expires_at,
+            )
+            db.session.add(q_terms)
+
+            # Send WhatsApp approval link notification to vendor
+            frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+            approval_link = f"{frontend_base}/vendor-terms/{token}"
+            vendor_user = User.get_by_id(vendor_code_db.id)
+            if vendor_user and vendor_user.phone_number:
+                print(f"[QualityTermsWA] Triggering WA send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
+                send_quality_terms_approval_link(
+                    vendor_name=vendor_user.name,
+                    phone_number=vendor_user.phone_number,
+                    approval_link=approval_link,
+                    mrid=mrid,
+                    po_number=data.get("po_number"),
+                )
+            else:
+                print(f"[QualityTermsWA] SKIPPED for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
 
         # Adding entry to Amount Bifurcation Table
         amount_bifurcation_data = data["amount_bifurcation"]
@@ -901,11 +1025,100 @@ def edit(user_id, user_role):
     data["reason"] = reason_db.id
     data["location"] = location_db.id
 
+    terms_data = data.pop("quality_return_terms", None)
+    apply_quality_terms = data.get("apply_quality_return_terms")
+    if apply_quality_terms is None and "has_quality_return_terms" in data:
+        apply_quality_terms = data.get("has_quality_return_terms")
+        data["apply_quality_return_terms"] = apply_quality_terms
+
+    if "has_quality_return_terms" in data:
+        data.pop("has_quality_return_terms")
+
     data.pop("id")
     data["updated_by"] = user_id
     try:
         mr_update = update(MR).where(MR.id == mrid).values(data)
         db.session.execute(mr_update)
+
+        if apply_quality_terms:
+            if terms_data is None:
+                terms_data = {}
+            raw_resp = (terms_data.get("transport_cost_responsibility") or data.get("transport_cost_bearer") or "").upper()
+            resp_enum = None
+            if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
+                resp_enum = TransportCostResponsibilityEnum[raw_resp]
+
+            existing_terms = QualityReturnTerms.get_by_mrid(mrid)
+            renew_requested = data.get("renew_vendor_link", False) or terms_data.get("renew_vendor_link", False)
+            if existing_terms:
+                existing_terms.return_allowed = terms_data.get("return_allowed", existing_terms.return_allowed)
+                existing_terms.replacement_allowed = terms_data.get("replacement_allowed", existing_terms.replacement_allowed)
+                existing_terms.replacement_days_limit = terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit") or existing_terms.replacement_days_limit
+                existing_terms.fault_tolerance_percentage = terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct") or existing_terms.fault_tolerance_percentage
+                if resp_enum:
+                    existing_terms.transport_cost_responsibility = resp_enum
+                existing_terms.vendor_transport_percentage = terms_data.get("vendor_transport_percentage", existing_terms.vendor_transport_percentage)
+                existing_terms.company_transport_percentage = terms_data.get("company_transport_percentage", existing_terms.company_transport_percentage)
+
+                if not existing_terms.approval_token or renew_requested:
+                    new_token = secrets.token_urlsafe(32)
+                    existing_terms.approval_token = new_token
+                    existing_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
+                    existing_terms.status = "Pending"
+                    
+                    frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+                    approval_link = f"{frontend_base}/vendor-terms/{new_token}"
+                    mr_obj = MR.get_by_id(mrid)
+                    if mr_obj:
+                        vendor_user = User.get_by_id(mr_obj.vendor_code)
+                        if vendor_user and vendor_user.phone_number:
+                            print(f"[QualityTermsWA] Triggering WA re-send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
+                            send_quality_terms_approval_link(
+                                vendor_name=vendor_user.name,
+                                phone_number=vendor_user.phone_number,
+                                approval_link=approval_link,
+                                mrid=mrid,
+                                po_number=mr_obj.po_number,
+                            )
+                        else:
+                            print(f"[QualityTermsWA] SKIPPED re-send for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
+            else:
+                token = secrets.token_urlsafe(32)
+                expires_at = get_ist_now_datetime() + timedelta(days=7)
+                q_terms = QualityReturnTerms(
+                    mrid=mrid,
+                    return_allowed=terms_data.get("return_allowed", True),
+                    replacement_allowed=terms_data.get("replacement_allowed", True),
+                    replacement_days_limit=terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit"),
+                    fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct"),
+                    transport_cost_responsibility=resp_enum,
+                    vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
+                    company_transport_percentage=terms_data.get("company_transport_percentage"),
+                    status="Pending",
+                    approval_token=token,
+                    token_expires_at=expires_at,
+                )
+                db.session.add(q_terms)
+                
+                frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+                approval_link = f"{frontend_base}/vendor-terms/{token}"
+                mr_obj = MR.get_by_id(mrid)
+                if mr_obj:
+                    vendor_user = User.get_by_id(mr_obj.vendor_code)
+                    if vendor_user and vendor_user.phone_number:
+                        print(f"[QualityTermsWA] Triggering WA send (new terms) for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
+                        send_quality_terms_approval_link(
+                            vendor_name=vendor_user.name,
+                            phone_number=vendor_user.phone_number,
+                            approval_link=approval_link,
+                            mrid=mrid,
+                            po_number=mr_obj.po_number,
+                        )
+                    else:
+                        print(f"[QualityTermsWA] SKIPPED (new terms) for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
+        else:
+            QualityReturnTerms.query.filter(QualityReturnTerms.mrid == mrid).delete()
+
         db.session.commit()
 
         # Invalidate the cache for MR lists and the specific MR
@@ -959,6 +1172,7 @@ def mr_review(user_id, user_role, mrid):
 def po_create(user_id, user_role, mrid):
     """Create a PO of an existing MR."""
     data = request.get_json()
+    print("po_data::",data)
     po_number = data.get("po_number")
     jobwork_out_order_no = data.get("jobwork_out_order_no")
     material_out_challan_no = data.get("material_out_challan_no")
@@ -1354,7 +1568,7 @@ def po_upload(user_id, user_role, mrid):
     # Get vendor data to use for WhatsApp and email
     vendor_data = User.get_by_id(mr.vendor_code)
     vendor_name = vendor_data.name
-    vendor_phone_number = int(vendor_data.phone_number)
+    vendor_phone_number = str(vendor_data.phone_number).strip()
 
     po_number = mr.po_number.replace("/", "_") or "NA"
     descriptive_filename = f"{po_number}.pdf"
@@ -1384,23 +1598,30 @@ def po_upload(user_id, user_role, mrid):
             missing.append("vendor_name")
 
         if missing:
-            return APIResponse.respond(
-                {
-                    "status": "needs_confirmation",
-                    "message": "Unable to confidently extract PO details from PDF.",
-                    "missing_fields": missing,
-                    "extracted": {
-                        "po_number": pdf_po,
-                        "vendor_name": pdf_vendor,
+            if not force_submit:
+                return APIResponse.respond(
+                    {
+                        "status": "needs_confirmation",
+                        "message": "Unable to confidently extract PO details from PDF.",
+                        "missing_fields": missing,
+                        "extracted": {
+                            "po_number": pdf_po,
+                            "vendor_name": pdf_vendor,
+                        },
+                        "expected": {
+                            "po_number": mr.po_number,
+                            "vendor_name": vendor_name,
+                        },
+                        "can_force_submit": user_role in [1, 7],
                     },
-                    "expected": {
-                        "po_number": mr.po_number,
-                        "vendor_name": vendor_name,
-                    },
-                    "can_force_submit": user_role in [1, 7],
-                },
-                409,
-            )
+                    409,
+                )
+
+            if user_role not in [1, 7]:
+                return APIResponse.respond(
+                    {"message": "You are not authorized to force submit this PO."},
+                    403,
+                )
 
         # -------------------------
         # 2. Match checks
@@ -1580,6 +1801,23 @@ def po_upload(user_id, user_role, mrid):
         if mr.type == job_work_type.id:
             challan_url = challan_public_url  # you already generated this
 
+        # 3. If Quality & Return Terms were set for this MR, resolve approval link
+        approval_link = None
+        q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
+        if q_terms:
+            # If token is missing (MR created before token generation was added), generate now
+            if not q_terms.approval_token:
+                print(f"[QualityTermsWA] MR {mrid} — q_terms exists but token is NULL. Generating token now...")
+                new_token = secrets.token_urlsafe(32)
+                q_terms.approval_token = new_token
+                q_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
+                db.session.add(q_terms)
+                db.session.commit()
+                print(f"[QualityTermsWA] MR {mrid} — Token generated and saved.")
+
+            frontend_base = os.getenv("FRONTEND_URL", "http://procure.hairdrama.in").rstrip("/")
+            approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
+
         email_args = {
             "mrid": mrid,
             "po_number": mr.po_number,
@@ -1595,6 +1833,7 @@ def po_upload(user_id, user_role, mrid):
             "vendor_email": vendor_data.email,
             "po_filepath": po_filepath,
             "challan_path": challan_path,
+            "quality_terms_link": approval_link,
         }
 
         threading.Thread(
@@ -1602,13 +1841,31 @@ def po_upload(user_id, user_role, mrid):
             kwargs=email_args,
         ).start()
 
-        # 4. Send the WhatsApp message using the public URL
+        # 4. Send the WA PO document message using OneDrive public URL
+        # NOTE: backend_public_url (localhost) is NOT accessible by BhashSMS servers.
+        # Use the OneDrive public_url instead — it's always publicly accessible.
+        print(f"[PO Release WA] MR {mrid} → vendor: {vendor_name}, phone: {vendor_phone_number}")
+        print(f"[PO Release WA] Using public_url: {public_url}")
         po_release_sms(
             name=vendor_name,
             phone_number=vendor_phone_number,
-            public_url=backend_public_url,
+            public_url=public_url,
             mrid=mrid,
         )
+
+        # 5. Send Quality & Return Terms approval link on WhatsApp
+        if q_terms and approval_link:
+            print(f"[QualityTermsWA] Sending alongside PO release for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            print(f"[QualityTermsWA] Approval link: {approval_link}")
+            send_quality_terms_approval_link(
+                vendor_name=vendor_name,
+                phone_number=vendor_phone_number,
+                approval_link=approval_link,
+                mrid=mrid,
+                po_number=mr.po_number,
+            )
+        else:
+            print(f"[QualityTermsWA] MR {mrid} — No quality_return_terms row found. Skipping quality terms WA.")
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
 
@@ -1661,6 +1918,18 @@ def update_vendor_informed(user_id, user_role, mrid):
             return APIResponse.respond(
                 {"message": "PO Number is missing on this PO."}, 400
             )
+
+        # Quality terms must be Accepted or Rejected before vendor informed
+        if mr.apply_quality_return_terms:
+            q_terms = QualityReturnTerms.get_by_mrid(mrid)
+            if not q_terms or q_terms.status not in ["Vendor Accepted", "Vendor Rejected"]:
+                curr_status = q_terms.status if q_terms else "Not Issued"
+                return APIResponse.respond(
+                    {
+                        "message": f"Cannot confirm vendor informed: Quality & Return Terms status is '{curr_status}'. The vendor must Accept or Reject the terms first."
+                    },
+                    400,
+                )
 
         sku_bifurcations = SkuBifurcation.get_by_mrid(mrid)
         if not sku_bifurcations:
@@ -2195,3 +2464,203 @@ def download_po(file_id):
     except Exception as e:
         app.logger.exception(f"Failed to download file from Drive: {e}")
         return APIResponse.respond({"error": "File download failed"}, 500)
+
+
+@mr_resources.route(
+    "/vendor-terms-approval/<string:token>", methods=["GET"], strict_slashes=False
+)
+def get_vendor_terms_by_token(token):
+    """Public endpoint to fetch Quality & Return Terms for a vendor approval link."""
+    import traceback
+    print(f"\n[VendorTermsGET] ===== Request received for token: {token[:10]}... =====")
+    try:
+        # Step 1: Lookup token in DB
+        print(f"[VendorTermsGET] Step 1: Looking up token in DB...")
+        q_terms = QualityReturnTerms.get_by_token(token)
+        print(f"[VendorTermsGET] Step 1 result: q_terms={q_terms}, id={getattr(q_terms, 'id', None)}, mrid={getattr(q_terms, 'mrid', None)}")
+
+        if not q_terms:
+            print(f"[VendorTermsGET] Token not found in DB → returning 404")
+            return APIResponse.respond(
+                {"message": "Invalid or non-existent vendor approval token."}, 404
+            )
+
+        # Step 2: Check expiry
+        print(f"[VendorTermsGET] Step 2: Checking expiry. token_expires_at={q_terms.token_expires_at}")
+        now = get_ist_now_datetime()
+        if q_terms.token_expires_at:
+            exp = q_terms.token_expires_at
+            if hasattr(exp, "tzinfo") and exp.tzinfo is not None:
+                exp = exp.replace(tzinfo=None)
+            print(f"[VendorTermsGET] now={now}, exp={exp}, expired={exp < now}")
+            if exp < now:
+                print(f"[VendorTermsGET] Token expired → returning 410")
+                return APIResponse.respond(
+                    {"message": "This vendor approval link has expired."}, 410
+                )
+        else:
+            print(f"[VendorTermsGET] No expiry set — treating as non-expiring.")
+
+        # Step 3: Fetch MR
+        print(f"[VendorTermsGET] Step 3: Fetching MR id={q_terms.mrid}...")
+        mr = MR.get_by_id(q_terms.mrid)
+        print(f"[VendorTermsGET] Step 3 result: mr={mr}, po_number={getattr(mr, 'po_number', None)}")
+        if not mr:
+            print(f"[VendorTermsGET] MR not found → returning 404")
+            return APIResponse.respond({"message": "Linked MR not found."}, 404)
+
+        # Step 4: Fetch vendor
+        print(f"[VendorTermsGET] Step 4: Fetching vendor id={mr.vendor_code}...")
+        vendor = User.get_by_id(mr.vendor_code)
+        vendor_name = vendor.name if vendor else "Vendor"
+        print(f"[VendorTermsGET] Step 4 result: vendor_name={vendor_name}")
+
+        # Step 5: Fetch SKUs
+        print(f"[VendorTermsGET] Step 5: Fetching SKU bifurcations for mrid={mr.id}...")
+        from core.models.procurement.sku_bifurcation import SkuBifurcation
+        from core.models.product.product import Product
+        from core.libs.azure_blob import get_sas_url
+
+        sku_bifurcations = SkuBifurcation.get_by_mrid(mr.id)
+        print(f"[VendorTermsGET] Step 5 result: {len(sku_bifurcations) if sku_bifurcations else 0} SKU bifurcations found")
+        skus_data = []
+
+        if sku_bifurcations:
+            skuid_list = [sku.skuid for sku in sku_bifurcations]
+            print(f"[VendorTermsGET] Step 5b: Fetching products for skuids={skuid_list}...")
+            products = Product.query.filter(Product.id.in_(skuid_list)).all()
+            prod_map = {p.id: p for p in products}
+
+            for sb in sku_bifurcations:
+                prod = prod_map.get(sb.skuid)
+                raw_image = (
+                    getattr(prod, "image_url", None)
+                    or getattr(prod, "image", None)
+                ) if prod else None
+                sas_image = get_sas_url(raw_image, is_image=True) if raw_image else None
+
+                skus_data.append(
+                    {
+                        "skuid": sb.skuid,
+                        "sku": prod.sku if prod else f"SKU-{sb.skuid}",
+                        "name": getattr(prod, "name", None) or (prod.sku if prod else f"Product {sb.skuid}"),
+                        "qty": sb.qty,
+                        "uom": getattr(prod, "uom", None) or "Units",
+                        "image_url": sas_image,
+                    }
+                )
+        print(f"[VendorTermsGET] Step 5 complete: {len(skus_data)} SKUs built")
+
+        # Step 6: Build response
+        print(f"[VendorTermsGET] Step 6: Building response dict...")
+        print(f"[VendorTermsGET]   transport_cost_responsibility={q_terms.transport_cost_responsibility!r}")
+        resp_data = {
+            "mrid": mr.id,
+            "po_number": mr.po_number or f"PO-REQ #{mr.id}",
+            "vendor_name": vendor_name,
+            "vendor_code": mr.vendor_code,
+            "date_issued": mr.date.strftime("%b %d, %Y") if mr.date else None,
+            "status": q_terms.status or "Pending",
+            "return_allowed": q_terms.return_allowed,
+            "replacement_allowed": q_terms.replacement_allowed,
+            "replacement_days_limit": q_terms.replacement_days_limit,
+            "fault_tolerance_percentage": (
+                float(q_terms.fault_tolerance_percentage)
+                if q_terms.fault_tolerance_percentage is not None
+                else None
+            ),
+            "transport_cost_responsibility": (
+                q_terms.transport_cost_responsibility.value
+                if hasattr(q_terms.transport_cost_responsibility, "value")
+                else str(q_terms.transport_cost_responsibility or "")
+            ),
+            "vendor_transport_percentage": (
+                float(q_terms.vendor_transport_percentage)
+                if q_terms.vendor_transport_percentage is not None
+                else None
+            ),
+            "company_transport_percentage": (
+                float(q_terms.company_transport_percentage)
+                if q_terms.company_transport_percentage is not None
+                else None
+            ),
+            "vendor_response_at": (
+                q_terms.vendor_response_at.strftime("%b %d, %Y %I:%M %p")
+                if q_terms.vendor_response_at
+                else None
+            ),
+            "vendor_rejection_reason": q_terms.vendor_rejection_reason,
+            "vendor_remarks": q_terms.vendor_remarks,
+            "skus": skus_data,
+        }
+        print(f"[VendorTermsGET] Step 6 complete. Returning 200.")
+        return APIResponse.respond(resp_data, 200)
+
+    except Exception as e:
+        print(f"[VendorTermsGET] !!!! EXCEPTION CAUGHT !!!!")
+        print(f"[VendorTermsGET] Error type : {type(e).__name__}")
+        print(f"[VendorTermsGET] Error message: {str(e)}")
+        print(f"[VendorTermsGET] Full traceback:")
+        traceback.print_exc()
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@mr_resources.route(
+    "/vendor-terms-approval/<string:token>", methods=["POST"], strict_slashes=False
+)
+def respond_vendor_terms_by_token(token):
+    """Public endpoint for vendors to ACCEPT or REJECT Quality & Return terms."""
+    try:
+        q_terms = QualityReturnTerms.get_by_token(token)
+        if not q_terms:
+            return APIResponse.respond(
+                {"message": "Invalid or non-existent vendor approval token."}, 404
+            )
+
+        now = get_ist_now_datetime()
+        if q_terms.token_expires_at and q_terms.token_expires_at < now:
+            return APIResponse.respond(
+                {"message": "This vendor approval link has expired."}, 410
+            )
+
+        req_data = request.get_json() or {}
+        action = (req_data.get("action") or "").upper()
+        rejection_reason = (req_data.get("rejection_reason") or "").strip()
+        vendor_remarks = (req_data.get("vendor_remarks") or "").strip()
+
+        if action not in ["ACCEPT", "REJECT"]:
+            return APIResponse.respond(
+                {"message": "Invalid action. Must be 'ACCEPT' or 'REJECT'."}, 400
+            )
+
+        if action == "ACCEPT":
+            q_terms.status = "Vendor Accepted"
+            q_terms.vendor_rejection_reason = None
+        else:
+            q_terms.status = "Vendor Rejected"
+            q_terms.vendor_rejection_reason = (
+                rejection_reason or "Rejected by vendor"
+            )
+
+        q_terms.vendor_response_at = now
+        if vendor_remarks:
+            q_terms.vendor_remarks = vendor_remarks
+
+        db.session.commit()
+
+        # Invalidate cache
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{q_terms.mrid}")
+
+        return APIResponse.respond(
+            {
+                "message": f"Quality terms {q_terms.status.lower()} successfully.",
+                "status": q_terms.status,
+                "vendor_response_at": now.strftime("%b %d, %Y %I:%M %p"),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)

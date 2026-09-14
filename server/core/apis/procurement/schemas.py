@@ -38,6 +38,24 @@ from core.models.procurement.open_purchase_order import PurchaseOrderRemarks
 from core.models.procurement.job_work import JobWork
 
 
+from core.models.procurement.quality_return_terms import QualityReturnTerms
+
+
+class QualityReturnTermsSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = QualityReturnTerms
+        load_instance = True
+        include_fk = True
+
+    transport_cost_responsibility = fields.Method("get_transport_cost_responsibility")
+
+    def get_transport_cost_responsibility(self, obj):
+        if obj and getattr(obj, "transport_cost_responsibility", None):
+            val = obj.transport_cost_responsibility
+            return val.value if hasattr(val, "value") else str(val)
+        return None
+
+
 class MRSchema(ma.SQLAlchemyAutoSchema):
     class Meta:
         model = MR
@@ -58,6 +76,9 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     reason = ma.auto_field()
     location = ma.auto_field()
     payment_terms = ma.auto_field()
+
+    apply_quality_return_terms = ma.auto_field()
+    quality_return_terms = fields.Nested(QualityReturnTermsSchema)
 
     po_number = ma.auto_field()
     jobwork_out_order_no = ma.auto_field()
@@ -132,6 +153,8 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     reason = ma.auto_field()
     location = ma.auto_field()
     payment_terms = ma.auto_field()
+    apply_quality_return_terms = ma.auto_field()
+    quality_return_terms = fields.Nested(QualityReturnTermsSchema)
     po_number = ma.auto_field()
     po_due_date = ma.auto_field()
     revised_po_due_date = ma.auto_field()

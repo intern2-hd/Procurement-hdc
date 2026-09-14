@@ -5,7 +5,7 @@ import requests
 
 logger = logging.getLogger(__name__)
 key = "53a905de-7115-45eb-b8dc-c778c5c61667"
-api_url = "http://bhashsms.com/api/sendmsgutil.php"
+api_url = "http://bhashsms.com/api/sendmsgutil.php"  # Utility WA endpoint (uses WA Utility Credits)
 
 user = "hairdramaco"
 password = "123456"
@@ -58,25 +58,34 @@ def login_link(customer_name, link, phone_number, stype="normal"):
 def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
     if not name:
         name = "Vendor"
+        
+    # Clean phone number — BhashSMS requires number WITHOUT country code (91)
+    phone_str = str(phone_number).strip()
+    if phone_str.startswith("+91"):
+        phone_str = phone_str[3:]
+    elif phone_str.startswith("91") and len(phone_str) > 10:
+        phone_str = phone_str[2:]
+
     payload = {
         "user": user,
         "pass": password,
         "sender": sender,
-        "phone": phone_number,
+        "phone": phone_str,
         "text": "po_release_with_pdf_to_vendor",
-        # "text": "po_release_template_1",
         "priority": priority,
         "stype": stype,
         "params": name,
         "htype": "document",
         "url": public_url,
-        # "Params": f"{name},{public_url}",
     }
     try:
         response = requests.get(api_url, params=payload, timeout=30)
+        print(f"[PO Release WA] MR {mrid} → Request URL: {response.url}")
+        print(f"[PO Release WA] MR {mrid} → BhashSMS Response: {response.text}")
         logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code}")
         logging.info(f"{mrid} - Response text: {response.text}")
     except requests.exceptions.RequestException as e:
+        print(f"[PO Release WA] MR {mrid} → Error: {e}")
         logging.error(f"{mrid} - Error sending PO Release SMS: {e}")
 
 
@@ -203,3 +212,55 @@ def send_operations_report_whatsapp(
 
     return all_success
 
+
+
+def send_quality_terms_approval_link(
+    vendor_name, phone_number, approval_link, mrid, po_number=None, stype="normal"
+):
+    """
+    Sends a WhatsApp notification to the vendor containing the approval link
+    for Quality & Return terms via BhashSMS API.
+    Template name on BhashSMS/Meta: hdc_quality_terms  (UTILITY - APPROVED)
+    Params: {{1}} vendor_name, {{2}} po_number/mrid, {{3}} approval_link
+    Link is embedded in the body text (same pattern as new_rfq_notification_with_link).
+    Uses WA Utility Credits pool on BhashSMS (sendmsgutil.php).
+    """
+    if not vendor_name:
+        vendor_name = "Vendor"
+
+    if not po_number:
+        po_number = f"PO-REQ #{mrid}"
+
+    # Clean phone number — BhashSMS requires number WITHOUT country code (91)
+    phone_str = str(phone_number).strip()
+    if phone_str.startswith("+91"):
+        phone_str = phone_str[3:]
+    elif phone_str.startswith("91") and len(phone_str) > 10:
+        phone_str = phone_str[2:]
+
+    payload = {
+        "user": user,
+        "pass": password,
+        "sender": sender,
+        "phone": phone_str,
+        "text": "hdc_quality_return_terms",  # ← APPROVED Utility template on BhashSMS
+        "priority": priority,
+        "stype": stype,
+        "Params": f"{vendor_name},{po_number},{approval_link}",
+    }
+
+    try:
+        response = requests.get(api_url, params=payload, timeout=30)
+        # Log the full request URL so you can debug exactly what was sent
+        print(f"[QualityTermsWA] MR {mrid} → Request URL: {response.url}")
+        print(f"[QualityTermsWA] MR {mrid} → BhashSMS Response: {response.text}")
+        logging.info(
+            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code}"
+        )
+        logging.info(f"MR {mrid} - BhashSMS Response: {response.text}")
+        return response.text
+    except Exception as e:
+        logging.error(
+            f"MR {mrid} - Error sending Quality Terms WhatsApp to {vendor_name}: {e}"
+        )
+        return None

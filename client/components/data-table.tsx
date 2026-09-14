@@ -161,7 +161,9 @@ export function DataTable<TData, TValue>({
                   onCheckedChange={(value) => column.toggleVisibility(!!value)}
                   onSelect={(e) => e.preventDefault()}
                 >
-                  {column.id}
+                  {typeof column.columnDef.header === "string"
+                    ? column.columnDef.header
+                    : column.id.replace(/_/g, " ")}
                 </DropdownMenuCheckboxItem>
               ))}
           </DropdownMenuContent>

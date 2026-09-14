@@ -21,6 +21,26 @@ export type MR = {
 
   payment_terms: string;
 
+  // Quality and Return Terms
+  apply_quality_return_terms?: boolean;
+  quality_return_terms?: {
+    id?: number;
+    mrid?: number;
+    return_allowed?: boolean;
+    replacement_allowed?: boolean;
+    replacement_days_limit?: number;
+    fault_tolerance_percentage?: number;
+    transport_cost_responsibility?: "VENDOR" | "COMPANY" | "SPLIT";
+    vendor_transport_percentage?: number;
+    company_transport_percentage?: number;
+    status?: string;
+    approval_token?: string;
+    token_expires_at?: string;
+    vendor_response_at?: string;
+    vendor_rejection_reason?: string;
+    vendor_remarks?: string;
+  };
+
   mr_review_date: string;
   mr_review_by: number;
 
