@@ -10,6 +10,7 @@ import {
   HeroSKURow,
   HERO_CHANNELS,
   HeroAllocationData,
+  MonthRevisionItem,
 } from "@/middleware/services/planner/heroPlannerService";
 import {
   DashboardService,
@@ -798,6 +799,8 @@ interface MemoizedRowProps {
   handleEditPriority: (sku: string, ch: string, val: string) => void;
   handleEditInventory: (sku: string, ch: string, val: string) => void;
   handleEditSales: (sku: string, ch: string, val: string) => void;
+  handleEditReadyDate: (sku: string, ch: string, val: string) => void;
+  handleCommitReadyDate: (sku: string, ch: string) => void;
   handleBlur: (sku: string, ch: string) => void;
   handleDeleteRow: (sku: string) => void;
 }
@@ -821,6 +824,8 @@ const MemoizedRow = React.memo(
     handleEditPriority,
     handleEditInventory,
     handleEditSales,
+    handleEditReadyDate,
+    handleCommitReadyDate,
     handleBlur,
     handleDeleteRow,
   }: MemoizedRowProps) => {
@@ -1116,6 +1121,22 @@ const MemoizedRow = React.memo(
                           )}
                         />
                       </div>
+                      <Input
+                        type="text"
+                        value={edits[row.sku]?.[ch]?.ready_by_date || ""}
+                        onChange={(e) =>
+                          handleEditReadyDate(row.sku, ch, e.target.value)
+                        }
+                        onBlur={() => handleCommitReadyDate(row.sku, ch)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            (e.target as HTMLInputElement).blur();
+                          }
+                        }}
+                        placeholder="DD-MM-YYYY"
+                        title="Target Ready Date(s) (e.g. 15-09-2026, 30-09-2026)"
+                        className="h-6 w-full text-center text-[10px] px-1 bg-muted/10 font-mono mt-0.5"
+                      />
                       {revenue !== null && revenue > 0 && (
                         <span className="text-[9px] text-muted-foreground">
                           {formatCurrency(revenue)}
@@ -1267,6 +1288,8 @@ export default function HeroTargetsTab() {
 
   // ── State ──
   const [selectedMonth, setSelectedMonth] = useState(CURRENT_MONTH);
+  const [revisions, setRevisions] = useState<MonthRevisionItem[]>([]);
+  const [selectedRevision, setSelectedRevision] = useState<number>(0);
   const [candidates, setCandidates] = useState<HeroSKUCandidate[]>([]);
   const [rows, setRows] = useState<HeroSKURow[]>([]);
   const [skuSearch, setSkuSearch] = useState("");
@@ -1278,9 +1301,14 @@ export default function HeroTargetsTab() {
 
   // ── Export Report State ──
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportRevision, setExportRevision] = useState<number>(0);
   const [selectedExportChannels, setSelectedExportChannels] =
     useState<string[]>(HERO_CHANNELS);
   const [isExporting, setIsExporting] = useState(false);
+
+  useEffect(() => {
+    setExportRevision(selectedRevision);
+  }, [selectedRevision]);
 
   // Sort state — ordered list of active sort levels (primary, secondary, tertiary)
   const [sortCriteria, setSortCriteria] = useState<SortCriterion[]>([]);
@@ -1394,6 +1422,7 @@ export default function HeroTargetsTab() {
       sales_qty: number;
       inventory_qty: number;
       priority: string;
+      ready_by_date?: string;
     }> = [];
     dirty.forEach((key) => {
       const [sku, channel] = key.split("|");
@@ -1411,17 +1440,22 @@ export default function HeroTargetsTab() {
         sales_qty: sqty,
         inventory_qty: iqty,
         priority: (raw as any).priority || "NORMAL",
+        ready_by_date: raw.ready_by_date || undefined,
       });
     });
     dirtyRef.current = new Set();
     if (targets.length > 0) {
       try {
-        await HeroPlannerService.saveTargets(selectedMonth, targets);
+        await HeroPlannerService.saveTargets(
+          selectedMonth,
+          targets,
+          selectedRevision,
+        );
       } catch {
         toast.error("Failed to auto-save changes");
       }
     }
-  }, [selectedMonth]);
+  }, [selectedMonth, selectedRevision]);
 
   const scheduleSave = useCallback(
     (sku: string, channel: string) => {
@@ -1471,16 +1505,36 @@ export default function HeroTargetsTab() {
       .catch(() => console.error("Failed to load inventory details"));
   }, []);
 
-  // ── Load targets whenever month changes ──
-  const loadTargets = useCallback(async (month: string) => {
+  // ── Load targets whenever month or revision changes ──
+  useEffect(() => {
+    HeroPlannerService.getRevisions(selectedMonth)
+      .then((res) => {
+        setRevisions(res.revisions || []);
+        setSelectedRevision(res.latest_revision ?? 0);
+      })
+      .catch(() => {
+        setRevisions([{ revision: 0, locked: false, is_latest: true }]);
+        setSelectedRevision(0);
+      });
+  }, [selectedMonth]);
+
+  const loadTargets = useCallback(async (month: string, rev?: number) => {
     setIsLoading(true);
     try {
-      const res = await HeroPlannerService.getTargets(month);
+      const res = await HeroPlannerService.getTargets(month, rev);
       setRows(res.skus);
       // Prefill edit state from loaded data
       const initEdits: Record<
         string,
-        Record<string, { sales: string; inventory: string; priority: string }>
+        Record<
+          string,
+          {
+            sales: string;
+            inventory: string;
+            priority: string;
+            ready_by_date?: string | null;
+          }
+        >
       > = {};
       res.skus.forEach((row) => {
         initEdits[row.sku] = {};
@@ -1489,6 +1543,7 @@ export default function HeroTargetsTab() {
             sales: String(row.channels[ch]?.sales_qty ?? ""),
             inventory: String(row.channels[ch]?.inventory_qty ?? ""),
             priority: row.channels[ch]?.priority || "NORMAL",
+            ready_by_date: row.channels[ch]?.ready_by_date || null,
           };
         });
       });
@@ -1508,8 +1563,8 @@ export default function HeroTargetsTab() {
   }, []);
 
   useEffect(() => {
-    loadTargets(selectedMonth);
-  }, [selectedMonth, loadTargets]);
+    loadTargets(selectedMonth, selectedRevision);
+  }, [selectedMonth, selectedRevision, loadTargets]);
 
   // ── Already added SKUs set ──
   const addedSkus = useMemo(() => new Set(rows.map((r) => r.sku)), [rows]);
@@ -1635,19 +1690,75 @@ export default function HeroTargetsTab() {
     [scheduleSave],
   );
 
-  // handleBlur is now a no-op — saves are debounced via scheduleSave in edit handlers
+  const isValidReadyDateString = (val: string): boolean => {
+    if (!val || val.trim() === "") return true;
+    const tokens = val.split(",").map((t) => t.trim());
+    const dateRegex = /^(\d{2})[-/](\d{2})[-/](\d{4}|\d{2})$/;
+    return tokens.every((tok) => {
+      const match = tok.match(dateRegex);
+      if (!match) return false;
+      const day = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10);
+      if (month < 1 || month > 12) return false;
+      if (day < 1 || day > 31) return false;
+      return true;
+    });
+  };
+
+  const handleEditReadyDate = useCallback(
+    (sku: string, channel: string, val: string) => {
+      setEdits((prev) => ({
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            ready_by_date: val,
+          },
+        },
+      }));
+      // NOTE: Ready Date auto-save is triggered on Enter or onBlur via handleCommitReadyDate
+    },
+    [],
+  );
+
+  const handleCommitReadyDate = useCallback(
+    (sku: string, channel: string) => {
+      const val = editsRef.current[sku]?.[channel]?.ready_by_date || "";
+      if (val.trim() !== "" && !isValidReadyDateString(val)) {
+        toast.info("Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)");
+        return;
+      }
+      scheduleSave(sku, channel);
+    },
+    [scheduleSave],
+  );
+
   const handleBlur = useCallback((_sku: string, _channel: string) => {
-    // Intentionally empty: auto-save is handled by the 2-second debounced
-    // scheduleSave() called from each edit handler above.
+    // Intentionally empty for numbers
   }, []);
 
   const handleToggleLock = async () => {
     if (isLocking) return;
     setIsLocking(true);
     try {
-      const res = await HeroPlannerService.toggleLockMonth(selectedMonth);
+      const res = await HeroPlannerService.toggleLockMonth(
+        selectedMonth,
+        selectedRevision,
+      );
       setIsMonthLocked(res.locked);
-      toast.success(`Month ${res.locked ? "locked" : "unlocked"}`);
+      HeroPlannerService.getRevisions(selectedMonth).then((r) =>
+        setRevisions(r.revisions || []),
+      );
+      toast.success(
+        `Month ${selectedMonth} Revision ${res.revision ?? selectedRevision} ${
+          res.locked ? "locked" : "unlocked"
+        }`,
+      );
       if (res.locked) {
         const allocRes = await HeroPlannerService.getAllocations(selectedMonth);
         setAllocations(allocRes.allocations || {});
@@ -1701,6 +1812,7 @@ export default function HeroTargetsTab() {
           const rawS = edits[row.sku]?.[ch]?.sales;
           const rawI = edits[row.sku]?.[ch]?.inventory;
           const p = edits[row.sku]?.[ch]?.priority || "NORMAL";
+          const rDate = edits[row.sku]?.[ch]?.ready_by_date || undefined;
           const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
           const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
           targets.push({
@@ -1709,13 +1821,20 @@ export default function HeroTargetsTab() {
             sales_qty: sqty,
             inventory_qty: iqty,
             priority: p,
+            ready_by_date: rDate || undefined,
           });
         });
       });
-      await HeroPlannerService.saveTargets(selectedMonth, targets);
-      toast.success("Hero SKU targets saved!");
+      await HeroPlannerService.saveTargets(
+        selectedMonth,
+        targets,
+        selectedRevision,
+      );
+      toast.success(
+        `Hero SKU targets saved for ${selectedMonth} (Rev ${selectedRevision})!`,
+      );
       // Reload to get fresh server state
-      await loadTargets(selectedMonth);
+      await loadTargets(selectedMonth, selectedRevision);
     } catch {
       toast.error("Failed to save targets");
     } finally {
@@ -1750,16 +1869,19 @@ export default function HeroTargetsTab() {
     const headers = [
       "SKU",
       "Month",
+      "Revision",
       ...HERO_CHANNELS.flatMap((ch) => [
         `${ch}_Inventory`,
         `${ch}_Sales`,
         `${ch}_Priority`,
+        `${ch}_Ready_Date`,
       ]),
     ];
     const example = [
       "HDC-EXAMPLE-001",
       format(startOfMonth(new Date()), "yyyy-MM"),
-      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL"]),
+      "0",
+      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL", "15-09-2026"]),
     ];
     const csvContent = [headers, example].map((r) => r.join(",")).join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -1782,11 +1904,12 @@ export default function HeroTargetsTab() {
       const blob = await HeroPlannerService.exportReport(
         selectedMonth,
         selectedExportChannels,
+        exportRevision,
       );
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `Hero_Channel_Report_${selectedMonth}.xlsx`;
+      a.download = `Hero_Channel_Report_${selectedMonth}_Rev${exportRevision}.xlsx`;
       a.click();
       URL.revokeObjectURL(url);
       setExportOpen(false);
@@ -2354,6 +2477,26 @@ export default function HeroTargetsTab() {
               ))}
             </SelectContent>
           </Select>
+
+          {/* Revision Selector */}
+          <div className="flex items-center gap-1">
+            <Select
+              value={String(selectedRevision)}
+              onValueChange={(val) => setSelectedRevision(Number(val))}
+            >
+              <SelectTrigger className="w-[110px] h-9 font-semibold text-xs shadow-sm">
+                <SelectValue placeholder="Rev 0" />
+              </SelectTrigger>
+              <SelectContent>
+                {revisions.map((r) => (
+                  <SelectItem key={r.revision} value={String(r.revision)}>
+                    Rev {r.revision} {r.locked ? "(Locked)" : ""}{" "}
+                    {r.is_latest ? "✦" : ""}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
 
           {/* Lock/Unlock Button */}
           {!isPastMonth ? (
@@ -3262,6 +3405,8 @@ export default function HeroTargetsTab() {
                   handleEditPriority={handleEditPriority}
                   handleEditInventory={handleEditInventory}
                   handleEditSales={handleEditSales}
+                  handleEditReadyDate={handleEditReadyDate}
+                  handleCommitReadyDate={handleCommitReadyDate}
                   handleBlur={handleBlur}
                   handleDeleteRow={handleDeleteRow}
                 />
@@ -3443,6 +3588,24 @@ export default function HeroTargetsTab() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
+            <div className="flex items-center justify-between pb-2 border-b">
+              <span className="text-sm font-medium">Target Revision</span>
+              <Select
+                value={String(exportRevision)}
+                onValueChange={(val) => setExportRevision(Number(val))}
+              >
+                <SelectTrigger className="w-[140px] h-8 text-xs font-semibold">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {revisions.map((item) => (
+                    <SelectItem key={item.revision} value={String(item.revision)}>
+                      Revision {item.revision} {item.locked ? "🔒" : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
             <div className="flex items-center justify-between pb-2 border-b">
               <span className="text-sm font-medium">Select Channels</span>
               <Button
