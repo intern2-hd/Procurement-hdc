@@ -5,7 +5,7 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 export const HERO_CHANNELS = [
   "Shopify",
   "Blinkit",
-  "Amazon UAE",
+  "Nordstrom",
   "Nykaa",
   "Nykaa Fashion",
   "Myntraa",
@@ -37,6 +37,7 @@ export interface HeroSKURow {
       mtd_qty?: number;
       mtd_amount?: number;
       priority?: string;
+      ready_by_date?: string | null;
     }
   >;
 }
@@ -47,6 +48,7 @@ export interface HeroTargetPayloadItem {
   sales_qty: number;
   inventory_qty: number;
   priority: string;
+  ready_by_date?: string;
 }
 
 export interface HeroAllocationLog {
@@ -80,6 +82,21 @@ export interface HeroPlanningItem {
   planned_qty?: number;
   rm_multipliers?: Record<string, number>;
   priority?: string;
+  earliest_ready_by_date?: string | null;
+  vendor_lead_time?: number;
+  rm_lead_time?: number;
+  assembly_lead_time?: number;
+  buffer_days?: number;
+  total_lead_time?: number;
+  recommended_start_date?: string | null;
+  status_code?: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
+  status_text?: string;
+}
+
+export interface MonthRevisionItem {
+  revision: number;
+  locked: boolean;
+  is_latest: boolean;
 }
 
 export interface HeroBOMNode {
@@ -105,29 +122,46 @@ export class HeroPlannerService {
     });
   }
 
-  /** Load hero targets grid for a month (YYYY-MM) */
-  public static getTargets(month: string): CancelablePromise<{
+  /** Load available revisions for a month */
+  public static getRevisions(month: string): CancelablePromise<{
+    month: string;
+    revisions: MonthRevisionItem[];
+    latest_revision: number;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/hero/planning/revisions/${month}`,
+    });
+  }
+
+  /** Load hero targets grid for a month (YYYY-MM) and optional revision */
+  public static getTargets(
+    month: string,
+    revision?: number,
+  ): CancelablePromise<{
     skus: HeroSKURow[];
     locked: boolean;
     allocations: Record<string, Record<string, HeroAllocationData>>;
     progress_date?: string;
+    revision?: number;
   }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/hero/targets",
-      query: { month },
+      query: { month, revision },
     });
   }
 
-  /** Save / upsert all targets for the month */
+  /** Save hero targets grid for a month and optional revision */
   public static saveTargets(
     month: string,
     targets: HeroTargetPayloadItem[],
-  ): CancelablePromise<{ message: string }> {
+    revision?: number,
+  ): CancelablePromise<{ message: string; revision?: number }> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/targets",
-      body: { month, targets },
+      body: { month, targets, revision },
     });
   }
 
@@ -163,25 +197,27 @@ export class HeroPlannerService {
     });
   }
 
-  /** Check whether a month is manually locked */
+  /** Check whether a month and revision is manually locked */
   public static getLockStatus(
     month: string,
-  ): CancelablePromise<{ month: string; locked: boolean }> {
+    revision?: number,
+  ): CancelablePromise<{ month: string; revision?: number; locked: boolean }> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/hero/lock-status",
-      query: { month },
+      query: { month, revision },
     });
   }
 
-  /** Toggle (lock ↔ unlock) a month. Admin only (role 7 or user_id 11). */
+  /** Toggle (lock ↔ unlock) a month revision. Admin only (role 7 or user_id 11). */
   public static toggleLockMonth(
     month: string,
-  ): CancelablePromise<{ month: string; locked: boolean }> {
+    revision?: number,
+  ): CancelablePromise<{ month: string; revision?: number; locked: boolean }> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/lock-month",
-      body: { month },
+      body: { month, revision },
       errors: {
         403: "Forbidden: You do not have permission to lock/unlock months.",
         400: "Bad Request: Cannot lock a past month.",
@@ -413,15 +449,16 @@ export class HeroPlannerService {
     });
   }
 
-  /** Export channel-wise XLSX report for a given month */
+  /** Export channel-wise XLSX report for a given month and revision */
   public static exportReport(
     month: string,
     channels: string[],
+    revision?: number,
   ): CancelablePromise<Blob> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/targets/export-report",
-      body: { month, channels },
+      body: { month, channels, revision },
     });
   }
 }
