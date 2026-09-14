@@ -258,6 +258,66 @@ def list_plans(user_id, user_role):
     )
 
 
+@Manufacturing_Plan_Routes.route("/list-active-plans", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_active_plans(user_id, user_role):
+    """List active plans (status is not Closed)."""
+    req_user = User.get_by_id(user_id)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, "location", "Ahmedabad")
+
+    query = ManufacturingPlan.query.filter(ManufacturingPlan.status != "closed",ManufacturingPlan.status != "Closed")
+    if location:
+        query = query.filter(ManufacturingPlan.location == location)
+
+    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    return APIResponse.respond(
+        [
+            {
+                "id": p.id,
+                "name": p.plan_name,
+                "month": p.plan_month,
+                "year": p.plan_year,
+                "status": p.status,
+                "created_at": p.created_at.strftime("%Y-%m-%d"),
+            }
+            for p in plans
+        ],
+        200,
+    )
+
+
+@Manufacturing_Plan_Routes.route("/list-closed-plans", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_closed_plans(user_id, user_role):
+    """List closed plans."""
+    req_user = User.get_by_id(user_id)
+    location = request.args.get("location")
+    if user_role not in [1, 7] or not location:
+        location = getattr(req_user, "location", "Ahmedabad")
+
+    query = ManufacturingPlan.query.filter(ManufacturingPlan.status == "closed")
+    if location:
+        query = query.filter(ManufacturingPlan.location == location)
+
+    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    return APIResponse.respond(
+        [
+            {
+                "id": p.id,
+                "name": p.plan_name,
+                "month": p.plan_month,
+                "year": p.plan_year,
+                "status": p.status,
+                "created_at": p.created_at.strftime("%Y-%m-%d"),
+            }
+            for p in plans
+        ],
+        200,
+    )
+
+
 @Manufacturing_Plan_Routes.route(
     "/list-open-plans", methods=["GET"], strict_slashes=False
 )
@@ -1948,7 +2008,7 @@ def update_material_allocation(user_id, user_role):
 
             # Checks for Dashboard Sync
             is_fully_issued = (
-                all(l.issued_qty > 0 for l in all_lines) if all_lines else False
+                any((l.issued_qty or 0) > 0 or (l.extra_issued_qty or 0) > 0 for l in all_lines) if all_lines else False
             )
             # Check if returns are done for every line that was issued
             is_fully_returned = (
@@ -2253,7 +2313,6 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 else "Ahmedabad"
             )
 
-        from sqlalchemy.orm import selectinload
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink,
@@ -2263,7 +2322,6 @@ def get_mfg_plan_ledgers(user_id, user_role):
                 DispatchManifest,
                 Ticket,
             )
-            .options(selectinload(DispatchManifest.material_lines))
             .join(
                 ManufacturingPlan,
                 ManufacturingTicketLink.plan_id == ManufacturingPlan.id,
@@ -2304,12 +2362,6 @@ def get_mfg_plan_ledgers(user_id, user_role):
         )
         last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
 
-        from core.models.product.BOMMaterial import BOMMaterial
-        all_boms = BOMMaterial.query.all()
-        bom_dict = {}
-        for bom in all_boms:
-            bom_dict.setdefault(bom.parent_id, []).append(bom)
-
         link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
         ticket_sku_map = {}
@@ -2324,22 +2376,30 @@ def get_mfg_plan_ledgers(user_id, user_role):
 
             from core.models.Project.Ticket_sku import TicketSku
 
-            ticket_ids = [link.ticket_id for link, _, _, _, _, _ in ledgers]
-            sku_ids = [link.sku_id for link, _, _, _, _, _ in ledgers]
-            ticket_skus = (
-                db.session.query(TicketSku)
-                .filter(
-                    TicketSku.ticket_id.in_(ticket_ids), TicketSku.sku_id.in_(sku_ids)
+            ticket_sku_pairs = [
+                (link.ticket_id, link.sku_id)
+                for link, _, _, _, _, _ in ledgers
+                if link.ticket_id and link.sku_id
+            ]
+            if ticket_sku_pairs:
+                ticket_skus = (
+                    db.session.query(TicketSku)
+                    .filter(
+                        db.tuple_(TicketSku.ticket_id, TicketSku.sku_id).in_(ticket_sku_pairs)
+                    )
+                    .all()
                 )
-                .all()
-            )
-            ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
+                ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
+        img_cache = {}
         for link, plan, product, dispatch, manifest, ticket in ledgers:
-            img = safe_image_url(getattr(product, "image_url", None)) or getattr(
-                product, "main_image", None
-            )
+            raw_img_url = getattr(product, "image_url", None)
+            if raw_img_url not in img_cache:
+                img_cache[raw_img_url] = safe_image_url(raw_img_url) or getattr(
+                    product, "main_image", None
+                )
+            img = img_cache[raw_img_url]
 
             # Determine overall SKU Status for the Ledger
             overall_status = "Pending"
@@ -2427,7 +2487,6 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 else "Ahmedabad"
             )
 
-        from sqlalchemy.orm import selectinload
         ledgers = (
             db.session.query(
                 ManufacturingTicketLink,
@@ -2437,7 +2496,6 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                 DispatchManifest,
                 Ticket,
             )
-            .options(selectinload(DispatchManifest.material_lines))
             .join(
                 ManufacturingPlan,
                 ManufacturingTicketLink.plan_id == ManufacturingPlan.id,
@@ -2477,10 +2535,41 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
         last_auto_transfer_time = last_auto_transfer[0].isoformat() if last_auto_transfer and last_auto_transfer[0] else None
 
         from core.models.product.BOMMaterial import BOMMaterial
-        all_boms = BOMMaterial.query.all()
+        bom_rows = (
+            db.session.query(
+                BOMMaterial.parent_id,
+                BOMMaterial.component_id,
+                BOMMaterial.qty_per_unit,
+            )
+            .all()
+        )
         bom_dict = {}
-        for bom in all_boms:
-            bom_dict.setdefault(bom.parent_id, []).append(bom)
+        for p_id, c_id, qpu in bom_rows:
+            bom_dict.setdefault(p_id, []).append({
+                "component_id": c_id,
+                "qty_per_unit": float(qpu) if qpu is not None else 1.0,
+            })
+
+        manifest_ids = [
+            manifest.id for _, _, _, _, manifest, _ in ledgers if manifest and manifest.id
+        ]
+        manifest_material_map = {}
+        if manifest_ids:
+            from core.models.Worker.ProductionDailyPlan import MaterialIssueLine
+            issue_lines = (
+                db.session.query(
+                    MaterialIssueLine.manifest_id,
+                    MaterialIssueLine.component_id,
+                    MaterialIssueLine.actual_consumption,
+                )
+                .filter(
+                    MaterialIssueLine.manifest_id.in_(manifest_ids),
+                    MaterialIssueLine.actual_consumption > 0,
+                )
+                .all()
+            )
+            for m_id, c_id, act in issue_lines:
+                manifest_material_map.setdefault(m_id, {})[c_id] = float(act or 0)
 
         link_ids = [link.id for link, _, _, _, _, _ in ledgers]
         links_with_tasks = set()
@@ -2496,22 +2585,30 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
 
             from core.models.Project.Ticket_sku import TicketSku
 
-            ticket_ids = [link.ticket_id for link, _, _, _, _, _ in ledgers]
-            sku_ids = [link.sku_id for link, _, _, _, _, _ in ledgers]
-            ticket_skus = (
-                db.session.query(TicketSku)
-                .filter(
-                    TicketSku.ticket_id.in_(ticket_ids), TicketSku.sku_id.in_(sku_ids)
+            ticket_sku_pairs = [
+                (link.ticket_id, link.sku_id)
+                for link, _, _, _, _, _ in ledgers
+                if link.ticket_id and link.sku_id
+            ]
+            if ticket_sku_pairs:
+                ticket_skus = (
+                    db.session.query(TicketSku)
+                    .filter(
+                        db.tuple_(TicketSku.ticket_id, TicketSku.sku_id).in_(ticket_sku_pairs)
+                    )
+                    .all()
                 )
-                .all()
-            )
-            ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
+                ticket_sku_map = {(ts.ticket_id, ts.sku_id): ts for ts in ticket_skus}
 
         result = []
+        img_cache = {}
         for link, plan, product, dispatch, manifest, ticket in ledgers:
-            img = safe_image_url(getattr(product, "image_url", None)) or getattr(
-                product, "main_image", None
-            )
+            raw_img_url = getattr(product, "image_url", None)
+            if raw_img_url not in img_cache:
+                img_cache[raw_img_url] = safe_image_url(raw_img_url) or getattr(
+                    product, "main_image", None
+                )
+            img = img_cache[raw_img_url]
 
             # Determine overall SKU Status for the Ledger
             overall_status = "Pending"
@@ -2533,8 +2630,8 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
             total_theoretical = 0
             total_actual = 0
             variance_percentage = 0
-            if manifest and getattr(manifest, "material_lines", None):
-                actual_map = {line.component_id: line.actual_consumption for line in manifest.material_lines if line.actual_consumption}
+            if manifest:
+                actual_map = manifest_material_map.get(manifest.id, {})
                 
                 def get_theo_sum(p_id, parent_qty_to_make, visited=None):
                     if visited is None:
@@ -2544,15 +2641,15 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                     visited.add(p_id)
                     t_sum = 0
                     for bom in bom_dict.get(p_id, []):
-                        qpu = bom.qty_per_unit or 1.0
+                        qpu = bom["qty_per_unit"]
                         theoretical = qpu * parent_qty_to_make
-                        actual_used = actual_map.get(bom.component_id, 0.0)
+                        actual_used = actual_map.get(bom["component_id"], 0.0)
                         
                         t_sum += theoretical
                         
-                        if bom.component_id in bom_dict:
+                        if bom["component_id"] in bom_dict:
                             shortfall = max(0.0, float(theoretical) - float(actual_used))
-                            t_sum += get_theo_sum(bom.component_id, shortfall, visited.copy())
+                            t_sum += get_theo_sum(bom["component_id"], shortfall, visited.copy())
                     return t_sum
                 
                 total_theoretical = get_theo_sum(manifest.product_id, manifest.planned_qty or 0.0)

@@ -24,6 +24,7 @@ from core.libs.helpers import (
     get_view_date,
     get_ist_now_datetime,
     get_view_timestamp,
+    send_high_value_po_review_email,
 )
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
@@ -58,7 +59,7 @@ from core.models.procurement.open_purchase_order import (
 )
 from flask import Blueprint, make_response, request, send_file, session, current_app
 from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
-from sqlalchemy import update
+from sqlalchemy import update, func, or_
 from sqlalchemy.sql import text
 
 # from core import task_queue
@@ -210,6 +211,130 @@ def send_po_release_email_in_background(**kwargs):
         except Exception as e:
             logging.error(
                 f"Failed to send PO approval email for mrid: {kwargs.get('mrid')}. Error: {e}"
+            )
+
+
+def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
+    """Sends high-value PO review email in a background thread."""
+    with app.app_context():
+        try:
+            mr = MR.get_by_id(mrid)
+            if not mr:
+                logging.warning(f"MR #{mrid} not found for high-value PO review email.")
+                return
+
+            # Condition: po_review_date and po_review_by not null, po_approved_date is null, total_amount >= 100000
+            if not (
+                mr.po_review_date
+                and mr.po_review_by
+                and mr.po_approved_date is None
+                and mr.total_amount
+                and mr.total_amount >= 100000
+            ):
+                return
+
+            vendor = User.get_by_id(mr.vendor_code)
+            vendor_name = (
+                vendor.name
+                if vendor and vendor.name
+                else (vendor.email if vendor else f"Vendor #{mr.vendor_code}")
+            )
+
+            reviewer = User.get_by_id(mr.po_review_by)
+            reviewer_name = (
+                reviewer.name
+                if reviewer and reviewer.name
+                else (reviewer.email if reviewer else f"User #{mr.po_review_by}")
+            )
+
+            owner = User.get_by_id(mr.owner)
+            owner_name = (
+                owner.name
+                if owner and owner.name
+                else (owner.email if owner else f"User #{mr.owner}")
+            )
+            owner_email = owner.email if owner and owner.email else None
+
+            # Fetch SKUs
+            sku_bifurcations = SkuBifurcation.get_by_mrid(mrid)
+            items = []
+            for bif in sku_bifurcations:
+                product = Product.query.filter_by(id=bif.skuid).first()
+                img_url = None
+                if product and product.image_url:
+                    try:
+                        img_url = get_sas_url(product.image_url, is_image=True)
+                    except Exception:
+                        img_url = product.image_url
+
+                sku_code = (
+                    product.sku if product and product.sku else f"SKU-{bif.skuid}"
+                )
+                sku_name = product.name if product and product.name else "-"
+                qty_val = bif.qty or 0
+                rate_val = bif.rate or 0
+                line_total = qty_val * rate_val
+
+                items.append(
+                    {
+                        "sku_code": sku_code,
+                        "sku_name": sku_name,
+                        "image_url": img_url,
+                        "qty": (
+                            f"{qty_val:g}"
+                            if isinstance(qty_val, (int, float))
+                            else str(qty_val)
+                        ),
+                        "rate": (
+                            f"{rate_val:,.2f}"
+                            if isinstance(rate_val, (int, float))
+                            else str(rate_val)
+                        ),
+                        "total_value": (
+                            f"{line_total:,.2f}"
+                            if isinstance(line_total, (int, float))
+                            else str(line_total)
+                        ),
+                    }
+                )
+
+            recipients = [
+                "vivek.pawar@hairdramacompany.com",
+                "priyanka@hairdramacompany.com",
+                "bhavin.solanki@hairdramacompany.com",
+                "manan@hairdramacompany.com",
+            ]
+            if owner_email:
+                recipients.append(owner_email)
+
+            # Deduplicate recipients
+            recipients = list(
+                dict.fromkeys([r.strip() for r in recipients if r and "@" in r])
+            )
+
+            app_base_url = os.getenv("APP_BASE_URL", "https://procure.hairdrama.in")
+            portal_url = f"{app_base_url}/procurement/mrs"
+
+            logging.info(
+                f"Starting to send high-value PO review email for MR #{mrid} (Total: ₹{mr.total_amount:,.2f}) to {recipients}"
+            )
+
+            send_high_value_po_review_email(
+                recipients=recipients,
+                mrid=mr.id,
+                po_number=mr.po_number,
+                vendor_name=vendor_name,
+                total_amount=f"{mr.total_amount:,.2f}",
+                owner_name=owner_name,
+                reviewer_name=reviewer_name,
+                review_date=get_view_timestamp(mr.po_review_date),
+                items=items,
+                portal_url=portal_url,
+            )
+            logging.info(f"Successfully sent high-value PO review email for MR #{mrid}")
+        except Exception as e:
+            logging.error(
+                f"Failed to send high-value PO review email for MR #{mrid}. Error: {e}"
             )
 
 
@@ -884,6 +1009,95 @@ def po_create(user_id, user_role, mrid):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+def get_vendor_overdue_pos(vendor_id, vendor_name, current_po_number=None):
+    """
+    Check if a vendor has any overdue open purchase orders.
+    Returns a list of dicts with unique PO details.
+    Uses revised_due_on if available, otherwise falls back to due_on.
+    """
+    today = dt_date.today()
+
+    conditions = [OpenPurchaseOrder.is_open == True]
+
+    # Effective due date: revised_due_on if set, else due_on
+    effective_due = func.coalesce(
+        OpenPurchaseOrder.revised_due_on, OpenPurchaseOrder.due_on
+    )
+
+    # Overdue condition: effective_due < today OR (effective_due is null and overdue has value)
+    conditions.append(
+        or_(
+            effective_due < today,
+            (effective_due.is_(None))
+            & (OpenPurchaseOrder.overdue.isnot(None))
+            & (OpenPurchaseOrder.overdue != ""),
+        )
+    )
+
+    vendor_conditions = []
+    if vendor_name:
+        vendor_conditions.append(
+            func.lower(func.trim(OpenPurchaseOrder.party_name))
+            == vendor_name.strip().lower()
+        )
+
+    # Also match PO numbers created for this vendor_code in MR table
+    if vendor_id:
+        vendor_po_numbers = [
+            p[0]
+            for p in db.session.query(MR.po_number)
+            .filter(MR.vendor_code == vendor_id, MR.po_number.isnot(None))
+            .distinct()
+            .all()
+        ]
+        if vendor_po_numbers:
+            vendor_conditions.append(OpenPurchaseOrder.order_number.in_(vendor_po_numbers))
+
+    if not vendor_conditions:
+        return []
+
+    conditions.append(or_(*vendor_conditions))
+
+    if current_po_number:
+        conditions.append(OpenPurchaseOrder.order_number != current_po_number)
+
+    overdue_records = OpenPurchaseOrder.query.filter(*conditions).all()
+
+    # Group by order_number
+    overdue_summary = {}
+    for r in overdue_records:
+        if r.order_number not in overdue_summary:
+            effective_date = r.revised_due_on or r.due_on
+            days = 0
+            if effective_date:
+                days = (today - effective_date).days
+            overdue_summary[r.order_number] = {
+                "order_number": r.order_number,
+                "party_name": r.party_name,
+                "original_due_on": r.due_on.strftime("%Y-%m-%d") if r.due_on else None,
+                "revised_due_on": (
+                    r.revised_due_on.strftime("%Y-%m-%d")
+                    if r.revised_due_on
+                    else None
+                ),
+                "due_on": (
+                    effective_date.strftime("%Y-%m-%d")
+                    if effective_date
+                    else "N/A"
+                ),
+                "days_overdue": max(0, days),
+                "items_summary": r.item_name or "",
+                "balance_quantity": r.balance_quantity or 0,
+            }
+        else:
+            existing = overdue_summary[r.order_number]
+            if r.item_name and r.item_name not in existing["items_summary"]:
+                existing["items_summary"] += f", {r.item_name}"
+            existing["balance_quantity"] += r.balance_quantity or 0
+
+    return list(overdue_summary.values())
+
+
 @mr_resources.route("/po-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
@@ -899,6 +1113,43 @@ def po_review(user_id, user_role, mrid):
         return APIResponse.respond(
             {"message": f"PO of MR with ID {mrid} is not created"}, 403
         )
+
+    # Check for force review parameter
+    req_data = request.get_json(silent=True) or {}
+    force = req_data.get("force", False)
+    if not force:
+        force = request.args.get("force", "").lower() in ["true", "1"]
+
+    vendor = User.get_by_id(mr_db.vendor_code)
+    vendor_name = vendor.name if vendor else None
+
+    # Check if the vendor has overdue POs
+    overdue_pos = get_vendor_overdue_pos(
+        vendor_id=mr_db.vendor_code,
+        vendor_name=vendor_name,
+        current_po_number=mr_db.po_number,
+    )
+
+    can_force = (user_id == 1 or user_role == 7)
+
+    if overdue_pos:
+        if force:
+            if not can_force:
+                return APIResponse.respond(
+                    {"message": "You are not authorized to force review this PO."},
+                    403,
+                )
+        else:
+            return APIResponse.respond(
+                {
+                    "status": "overdue_locked",
+                    "message": f"Vendor '{vendor_name or 'Unknown'}' has {len(overdue_pos)} overdue Purchase Order(s). PO Review is locked.",
+                    "vendor_name": vendor_name,
+                    "overdue_pos": overdue_pos,
+                    "can_force_review": can_force,
+                },
+                409,
+            )
 
     try:
         po_review_query = (
@@ -919,6 +1170,18 @@ def po_review(user_id, user_role, mrid):
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
+
+        # Check high value PO threshold (>= 1,00,000) and trigger email
+        if (
+            mr_db.total_amount
+            and mr_db.total_amount >= 100000
+            and mr_db.po_approved_date is None
+        ):
+            thread = threading.Thread(
+                target=send_po_review_high_value_email_in_background,
+                kwargs={"mrid": mrid, "reviewer_id": user_id},
+            )
+            thread.start()
 
         return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
     except Exception as e:

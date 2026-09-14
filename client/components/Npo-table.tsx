@@ -11,6 +11,8 @@ import {
   Check,
   XCircle,
   RotateCcw,
+  Pencil,
+  History,
 } from "lucide-react";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
@@ -32,6 +34,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { PoVendorDetails } from "@/middleware/services/procurement/OpenPurchaseOrderService";
 import { DatePicker } from "./ui/date-picker";
 import { toast } from "sonner";
+import { format } from "date-fns";
 
 type OprTableProps = {
   data: GroupedOpr[];
@@ -287,7 +290,240 @@ const getColumns = (
       );
     },
   },
-  { accessorKey: "due_on", header: sortHeader("Due On") },
+  {
+    accessorKey: "due_on",
+    header: sortHeader("Due On"),
+    cell: ({ row }) => {
+      const po = row.original;
+      const [open, setOpen] = React.useState(false);
+      const [date, setDate] = React.useState<Date | undefined>(undefined);
+      const [confirmed, setConfirmed] = React.useState(false);
+      const [loading, setLoading] = React.useState(false);
+      const [revisedDate, setRevisedDate] = React.useState<string | undefined>(
+        po.revised_due_on
+      );
+      const [showHistory, setShowHistory] = React.useState(false);
+      const [historyList, setHistoryList] = React.useState<any[]>([]);
+      const [loadingHistory, setLoadingHistory] = React.useState(false);
+
+      const effectiveDueOn = revisedDate || po.revised_due_on || po.due_on;
+
+      const fetchHistory = async () => {
+        if (showHistory) {
+          setShowHistory(false);
+          return;
+        }
+        setShowHistory(true);
+        setLoadingHistory(true);
+        try {
+          const history = await OpenPurchaseOrderService.getDueDateHistory(
+            po.order_number
+          );
+          setHistoryList(history || []);
+        } catch (e) {
+          console.error(e);
+          toast.error("Failed to load revision history");
+        } finally {
+          setLoadingHistory(false);
+        }
+      };
+
+      const handleRevise = async () => {
+        if (!date) {
+          toast.error("Please select a revised due date");
+          return;
+        }
+        if (!confirmed) {
+          toast.error("Please confirm that you will update this in Tally also");
+          return;
+        }
+        setLoading(true);
+        try {
+          const dateStr = format(date, "yyyy-MM-dd");
+          await OpenPurchaseOrderService.reviseDueDate({
+            order_number: po.order_number,
+            revised_due_date: dateStr,
+            tally_confirmation: true,
+          });
+          toast.success(
+            `Due date for PO ${po.order_number} revised to ${dateStr}`
+          );
+          setRevisedDate(dateStr);
+          setOpen(false);
+          setConfirmed(false);
+          setShowHistory(false);
+        } catch (err: any) {
+          console.error(err);
+          toast.error(
+            err?.body?.data?.message ||
+              err?.body?.message ||
+              "Failed to revise due date"
+          );
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      return (
+        <div className="flex items-center gap-1.5 group">
+          <div className="flex flex-col">
+            <span className="text-xs whitespace-nowrap font-medium text-slate-800 dark:text-slate-200">
+              {effectiveDueOn || "—"}
+            </span>
+            {(revisedDate || po.revised_due_on) && (
+              <span
+                className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold"
+                title={`Original: ${po.due_on || "—"}`}
+              >
+                (Rev: Orig {po.due_on || "—"})
+              </span>
+            )}
+          </div>
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 p-0 opacity-70 group-hover:opacity-100 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500"
+                title="Revise Due Date"
+              >
+                <Pencil className="h-3 w-3" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-88 p-4 space-y-3" align="start">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <h4 className="font-semibold text-sm">Revise PO Due Date</h4>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 text-[11px] px-2 text-primary hover:underline flex items-center gap-1"
+                    onClick={fetchHistory}
+                  >
+                    <History className="h-3 w-3" />
+                    {showHistory ? "Hide History" : "History"}
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  PO:{" "}
+                  <span className="font-mono font-semibold text-primary">
+                    {po.order_number}
+                  </span>
+                </p>
+                <div className="text-[11px] bg-slate-50 dark:bg-slate-800/60 p-2 rounded border border-slate-100 dark:border-slate-800 space-y-0.5">
+                  <div>
+                    <span className="text-muted-foreground">Original Due:</span>{" "}
+                    <span className="font-medium">{po.due_on || "—"}</span>
+                  </div>
+                  {(revisedDate || po.revised_due_on) && (
+                    <div>
+                      <span className="text-amber-600 font-medium">
+                        Current Revised:
+                      </span>{" "}
+                      <span className="font-bold text-amber-600">
+                        {revisedDate || po.revised_due_on}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {showHistory && (
+                <div className="max-h-40 overflow-y-auto border rounded p-2 text-xs space-y-2 bg-slate-50 dark:bg-slate-900 dark:border-slate-800">
+                  <div className="font-semibold text-[11px] text-muted-foreground uppercase">
+                    Revision History
+                  </div>
+                  {loadingHistory ? (
+                    <div className="flex items-center justify-center py-2 text-muted-foreground">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />{" "}
+                      Loading...
+                    </div>
+                  ) : historyList.length === 0 ? (
+                    <div className="text-muted-foreground text-center py-1">
+                      No prior revisions found.
+                    </div>
+                  ) : (
+                    historyList.map((h: any) => (
+                      <div
+                        key={h.id}
+                        className="border-b last:border-b-0 pb-1.5 space-y-0.5"
+                      >
+                        <div className="flex justify-between font-medium">
+                          <span>
+                            {h.previous_due_date || "—"} →{" "}
+                            <span className="text-primary font-semibold">
+                              {h.revised_due_date}
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-muted-foreground">
+                            {h.created_at ? h.created_at.slice(0, 10) : ""}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          By:{" "}
+                          {h.changed_by_name ||
+                            h.changed_by_email ||
+                            `User #${h.changed_by}`}
+                        </div>
+                        {h.remarks && (
+                          <div className="text-[11px] italic text-slate-600 dark:text-slate-400">
+                            "{h.remarks}"
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  New Revised Due Date
+                </label>
+                <DatePicker
+                  value={date}
+                  onChange={setDate}
+                  placeholder="Select new due date"
+                  className="w-full"
+                />
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={confirmed}
+                  onChange={(e) => setConfirmed(e.target.checked)}
+                  className="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary h-3.5 w-3.5"
+                />
+                <span>I confirm that I will change this in Tally also</span>
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setOpen(false)}
+                  disabled={loading}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleRevise}
+                  disabled={loading || !date || !confirmed}
+                >
+                  {loading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" />
+                  ) : null}
+                  Update
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      );
+    },
+  },
 
   { accessorKey: "overdue", header: "Overdue" },
 

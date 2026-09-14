@@ -82,6 +82,7 @@ from core.apis.Worker.production_sla_api import Production_SLA_Routes
 
 from core.apis.purchase_list.purchase_list import purchase_list_resources
 from core.apis.issue.issue_resources import issue_resources
+from core.apis.warehouse.raw_material_cycle_count import raw_material_cycle_count_resources
 from core.apis.Worker.Manufacturing_plan_api import Manufacturing_Plan_Routes
 from core.apis.planner.beauty_planner import planner_bp
 from core.apis.planner.hero_planner import hero_planner_bp
@@ -92,6 +93,7 @@ from core.apis.project.transfer_module import project_transfer_bp
 from core.apis.project.carton_packaging import carton_packaging_resources
 from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
 from core.apis.security.daily_wager_api import daily_wager_resources
+from core.apis.project.AzaFashion_file_processing import AzaFashion_file_processing_resources
 from core.apis.project.Task_management import task_management_api
 from core.apis.reports import reports_bp
 
@@ -154,6 +156,7 @@ ALL_API_ROUTES = [
     (Production_SLA_Routes, "/worker/production-sla"),
     (packing_resources, "/warehouse/packing"),
     (cycle_count_resources, "/warehouse/cycle-count"),
+    (raw_material_cycle_count_resources, "/warehouse/rm-cycle-count"),
     (purchase_list_resources, "/purchase-list"),
     (issue_resources, "/issues"),
     (procurement_dashboard_bp, "/procurement/dashboard"),
@@ -166,6 +169,7 @@ ALL_API_ROUTES = [
     (project_transfer_bp, "/project/transfer"),
     (carton_packaging_resources, "/project/carton"),
     (Broadway_file_processing_resources, "/project/broadway"),
+    (AzaFashion_file_processing_resources, "/project/aza-fashion"),
     (daily_wager_resources, "/security/daily-wager"),
     (reports_bp, "/api/reports"),
 ]

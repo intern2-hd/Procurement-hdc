@@ -8,6 +8,7 @@ from .Project.Ticket_carton import TicketCarton
 from .Project.Ticket_carton_item import TicketCartonItem
 from .Project import *
 from .Project.Broadway_file import BroadwayFile, BroadwayFileItem
+from .Project.Aza_file import AzaFile, AzaFileItem
 from .Project.Task import TaskGroup, TaskAssignment
 from .warehouse.packing import PackingOrder, PackingOrderItem
 from .purchase_list.purchase_list import *

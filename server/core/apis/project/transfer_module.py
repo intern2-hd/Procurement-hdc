@@ -921,7 +921,7 @@ def send_pending_mail(user_id, user_role, transfer_id):
             "utsav@hairdramacompany.com",
             "Preksha@hairdramacompany.com",
             "inv.ahmd@hairdramacompany.com",
-            "bhaskar@hairdramacompany.com",
+            "bhuvi@hairdramacompany.com"
         ]
 
         user = db.session.query(User).get(user_id)

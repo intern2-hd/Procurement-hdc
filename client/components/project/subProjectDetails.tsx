@@ -93,6 +93,14 @@ const BroadwaySection = dynamic(
   },
 );
 
+const AzaFashionSection = dynamic(
+  () => import("@/components/project/AzaFashionFileSection"),
+  {
+    loading: () => <p className="text-gray-400">Loading Aza Fashion section</p>,
+    ssr: false,
+  },
+);
+
 const ExportsSection = dynamic(() => import("@/components/project/ExportsOrders"), {
   loading: () => <p className="text-gray-400">Loading Exports-Order section</p>,
   ssr: false,
@@ -241,10 +249,10 @@ const toISODate = (dateString: string | null | undefined): string => {
 const getCurrencySymbol = (currency?: string) => {
   if (!currency) return "$";
   const c = currency.toUpperCase().trim();
-  if (c === "USD") return "$";
-  if (c === "EUR") return "€";
-  if (c === "GBP") return "£";
-  if (c === "INR") return "₹";
+  if (c === "USD" || c === "$") return "$";
+  if (c === "EUR" || c === "€") return "€";
+  if (c === "GBP" || c === "£") return "£";
+  if (c === "INR" || c === "₹") return "₹";
   return currency;
 };
 
@@ -528,6 +536,10 @@ export default function SubProjectDetails({
   const hasBroadway =
     mainTicket.channel?.toLowerCase() === "broadway" ||
     children.some((t) => t.channel?.toLowerCase() === "broadway");
+
+  const hasAzaFashion =
+    mainTicket.channel?.toLowerCase() === "aza-fashion" ||
+    children.some((t) => t.channel?.toLowerCase() === "aza-fashion");
 
   const hasCustomization =
     mainTicket.ticket_type?.toLowerCase() === "customization" ||
@@ -1431,6 +1443,15 @@ export default function SubProjectDetails({
         </div>
       )}
 
+      {hasAzaFashion && (
+        <div className="mt-10">
+          <AzaFashionSection
+            ticketId={mainTicket.project_id}
+            ticketDeadline={mainTicket.deadline_date}
+          />
+        </div>
+      )}
+
 
 
       {hasCustomization && (
@@ -1479,11 +1500,18 @@ export default function SubProjectDetails({
                   <Package className="h-5 w-5" />
                   Export Order Details
                 </CardTitle>
-                {exportOrderData.external_order_number && (
-                  <Badge variant="outline" className="text-orange-600 border-orange-400">
-                    {exportOrderData.external_order_number}
-                  </Badge>
-                )}
+                <div className="flex items-center gap-2">
+                  {exportOrderData.external_order_number && (
+                    <Badge variant="outline" className="text-orange-600 border-orange-400">
+                      {exportOrderData.external_order_number}
+                    </Badge>
+                  )}
+                  {exportOrderData.currency && (
+                    <Badge variant="secondary" className="bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200 dark:border-orange-800 text-xs">
+                      {exportOrderData.currency.toUpperCase()}
+                    </Badge>
+                  )}
+                </div>
               </CardHeader>
               <CardContent className="space-y-6">
                 {/* Customer / Address Info */}

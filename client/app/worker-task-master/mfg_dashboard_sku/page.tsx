@@ -23,7 +23,7 @@ export default function MfgPlanLedgerPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<"pending" | "completed" | "pending_tickets" | "batch_plan" | "task_pending" | "sfg_process" | "sfg_completed">("pending");
   const [isLoaded, setIsLoaded] = useState(false);
-  const selectedLocation = useStore((state) => state.selectedLocation);
+  const selectedLocation = useStore((state) => state.selectedLocation || state.user?.location);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -76,7 +76,7 @@ export default function MfgPlanLedgerPage() {
       }
       return ManufacturingPlanService.getMfgPlanLedger(loc);
     },
-    enabled: activeTab !== "pending_tickets",
+    enabled: activeTab !== "pending_tickets" && isLoaded,
     staleTime: 1000 * 60,
   });
 

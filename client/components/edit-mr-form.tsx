@@ -25,13 +25,15 @@ import { useRouter } from "next/navigation";
 import { Combobox } from "./ui/combobox";
 import { DatePicker } from "./ui/date-picker";
 import { toast } from "sonner";
-import { Plus, Minus, Pencil, Trash2, Eye } from "lucide-react";
+import { Plus, Minus, Pencil, Trash2, Eye, AlertTriangle, CheckCircle2, Calendar, ShieldAlert } from "lucide-react";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { MRDepartment } from "@/middleware/models/procurement/MRDepartment";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
 import { MRLocation } from "@/middleware/models/procurement/MRLocation";
 import { MonthPicker } from "./ui/month-picker";
 import { MRService } from "@/middleware/services/procurement/MRService";
+import { OpenPurchaseOrderService } from "@/middleware/services/procurement/OpenPurchaseOrderService";
+import useStore from "@/stores/authStore";
 import { MR } from "@/middleware/models/procurement/MR";
 import { AmountBifurcation } from "@/middleware/models/procurement/AmountBifurcation";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
@@ -242,6 +244,11 @@ export default function EditMRForm({
   const [poUploadIssue, setPoUploadIssue] = useState<any | null>(null);
   const [pendingPOFile, setPendingPOFile] = useState<File | null>(null);
   const [pendingChallanFile, setPendingChallanFile] = useState<File | null>(null);
+  const [vendorOverdueIssue, setVendorOverdueIssue] = useState<any | null>(null);
+  const [revisedDates, setRevisedDates] = useState<Record<string, string>>({});
+  const [tallyConfirmed, setTallyConfirmed] = useState<Record<string, boolean>>({});
+  const [updatingPo, setUpdatingPo] = useState<string | null>(null);
+  const user = useStore((state) => state.user);
 
   // Previous purchase tracking
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
@@ -485,17 +492,83 @@ export default function EditMRForm({
   }
 
   // PO Review Function
-  async function onPOReview() {
+  async function onPOReview(force: boolean = false) {
     setIsSubmitting(true);
-    MRService.patchPOReview(mrData.id)
+    MRService.patchPOReview(mrData.id, force)
       .then((response) => {
         console.log(response);
-        toast.success("PO Reviewed successfully!");
+        toast.success(
+          force
+            ? "PO Force Reviewed successfully!"
+            : "PO Reviewed successfully!",
+        );
+        setVendorOverdueIssue(null);
         router.push("/procurement/mrs");
       })
-      .catch((err) => console.error(`PO Review Error: ${err}`))
+      .catch((err) => {
+        console.error(`PO Review Error:`, err);
+        const apiData =
+          err?.body?.data ||
+          err?.response?.data?.data ||
+          err?.body ||
+          err?.response?.data;
+        if (
+          apiData?.status === "overdue_locked" ||
+          (apiData?.overdue_pos && apiData.overdue_pos.length > 0)
+        ) {
+          setVendorOverdueIssue(apiData);
+          return;
+        }
+        const errorMsg =
+          apiData?.message || err?.message || "Failed to review PO";
+        toast.error(errorMsg);
+      })
       .finally(() => setIsSubmitting(false));
   }
+
+  // Handle revising overdue PO due date from modal
+  const handleReviseOverduePoDate = async (orderNumber: string) => {
+    const newDate = revisedDates[orderNumber];
+    const confirmed = tallyConfirmed[orderNumber];
+    if (!newDate) {
+      toast.error("Please select a revised due date");
+      return;
+    }
+    if (!confirmed) {
+      toast.error("Please confirm that you will update this in Tally also");
+      return;
+    }
+    setUpdatingPo(orderNumber);
+    try {
+      await OpenPurchaseOrderService.reviseDueDate({
+        order_number: orderNumber,
+        revised_due_date: newDate,
+        tally_confirmation: true,
+      });
+      toast.success(`Due date for PO ${orderNumber} revised successfully!`);
+      // Remove this PO from the overdue list
+      setVendorOverdueIssue((prev: any) => {
+        if (!prev) return null;
+        const remaining = prev.overdue_pos.filter(
+          (p: any) => p.order_number !== orderNumber,
+        );
+        return {
+          ...prev,
+          overdue_pos: remaining,
+        };
+      });
+    } catch (err: any) {
+      console.error("Revise due date error:", err);
+      const msg =
+        err?.body?.data?.message ||
+        err?.body?.message ||
+        err?.message ||
+        "Failed to revise due date";
+      toast.error(msg);
+    } finally {
+      setUpdatingPo(null);
+    }
+  };
 
   // PO Approve Function
   async function onPOApprove() {
@@ -2246,6 +2319,223 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                       Force Submit
                     </Button>
                   )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {vendorOverdueIssue && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in">
+              <div className="bg-white dark:bg-gray-900 border border-red-200 dark:border-red-900/50 text-gray-900 dark:text-gray-100 rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden">
+                {/* Modal Header */}
+                <div className="p-6 border-b border-gray-100 dark:border-gray-800 bg-red-50/50 dark:bg-red-950/20">
+                  <div className="flex items-center gap-3">
+                    <div className="h-10 w-10 rounded-full bg-red-100 dark:bg-red-900/50 flex items-center justify-center text-red-600 dark:text-red-400">
+                      <AlertTriangle className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h2 className="text-lg font-bold text-red-900 dark:text-red-300">
+                        PO Review Locked: Vendor Has Overdue Purchase Orders
+                      </h2>
+                      <p className="text-xs text-red-700 dark:text-red-400 mt-0.5">
+                        Vendor:{" "}
+                        <span className="font-semibold underline">
+                          {vendorOverdueIssue.vendor_name || "Unknown"}
+                        </span>{" "}
+                        has pending purchase orders past their due date.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Modal Body */}
+                <div className="p-6 overflow-y-auto space-y-4 flex-1">
+                  {vendorOverdueIssue.overdue_pos &&
+                  vendorOverdueIssue.overdue_pos.length > 0 ? (
+                    <>
+                      <p className="text-sm text-gray-600 dark:text-gray-300">
+                        To unlock PO Review, revise the due dates of the overdue
+                        purchase orders below, or confirm that the dates will be
+                        updated in Tally:
+                      </p>
+
+                      <div className="border rounded-lg overflow-hidden dark:border-gray-800">
+                        <table className="w-full text-sm">
+                          <thead className="bg-gray-50 dark:bg-gray-800/60 text-xs font-semibold uppercase text-gray-600 dark:text-gray-300">
+                            <tr>
+                              <th className="p-3 text-left">PO Number</th>
+                              <th className="p-3 text-left">Items</th>
+                              <th className="p-3 text-left">Due Date</th>
+                              <th className="p-3 text-left">Overdue By</th>
+                              <th className="p-3 text-left">Revise Due Date</th>
+                              <th className="p-3 text-center">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
+                            {vendorOverdueIssue.overdue_pos.map(
+                              (po: any, idx: number) => {
+                                const orderNo = po.order_number;
+                                const isUpdating = updatingPo === orderNo;
+                                const hasDate = !!revisedDates[orderNo];
+                                const isConfirmed = !!tallyConfirmed[orderNo];
+
+                                return (
+                                  <tr
+                                    key={idx}
+                                    className="hover:bg-gray-50/50 dark:hover:bg-gray-800/30"
+                                  >
+                                    <td className="p-3 font-mono font-semibold text-gray-900 dark:text-gray-100">
+                                      {orderNo}
+                                    </td>
+                                    <td
+                                      className="p-3 max-w-[180px] truncate text-xs text-gray-600 dark:text-gray-300"
+                                      title={po.items_summary}
+                                    >
+                                      {po.items_summary || "—"}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap text-xs text-gray-600 dark:text-gray-400">
+                                      {po.revised_due_on ? (
+                                        <div>
+                                          <span className="font-semibold text-amber-600 dark:text-amber-400">
+                                            {po.revised_due_on}
+                                          </span>
+                                          <div className="text-[10px] text-gray-400 line-through">
+                                            Orig: {po.original_due_on || po.due_on}
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        po.due_on || "N/A"
+                                      )}
+                                    </td>
+                                    <td className="p-3 whitespace-nowrap">
+                                      <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300 border border-red-200 dark:border-red-800">
+                                        {po.days_overdue}d overdue
+                                      </span>
+                                    </td>
+                                    <td className="p-3 space-y-1.5 min-w-[220px]">
+                                      <input
+                                        type="date"
+                                        min={
+                                          new Date()
+                                            .toISOString()
+                                            .split("T")[0]
+                                        }
+                                        value={revisedDates[orderNo] || ""}
+                                        onChange={(e) =>
+                                          setRevisedDates((prev) => ({
+                                            ...prev,
+                                            [orderNo]: e.target.value,
+                                          }))
+                                        }
+                                        className="w-full text-xs px-2 py-1 border rounded border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 focus:outline-none focus:ring-1 focus:ring-primary"
+                                      />
+                                      <label className="flex items-start gap-1.5 text-[11px] text-gray-600 dark:text-gray-400 cursor-pointer">
+                                        <input
+                                          type="checkbox"
+                                          checked={isConfirmed}
+                                          onChange={(e) =>
+                                            setTallyConfirmed((prev) => ({
+                                              ...prev,
+                                              [orderNo]: e.target.checked,
+                                            }))
+                                          }
+                                          className="mt-0.5 rounded border-gray-300 text-primary focus:ring-primary h-3 w-3"
+                                        />
+                                        <span>
+                                          I will change this in Tally also
+                                        </span>
+                                      </label>
+                                    </td>
+                                    <td className="p-3 text-center whitespace-nowrap">
+                                      <Button
+                                        size="sm"
+                                        className="h-8 text-xs font-medium"
+                                        disabled={
+                                          !hasDate || !isConfirmed || isUpdating
+                                        }
+                                        onClick={() =>
+                                          handleReviseOverduePoDate(orderNo)
+                                        }
+                                      >
+                                        {isUpdating ? (
+                                          <FaSpinner className="animate-spin h-3.5 w-3.5" />
+                                        ) : (
+                                          "Update"
+                                        )}
+                                      </Button>
+                                    </td>
+                                  </tr>
+                                );
+                              },
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="p-6 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/20 rounded-lg text-center space-y-3">
+                      <div className="h-12 w-12 rounded-full bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-emerald-600 dark:text-emerald-400 mx-auto">
+                        <CheckCircle2 className="h-6 w-6" />
+                      </div>
+                      <h3 className="text-base font-semibold text-emerald-900 dark:text-emerald-300">
+                        All Overdue POs Resolved!
+                      </h3>
+                      <p className="text-sm text-emerald-700 dark:text-emerald-400 max-w-md mx-auto">
+                        All overdue purchase orders for this vendor have been
+                        successfully revised. You can now proceed with reviewing
+                        this purchase order.
+                      </p>
+                      <div className="pt-2">
+                        <Button
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white"
+                          onClick={() => onPOReview(false)}
+                          disabled={isSubmitting}
+                        >
+                          {isSubmitting ? (
+                            <FaSpinner className="animate-spin mr-2" />
+                          ) : null}
+                          Proceed with PO Review
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Modal Footer */}
+                <div className="p-4 border-t border-gray-100 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-900/50 flex items-center justify-between">
+                  <p className="text-xs text-gray-500">
+                    {vendorOverdueIssue.overdue_pos?.length > 0
+                      ? `${vendorOverdueIssue.overdue_pos.length} overdue PO(s) remaining`
+                      : "Ready to review"}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => setVendorOverdueIssue(null)}
+                    >
+                      Close
+                    </Button>
+
+                    {(vendorOverdueIssue.can_force_review ||
+                      user?.id === 1 ||
+                      userRole === 7 ||
+                      user?.role === 7) &&
+                      vendorOverdueIssue.overdue_pos?.length > 0 && (
+                        <Button
+                          variant="destructive"
+                          onClick={() => onPOReview(true)}
+                          disabled={isSubmitting}
+                          title="Admin override: Proceed with PO review despite vendor overdue POs"
+                        >
+                          {isSubmitting ? (
+                            <FaSpinner className="animate-spin mr-2" />
+                          ) : (
+                            <ShieldAlert className="h-4 w-4 mr-1.5" />
+                          )}
+                          Force Review (Admin Override)
+                        </Button>
+                      )}
+                  </div>
                 </div>
               </div>
             </div>

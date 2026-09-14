@@ -234,4 +234,102 @@ export class CycleCountService {
       },
     });
   }
+
+  /**
+   * Upload Raw Material Inventory Batch (Excel/CSV)
+   * @param file The Excel/CSV file to process
+   */
+  public static postUploadRmInventoryBatch(file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/rm-cycle-count/upload-inventory-batch",
+      body: formData,
+      errors: {
+        400: "Invalid File Format or Parameters",
+        401: "Unauthorized",
+        403: "Access Denied",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get list of all raw material cycle count batches
+   */
+  public static getRmBatches(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/rm-cycle-count/list-raw-material-batches",
+      errors: {
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get raw material batch details
+   * @param batchId ID of the batch
+   */
+  public static getRmBatchDetails(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/rm-cycle-count/get-rm-batch-details",
+      query: {
+        id: batchId,
+      },
+      errors: {
+        400: "Batch ID required",
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Verify and auto-rectify raw material physical count
+   */
+  public static postVerifyRmSku(
+    batchId: number,
+    sku: string,
+    physicalQty: number
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/rm-cycle-count/verify-rm-sku",
+      body: {
+        batch_id: batchId,
+        sku: sku,
+        physical_qty: physicalQty,
+      },
+      errors: {
+        400: "Invalid parameters or negative quantity",
+        404: "Batch or SKU not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Sync today's RM cycle count batch from currently available inventory stock
+   */
+  public static postSyncRmTodayBatch(options?: {
+    lookback_days?: number;
+    fallback_all_rm?: boolean;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/rm-cycle-count/sync-today-batch",
+      body: options || {},
+      errors: {
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
