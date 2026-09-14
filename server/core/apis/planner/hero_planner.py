@@ -2446,6 +2446,121 @@ def get_hero_planning(user_id, user_role):
     for item in inhouse_list:
         _build_month_schedules(item, is_inhouse=True)
 
+    # ── Add month_schedules to raw materials catalog ──────────────────────────
+    # Each RM inherits ready dates from its parent SKU via component_ready_date_map.
+    # We use vendor_lead_time (flat, per-batch) for procured RMs.
+    for rm_sku, rm_cat in raw_materials_catalog.items():
+        rm_prod_lt = rm_lead_time_map.get(rm_sku, 14.0)
+        rm_moq = float(rm_cat.get("moq", 0) or 0)
+        rm_avail = float(rm_cat.get("available_stock", 0) or 0)
+        rm_pl_qty = float(rm_cat.get("purchase_list_requested_qty", 0) or 0)
+        total_req = float(rm_cat.get("total_required", 0) or 0)
+        net_req = max(0.0, total_req - rm_avail - rm_pl_qty)
+
+        # Collect dates this RM is needed — from component_ready_date_map
+        rm_dates_by_month = component_ready_date_map.get(rm_sku, {})
+
+        if not rm_dates_by_month:
+            # No propagated dates: use selected months defaulting to 1st
+            for m in sorted(selected_months):
+                year_m, mon_m = map(int, m.split("-"))
+                rm_dates_by_month[m] = datetime(year_m, mon_m, 1).date()
+
+        rm_month_schedules = []
+        rm_excess = 0.0
+        deduction_pool = max(0.0, total_req - net_req)
+
+        for m in sorted(rm_dates_by_month.keys()):
+            m_date = rm_dates_by_month[m]
+            # approximate per-month net required (split evenly across months with dates)
+            months_with_dates = [k for k in rm_dates_by_month]
+            approx_net = net_req / max(len(months_with_dates), 1)
+
+            if deduction_pool >= approx_net:
+                deduction_pool -= approx_net
+                net_for_month = 0.0
+            else:
+                net_for_month = approx_net - deduction_pool
+                deduction_pool = 0.0
+
+            if rm_excess >= net_for_month:
+                rm_excess -= net_for_month
+                net_for_month = 0.0
+            else:
+                net_for_month -= rm_excess
+                rm_excess = 0.0
+
+            if net_for_month > 0:
+                order_qty = net_for_month
+                if rm_moq > 0 and order_qty < rm_moq:
+                    rm_excess += rm_moq - order_qty
+                    order_qty = rm_moq
+
+                tot_lt = math.ceil(rm_prod_lt + 3.0)
+                m_rec_start = m_date - timedelta(days=tot_lt)
+
+                if today > m_rec_start:
+                    sc = "DELAYED"
+                elif (m_rec_start - today).days > 0:
+                    sc = "HOLD"
+                else:
+                    sc = "PROCURE_NOW"
+
+                rm_month_schedules.append(
+                    {
+                        "month": m,
+                        "order_qty": round(order_qty, 2),
+                        "ready_by_date": m_date.isoformat(),
+                        "start_date": m_rec_start.isoformat(),
+                        "status_code": sc,
+                        "lead_time": tot_lt,
+                    }
+                )
+
+        # Merge close RM schedules
+        merged_rm = []
+        for ms in rm_month_schedules:
+            if not merged_rm:
+                merged_rm.append(ms)
+            else:
+                last = merged_rm[-1]
+                diff = abs(
+                    (
+                        datetime.fromisoformat(ms["ready_by_date"]).date()
+                        - datetime.fromisoformat(last["ready_by_date"]).date()
+                    ).days
+                )
+                if diff < 5:
+                    last["order_qty"] += ms["order_qty"]
+                    if (
+                        datetime.fromisoformat(ms["start_date"]).date()
+                        < datetime.fromisoformat(last["start_date"]).date()
+                    ):
+                        last["start_date"] = ms["start_date"]
+                        last["ready_by_date"] = ms["ready_by_date"]
+                        last["status_code"] = ms["status_code"]
+                        last["lead_time"] = ms["lead_time"]
+                else:
+                    merged_rm.append(ms)
+
+        rm_cat["month_schedules"] = merged_rm
+        rm_cat["vendor_lead_time"] = rm_prod_lt
+        if merged_rm:
+            earliest_rm = min(
+                datetime.fromisoformat(ms["start_date"]).date() for ms in merged_rm
+            )
+            if today > earliest_rm:
+                rm_cat["status_code"] = "DELAYED"
+                rm_cat["status_text"] = (
+                    f"Delayed (Start was {earliest_rm.strftime('%d %b')})"
+                )
+            else:
+                rm_cat["status_code"] = "PROCURE_NOW"
+                rm_cat["status_text"] = "Procure Now"
+        elif net_req <= 0:
+            rm_cat["status_code"] = "HOLD"
+            rm_cat["status_text"] = "Hold (Stock Available)"
+
     # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
     try:
         _hero_dur_ms = (_perf_time.perf_counter() - _hero_perf_t0) * 1000.0
@@ -3156,6 +3271,27 @@ def get_locked_planning_data(user_id, user_role, plan_id):
         .all()
     )
 
+    # Also fetch per-month targets for schedule building
+    raw_targets_per_month_query = (
+        db.session.query(
+            HeroSKUTarget.sku,
+            HeroSKUTarget.month,
+            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
+        )
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
+        )
+        .filter(HeroSKUTarget.month.in_(plan_months))
+        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
+        .all()
+    )
+    # {sku: {month: qty}} — used later for month-wise scheduling
+    raw_targets_by_month = {}
+    for r in raw_targets_per_month_query:
+        raw_targets_by_month.setdefault(r.sku, {})[r.month] = float(r.target_qty or 0)
+
     def _max_priority(p1, p2):
         order = {"DIAMOND": 3, "HERO": 2, "NORMAL": 1}
         return p1 if order.get(p1, 1) > order.get(p2, 1) else p2
@@ -3538,6 +3674,253 @@ def get_locked_planning_data(user_id, user_role, plan_id):
                     "priority": rm_priorities.get(comp_prod.sku, "NORMAL"),
                 }
             )
+
+    # ── Post-process: add month_schedules to procured/inhouse items ──────────
+    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
+    from datetime import datetime as _dt, timedelta
+    import math as _math
+
+    rd_query_locked = db.session.query(
+        HeroSKUReadyDate.sku,
+        HeroSKUReadyDate.month,
+        HeroSKUReadyDate.ready_by_date,
+    ).filter(HeroSKUReadyDate.month.in_(plan_months))
+    ready_date_rows_locked = rd_query_locked.all()
+
+    ready_date_map_locked = {}
+    for r_sku, r_month, r_date in ready_date_rows_locked:
+        if r_date:
+            ready_date_map_locked.setdefault(r_sku, {})
+            if (
+                r_month not in ready_date_map_locked[r_sku]
+                or r_date < ready_date_map_locked[r_sku][r_month]
+            ):
+                ready_date_map_locked[r_sku][r_month] = r_date
+
+    import copy
+
+    component_ready_date_map_locked = copy.deepcopy(ready_date_map_locked)
+
+    def _propagate_ready_date_locked(parent_id, m, p_date, date_map):
+        comps = _get_direct_components_optimized(parent_id, "")
+        for c in comps:
+            c_prod = _get_product_by_id(c["component_id"])
+            if not c_prod:
+                continue
+            if c_prod.sku not in date_map:
+                date_map[c_prod.sku] = {}
+            if p_date:
+                existing = date_map[c_prod.sku].get(m)
+                if existing is None or p_date < existing:
+                    date_map[c_prod.sku][m] = p_date
+            if c_prod.type not in (TypeEnum.raw_material,):
+                _propagate_ready_date_locked(
+                    c_prod.id, m, date_map[c_prod.sku].get(m), date_map
+                )
+
+    for bundle_sku, month_targets in raw_targets_by_month.items():
+        bundle_prod = product_map.get(bundle_sku) or _get_product_by_sku(bundle_sku)
+        if not bundle_prod or not bundle_prod.is_bundle:
+            continue
+        for m, eff_tgt in month_targets.items():
+            if eff_tgt > 0:
+                b_date = ready_date_map_locked.get(bundle_sku, {}).get(m)
+                _propagate_ready_date_locked(
+                    bundle_prod.id, m, b_date, component_ready_date_map_locked
+                )
+
+    today_locked = _dt.now().date()
+
+    rm_lead_time_map_locked = {}
+    for p in products:
+        rm_lead_time_map_locked[p.sku] = float(p.vendor_lead_time or 14.0)
+
+    def _compute_subtree_lt_locked(prod_id, qty, visited=None):
+        if visited is None:
+            visited = set()
+        if prod_id in visited:
+            return 0.0
+        visited.add(prod_id)
+        c_prod = _get_product_by_id(prod_id)
+        if not c_prod:
+            return 0.0
+        comps = _get_direct_components_optimized(prod_id, "")
+        if not comps:
+            return (
+                float(
+                    rm_lead_time_map_locked.get(
+                        c_prod.sku, float(c_prod.vendor_lead_time or 14.0)
+                    )
+                )
+                if c_prod.type == TypeEnum.raw_material
+                else 0.0
+            )
+        max_child = 0.0
+        for c in comps:
+            child_lt = _compute_subtree_lt_locked(
+                c["component_id"], qty * (c["qty_per_unit"] or 1.0), visited.copy()
+            )
+            if child_lt > max_child:
+                max_child = child_lt
+        return max_child + qty * float(c_prod.vendor_lead_time or 14.0)
+
+    def _add_month_schedules_locked(item, is_inhouse):
+        p = product_map.get(item["sku"])
+        net_req = float(item.get("net_required", 0))
+        month_targets = raw_targets_by_month.get(item["sku"], {})
+        # For bundle components, try parent's month breakdown too
+        if not month_targets and item["sku"] in resolved_targets:
+            # Distribute flat resolved target evenly across plan months
+            flat = float(resolved_targets.get(item["sku"], 0))
+            if flat > 0 and plan_months:
+                per_month = flat / len(plan_months)
+                month_targets = {m: per_month for m in plan_months}
+
+        total_target = (
+            sum(month_targets.values())
+            if month_targets
+            else float(item.get("total_target", 0))
+        )
+        deduction_pool = max(0.0, total_target - net_req)
+        moq = float(p.moq or 0) if p else 0.0
+        excess_stock = 0.0
+        month_schedules = []
+        actionable_now = 0.0
+        future_qty = 0.0
+        earliest_rec_start = None
+
+        for m in sorted(month_targets.keys()):
+            tgt = month_targets[m]
+            if deduction_pool >= tgt:
+                deduction_pool -= tgt
+                net_for_month = 0.0
+            else:
+                net_for_month = tgt - deduction_pool
+                deduction_pool = 0.0
+            if excess_stock >= net_for_month:
+                excess_stock -= net_for_month
+                net_for_month = 0.0
+            else:
+                net_for_month -= excess_stock
+                excess_stock = 0.0
+
+            if net_for_month > 0:
+                order_qty = net_for_month
+                if moq > 0 and order_qty < moq:
+                    excess_stock += moq - order_qty
+                    order_qty = moq
+
+                if is_inhouse:
+                    subtree_lt = (
+                        _compute_subtree_lt_locked(p.id, order_qty) if p else 0.0
+                    )
+                    tot_lt = _math.ceil(subtree_lt + 3.0)
+                else:
+                    v_lt = float(p.vendor_lead_time or 14.0) if p else 14.0
+                    tot_lt = _math.ceil(v_lt + 3.0)
+
+                m_date = component_ready_date_map_locked.get(item["sku"], {}).get(m)
+                if not m_date:
+                    year_m, mon_m = map(int, m.split("-"))
+                    m_date = _dt(year_m, mon_m, 1).date()
+
+                m_rec_start = m_date - timedelta(days=tot_lt)
+                if earliest_rec_start is None or m_rec_start < earliest_rec_start:
+                    earliest_rec_start = m_rec_start
+
+                if today_locked < m_rec_start:
+                    future_qty += order_qty
+                else:
+                    actionable_now += order_qty
+
+                if today_locked > m_rec_start:
+                    sc = "DELAYED"
+                elif (m_rec_start - today_locked).days > 0:
+                    sc = "HOLD"
+                else:
+                    sc = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
+
+                month_schedules.append(
+                    {
+                        "month": m,
+                        "target": tgt,
+                        "net_required": net_for_month,
+                        "order_qty": order_qty,
+                        "ready_by_date": m_date.isoformat(),
+                        "start_date": m_rec_start.isoformat(),
+                        "status_code": sc,
+                        "lead_time": tot_lt,
+                    }
+                )
+
+        # Merge close schedules
+        merged = []
+        for ms in month_schedules:
+            if not merged:
+                merged.append(ms)
+            else:
+                last = merged[-1]
+                diff = abs(
+                    (
+                        _dt.fromisoformat(ms["ready_by_date"]).date()
+                        - _dt.fromisoformat(last["ready_by_date"]).date()
+                    ).days
+                )
+                if diff < 5:
+                    last["target"] += ms["target"]
+                    last["net_required"] += ms["net_required"]
+                    last["order_qty"] += ms["order_qty"]
+                    if (
+                        _dt.fromisoformat(ms["start_date"]).date()
+                        < _dt.fromisoformat(last["start_date"]).date()
+                    ):
+                        last["start_date"] = ms["start_date"]
+                        last["ready_by_date"] = ms["ready_by_date"]
+                        last["status_code"] = ms["status_code"]
+                        last["lead_time"] = ms["lead_time"]
+                else:
+                    merged.append(ms)
+
+        item["month_schedules"] = merged
+        item["future_qty"] = future_qty
+        item["total_lead_time"] = merged[0]["lead_time"] if merged else 0
+
+        if earliest_rec_start:
+            item["recommended_start_date"] = earliest_rec_start.isoformat()
+            if actionable_now > 0:
+                item["status_code"] = (
+                    "DELAYED"
+                    if today_locked > earliest_rec_start
+                    else ("PRODUCE_NOW" if is_inhouse else "PROCURE_NOW")
+                )
+                item["status_text"] = (
+                    f"Delayed (Start was {earliest_rec_start.strftime('%d %b')})"
+                    if today_locked > earliest_rec_start
+                    else ("Produce Now" if is_inhouse else "Procure Now")
+                )
+            else:
+                item["status_code"] = "HOLD"
+                item["status_text"] = (
+                    f"Hold (Start by {earliest_rec_start.strftime('%d %b %Y')})"
+                )
+        else:
+            item["recommended_start_date"] = today_locked.isoformat()
+            item["status_code"] = (
+                ("PRODUCE_NOW" if is_inhouse else "PROCURE_NOW")
+                if actionable_now > 0
+                else "HOLD"
+            )
+            item["status_text"] = (
+                ("Produce Now" if is_inhouse else "Procure Now")
+                if actionable_now > 0
+                else "Hold (Stock Available)"
+            )
+
+    for item in procured_list:
+        _add_month_schedules_locked(item, is_inhouse=False)
+
+    for item in inhouse_list:
+        _add_month_schedules_locked(item, is_inhouse=True)
 
     return APIResponse.respond(
         {

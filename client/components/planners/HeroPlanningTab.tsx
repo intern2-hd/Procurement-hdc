@@ -262,44 +262,81 @@ const StatusBadge = ({ item }: { item: PlanData }) => {
         </div>
         <p className="text-muted-foreground text-[11px]">{text}</p>
         <div className="space-y-1 text-[11px]">
-          {item.ready_by_date && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Target Ready Date:</span>
-              <span className="font-semibold">{item.ready_by_date}</span>
-            </div>
-          )}
           {item.recommended_start_date && (
             <div className="flex justify-between">
-              <span className="text-muted-foreground">Recommended Start:</span>
+              <span className="text-muted-foreground">Earliest Start:</span>
               <span className="font-semibold text-primary">
-                {item.recommended_start_date}
+                {format(new Date(item.recommended_start_date), "d MMM")}
               </span>
             </div>
           )}
-          <div className="flex justify-between border-t pt-1 font-medium">
-            <span>Total Lead Time:</span>
-            <span>{item.total_lead_time || 0} Days</span>
-          </div>
-          <div className="pl-2 space-y-0.5 text-[10px] text-muted-foreground">
-            <div className="flex justify-between">
-              <span>- Vendor LT:</span>
-              <span>{item.vendor_lead_time || 0}d</span>
+          {/* Month-wise schedule breakdown */}
+          {item.month_schedules && item.month_schedules.length > 0 ? (
+            <div className="border-t pt-1 space-y-2">
+              <p className="font-medium text-foreground">Month-wise Schedule:</p>
+              {item.month_schedules.map((ms) => (
+                <div
+                  key={ms.month}
+                  className="pl-2 space-y-0.5 text-[10px] border-l-2 border-muted"
+                >
+                  <div className="flex justify-between font-medium">
+                    <span className="text-foreground">{ms.month}</span>
+                    <Badge
+                      variant={
+                        ms.status_code === "DELAYED"
+                          ? "destructive"
+                          : ms.status_code === "HOLD"
+                            ? "outline"
+                            : "default"
+                      }
+                      className="text-[9px] px-1 py-0 h-4"
+                    >
+                      {ms.status_code.replace("_", " ")}
+                    </Badge>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Order Qty:</span>
+                    <span className="font-semibold text-foreground">
+                      {ms.order_qty.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Start by:</span>
+                    <span className="font-semibold text-primary">
+                      {ms.start_date
+                        ? format(new Date(ms.start_date), "d MMM")
+                        : "-"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Ready by:</span>
+                    <span>
+                      {ms.ready_by_date
+                        ? format(new Date(ms.ready_by_date), "d MMM")
+                        : "-"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Lead Time:</span>
+                    <span>{ms.lead_time}d</span>
+                  </div>
+                </div>
+              ))}
             </div>
-            {item.is_inhouse && (
-              <div className="flex justify-between">
-                <span>- Shortfall RM Max LT:</span>
-                <span>{item.rm_lead_time || 0}d</span>
+          ) : (
+            <div className="border-t pt-1 space-y-0.5 text-[10px] text-muted-foreground">
+              {item.ready_by_date && (
+                <div className="flex justify-between">
+                  <span>Target Ready Date:</span>
+                  <span className="font-semibold">{item.ready_by_date}</span>
+                </div>
+              )}
+              <div className="flex justify-between font-medium text-foreground">
+                <span>Total Lead Time:</span>
+                <span>{item.total_lead_time || 0} Days</span>
               </div>
-            )}
-            <div className="flex justify-between">
-              <span>- Assembly / Prod LT:</span>
-              <span>{item.assembly_lead_time || 0}d</span>
             </div>
-            <div className="flex justify-between">
-              <span>- Safety Buffer:</span>
-              <span>{item.buffer_days || 3}d</span>
-            </div>
-          </div>
+          )}
         </div>
       </HoverCardContent>
     </HoverCard>
@@ -2529,6 +2566,12 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
+                        {selectedMonths.map((m) => (
+                          <TableHead key={m} className="text-center min-w-[120px]">
+                            {formatMonthLabel(m)} Schedule
+                          </TableHead>
+                        ))}
+                        <TableHead className="text-center">Status</TableHead>
                         <TableHead className="text-right">Planned Qty</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -2584,6 +2627,71 @@ export default function HeroPlanningTab() {
                           <TableCell className="text-right font-bold">
                             {item.net_required.toLocaleString("en-IN")}
                           </TableCell>
+                          {selectedMonths.map((m) => {
+                            const sched = item.month_schedules?.find(
+                              (s: any) => s.month === m,
+                            );
+                            return (
+                              <TableCell key={m} className="text-center">
+                                {sched && sched.order_qty > 0 ? (
+                                  <div className="flex flex-col items-center gap-1 text-[10px]">
+                                    <span className="font-semibold text-primary">
+                                      {sched.order_qty.toLocaleString("en-IN")} req
+                                    </span>
+                                    <Badge
+                                      variant={
+                                        sched.status_code === "DELAYED"
+                                          ? "destructive"
+                                          : sched.status_code === "HOLD"
+                                            ? "outline"
+                                            : "default"
+                                      }
+                                      className="text-[9px] px-1 py-0 min-h-4"
+                                    >
+                                      {sched.status_code.replace("_", " ")}
+                                    </Badge>
+                                    <span className="text-muted-foreground whitespace-nowrap">
+                                      Start:{" "}
+                                      {format(new Date(sched.start_date), "d MMM")}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-muted-foreground text-xs">
+                                    -
+                                  </span>
+                                )}
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell className="text-center">
+                            {item.status_code ? (
+                              <Badge
+                                variant={
+                                  item.status_code === "DELAYED"
+                                    ? "destructive"
+                                    : item.status_code === "HOLD"
+                                      ? "outline"
+                                      : "default"
+                                }
+                                className={cn(
+                                  "text-[10px] px-2 py-0.5 whitespace-nowrap",
+                                  item.status_code === "PROCURE_NOW"
+                                    ? "bg-emerald-600 text-white font-bold"
+                                    : item.status_code === "HOLD"
+                                      ? "bg-amber-100 text-amber-800 border-amber-300"
+                                      : "",
+                                )}
+                              >
+                                {item.status_code === "PROCURE_NOW"
+                                  ? "PROCURE NOW"
+                                  : item.status_code}
+                              </Badge>
+                            ) : (
+                              <span className="text-muted-foreground text-xs">
+                                -
+                              </span>
+                            )}
+                          </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
                               {isPlanReadOnly ? (
@@ -2608,7 +2716,7 @@ export default function HeroPlanningTab() {
                       {filteredRawMaterials.length === 0 && (
                         <TableRow>
                           <TableCell
-                            colSpan={7}
+                            colSpan={7 + selectedMonths.length + 1}
                             className="text-center py-8 text-muted-foreground"
                           >
                             No raw materials required
