@@ -4,8 +4,8 @@ import { useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { SocialTicketServices } from "@/middleware/services/project-house/SocialTicketServices";
 import SocialTicketThread from "@/components/project/Social-Ticket-details";
-import { 
-  Clock, AlertCircle, FileText, Calendar, Hash, 
+import {
+  Clock, AlertCircle, FileText, Calendar, Hash,
   ExternalLink, Layers, Plus, ArrowLeft, Search, X, UserPlus, User as UserIcon
 } from "lucide-react";
 import { toast } from "sonner";
@@ -60,8 +60,8 @@ export default function SocialTicketDetailPage() {
   };
 
   const filteredUsers = useMemo(() => {
-    return allUsers.filter(u => 
-      u.name?.toLowerCase().includes(userSearch.toLowerCase()) || 
+    return allUsers.filter(u =>
+      u.name?.toLowerCase().includes(userSearch.toLowerCase()) ||
       u.email.toLowerCase().includes(userSearch.toLowerCase())
     );
   }, [allUsers, userSearch]);
@@ -69,10 +69,10 @@ export default function SocialTicketDetailPage() {
   // Comparison Logic Helper
   const getDeadlineStyle = (deadlineStr: string | undefined, status: string) => {
     if (!deadlineStr || ["Completed", "Cancelled"].includes(status)) return "text-black-400 dark:text-orange-400";
-    
+
     const now = new Date();
     const todayNum = parseInt(`${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, '0')}${now.getDate().toString().padStart(2, '0')}`);
-    
+
     const [year, month, day] = deadlineStr.split('-').map(Number);
     const deadlineNum = parseInt(`${year}${month.toString().padStart(2, '0')}${day.toString().padStart(2, '0')}`);
 
@@ -84,22 +84,22 @@ export default function SocialTicketDetailPage() {
 
   return (
     <div className="container mx-auto p-4 lg:p-8 space-y-8 min-h-screen">
-      
+
       {/* --- Top Navigation --- */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-            <button onClick={() => router.push("/project-house/Social-Ticket")} className="p-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl hover:bg-gray-50 transition-colors">
+          <button onClick={() => router.push("/project-house/Social-Ticket")} className="p-2 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl hover:bg-gray-50 transition-colors">
             <ArrowLeft size={20} className="text-gray-600 dark:text-gray-300" />
-            </button>
-            <h1 className="text-xl font-bold dark:text-white">Ticket Management</h1>
+          </button>
+          <h1 className="text-xl font-bold dark:text-white">Ticket Management</h1>
         </div>
         {ticketData.parent_id && (
-            <button 
-                onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.parent_id}`)}
-                className="text-xs font-black text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-xl border border-blue-100 dark:border-blue-800 uppercase tracking-widest"
-            >
-                View Parent Case
-            </button>
+          <button
+            onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.parent_id}`)}
+            className="text-xs font-black text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-xl border border-blue-100 dark:border-blue-800 uppercase tracking-widest"
+          >
+            View Parent Case
+          </button>
         )}
       </div>
 
@@ -112,7 +112,7 @@ export default function SocialTicketDetailPage() {
                 <Hash size={14} className="text-blue-500" />
                 <span className="text-[10px] font-black text-blue-500 uppercase tracking-widest">Primary Case</span>
               </div>
-              <div 
+              <div
                 onClick={() => { setUpdatingId(ticketData.id); setEditType("status"); }}
                 className="cursor-pointer px-3 py-1 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-700 border border-blue-200 hover:bg-blue-200 transition-all"
               >
@@ -123,19 +123,19 @@ export default function SocialTicketDetailPage() {
             <h2 className="text-2xl font-black text-gray-800 dark:text-white mb-8 border-b pb-6 border-gray-100 dark:border-gray-800">
               {ticketData.ticket_number || `#${ticketData.id}`}
             </h2>
-            
+
             <div className="space-y-6">
               <DetailRow label="Subject" value={ticketData.subject} icon={<FileText size={16} />} />
               <div className="space-y-1.5">
                 <span className="text-[10px] font-black uppercase text-gray-400 tracking-[0.15em]">Timeline</span>
                 <div className="text-[13px] font-bold text-gray-700 dark:text-gray-200 flex flex-col gap-2">
-                    <span className="flex items-center gap-2 text-gray-400"><Clock size={14}/> Created: {formatDateGlobal(ticketData.created_at)}</span>
-                    <span 
-                        onClick={() => { setUpdatingId(ticketData.id); setEditType("deadline"); }}
-                        className={`flex items-center gap-2 cursor-pointer hover:underline ${getDeadlineStyle(ticketData.deadline_date, ticketData.status)}`}
-                    >
-                        <Calendar size={14}/> Due: {ticketData.deadline_date ? formatDateGlobal(ticketData.deadline_date) : "Set Deadline"}
-                    </span>
+                  <span className="flex items-center gap-2 text-gray-400"><Clock size={14} /> Created: {formatDateGlobal(ticketData.created_at)}</span>
+                  <span
+                    onClick={() => { setUpdatingId(ticketData.id); setEditType("deadline"); }}
+                    className={`flex items-center gap-2 cursor-pointer hover:underline ${getDeadlineStyle(ticketData.deadline_date, ticketData.status)}`}
+                  >
+                    <Calendar size={14} /> Due: {ticketData.deadline_date ? formatDateGlobal(ticketData.deadline_date) : "Set Deadline"}
+                  </span>
                 </div>
               </div>
             </div>
@@ -149,9 +149,9 @@ export default function SocialTicketDetailPage() {
 
         {/* --- Right Column: Collaboration Thread --- */}
         <div className="lg:col-span-2">
-          <SocialTicketThread 
-            ticketId={ticketId} 
-            initialRemarks={ticketData.remarks || []} 
+          <SocialTicketThread
+            ticketId={ticketId}
+            initialRemarks={ticketData.remarks || []}
             onRefresh={fetchDetails}
           />
         </div>
@@ -169,7 +169,7 @@ export default function SocialTicketDetailPage() {
               <p className="text-sm text-gray-500 uppercase tracking-tighter font-bold">Manage child tasks for this ticket</p>
             </div>
           </div>
-          <button 
+          <button
             onClick={() => router.push(`/project-house/add-social-ticket?parent_id=${ticketId}`)}
             className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-black text-xs uppercase tracking-widest transition-all shadow-lg shadow-blue-500/20 active:scale-95"
           >
@@ -196,10 +196,10 @@ export default function SocialTicketDetailPage() {
                 ticketData.sub_tickets.map((sub: any) => (
                   <tr key={sub.id} className="group hover:bg-blue-50/30 dark:hover:bg-blue-900/10 transition-colors">
                     <td className="px-6 py-4 font-bold text-gray-400 text-xs">
-                       <div className="flex flex-col">
-                            <span>#{sub.id}</span>
-                            <span className="text-[10px] opacity-60 font-medium">{sub.ticket_number}</span>
-                       </div>
+                      <div className="flex flex-col">
+                        <span>#{sub.id}</span>
+                        <span className="text-[10px] opacity-60 font-medium">{sub.ticket_number}</span>
+                      </div>
                     </td>
                     <td className="px-6 py-4 font-bold text-sm dark:text-gray-200">
                       {sub.subject}
@@ -208,41 +208,41 @@ export default function SocialTicketDetailPage() {
                       {sub.created_by?.name || sub.created_by?.email.split("@")[0] || "System"}
                     </td>
                     <td className="px-6 py-4">
-                        <div 
-                            onClick={() => { setUpdatingId(sub.id); setEditType("owner"); }}
-                            className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 p-1 rounded-lg transition-all w-fit"
-                        >
-                            <div className="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 border border-blue-100 dark:border-blue-800">
-                                <UserIcon size={12}/>
-                            </div>
-                            <span className="text-xs font-bold text-gray-600 dark:text-gray-400 underline decoration-dotted">
-                                {sub.assigned_agent?.name || "Unassigned"}
-                            </span>
+                      <div
+                        onClick={() => { setUpdatingId(sub.id); setEditType("owner"); }}
+                        className="flex items-center gap-2 cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 p-1 rounded-lg transition-all w-fit"
+                      >
+                        <div className="w-6 h-6 rounded-full bg-blue-50 dark:bg-blue-900/50 flex items-center justify-center text-blue-600 border border-blue-100 dark:border-blue-800">
+                          <UserIcon size={12} />
                         </div>
+                        <span className="text-xs font-bold text-gray-600 dark:text-gray-400 underline decoration-dotted">
+                          {sub.assigned_agent?.name || "Unassigned"}
+                        </span>
+                      </div>
                     </td>
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-1.5 text-[12px] text-gray-500">
-                            <Clock size={10} />
-                            <span>{formatDateGlobal(sub.created_at)}</span>
-                          </div>
+                        <Clock size={10} />
+                        <span>{formatDateGlobal(sub.created_at)}</span>
+                      </div>
                     </td>
                     <td className="px-6 py-4">
 
-                     
-                        <span 
-                            onClick={() => { setUpdatingId(sub.id); setEditType("deadline"); }}
-                            className={`text-xs font-bold cursor-pointer hover:underline ${getDeadlineStyle(sub.deadline_date, sub.status)}`}
-                        >
-                            {sub.deadline_date ? formatDateGlobal(sub.deadline_date) : "Set Date"}
-                        </span>
+
+                      <span
+                        onClick={() => { setUpdatingId(sub.id); setEditType("deadline"); }}
+                        className={`text-xs font-bold cursor-pointer hover:underline ${getDeadlineStyle(sub.deadline_date, sub.status)}`}
+                      >
+                        {sub.deadline_date ? formatDateGlobal(sub.deadline_date) : "Set Date"}
+                      </span>
                     </td>
                     <td className="px-6 py-4">
-                        <button 
-                            onClick={() => { setUpdatingId(sub.id); setEditType("status"); }}
-                            className="px-3 py-1 rounded-lg text-[10px] font-black uppercase border bg-white dark:bg-gray-800 hover:bg-gray-50 transition-all shadow-sm"
-                        >
-                            {sub.status}
-                        </button>
+                      <button
+                        onClick={() => { setUpdatingId(sub.id); setEditType("status"); }}
+                        className="px-3 py-1 rounded-lg text-[10px] font-black uppercase border bg-white dark:bg-gray-800 hover:bg-gray-50 transition-all shadow-sm"
+                      >
+                        {sub.status}
+                      </button>
                     </td>
                     <td className="px-6 py-4 text-right">
                       <button onClick={() => router.push(`/project-house/Social-Ticket/${sub.id}`)} className="p-2 text-gray-400 hover:text-blue-500 hover:bg-blue-50 rounded-lg transition-all">
@@ -265,7 +265,7 @@ export default function SocialTicketDetailPage() {
 
       {/* --- SHARED UPDATE MODALS --- */}
       {updatingId && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => {setUpdatingId(null); setEditType(null);}}>
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" onClick={() => { setUpdatingId(null); setEditType(null); }}>
           <div className="bg-white dark:bg-gray-900 w-full max-w-sm rounded-3xl p-6 shadow-2xl border dark:border-gray-800 transition-all animate-in zoom-in-95" onClick={(e) => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-4">
               <h3 className="text-lg font-black dark:text-white capitalize tracking-tight">Update {editType}</h3>
@@ -285,8 +285,8 @@ export default function SocialTicketDetailPage() {
             )}
 
             {editType === "deadline" && (
-              <input type="date" className="w-full p-4 bg-gray-50 dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all font-medium" 
-                onChange={(e) => handleUpdate(updatingId, { deadline_date: e.target.value })} 
+              <input type="date" className="w-full p-4 bg-gray-50 dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 dark:text-white focus:ring-2 focus:ring-blue-500 outline-none transition-all font-medium"
+                onChange={(e) => handleUpdate(updatingId, { deadline_date: e.target.value })}
               />
             )}
 
@@ -338,12 +338,12 @@ const NotFoundView = () => (
 );
 
 const DetailSkeleton = () => (
-    <div className="container mx-auto p-8 animate-pulse space-y-8">
-      <div className="h-10 w-48 bg-gray-200 dark:bg-gray-800 rounded-xl" />
-      <div className="grid grid-cols-3 gap-8">
-        <div className="col-span-1 h-[500px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
-        <div className="col-span-2 h-[500px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
-      </div>
-      <div className="h-[300px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
+  <div className="container mx-auto p-8 animate-pulse space-y-8">
+    <div className="h-10 w-48 bg-gray-200 dark:bg-gray-800 rounded-xl" />
+    <div className="grid grid-cols-3 gap-8">
+      <div className="col-span-1 h-[500px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
+      <div className="col-span-2 h-[500px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
     </div>
+    <div className="h-[300px] bg-gray-100 dark:bg-gray-800 rounded-3xl" />
+  </div>
 );
