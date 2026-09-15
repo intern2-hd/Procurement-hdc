@@ -24,14 +24,14 @@ const socialTicketSchema = z.object({
       priority: z.string().default("Medium"),
       assigned_agent_id: z.coerce.number().optional(),
       deadline_date: z.string().optional().nullable(),
-     
+
     })
   ).min(1),
 });
 
 type SocialTicketFormType = z.infer<typeof socialTicketSchema>;
 
-export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User[],parentId?:number }) {
+export default function SocialTicketForm({ allUsers, parentId }: { allUsers: User[], parentId?: number }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const form = useForm<SocialTicketFormType>({
@@ -42,7 +42,7 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
         description: "",
         priority: "Medium",
         assigned_agent_id: 0,
-        deadline_date:"",
+        deadline_date: "",
       }],
     },
   });
@@ -59,9 +59,9 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
 
   const onSubmit = async (data: SocialTicketFormType) => {
     setIsSubmitting(true);
-    
+
     const formData = new FormData();
-    
+
     const cleanedTickets = data.tickets.map(t => ({
       ...t,
       parent_id: parentId || null, // Inject the parent_id into every row being created
@@ -74,7 +74,7 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
     try {
       await SocialTicketServices.createSocialTicket(formData);
       toast.success(parentId ? "Sub-tickets created!" : "Social tickets created!");
-      
+
       // If it's a sub-ticket, go back to the parent detail page
       if (parentId) {
         window.location.href = `/project-house/Social-Ticket/${parentId}`;
@@ -118,7 +118,7 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-            
+
             {/* Subject - Wide */}
             <div className="md:col-span-2 space-y-1">
               <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Subject *</label>
@@ -139,11 +139,11 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
                 name={`tickets.${index}.assigned_agent_id`}
                 control={form.control}
                 render={({ field }) => (
-                  <Combobox 
-                    options={agentOptions} 
-                    value={String(field.value)} 
-                    onChange={(val) => field.onChange(Number(val))} 
-                    placeholder="Search..." 
+                  <Combobox
+                    options={agentOptions}
+                    value={String(field.value)}
+                    onChange={(val) => field.onChange(Number(val))}
+                    placeholder="Search..."
                     className="w-full"
                   />
                 )}
@@ -163,15 +163,15 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
             </div>
 
             {/* Customer Phone & Deadline Row */}
-            
+
 
             <div className="space-y-1">
-                <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Deadline (optional)</label>
-                <input
-                  type="date"
-                  {...form.register(`tickets.${index}.deadline_date`)}
-                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white outline-none"
-                />
+              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Deadline (optional)</label>
+              <input
+                type="date"
+                {...form.register(`tickets.${index}.deadline_date`)}
+                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg px-3 py-2 text-gray-900 dark:text-white outline-none"
+              />
             </div>
 
             {/* Description - Full Width */}
@@ -194,11 +194,10 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
         <button
           type="submit"
           disabled={isSubmitting}
-          className={`flex items-center gap-3 px-12 py-4 rounded-xl font-bold transition-all shadow-md ${
-            isSubmitting 
-              ? "bg-blue-400 dark:bg-blue-900 text-white cursor-not-allowed" 
+          className={`flex items-center gap-3 px-12 py-4 rounded-xl font-bold transition-all shadow-md ${isSubmitting
+              ? "bg-blue-400 dark:bg-blue-900 text-white cursor-not-allowed"
               : "bg-blue-600 hover:bg-blue-700 text-white hover:scale-[1.02]"
-          }`}
+            }`}
         >
           {isSubmitting ? (
             "Creating Tickets..."
@@ -208,7 +207,7 @@ export default function SocialTicketForm({ allUsers,parentId }: { allUsers: User
             </>
           )}
         </button>
-        
+
         {Object.keys(form.formState.errors).length > 0 && (
           <div className="flex items-center gap-2 text-red-500 text-sm bg-red-50 dark:bg-red-950/30 px-4 py-2 rounded-lg border border-red-200 dark:border-red-900">
             <AlertCircle size={16} />
