@@ -162,16 +162,21 @@ interface PlanData {
   name: string;
   image_url: string;
   total_target: number;
+  sold_qty?: number;
   available_stock: number;
   current_available_stock?: number;
   open_po_qty: number;
   current_open_po_qty?: number;
   pr_pending_qty: number;
   current_pr_pending_qty?: number;
+  planned_pipeline_qty?: number;
   prior_target_deduction: number;
   current_prior_target_deduction?: number;
   net_required: number;
+  total_net_required?: number;
+  future_qty?: number;
   current_net_required?: number;
+  current_total_net_required?: number;
   planned_qty?: number;
   moq?: number;
   procurement_types: string[];
@@ -186,7 +191,157 @@ interface PlanData {
   ticket_completion_qty?: number;
   current_ticket_completion_qty?: number;
   ticket_ids?: number[];
+  ready_by_date?: string | null;
+  vendor_lead_time?: number;
+  rm_lead_time?: number;
+  assembly_lead_time?: number;
+  buffer_days?: number;
+  total_lead_time?: number;
+  recommended_start_date?: string | null;
+  status_code?: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
+  status_text?: string;
+  month_schedules?: {
+    month: string;
+    target: number;
+    net_required: number;
+    order_qty: number;
+    ready_by_date: string;
+    start_date: string;
+    status_code: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
+    lead_time: number;
+  }[];
 }
+
+const StatusBadge = ({ item }: { item: PlanData }) => {
+  const code =
+    item.status_code ||
+    (item.net_required > 0
+      ? item.is_inhouse
+        ? "PRODUCE_NOW"
+        : "PROCURE_NOW"
+      : "HOLD");
+  const text = item.status_text || code;
+
+  let badgeVariant: "default" | "secondary" | "destructive" | "outline" = "default";
+  let badgeClass = "";
+
+  if (code === "HOLD") {
+    badgeClass =
+      "bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300";
+    badgeVariant = "outline";
+  } else if (code === "PROCURE_NOW") {
+    badgeClass = "bg-emerald-600 text-white font-bold hover:bg-emerald-700";
+  } else if (code === "PRODUCE_NOW") {
+    badgeClass = "bg-blue-600 text-white font-bold hover:bg-blue-700";
+  } else if (code === "DELAYED") {
+    badgeClass = "bg-red-600 text-white font-bold hover:bg-red-700";
+    badgeVariant = "destructive";
+  }
+
+  return (
+    <HoverCard openDelay={150}>
+      <HoverCardTrigger asChild>
+        <div className="cursor-help inline-flex items-center gap-1">
+          <Badge
+            variant={badgeVariant}
+            className={cn("text-[10px] px-2 py-0.5 whitespace-nowrap", badgeClass)}
+          >
+            {code === "HOLD" && "HOLD"}
+            {code === "PROCURE_NOW" && "PROCURE NOW"}
+            {code === "PRODUCE_NOW" && "PRODUCE NOW"}
+            {code === "DELAYED" && "DELAYED"}
+          </Badge>
+        </div>
+      </HoverCardTrigger>
+      <HoverCardContent className="w-64 p-3 z-50 text-xs space-y-2">
+        <div className="font-bold border-b pb-1 flex items-center justify-between">
+          <span>Replenishment Timing</span>
+          <Badge variant="outline" className="text-[10px]">
+            {code}
+          </Badge>
+        </div>
+        <p className="text-muted-foreground text-[11px]">{text}</p>
+        <div className="space-y-1 text-[11px]">
+          {item.recommended_start_date && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Earliest Start:</span>
+              <span className="font-semibold text-primary">
+                {format(new Date(item.recommended_start_date), "d MMM")}
+              </span>
+            </div>
+          )}
+          {/* Month-wise schedule breakdown */}
+          {item.month_schedules && item.month_schedules.length > 0 ? (
+            <div className="border-t pt-1 space-y-2">
+              <p className="font-medium text-foreground">Month-wise Schedule:</p>
+              {item.month_schedules.map((ms) => (
+                <div
+                  key={ms.month}
+                  className="pl-2 space-y-0.5 text-[10px] border-l-2 border-muted"
+                >
+                  <div className="flex justify-between font-medium">
+                    <span className="text-foreground">{ms.month}</span>
+                    <Badge
+                      variant={
+                        ms.status_code === "DELAYED"
+                          ? "destructive"
+                          : ms.status_code === "HOLD"
+                            ? "outline"
+                            : "default"
+                      }
+                      className="text-[9px] px-1 py-0 h-4"
+                    >
+                      {ms.status_code.replace("_", " ")}
+                    </Badge>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Order Qty:</span>
+                    <span className="font-semibold text-foreground">
+                      {ms.order_qty.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Start by:</span>
+                    <span className="font-semibold text-primary">
+                      {ms.start_date
+                        ? format(new Date(ms.start_date), "d MMM")
+                        : "-"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Ready by:</span>
+                    <span>
+                      {ms.ready_by_date
+                        ? format(new Date(ms.ready_by_date), "d MMM")
+                        : "-"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Lead Time:</span>
+                    <span>{ms.lead_time}d</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="border-t pt-1 space-y-0.5 text-[10px] text-muted-foreground">
+              {item.ready_by_date && (
+                <div className="flex justify-between">
+                  <span>Target Ready Date:</span>
+                  <span className="font-semibold">{item.ready_by_date}</span>
+                </div>
+              )}
+              <div className="flex justify-between font-medium text-foreground">
+                <span>Total Lead Time:</span>
+                <span>{item.total_lead_time || 0} Days</span>
+              </div>
+            </div>
+          )}
+        </div>
+      </HoverCardContent>
+    </HoverCard>
+  );
+};
 
 interface LockedPlan {
   sku: string;
@@ -1604,6 +1759,14 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
+                        {selectedMonths.map((m) => (
+                          <TableHead key={m} className="text-center min-w-[120px]">
+                            {formatMonthLabel(m)} Schedule
+                          </TableHead>
+                        ))}
+                        <TableHead className="text-center">
+                          Overall Status
+                        </TableHead>
                         <TableHead className="text-right">
                           {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
                         </TableHead>
@@ -1654,14 +1817,26 @@ export default function HeroPlanningTab() {
                             )}
                           </TableCell>
                           <TableCell className="text-right">
-                            {item.total_target.toLocaleString("en-IN")}
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {item.total_target.toLocaleString("en-IN")}
+                              </span>
+                              {(item.sold_qty ?? 0) > 0 && (
+                                <span
+                                  className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
+                                  title="Units sold this month (MTD)"
+                                >
+                                  -{item.sold_qty!.toLocaleString("en-IN")} sold
+                                </span>
+                              )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex flex-col items-end gap-0.5">
                               <span>
                                 {item.available_stock.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_available_stock !== undefined &&
                                 item.current_available_stock !==
                                   item.available_stock && (
@@ -1710,7 +1885,7 @@ export default function HeroPlanningTab() {
                                   {item.open_po_qty.toLocaleString("en-IN")}
                                 </span>
                               )}
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_open_po_qty !== undefined &&
                                 item.current_open_po_qty !== item.open_po_qty && (
                                   <span
@@ -1730,7 +1905,7 @@ export default function HeroPlanningTab() {
                               <span>
                                 {item.pr_pending_qty.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_pr_pending_qty !== undefined &&
                                 item.current_pr_pending_qty !==
                                   item.pr_pending_qty && (
@@ -1772,7 +1947,7 @@ export default function HeroPlanningTab() {
                                   "en-IN",
                                 )}
                               </span>
-                              {isPlanReadOnly &&
+                              {isLockedView &&
                                 item.current_prior_target_deduction !== undefined &&
                                 item.current_prior_target_deduction !==
                                   item.prior_target_deduction && (
@@ -1802,20 +1977,77 @@ export default function HeroPlanningTab() {
                               <span>
                                 {item.net_required.toLocaleString("en-IN")}
                               </span>
-                              {isPlanReadOnly &&
-                                item.current_net_required !== undefined &&
-                                item.current_net_required !== item.net_required && (
+                              {item.future_qty !== undefined &&
+                                item.future_qty > 0 && (
+                                  <span
+                                    className="text-[10px] text-muted-foreground font-medium whitespace-nowrap"
+                                    title="Future requirements deferred due to lead time"
+                                  >
+                                    + {item.future_qty.toLocaleString("en-IN")}{" "}
+                                    Future
+                                  </span>
+                                )}
+                              {isLockedView &&
+                                item.current_total_net_required !== undefined &&
+                                item.total_net_required !== undefined &&
+                                item.current_total_net_required !==
+                                  item.total_net_required && (
                                   <span
                                     className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
-                                    title="Current live net required based on latest inventory"
+                                    title="Current live total net required based on latest inventory"
                                   >
-                                    Live:{" "}
-                                    {item.current_net_required.toLocaleString(
+                                    Live Total:{" "}
+                                    {item.current_total_net_required.toLocaleString(
                                       "en-IN",
                                     )}
                                   </span>
                                 )}
                             </div>
+                          </TableCell>
+                          {selectedMonths.map((m) => {
+                            const sched = item.month_schedules?.find(
+                              (s) => s.month === m,
+                            );
+                            return (
+                              <TableCell key={m} className="text-center">
+                                {sched && sched.order_qty > 0 ? (
+                                  <div className="flex flex-col items-center gap-1 text-[10px]">
+                                    <span className="font-semibold text-primary">
+                                      {sched.order_qty.toLocaleString("en-IN")} req
+                                    </span>
+                                    <Badge
+                                      variant={
+                                        sched.status_code === "DELAYED"
+                                          ? "destructive"
+                                          : sched.status_code === "HOLD"
+                                            ? "outline"
+                                            : "default"
+                                      }
+                                      className="text-[9px] px-1 py-0 min-h-4"
+                                    >
+                                      {sched.status_code.replace("_", " ")}
+                                    </Badge>
+                                    <span
+                                      className="text-muted-foreground whitespace-nowrap"
+                                      title={`Ready by: ${format(
+                                        new Date(sched.ready_by_date),
+                                        "d MMM",
+                                      )}`}
+                                    >
+                                      Start:{" "}
+                                      {format(new Date(sched.start_date), "d MMM")}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-muted-foreground text-xs">
+                                    -
+                                  </span>
+                                )}
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell className="text-center">
+                            <StatusBadge item={item} />
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
@@ -1905,6 +2137,14 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
+                        {selectedMonths.map((m) => (
+                          <TableHead key={m} className="text-center min-w-[120px]">
+                            {formatMonthLabel(m)} Schedule
+                          </TableHead>
+                        ))}
+                        <TableHead className="text-center">
+                          Overall Status
+                        </TableHead>
                         <TableHead className="text-right">
                           {isPlanReadOnly ? "Planned Qty" : "Plan Qty"}
                         </TableHead>
@@ -1993,14 +2233,26 @@ export default function HeroPlanningTab() {
                               </div>
                             </TableCell>
                             <TableCell className="text-right">
-                              {item.total_target.toLocaleString("en-IN")}
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  {item.total_target.toLocaleString("en-IN")}
+                                </span>
+                                {(item.sold_qty ?? 0) > 0 && (
+                                  <span
+                                    className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
+                                    title="Units sold this month (MTD)"
+                                  >
+                                    -{item.sold_qty!.toLocaleString("en-IN")} sold
+                                  </span>
+                                )}
+                              </div>
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex flex-col items-end gap-0.5">
                                 <span>
                                   {item.available_stock.toLocaleString("en-IN")}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_available_stock !== undefined &&
                                   item.current_available_stock !==
                                     item.available_stock && (
@@ -2023,7 +2275,7 @@ export default function HeroPlanningTab() {
                                     "en-IN",
                                   ) || 0}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_ticket_requested_qty !== undefined &&
                                   item.current_ticket_requested_qty !==
                                     item.ticket_requested_qty && (
@@ -2070,7 +2322,7 @@ export default function HeroPlanningTab() {
                                     "en-IN",
                                   )}
                                 </span>
-                                {isPlanReadOnly &&
+                                {isLockedView &&
                                   item.current_prior_target_deduction !==
                                     undefined &&
                                   item.current_prior_target_deduction !==
@@ -2101,21 +2353,81 @@ export default function HeroPlanningTab() {
                                 <span>
                                   {item.net_required.toLocaleString("en-IN")}
                                 </span>
-                                {isPlanReadOnly &&
-                                  item.current_net_required !== undefined &&
-                                  item.current_net_required !==
-                                    item.net_required && (
+                                {item.future_qty !== undefined &&
+                                  item.future_qty > 0 && (
+                                    <span
+                                      className="text-[10px] text-muted-foreground font-medium whitespace-nowrap"
+                                      title="Future requirements deferred due to lead time"
+                                    >
+                                      + {item.future_qty.toLocaleString("en-IN")}{" "}
+                                      Future
+                                    </span>
+                                  )}
+                                {isLockedView &&
+                                  item.current_total_net_required !== undefined &&
+                                  item.total_net_required !== undefined &&
+                                  item.current_total_net_required !==
+                                    item.total_net_required && (
                                     <span
                                       className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
-                                      title="Current live net required based on latest inventory"
+                                      title="Current live total net required based on latest inventory"
                                     >
-                                      Live:{" "}
-                                      {item.current_net_required.toLocaleString(
+                                      Live Total:{" "}
+                                      {item.current_total_net_required.toLocaleString(
                                         "en-IN",
                                       )}
                                     </span>
                                   )}
                               </div>
+                            </TableCell>
+                            {selectedMonths.map((m) => {
+                              const sched = item.month_schedules?.find(
+                                (s) => s.month === m,
+                              );
+                              return (
+                                <TableCell key={m} className="text-center">
+                                  {sched && sched.order_qty > 0 ? (
+                                    <div className="flex flex-col items-center gap-1 text-[10px]">
+                                      <span className="font-semibold text-primary">
+                                        {sched.order_qty.toLocaleString("en-IN")}{" "}
+                                        req
+                                      </span>
+                                      <Badge
+                                        variant={
+                                          sched.status_code === "DELAYED"
+                                            ? "destructive"
+                                            : sched.status_code === "HOLD"
+                                              ? "outline"
+                                              : "default"
+                                        }
+                                        className="text-[9px] px-1 py-0 min-h-4"
+                                      >
+                                        {sched.status_code.replace("_", " ")}
+                                      </Badge>
+                                      <span
+                                        className="text-muted-foreground whitespace-nowrap"
+                                        title={`Ready by: ${format(
+                                          new Date(sched.ready_by_date),
+                                          "d MMM",
+                                        )}`}
+                                      >
+                                        Start:{" "}
+                                        {format(
+                                          new Date(sched.start_date),
+                                          "d MMM",
+                                        )}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="text-muted-foreground text-xs">
+                                      -
+                                    </span>
+                                  )}
+                                </TableCell>
+                              );
+                            })}
+                            <TableCell className="text-center">
+                              <StatusBadge item={item} />
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex justify-end">
@@ -2254,6 +2566,12 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right font-bold">
                           Net Required
                         </TableHead>
+                        {selectedMonths.map((m) => (
+                          <TableHead key={m} className="text-center min-w-[120px]">
+                            {formatMonthLabel(m)} Schedule
+                          </TableHead>
+                        ))}
+                        <TableHead className="text-center">Status</TableHead>
                         <TableHead className="text-right">Planned Qty</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -2309,6 +2627,71 @@ export default function HeroPlanningTab() {
                           <TableCell className="text-right font-bold">
                             {item.net_required.toLocaleString("en-IN")}
                           </TableCell>
+                          {selectedMonths.map((m) => {
+                            const sched = item.month_schedules?.find(
+                              (s: any) => s.month === m,
+                            );
+                            return (
+                              <TableCell key={m} className="text-center">
+                                {sched && sched.order_qty > 0 ? (
+                                  <div className="flex flex-col items-center gap-1 text-[10px]">
+                                    <span className="font-semibold text-primary">
+                                      {sched.order_qty.toLocaleString("en-IN")} req
+                                    </span>
+                                    <Badge
+                                      variant={
+                                        sched.status_code === "DELAYED"
+                                          ? "destructive"
+                                          : sched.status_code === "HOLD"
+                                            ? "outline"
+                                            : "default"
+                                      }
+                                      className="text-[9px] px-1 py-0 min-h-4"
+                                    >
+                                      {sched.status_code.replace("_", " ")}
+                                    </Badge>
+                                    <span className="text-muted-foreground whitespace-nowrap">
+                                      Start:{" "}
+                                      {format(new Date(sched.start_date), "d MMM")}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-muted-foreground text-xs">
+                                    -
+                                  </span>
+                                )}
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell className="text-center">
+                            {item.status_code ? (
+                              <Badge
+                                variant={
+                                  item.status_code === "DELAYED"
+                                    ? "destructive"
+                                    : item.status_code === "HOLD"
+                                      ? "outline"
+                                      : "default"
+                                }
+                                className={cn(
+                                  "text-[10px] px-2 py-0.5 whitespace-nowrap",
+                                  item.status_code === "PROCURE_NOW"
+                                    ? "bg-emerald-600 text-white font-bold"
+                                    : item.status_code === "HOLD"
+                                      ? "bg-amber-100 text-amber-800 border-amber-300"
+                                      : "",
+                                )}
+                              >
+                                {item.status_code === "PROCURE_NOW"
+                                  ? "PROCURE NOW"
+                                  : item.status_code}
+                              </Badge>
+                            ) : (
+                              <span className="text-muted-foreground text-xs">
+                                -
+                              </span>
+                            )}
+                          </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end">
                               {isPlanReadOnly ? (
@@ -2333,7 +2716,7 @@ export default function HeroPlanningTab() {
                       {filteredRawMaterials.length === 0 && (
                         <TableRow>
                           <TableCell
-                            colSpan={7}
+                            colSpan={7 + selectedMonths.length + 1}
                             className="text-center py-8 text-muted-foreground"
                           >
                             No raw materials required

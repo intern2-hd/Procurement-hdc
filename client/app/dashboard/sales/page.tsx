@@ -105,7 +105,7 @@ const CHANNEL_ORDER = [
   "Blinkit",
   "Amazon India",
   "Amazon US",
-  "Amazon UAE",
+  "Nordstrom",
   "Nykaa",
   "Nykaa Fashion",
   "Myntraa",

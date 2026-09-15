@@ -4822,6 +4822,7 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Inward <b>{{ ge_inward }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ ge_closed }}/{{ ge_inward }}</b></span>
       <span class="stat-pill amber">Pending <b>{{ pending_ges | length }}</b></span>
+      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Purchase Booking Pending <b>{{ ge_pb_pending }}/{{ ge_inward }}</b></span>
       <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Crossed 48H SLA <b>{{ ge_crossed_count }}/{{ ge_inward }}</b></span>
       {% if ge_overall_avg and ge_overall_avg != 'N/A' %}
       <span class="stat-pill indigo" style="border-bottom:2px solid #6366f1;">Avg End-to-End <b>{{ ge_overall_avg }}</b></span>
@@ -4900,46 +4901,6 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Production Insights <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
 
-    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
-
-    <div class="stats">
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
-      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
-    </div>
-
-    <hr class="divider"/>
-
-    <!-- ════════════════════════════════════════════════════════════
-         SECTION 7: QC FAILED
-    ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
-
-    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
-
-    <div class="stats">
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
-      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
-      {% if content_tickets.highest_overdue_open_days > 0 %}
-      <span class="stat-pill red" style="border-bottom:2px solid #6366f1;">Highest Overdue (Open) <b>{{ content_tickets.highest_overdue_open_days }}d</b></span>
-      {% endif %}
-      {% if content_tickets.highest_overdue_closed_days > 0 %}
-      <span class="stat-pill amber" style="border-bottom:2px solid #6366f1;">Highest Overdue (Closed) <b>{{ content_tickets.highest_overdue_closed_days }}d</b></span>
-      {% endif %}
-    </div>
-
-    <hr class="divider"/>
-
-    <!-- ════════════════════════════════════════════════════════════
-         SECTION 7: QC FAILED
-    ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">QC Failed &ge;5% <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
-
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
         BOM vs Actuals &ge;5%
@@ -4959,40 +4920,43 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     <hr class="divider"/>
 
     <!-- ════════════════════════════════════════════════════════════
-         SECTION 8: PRODUCTION INSIGHTS
+         SECTION 9: PENDENCY SUMMARY
     ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">Production Insights <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">&#x21BB; Last 7 days</span></div>
-
-    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+    <div class="sec-hdr">Order Pendency Summary</div>
 
     <div class="stats">
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
-      <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
-      <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
-      <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
-    </div>
-
-    <hr class="divider"/>
-
-    <!-- ════════════════════════════════════════════════════════════
-         SECTION 7: QC FAILED
-    ═════════════════════════════════════════════════════════════ -->
-    <div class="sec-hdr">QC Failed <span style="float:right; font-size:9.5px; font-weight:600; color:#6366f1; letter-spacing:.3px;">↻ Last 7 days</span></div>
-
-    <div class="stats">
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">
-        BOM vs Actuals &ge;5%
-        <b>{{ production_insights.sku_variance_count }} SKU{{ 's' if production_insights.sku_variance_count != 1 else '' }}</b>
-        {% if production_insights.sku_variance_count > 0 and production_insights.highest_variance_pct > 0 %}
-        <br><small style="font-size:9px; color:#71717a;">
-          Highest: {{ '+' if production_insights.highest_variance_is_over else '-' }}{{ production_insights.highest_variance_pct }}%
-          {{ 'over-consumed' if production_insights.highest_variance_is_over else 'under-consumed' }}
-        </small>
-        {% endif %}
-      </span>
-      {% if production_insights.unresolved_total > 0 %}
-      <span class="stat-pill amber">Unresolved <b>{{ production_insights.unresolved_total }}</b><br><small style="font-size:9px; color:#71717a;">all-time pending</small></span>
+      {% if pendency_kpis.priority_qty > 0 %}
+      <span class="stat-pill amber">Priority Qty <b>{{ pendency_kpis.priority_qty }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.days_gt_45 > 0 %}
+      <span class="stat-pill red">&gt; 45 days <b>{{ pendency_kpis.days_gt_45 }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.days_21_45 > 0 %}
+      <span class="stat-pill amber">21–45 days <b>{{ pendency_kpis.days_21_45 }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.days_11_20 > 0 %}
+      <span class="stat-pill">11–20 days <b>{{ pendency_kpis.days_11_20 }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.days_5_10 > 0 %}
+      <span class="stat-pill">5–10 days <b>{{ pendency_kpis.days_5_10 }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.days_lt_5 > 0 %}
+      <span class="stat-pill">&lt; 5 days <b>{{ pendency_kpis.days_lt_5 }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.grand_total > 0 %}
+      <span class="stat-pill indigo">Grand Total <b>{{ pendency_kpis.grand_total }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.available_qty > 0 %}
+      <span class="stat-pill">Vinculum Qty <b>{{ pendency_kpis.available_qty }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.gap_qty > 0 %}
+      <span class="stat-pill red">Gap Qty <b>{{ pendency_kpis.gap_qty }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.total_pendency_ticket_qty > 0 or pendency_kpis.total_pendency_completed_qty > 0 %}
+      <span class="stat-pill">Pendency Tickets <b>{{ pendency_kpis.total_pendency_completed_qty }} / {{ pendency_kpis.total_pendency_ticket_qty }}</b></span>
+      {% endif %}
+      {% if pendency_kpis.total_inventory_ticket_qty > 0 or pendency_kpis.total_inventory_completed_qty > 0 %}
+      <span class="stat-pill">Inventory Tickets <b>{{ pendency_kpis.total_inventory_completed_qty }} / {{ pendency_kpis.total_inventory_ticket_qty }}</b></span>
       {% endif %}
     </div>
 
@@ -5546,23 +5510,33 @@ def send_procurement_detailed_report_email(recipients, **context):
     return True
 
 
-# ---------------------------------------------------------------------------
-# Temporary report image token store
-# Maps UUID token → absolute path of the temp PNG file.
-# Populated by save_procurement_report_screenshot(), consumed + deleted by
-# the /report-tmp/<token> Flask route in core/__init__.py
-# ---------------------------------------------------------------------------
-_REPORT_TMP_STORE: dict = {}
+def delete_file_later(filepath, delay=120):
+    """Delete file after a short delay (same pattern as mr.py PO release)."""
+    import threading
+    import time
+    import logging
+
+    def _delete():
+        time.sleep(delay)
+        try:
+            if os.path.exists(filepath):
+                os.remove(filepath)
+                logging.info(f"Deleted report screenshot after delay: {filepath}")
+        except Exception as e:
+            logging.error(f"Error deleting report screenshot after delay: {e}")
+
+    threading.Thread(target=_delete, daemon=True).start()
 
 
-def save_procurement_report_screenshot(template_type="kpi", **context):
+def save_procurement_report_screenshot(template_type="kpi", url_root=None, **context):
     """
-    Renders the procurement KPI report HTML and saves it as a temporary PNG
-    inside server/upload/.  The /report-tmp/<token> Flask route serves the
-    file to BhashSMS once, then immediately deletes it.
+    Renders the procurement KPI report HTML and saves it as a temporary JPEG
+    inside server/upload/. The image is served via /upload/<filename> and automatically
+    deleted after 120 seconds (same lifecycle as mr.py PO release to vendors).
 
     Args:
         template_type : "kpi" (default) or "detailed"
+        url_root      : Captured request.url_root from Flask request
         **context     : All Jinja2 template variables (same as email context)
 
     Returns:
@@ -5571,7 +5545,6 @@ def save_procurement_report_screenshot(template_type="kpi", **context):
     import imgkit
     import logging
     import uuid
-    import threading
 
     template_str = (
         PROCUREMENT_KPI_REPORT_TEMPLATE
@@ -5644,35 +5617,14 @@ def save_procurement_report_screenshot(template_type="kpi", **context):
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Register token → path so the /report-tmp/<token> route can serve + delete it
-    _REPORT_TMP_STORE[token] = img_path
-
-    # Safety net: if BhashSMS never fetches it, delete after 15 minutes
-    def _expire_token(t, p):
-        try:
-            _REPORT_TMP_STORE.pop(t, None)
-            if os.path.exists(p):
-                os.remove(p)
-                logging.info(f"Expired unused report screenshot → {p}")
-        except Exception:
-            pass
-
-    expire_timer = threading.Timer(900, _expire_token, args=[token, img_path])
-    expire_timer.daemon = True
-    expire_timer.start()
-
-    base_url = (
-        context.get("app_base_url")
-        or os.getenv("APP_BASE_URL", "https://hairdrama-internal-pbdh.onrender.com")
-    )
-    # ── TEMP TEST: use /upload/<filename> (direct, no token expiry) ──────────
-    # /upload/<filename> is already served by Flask's serve_upload route.
-    # The 15-min timer above still deletes the file after BhashSMS fetches it.
-    public_url = f"{base_url.rstrip('/')}/upload/{img_filename}"
-    # ── PRODUCTION (re-enable once ngrok/temp-URL is confirmed working): ──────
-    # public_url = f"{base_url.rstrip('/')}/report-tmp/{token}"
+    # Build public URL using request.url_root (same pattern as mr.py PO release)
+    base_url = (url_root or "").rstrip("/")
+    public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
+
+    # Delete the image after 120 seconds delay (same as mr.py delete_file_later)
+    delete_file_later(img_path, delay=120)
 
     return {"token": token, "path": img_path, "public_url": public_url}
 

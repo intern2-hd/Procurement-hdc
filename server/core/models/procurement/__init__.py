@@ -12,3 +12,4 @@ from .sku_bifurcation import SkuBifurcation
 from .rfq import RFQ
 from .sku_rfq_bifurcation import SkuRFQBifurcation
 from .sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
+from .quality_return_terms import QualityReturnTerms, TransportCostResponsibilityEnum
