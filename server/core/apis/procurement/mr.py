@@ -1639,34 +1639,56 @@ def po_upload(user_id, user_role, mrid):
             pass  # continue to upload immediately
 
         # -------------------------
-        # 4. Confident + complete mismatch → HARD BLOCK
+        # 4. Confident + complete mismatch → HARD BLOCK (with Force Submit for role 1, 7)
         # -------------------------
         if (
             confidence
             and (not po_match or not vendor_match)
             and not partial_vendor_match
         ):
-            return APIResponse.respond(
-                {
-                    "status": "blocked",
-                    "message": "PO validation failed. Uploaded PO does not match MR.",
-                    "errors": [
+            if not force_submit:
+                errors = []
+                if not po_match:
+                    errors.append(
                         {
                             "field": "po_number",
                             "expected": mr.po_number,
                             "found": pdf_po,
                             "source": "Voucher No in PDF",
-                        },
+                        }
+                    )
+                if not vendor_match and not partial_vendor_match:
+                    errors.append(
                         {
                             "field": "vendor_name",
                             "expected": vendor_name,
                             "found": pdf_vendor,
                             "source": "Supplier (Bill from) in PDF",
-                        },
-                    ],
-                },
-                400,
-            )
+                        }
+                    )
+
+                return APIResponse.respond(
+                    {
+                        "status": "blocked",
+                        "message": "PO validation failed. Uploaded PO does not match MR.",
+                        "errors": errors if errors else [
+                            {
+                                "field": "vendor_name",
+                                "expected": vendor_name,
+                                "found": pdf_vendor,
+                                "source": "Supplier (Bill from) in PDF",
+                            }
+                        ],
+                        "can_force_submit": user_role in [1, 7],
+                    },
+                    400,
+                )
+
+            if user_role not in [1, 7]:
+                return APIResponse.respond(
+                    {"message": "You are not authorized to force submit this PO."},
+                    403,
+                )
 
         # -------------------------
         # 5. Needs confirmation (ONLY if not exact match)
