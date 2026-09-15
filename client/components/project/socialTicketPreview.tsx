@@ -123,11 +123,10 @@ function Paginator({
           <button
             key={p}
             onClick={() => onPage(p as number)}
-            className={`w-9 h-9 rounded-xl text-xs font-bold border transition-all ${
-              p === page
+            className={`w-9 h-9 rounded-xl text-xs font-bold border transition-all ${p === page
                 ? "bg-blue-600 text-white border-blue-600 shadow-lg shadow-blue-500/20"
                 : "bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-blue-50 dark:hover:bg-blue-900/20 hover:text-blue-600 hover:border-blue-200"
-            }`}
+              }`}
           >
             {p}
           </button>
@@ -192,7 +191,7 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
       goToPage(1); // reset to first page on new search
     }, 400);
     return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchInput]);
 
   // Reset page when owner filter changes
@@ -310,11 +309,10 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
             {/* Column settings */}
             <button
               onClick={() => setShowSettings(!showSettings)}
-              className={`p-2.5 rounded-xl border transition-all ${
-                showSettings
+              className={`p-2.5 rounded-xl border transition-all ${showSettings
                   ? "bg-blue-50 border-blue-200 text-blue-600"
                   : "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600"
-              }`}
+                }`}
             >
               <Settings2 size={18} />
             </button>
@@ -379,11 +377,10 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
           <button
             key={tab}
             onClick={() => handleTabChange(tab)}
-            className={`px-8 py-3 text-sm font-bold transition-all relative whitespace-nowrap ${
-              activeTab === tab
+            className={`px-8 py-3 text-sm font-bold transition-all relative whitespace-nowrap ${activeTab === tab
                 ? "text-blue-600 dark:text-blue-400 border-b-2 border-blue-600 dark:border-blue-400"
                 : "text-gray-400 dark:text-gray-500 hover:text-gray-700"
-            }`}
+              }`}
           >
             {tab}
           </button>
@@ -614,11 +611,10 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                                 setUpdatingId(ticket.id);
                                 setEditType("deadline");
                               }}
-                              className={`flex items-center gap-1.5 text-xs font-bold cursor-pointer hover:underline transition-colors ${
-                                isLate
+                              className={`flex items-center gap-1.5 text-xs font-bold cursor-pointer hover:underline transition-colors ${isLate
                                   ? "text-red-600 dark:text-red-400 animate-pulse font-black"
                                   : "text-gray-600 dark:text-gray-400"
-                              }`}
+                                }`}
                             >
                               <Calendar size={12} />
                               <span>Due: {formatDateGlobal(ticket.deadline_date)}</span>
@@ -655,9 +651,8 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                         className="flex items-center gap-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 p-1 rounded-md transition-all w-fit"
                       >
                         <div
-                          className={`w-2 h-2 rounded-full ${
-                            ticket.status === "Completed" ? "bg-green-500" : "bg-blue-500"
-                          }`}
+                          className={`w-2 h-2 rounded-full ${ticket.status === "Completed" ? "bg-green-500" : "bg-blue-500"
+                            }`}
                         />
                         <span className="text-[11px] font-black uppercase text-gray-600 dark:text-gray-400 underline decoration-dotted">
                           {ticket.status}
