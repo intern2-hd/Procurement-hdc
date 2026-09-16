@@ -30,6 +30,7 @@ inventory_resources = Blueprint("inventory_resources", __name__)
 def log_memory_usage(label=""):
     """Lazy-load psutil to avoid importing it at module start."""
     import psutil
+
     process = psutil.Process(os.getpid())
     mem = process.memory_info().rss / (1024 * 1024)  # in MB
     print(f"[MEMORY] {label} - RSS Memory Usage: {mem:.2f} MB")
@@ -37,6 +38,7 @@ def log_memory_usage(label=""):
 
 def format_quantity(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -45,6 +47,7 @@ def format_quantity(value):
 
 def format_value(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -53,6 +56,7 @@ def format_value(value):
 
 def format_value_add(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return 0
     else:
@@ -177,21 +181,22 @@ def bulk_upload(user_id, user_role):
         # Prepare for stock synchronization
         from core.models.product.product import Product, TypeEnum
 
-        target_products = Product.query.filter(
-            Product.type.in_(
-                [
-                    TypeEnum.raw_material,
-                    TypeEnum.packaging,
-                    TypeEnum.semi_finished,
-                ]
+        target_skus_query = (
+            db.session.query(Product.sku)
+            .filter(
+                Product.type.in_(
+                    [
+                        TypeEnum.raw_material,
+                        TypeEnum.packaging,
+                        TypeEnum.semi_finished,
+                    ]
+                )
             )
-        ).all()
+            .all()
+        )
         # Build a sku-keyed dict for O(1) lookup during stock sync
-        # (avoids the second Product.query later)
-        target_skus = {p.sku.strip().lower() for p in target_products if p.sku}
-        target_products_by_sku = {
-            p.sku.strip().lower(): p for p in target_products if p.sku
-        }
+        target_skus = {row[0].strip().lower() for row in target_skus_query if row[0]}
+
         stock_updates = {}  # To collect {sku: quantity}
 
         # Process file in streaming chunks
@@ -202,9 +207,21 @@ def bulk_upload(user_id, user_role):
         # After successful inventory import, sync the stock in one shot
         if stock_updates:
             try:
-                # Use the already-fetched target_products_by_sku dict — no second DB query needed
+                # Re-query products because process_file_in_chunks calls db.session.expunge_all(),
+                # which detaches all previously queried objects from the session.
+                target_products = Product.query.filter(
+                    Product.type.in_(
+                        [
+                            TypeEnum.raw_material,
+                            TypeEnum.packaging,
+                            TypeEnum.semi_finished,
+                        ]
+                    )
+                ).all()
+
                 updated_count = 0
-                for sku_key, product in target_products_by_sku.items():
+                for product in target_products:
+                    sku_key = product.sku.strip().lower() if product.sku else ""
                     # 1. Reset to 0 first (as requested)
                     product.available_stock = 0
 
@@ -246,12 +263,19 @@ def bulk_upload(user_id, user_role):
 
                 # 4. Automatically sync today's Raw Material Cycle Count batch for 15-day issued materials
                 try:
-                    from core.apis.warehouse.raw_material_cycle_count import sync_rm_cycle_count_batch
+                    from core.apis.warehouse.raw_material_cycle_count import (
+                        sync_rm_cycle_count_batch,
+                    )
+
                     sync_res = sync_rm_cycle_count_batch()
                     if sync_res:
-                        print(f"[RM-CycleCount] Auto-synced batch {sync_res['batch_id']} with {sync_res['items_count']} items.")
+                        print(
+                            f"[RM-CycleCount] Auto-synced batch {sync_res['batch_id']} with {sync_res['items_count']} items."
+                        )
                 except Exception as rm_err:
-                    print(f"Warning: Failed to auto-sync RM Cycle Count batch: {rm_err}")
+                    print(
+                        f"Warning: Failed to auto-sync RM Cycle Count batch: {rm_err}"
+                    )
 
             except Exception as e:
                 print(f"Warning: Product stock synchronization failed: {e}")
@@ -274,6 +298,7 @@ def bulk_upload(user_id, user_role):
 def validate_file_headers(file_path, filename):
     """Validate headers with minimal memory usage"""
     import pandas as pd
+
     try:
         # Read only the header rows needed for validation
         if filename.endswith(".xlsx"):
@@ -351,6 +376,7 @@ def process_file_in_chunks(file_path, filename, target_skus, stock_updates):
         elif filename.endswith(".csv"):
             # CSV files support native chunking
             import pandas as pd
+
             chunk_iterator = pd.read_csv(
                 file_path,
                 header=None,
@@ -465,6 +491,7 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
     faster, lower-memory row iteration.
     """
     import pandas as pd
+
     imported_count = 0
 
     # Process chunk in smaller batches
