@@ -24,10 +24,10 @@ export default function SocialTicketDetailPage() {
 
   // States for Inline Updates (shared between main and sub-tickets)
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [editType, setEditType] = useState<"status" | "deadline" | "owner" | null>(null);
+  const [editType, setEditType] = useState<"status" | "deadline" | "owner" | "ticket_type" | null>(null);
   const [userSearch, setUserSearch] = useState("");
 
-  const tabs = ["Raised", "Accepted", "Completed", "Cancelled"];
+  const tabs = ["Raised", "Accepted", "Completed", "Closed", "Cancelled"];
 
   const fetchDetails = async () => {
     try {
@@ -79,6 +79,29 @@ export default function SocialTicketDetailPage() {
     return todayNum > deadlineNum ? "text-red-600 dark:text-red-400 animate-pulse font-black" : "text-black-600 dark:text-orange-400";
   };
 
+  const getTicketTypeBadge = (type?: string) => {
+    switch (type) {
+      case "Creatives":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+            Creatives
+          </span>
+        );
+      case "Content + Creative":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-gradient-to-r from-purple-100 to-indigo-100 dark:from-purple-900/40 dark:to-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shadow-sm">
+            Content + Creative
+          </span>
+        );
+      default:
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            Content
+          </span>
+        );
+    }
+  };
+
   if (loading) return <DetailSkeleton />;
   if (!ticketData) return <NotFoundView />;
 
@@ -93,15 +116,64 @@ export default function SocialTicketDetailPage() {
           </button>
           <h1 className="text-xl font-bold dark:text-white">Ticket Management</h1>
         </div>
-        {ticketData.parent_id && (
-          <button
-            onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.parent_id}`)}
-            className="text-xs font-black text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-xl border border-blue-100 dark:border-blue-800 uppercase tracking-widest"
-          >
-            View Parent Case
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          {ticketData.parent_id && (
+            <button
+              onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.parent_id}`)}
+              className="text-xs font-black text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-4 py-2 rounded-xl border border-blue-100 dark:border-blue-800 uppercase tracking-widest hover:bg-blue-100 transition-all"
+            >
+              View Parent Case
+            </button>
+          )}
+          {ticketData.reference_ticket && (
+            <button
+              onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.reference_ticket.id}`)}
+              className="text-xs font-black text-purple-600 bg-purple-50 dark:bg-purple-900/30 px-4 py-2 rounded-xl border border-purple-100 dark:border-purple-800 uppercase tracking-widest hover:bg-purple-100 transition-all"
+            >
+              Ref Case: {ticketData.reference_ticket.ticket_number || `#${ticketData.reference_ticket.id}`}
+            </button>
+          )}
+          {ticketData.spawned_creative_ticket && (
+            <button
+              onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.spawned_creative_ticket.id}`)}
+              className="text-xs font-black text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-4 py-2 rounded-xl border border-emerald-100 dark:border-emerald-800 uppercase tracking-widest hover:bg-emerald-100 transition-all"
+            >
+              Spawned Creative: {ticketData.spawned_creative_ticket.ticket_number || `#${ticketData.spawned_creative_ticket.id}`}
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* --- Ready for Creative Handoff Banner --- */}
+      {ticketData.ticket_type === "Content + Creative" && ticketData.status === "Completed" && (
+        <div className="bg-gradient-to-r from-amber-500/10 via-purple-500/10 to-indigo-500/10 border border-amber-400/50 dark:border-amber-500/30 rounded-3xl p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400 flex items-center justify-center font-black text-2xl shadow-inner shrink-0">
+              ⚡
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 dark:bg-amber-900/60 text-amber-700 dark:text-amber-300">
+                  Ready for Handoff
+                </span>
+                <span className="text-xs font-bold text-gray-500">Creative Follow-up</span>
+              </div>
+              <h3 className="text-base font-black text-gray-900 dark:text-white mt-1">
+                Content Stage Complete — Ready to Generate Creative Task
+              </h3>
+              <p className="text-xs text-gray-600 dark:text-gray-300 mt-0.5">
+                Closing this ticket will automatically create a follow-up <strong>Creatives</strong> ticket assigned to <strong>Sanket</strong> (sanket@hairdramacompany.com) linked to this ticket.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => handleUpdate(ticketData.id, { status: "Closed" })}
+            className="px-6 py-3 bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-700 hover:to-indigo-700 text-white font-extrabold text-xs rounded-2xl uppercase tracking-widest shadow-lg shadow-purple-500/30 hover:scale-[1.03] active:scale-95 transition-all whitespace-nowrap self-stretch sm:self-auto"
+          >
+            Close & Hand Off to Sanket
+          </button>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* --- Left Column: Primary Case Info --- */}
@@ -126,6 +198,44 @@ export default function SocialTicketDetailPage() {
 
             <div className="space-y-6">
               <DetailRow label="Subject" value={ticketData.subject} icon={<FileText size={16} />} />
+              <div className="space-y-1.5">
+                <span className="text-[10px] font-black uppercase text-gray-400 tracking-[0.15em]">Ticket Type</span>
+                <div
+                  onClick={() => { setUpdatingId(ticketData.id); setEditType("ticket_type"); }}
+                  className="cursor-pointer hover:opacity-80 hover:scale-105 transition-all w-fit"
+                  title="Click to change ticket type"
+                >
+                  {getTicketTypeBadge(ticketData.ticket_type)}
+                </div>
+              </div>
+              {ticketData.reference_ticket && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-gray-400 tracking-[0.15em]">Referenced Case</span>
+                  <div>
+                    <button
+                      onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.reference_ticket.id}`)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-600 hover:text-purple-700 bg-purple-50 dark:bg-purple-950/40 px-3 py-1.5 rounded-xl border border-purple-200 dark:border-purple-800 hover:bg-purple-100 transition-all"
+                    >
+                      <span>{ticketData.reference_ticket.ticket_number || `#${ticketData.reference_ticket.id}`}</span>
+                      <ExternalLink size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
+              {ticketData.spawned_creative_ticket && (
+                <div className="space-y-1.5">
+                  <span className="text-[10px] font-black uppercase text-gray-400 tracking-[0.15em]">Spawned Creative Case</span>
+                  <div>
+                    <button
+                      onClick={() => router.push(`/project-house/Social-Ticket/${ticketData.spawned_creative_ticket.id}`)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 rounded-xl border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100 transition-all"
+                    >
+                      <span>{ticketData.spawned_creative_ticket.ticket_number || `#${ticketData.spawned_creative_ticket.id}`}</span>
+                      <ExternalLink size={12} />
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <span className="text-[10px] font-black uppercase text-gray-400 tracking-[0.15em]">Timeline</span>
                 <div className="text-[13px] font-bold text-gray-700 dark:text-gray-200 flex flex-col gap-2">
@@ -182,6 +292,7 @@ export default function SocialTicketDetailPage() {
             <thead>
               <tr className="bg-gray-50 dark:bg-gray-800/50 text-gray-400 text-[11px] uppercase font-black tracking-widest border-b border-gray-200 dark:border-gray-700">
                 <th className="px-6 py-4">ID / No.</th>
+                <th className="px-6 py-4">Type</th>
                 <th className="px-6 py-4">Task Subject</th>
                 <th className="px-6 py-4">Requester</th>
                 <th className="px-6 py-4">Owner</th>
@@ -199,6 +310,15 @@ export default function SocialTicketDetailPage() {
                       <div className="flex flex-col">
                         <span>#{sub.id}</span>
                         <span className="text-[10px] opacity-60 font-medium">{sub.ticket_number}</span>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div
+                        onClick={() => { setUpdatingId(sub.id); setEditType("ticket_type"); }}
+                        className="cursor-pointer hover:opacity-80 hover:scale-105 transition-all w-fit"
+                        title="Click to change ticket type"
+                      >
+                        {getTicketTypeBadge(sub.ticket_type)}
                       </div>
                     </td>
                     <td className="px-6 py-4 font-bold text-sm dark:text-gray-200">
@@ -253,7 +373,7 @@ export default function SocialTicketDetailPage() {
                 ))
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center text-gray-400 italic font-medium">
+                  <td colSpan={9} className="px-6 py-12 text-center text-gray-400 italic font-medium">
                     No sub-tasks are currently linked to this primary ticket.
                   </td>
                 </tr>
@@ -279,6 +399,25 @@ export default function SocialTicketDetailPage() {
                 {tabs.map(s => (
                   <button key={s} onClick={() => handleUpdate(updatingId, { status: s })} className="w-full text-left px-5 py-3 rounded-2xl hover:bg-blue-50 dark:hover:bg-blue-900/20 text-sm font-bold dark:text-gray-200 border border-transparent hover:border-blue-100 dark:hover:border-blue-800 transition-all">
                     {s}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {editType === "ticket_type" && (
+              <div className="grid grid-cols-1 gap-2.5">
+                {[
+                  { value: "Content", label: "Content", desc: "General content requests & copywriting" },
+                  { value: "Creatives", label: "Creatives", desc: "Design, graphics & visual assets" },
+                  { value: "Content + Creative", label: "Content + Creative", desc: "Content followed by Creative task upon closing" },
+                ].map(item => (
+                  <button
+                    key={item.value}
+                    onClick={() => handleUpdate(updatingId, { ticket_type: item.value })}
+                    className="w-full text-left p-3.5 rounded-2xl hover:bg-purple-50 dark:hover:bg-purple-900/20 border border-gray-100 dark:border-gray-800 hover:border-purple-200 dark:hover:border-purple-800 transition-all flex flex-col gap-1"
+                  >
+                    <span className="text-sm font-bold text-gray-800 dark:text-gray-200">{item.label}</span>
+                    <span className="text-[11px] text-gray-400">{item.desc}</span>
                   </button>
                 ))}
               </div>

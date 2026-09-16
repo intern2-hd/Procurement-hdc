@@ -160,72 +160,89 @@ def extract_po_and_vendor_from_pdf(filepath):
                 full_text += t + "\n"
         if full_text:
             po = extract_po_number(full_text)
-            vendor = extract_supplier_name(full_text)
+            candidate_vendor = extract_supplier_name(full_text)
+            # Only accept vendor from digital text if it contains regular printable characters (not unmapped font glyphs)
+            if candidate_vendor and not any(ord(c) < 32 and c not in "\r\n\t" for c in candidate_vendor):
+                vendor = candidate_vendor
     except Exception as e:
         logging.warning(f"pypdf extraction failed: {e}")
 
-    # 2. If pypdf didn't extract both fields, try OCR via pdf2image and pytesseract
+    # 2. If pypdf didn't extract both fields, perform OCR via Tesseract
     if not po or not vendor:
         try:
-            poppler_path = os.getenv("POPPLER_PATH")
-            if poppler_path:
-                poppler_path = os.path.normpath(poppler_path.strip('"\''))
-                logging.info(
-                    f"Using POPPLER_PATH: {poppler_path} (exists: {os.path.exists(poppler_path)})"
+            img = None
+            # 2a. Convert PDF page to image natively with pypdfium2 (zero Poppler binary requirement)
+            try:
+                import pypdfium2 as pdfium
+                pdf_doc = pdfium.PdfDocument(filepath)
+                if len(pdf_doc) > 0:
+                    img = pdf_doc[0].render(scale=200/72).to_pil().convert("L")
+            except Exception as pdfium_err:
+                logging.warning(f"pypdfium2 rendering failed, falling back to pdf2image: {pdfium_err}")
+
+            # 2b. Fallback to pdf2image if pypdfium2 is not available
+            if img is None:
+                poppler_path = os.getenv("POPPLER_PATH")
+                if poppler_path:
+                    poppler_path = os.path.normpath(poppler_path.strip('"\''))
+                images = convert_from_path(
+                    filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
                 )
-            images = convert_from_path(
-                filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
-            )
-            img = images[0].convert("L")
-            width, height = img.size
+                if images:
+                    img = images[0].convert("L")
 
-            voucher_crop = img.crop(
-                (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
-            )
+            if img is not None:
+                width, height = img.size
 
-            supplier_crop = img.crop(
-                (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
-            )
+                voucher_crop = img.crop(
+                    (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
+                )
 
-            # Configure pytesseract command path if set in .env or in default Windows locations
-            tesseract_cmd = os.getenv("TESSERACT_PATH")
-            if not tesseract_cmd:
-                possible_paths = [
-                    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-                    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-                    os.path.expanduser(
-                        r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
-                    ),
-                ]
-                for p in possible_paths:
-                    if os.path.exists(p):
-                        tesseract_cmd = p
-                        break
-            if tesseract_cmd:
-                tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
-                pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+                supplier_crop = img.crop(
+                    (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
+                )
 
-            voucher_text = pytesseract.image_to_string(
-                voucher_crop, lang="eng", config="--psm 6"
-            )
+                # Configure pytesseract command path if set in .env or in default Windows locations
+                tesseract_cmd = os.getenv("TESSERACT_PATH")
+                if not tesseract_cmd:
+                    possible_paths = [
+                        os.path.expanduser(
+                            r"~\AppData\Local\Tesseract-OCR\tesseract.exe"
+                        ),
+                        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                        os.path.expanduser(
+                            r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+                        ),
+                    ]
+                    for p in possible_paths:
+                        if os.path.exists(p):
+                            tesseract_cmd = p
+                            break
+                if tesseract_cmd:
+                    tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
+                    pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
-            supplier_text = pytesseract.image_to_string(
-                supplier_crop, lang="eng", config="--psm 6"
-            )
+                voucher_text = pytesseract.image_to_string(
+                    voucher_crop, lang="eng", config="--psm 6"
+                )
 
-            if not po:
-                po = extract_po_number(voucher_text)
-            if not vendor:
-                vendor = extract_supplier_name(supplier_text)
+                supplier_text = pytesseract.image_to_string(
+                    supplier_crop, lang="eng", config="--psm 6"
+                )
 
-            del images
-            del img
-            del voucher_crop
-            del supplier_crop
-            gc.collect()
+                if not po:
+                    po = extract_po_number(voucher_text)
+                if not vendor:
+                    vendor = extract_supplier_name(supplier_text)
+
+                del img
+                del voucher_crop
+                del supplier_crop
+                gc.collect()
         except Exception as e:
             logging.warning(
-                f"pdf2image/OCR extraction failed (Poppler or Tesseract not installed): {e}"
+                f"OCR extraction failed: {e}"
             )
 
     return po, vendor
@@ -1565,10 +1582,11 @@ def po_upload(user_id, user_role, mrid):
             400,
         )
 
-    # Get vendor data to use for WhatsApp and email
-    vendor_data = User.get_by_id(mr.vendor_code)
-    vendor_name = vendor_data.name
-    vendor_phone_number = str(vendor_data.phone_number).strip()
+    # Get vendor data safely to use for WhatsApp and email
+    vendor_data = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
+    vendor_name = vendor_data.name if (vendor_data and vendor_data.name) else f"Vendor #{mr.vendor_code}"
+    vendor_phone_number = str(vendor_data.phone_number).strip() if (vendor_data and vendor_data.phone_number) else None
+    vendor_email = vendor_data.email if (vendor_data and vendor_data.email) else None
 
     po_number = mr.po_number.replace("/", "_") or "NA"
     descriptive_filename = f"{po_number}.pdf"
@@ -1823,36 +1841,72 @@ def po_upload(user_id, user_role, mrid):
         if mr.type == job_work_type.id:
             challan_url = challan_public_url  # you already generated this
 
-        # 3. If Quality & Return Terms were set for this MR, resolve approval link
+        # 3. If Quality & Return Terms are enabled for this MR, resolve approval link
+        has_quality_terms = bool(getattr(mr, "apply_quality_return_terms", False))
         approval_link = None
-        q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
-        if q_terms:
-            # If token is missing (MR created before token generation was added), generate now
-            if not q_terms.approval_token:
-                print(f"[QualityTermsWA] MR {mrid} — q_terms exists but token is NULL. Generating token now...")
-                new_token = secrets.token_urlsafe(32)
-                q_terms.approval_token = new_token
+        q_terms = None
+
+        if has_quality_terms:
+            q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
+            if not q_terms:
+                print(f"[QualityTermsWA] MR #{mrid}: apply_quality_return_terms is TRUE but no row found. Initializing...")
+                q_terms = QualityReturnTerms(
+                    mrid=mrid,
+                    return_allowed=True,
+                    replacement_allowed=True,
+                    approval_token=secrets.token_urlsafe(32),
+                    token_expires_at=get_ist_now_datetime() + timedelta(days=7),
+                    status="Pending",
+                )
+                db.session.add(q_terms)
+                db.session.commit()
+            elif not q_terms.approval_token:
+                print(f"[QualityTermsWA] MR #{mrid}: q_terms token is NULL. Generating token now...")
+                q_terms.approval_token = secrets.token_urlsafe(32)
                 q_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
                 db.session.add(q_terms)
                 db.session.commit()
-                print(f"[QualityTermsWA] MR {mrid} — Token generated and saved.")
 
-            frontend_base = os.getenv("FRONTEND_URL", "http://procure.hairdrama.in").rstrip("/")
+            frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
+
+        # Resolve public document URL for WhatsApp:
+        # 1. Generate full authenticated Azure Blob SAS URL
+        sas_po_url = get_sas_url(public_url, is_image=False) if public_url else None
+        # 2. Prefer Azure SAS URL if public HTTPS, or fallback to backend_public_url if not localhost
+        wa_document_url = None
+        if sas_po_url and "127.0.0.1" not in sas_po_url and "localhost" not in sas_po_url:
+            wa_document_url = sas_po_url
+        elif "127.0.0.1" not in request.url_root and "localhost" not in request.url_root:
+            wa_document_url = backend_public_url
+        else:
+            # Localhost dev fallback: pass whatever URL is available
+            wa_document_url = sas_po_url or backend_public_url
+
+        owner_user = User.get_by_id(mr.owner) if mr.owner else None
+        owner_email = owner_user.email if (owner_user and owner_user.email) else None
+
+        print("\n" + "=" * 65)
+        print(f"[PO Upload Debug] MR ID: {mrid} | PO Number: {mr.po_number}")
+        print(f"[PO Upload Debug] Vendor: '{vendor_name}' (ID: {mr.vendor_code})")
+        print(f"[PO Upload Debug] Vendor Phone: '{vendor_phone_number}' | Email: '{vendor_email}'")
+        print(f"[PO Upload Debug] Quality & Return Terms: {has_quality_terms}")
+        print(f"[PO Upload Debug] WhatsApp Document URL: {wa_document_url}")
+        if approval_link:
+            print(f"[PO Upload Debug] Approval Link: {approval_link}")
+        print("-" * 65)
 
         email_args = {
             "mrid": mrid,
             "po_number": mr.po_number,
-            "mremail": User.get_by_id(mr.owner).email,
+            "mremail": owner_email,
             "vendor_code": vendor_name,
-            "public_url": (
-                get_sas_url(public_url, is_image=False) if public_url else None
-            ),
+            "public_url": sas_po_url,
             "challan_url": (
                 get_sas_url(challan_url, is_image=False) if challan_url else None
             ),
             "is_job_work": (mr.type == job_work_type.id),
-            "vendor_email": vendor_data.email,
+            "vendor_email": vendor_email,
             "po_filepath": po_filepath,
             "challan_path": challan_path,
             "quality_terms_link": approval_link,
@@ -1863,22 +1917,16 @@ def po_upload(user_id, user_role, mrid):
             kwargs=email_args,
         ).start()
 
-        # 4. Send the WA PO document message using OneDrive public URL
-        # NOTE: backend_public_url (localhost) is NOT accessible by BhashSMS servers.
-        # Use the OneDrive public_url instead — it's always publicly accessible.
-        print(f"[PO Release WA] MR {mrid} → vendor: {vendor_name}, phone: {vendor_phone_number}")
-        print(f"[PO Release WA] Using public_url: {public_url}")
+        # 4. Send the WA PO document message
         po_release_sms(
             name=vendor_name,
             phone_number=vendor_phone_number,
-            public_url=public_url,
+            public_url=wa_document_url,
             mrid=mrid,
         )
 
-        # 5. Send Quality & Return Terms approval link on WhatsApp
-        if q_terms and approval_link:
-            print(f"[QualityTermsWA] Sending alongside PO release for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
-            print(f"[QualityTermsWA] Approval link: {approval_link}")
+        # 5. Send Quality & Return Terms approval link on WhatsApp (ONLY if has_quality_terms is True)
+        if has_quality_terms and approval_link:
             send_quality_terms_approval_link(
                 vendor_name=vendor_name,
                 phone_number=vendor_phone_number,
@@ -1887,7 +1935,9 @@ def po_upload(user_id, user_role, mrid):
                 po_number=mr.po_number,
             )
         else:
-            print(f"[QualityTermsWA] MR {mrid} — No quality_return_terms row found. Skipping quality terms WA.")
+            print(f"[QualityTerms WA] ⏭️ Skipping Quality Terms WhatsApp (apply_quality_return_terms={has_quality_terms})")
+
+        print("=" * 65 + "\n")
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
 

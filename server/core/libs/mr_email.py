@@ -109,6 +109,7 @@ def po_release_mail(
 
     # --- Send official email to vendor if email exists ---
     if vendor_email:
+        print(f"[PO Release Email] 📤 Dispatching official vendor PO email to {vendor_email} (Quality Terms: {'INCLUDED' if quality_terms_link else 'NONE'})...")
         vendor_mail_body = f"""
         <p>Dear {vendor_code},</p>
         <p>We are pleased to share the newly released Purchase Order <b>{po_number}</b> with you.</p>
@@ -172,10 +173,13 @@ def po_release_mail(
         try:
             mail.send(vendor_msg)
             print(
-                f"Official Vendor PO Release mail sent for MR {mrid} to {vendor_email}"
+                f"[PO Release Email] ✅ Official Vendor PO Release mail sent for MR {mrid} to {vendor_email}"
             )
         except Exception as e:
-            print(f"Failed to send Official Vendor PO Release mail: {e}")
+            print(f"[PO Release Email] ❌ Failed to send Official Vendor PO Release mail: {e}")
+    else:
+        print(f"[PO Release Email] ⚠️ Vendor email SKIPPED for MR {mrid}: No vendor_email address on record for '{vendor_code}'!")
+
 
 
 def send_magic_link_email(email, magic_link_url):

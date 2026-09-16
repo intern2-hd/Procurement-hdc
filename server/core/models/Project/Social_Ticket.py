@@ -15,11 +15,26 @@ class SocialTicket(db.Model):
         nullable=True
     )
 
+    reference_ticket_id = db.Column(
+        db.Integer,
+        db.ForeignKey("social_tickets.id"),
+        nullable=True
+    )
+
     # Relationship to parent and children
     parent = db.relationship(
         "SocialTicket",
+        foreign_keys=[parent_id],
         remote_side=[id],
         backref=db.backref("sub_tickets", lazy="dynamic", cascade="all, delete-orphan")
+    )
+
+    # Relationship to reference ticket
+    reference_ticket = db.relationship(
+        "SocialTicket",
+        foreign_keys=[reference_ticket_id],
+        remote_side=[id],
+        backref=db.backref("referenced_by_tickets", lazy="dynamic")
     )
     
     # Core Identification
@@ -41,6 +56,7 @@ class SocialTicket(db.Model):
     # State & Workflow
     status = db.Column(db.String(100), default="Open", nullable=False)
     priority = db.Column(db.String(50), default="Medium", nullable=False)
+    ticket_type = db.Column(db.String(50), default="Content", server_default="Content", nullable=False)
     
     # Assignments
     assigned_agent_id = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
@@ -63,6 +79,8 @@ class SocialTicket(db.Model):
     __table_args__ = (
         Index("ix_social_tickets_status_parent_created", "status", "parent_id", "created_at"),
         Index("ix_social_tickets_parent_id", "parent_id"),
+        Index("ix_social_tickets_ticket_type", "ticket_type"),
+        Index("ix_social_tickets_reference_ticket_id", "reference_ticket_id"),
     )
 
     def __repr__(self):
