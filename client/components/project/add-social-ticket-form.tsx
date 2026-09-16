@@ -16,11 +16,18 @@ const PRIORITY_TYPES = [
   { label: "Urgent", value: "Urgent" },
 ];
 
+const TICKET_TYPES = [
+  { label: "Content", value: "Content" },
+  { label: "Creatives", value: "Creatives" },
+  { label: "Content + Creative", value: "Content + Creative" },
+];
+
 const socialTicketSchema = z.object({
   tickets: z.array(
     z.object({
       subject: z.string().min(5, "Subject must be at least 5 chars"),
       description: z.string().optional(),
+      ticket_type: z.string().default("Content"),
       priority: z.string().default("Medium"),
       assigned_agent_id: z.coerce.number().optional(),
       deadline_date: z.string().optional().nullable(),
@@ -40,6 +47,7 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
       tickets: [{
         subject: "",
         description: "",
+        ticket_type: "Content",
         priority: "Medium",
         assigned_agent_id: 0,
         deadline_date: "",
@@ -98,7 +106,7 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
         </div>
         <button
           type="button"
-          onClick={() => append({ subject: "", description: "", priority: "Medium", assigned_agent_id: 0 })}
+          onClick={() => append({ subject: "", description: "", ticket_type: "Content", priority: "Medium", assigned_agent_id: 0, deadline_date: "" })}
           className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-all"
         >
           <Plus size={18} /> Add Row
@@ -158,6 +166,18 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
                 control={form.control}
                 render={({ field }) => (
                   <Combobox options={PRIORITY_TYPES} value={field.value} onChange={field.onChange} placeholder="Set Priority" />
+                )}
+              />
+            </div>
+
+            {/* Ticket Type */}
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-gray-500 dark:text-gray-400 uppercase">Ticket Type</label>
+              <Controller
+                name={`tickets.${index}.ticket_type`}
+                control={form.control}
+                render={({ field }) => (
+                  <Combobox options={TICKET_TYPES} value={field.value || "Content"} onChange={field.onChange} placeholder="Select Type" />
                 )}
               />
             </div>

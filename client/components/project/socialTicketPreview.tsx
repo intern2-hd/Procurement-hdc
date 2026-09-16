@@ -27,6 +27,10 @@ interface SocialTicket {
   description?: string;
   status: string;
   priority: string;
+  ticket_type?: string;
+  reference_ticket_id?: number | null;
+  reference_ticket_number?: string | null;
+  spawned_creative_ticket?: { id: number; ticket_number: string | null } | null;
   created_at: string;
   updated_at: string;
   deadline_date?: string;
@@ -182,6 +186,7 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
   const [searchInput, setSearchInput] = useState("");   // bound to <input>
   const [search, setSearch] = useState("");             // debounced → API
   const [selectedUser, setSelectedUser] = useState<string>("all");
+  const [selectedTicketType, setSelectedTicketType] = useState<string>("ALL");
   const [showRemarksCol, setShowRemarksCol] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
@@ -200,15 +205,21 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
     goToPage(1);
   };
 
+  // Reset page when ticket type filter changes
+  const handleTicketTypeChange = (type: string) => {
+    setSelectedTicketType(type);
+    goToPage(1);
+  };
+
   // ── Per-tab data fetching ──────────────────────────────────────────────────
   const ownerId = selectedUser !== "all" ? Number(selectedUser) : undefined;
-  const queryKey = ["social-tickets", activeTab, currentPage, perPage, search, ownerId];
+  const queryKey = ["social-tickets", activeTab, currentPage, perPage, search, ownerId, selectedTicketType];
 
   const { data: ticketsRes, isLoading, isFetching, refetch } = useQuery({
     queryKey,
     queryFn: () =>
       SocialTicketServices.getSocialTicketsByStatus(
-        activeTab, currentPage, perPage, search, ownerId
+        activeTab, currentPage, perPage, search, ownerId, selectedTicketType
       ),
     staleTime: STALE_TIME,
     placeholderData: (prev: any) => prev,
@@ -231,13 +242,21 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
 
   // ── Inline edit state ──────────────────────────────────────────────────────
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [editType, setEditType] = useState<"status" | "deadline" | "owner" | null>(null);
+  const [editType, setEditType] = useState<"status" | "deadline" | "owner" | "type" | null>(null);
   const [userSearch, setUserSearch] = useState("");
   const [selectedDescription, setSelectedDescription] = useState<string | null>(null);
 
   // ── Derived data ───────────────────────────────────────────────────────────
   // Search + owner filtering is now server-side; tickets from API are the source of truth.
   const filteredTickets = tickets;
+
+  // Category counts from API response
+  const typeCounts = ticketsRes?.data?.type_counts ?? ticketsRes?.type_counts ?? {
+    ALL: pagination?.total ?? 0,
+    Content: 0,
+    Creatives: 0,
+    "Content + Creative": 0,
+  };
 
   // Owner dropdown: search within the status-scoped users
   const filteredUsers = useMemo(
@@ -254,18 +273,12 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
   const handleUpdate = async (id: number, payload: any) => {
     try {
       const res = await SocialTicketServices.updateSocialTicket(id, payload);
-      toast.success(res?.message || "Updated successfully");
+      toast.success(res?.message || res?.data?.message || "Updated successfully");
       setUpdatingId(null);
       setEditType(null);
       setUserSearch("");
-      // Invalidate current tab's cache so it re-fetches fresh data
-      queryClient.invalidateQueries({ queryKey: ["social-tickets", activeTab] });
-      // Also invalidate the new status tab if status changed
-      if (payload.status) {
-        queryClient.invalidateQueries({
-          queryKey: ["social-tickets", payload.status],
-        });
-      }
+      // Invalidate all ticket queries so fresh data is loaded
+      queryClient.invalidateQueries({ queryKey: ["social-tickets"] });
     } catch (err: any) {
       toast.error(`❌ ${err?.body?.data?.message || "Failed to update ticket"}`);
     }
@@ -285,6 +298,29 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
         return "text-orange-600 bg-orange-50 dark:bg-orange-900/20 dark:text-orange-400 border-orange-200 dark:border-orange-800";
       default:
         return "text-blue-600 bg-blue-50 dark:bg-blue-900/20 dark:text-blue-400 border-blue-200 dark:border-blue-800";
+    }
+  };
+
+  const getTicketTypeBadge = (type?: string) => {
+    switch (type) {
+      case "Creatives":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+            Creatives
+          </span>
+        );
+      case "Content + Creative":
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-gradient-to-r from-purple-100 to-indigo-100 dark:from-purple-900/40 dark:to-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 shadow-sm">
+            Content + Creative
+          </span>
+        );
+      default:
+        return (
+          <span className="px-2.5 py-1 rounded-full text-[10px] font-extrabold tracking-wide uppercase bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            Content
+          </span>
+        );
     }
   };
 
@@ -387,6 +423,47 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
         ))}
       </div>
 
+      {/* ── Ticket Type Quick Filter Pills ── */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
+        <span className="text-xs font-bold text-gray-400 uppercase tracking-wider mr-1 hidden sm:inline">
+          Filter Type:
+        </span>
+        {[
+          { key: "ALL", label: "All Types", count: typeCounts.ALL ?? pagination?.total ?? 0 },
+          { key: "Content", label: "Content", count: typeCounts.Content ?? 0 },
+          { key: "Creatives", label: "Creatives", count: typeCounts.Creatives ?? 0 },
+          { key: "Content + Creative", label: "Content + Creative", count: typeCounts["Content + Creative"] ?? 0 },
+        ].map((pill) => {
+          const isActive = selectedTicketType === pill.key;
+          return (
+            <button
+              key={pill.key}
+              onClick={() => handleTicketTypeChange(pill.key)}
+              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all border ${
+                isActive
+                  ? pill.key === "Creatives"
+                    ? "bg-purple-600 text-white border-purple-600 shadow-md shadow-purple-500/20"
+                    : pill.key === "Content + Creative"
+                    ? "bg-gradient-to-r from-purple-600 to-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/20"
+                    : "bg-blue-600 text-white border-blue-600 shadow-md shadow-blue-500/20"
+                  : "bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700"
+              }`}
+            >
+              <span>{pill.label}</span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                  isActive
+                    ? "bg-white/20 text-white"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+                }`}
+              >
+                {pill.count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* ── Search + Filters ── */}
       <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between">
         {/* Global search — server-side via debounce */}
@@ -409,12 +486,25 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
           )}
         </div>
 
-        {/* Owner filter — only users relevant to this status tab */}
-        <div className="flex items-center gap-3">
+        {/* Owner & Type Filters */}
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Ticket Type filter */}
+          <select
+            value={selectedTicketType}
+            onChange={(e) => handleTicketTypeChange(e.target.value)}
+            className="px-4 py-3 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm dark:text-white outline-none focus:ring-2 focus:ring-blue-500 min-w-[170px]"
+          >
+            <option value="ALL">All Ticket Types</option>
+            <option value="Content">Content</option>
+            <option value="Creatives">Creatives</option>
+            <option value="Content + Creative">Content + Creative</option>
+          </select>
+
+          {/* Owner filter — only users relevant to this status tab */}
           <select
             value={selectedUser}
             onChange={(e) => handleOwnerChange(e.target.value)}
-            className="px-4 py-3 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm dark:text-white outline-none focus:ring-2 focus:ring-blue-500 min-w-[200px]"
+            className="px-4 py-3 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-sm dark:text-white outline-none focus:ring-2 focus:ring-blue-500 min-w-[180px]"
           >
             <option value="all">All Owners / Requesters</option>
             {statusUsers.map((user) => (
@@ -424,9 +514,9 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
             ))}
           </select>
 
-          {(searchInput || selectedUser !== "all") && (
+          {(searchInput || selectedUser !== "all" || selectedTicketType !== "ALL") && (
             <button
-              onClick={() => { setSearchInput(""); setSelectedUser("all"); }}
+              onClick={() => { setSearchInput(""); setSelectedUser("all"); setSelectedTicketType("ALL"); }}
               className="px-4 py-3 rounded-2xl bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-sm font-bold hover:opacity-80 transition-all"
             >
               Clear
@@ -442,6 +532,7 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
             <thead>
               <tr className="bg-gray-50/80 dark:bg-gray-900/50 text-gray-500 dark:text-gray-400 text-[11px] uppercase font-black tracking-widest border-b border-gray-200 dark:border-gray-800">
                 <th className="px-6 py-4 w-20 text-center font-bold">ID</th>
+                <th className="px-6 py-4 font-bold">Type</th>
                 <th className="px-6 py-4 font-bold">Subject</th>
                 <th className="px-6 py-4 font-bold text-center">Sub-Tasks</th>
                 <th className="px-6 py-4 font-bold">Requester</th>
@@ -459,7 +550,7 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                 // Skeleton rows
                 Array.from({ length: perPage || 5 }).map((_, i) => (
                   <tr key={i} className="animate-pulse">
-                    {Array.from({ length: showRemarksCol ? 10 : 9 }).map((__, j) => (
+                    {Array.from({ length: showRemarksCol ? 11 : 10 }).map((__, j) => (
                       <td key={j} className="px-6 py-5">
                         <div className="h-4 bg-gray-100 dark:bg-gray-800 rounded-lg" />
                       </td>
@@ -468,7 +559,7 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                 ))
               ) : filteredTickets.length === 0 ? (
                 <tr>
-                  <td colSpan={showRemarksCol ? 10 : 9} className="py-20 text-center">
+                  <td colSpan={showRemarksCol ? 11 : 10} className="py-20 text-center">
                     <div className="flex flex-col items-center gap-4 opacity-40">
                       <div className="p-6 bg-gray-100 dark:bg-gray-800 rounded-[2rem]">
                         <MessageSquare size={48} className="text-gray-400" />
@@ -491,12 +582,71 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                       #{ticket.id}
                     </td>
 
+                    {/* Type */}
+                    <td className="px-6 py-5 whitespace-nowrap">
+                      <div
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setUpdatingId(ticket.id);
+                          setEditType("type");
+                        }}
+                        className="cursor-pointer hover:opacity-80 hover:scale-105 transition-all inline-block"
+                        title="Click to change ticket type"
+                      >
+                        {getTicketTypeBadge(ticket.ticket_type)}
+                      </div>
+                    </td>
+
                     {/* Subject */}
                     <td className="px-6 py-5">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-sm font-bold group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                          {ticket.subject}
-                        </span>
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                            {ticket.subject}
+                          </span>
+                          {/* Reference Ticket Link (if this ticket was spawned) */}
+                          {ticket.reference_ticket_id && (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                router.push(`/project-house/Social-Ticket/${ticket.reference_ticket_id}`);
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-600 hover:text-purple-700 hover:underline bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800/50 cursor-pointer"
+                              title="View original reference ticket"
+                            >
+                              Ref: {ticket.reference_ticket_number || `#SOC-${ticket.reference_ticket_id}`}
+                            </span>
+                          )}
+                          {/* Spawned Creative Ticket Link (two-way link) */}
+                          {ticket.spawned_creative_ticket && (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (ticket.spawned_creative_ticket?.id) {
+                                  router.push(`/project-house/Social-Ticket/${ticket.spawned_creative_ticket.id}`);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:underline bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800/50 cursor-pointer shadow-sm"
+                              title="View spawned Creative ticket"
+                            >
+                              🎨 Creative: {ticket.spawned_creative_ticket.ticket_number || `#SOC-${ticket.spawned_creative_ticket.id}`}
+                            </span>
+                          )}
+                          {/* Ready to Close -> Auto Handoff Pill */}
+                          {ticket.ticket_type === "Content + Creative" && ticket.status === "Completed" && !ticket.spawned_creative_ticket && (
+                            <span
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setUpdatingId(ticket.id);
+                                setEditType("status");
+                              }}
+                              className="inline-flex items-center gap-1 text-[10px] font-black text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 px-2 py-0.5 rounded-full animate-pulse shadow-sm cursor-pointer hover:bg-amber-200"
+                              title="Click to change status to Closed and auto-assign to Sanket"
+                            >
+                              ⚡ Ready to Close → Will Auto-Assign to Sanket
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                           <span className="text-[11px] text-gray-400 line-clamp-1 italic max-w-[150px]">
                             {ticket.description || "No details"}
@@ -745,6 +895,29 @@ const SocialTicketTable = ({ allUsers, onUsersRefresh }: Props) => {
                     className="w-full text-left px-5 py-3 rounded-2xl hover:bg-blue-50 dark:hover:bg-blue-900/20 text-sm font-bold dark:text-gray-200 border border-transparent hover:border-blue-100 dark:hover:border-blue-800 transition-all"
                   >
                     {s}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {editType === "type" && (
+              <div className="grid grid-cols-1 gap-2.5">
+                {[
+                  { value: "Content", label: "Content", desc: "General content requests & copywriting" },
+                  { value: "Creatives", label: "Creatives", desc: "Design, graphics & visual assets" },
+                  { value: "Content + Creative", label: "Content + Creative", desc: "Content followed by Creative task upon closing" },
+                ].map((item) => (
+                  <button
+                    key={item.value}
+                    onClick={() => handleUpdate(updatingId, { ticket_type: item.value })}
+                    className="w-full text-left p-3.5 rounded-2xl hover:bg-purple-50 dark:hover:bg-purple-900/20 border border-gray-100 dark:border-gray-800 hover:border-purple-200 dark:hover:border-purple-800 transition-all flex flex-col gap-1"
+                  >
+                    <span className="text-sm font-bold text-gray-800 dark:text-gray-200">
+                      {item.label}
+                    </span>
+                    <span className="text-[11px] text-gray-400">
+                      {item.desc}
+                    </span>
                   </button>
                 ))}
               </div>

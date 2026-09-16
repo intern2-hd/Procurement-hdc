@@ -9,6 +9,11 @@ export type SocialTicketStatus =
   | "Closed"
   | "Cancelled";
 
+export type SocialTicketType =
+  | "Content"
+  | "Creatives"
+  | "Content + Creative";
+
 const STATUS_SLUG: Record<SocialTicketStatus, string> = {
   Raised: "raised",
   Accepted: "accepted",
@@ -53,12 +58,14 @@ export class SocialTicketServices {
     page: number = 1,
     perPage: number = 25,
     search: string = "",
-    ownerId?: number
+    ownerId?: number,
+    ticketType?: string
   ): CancelablePromise<any> {
     const slug = STATUS_SLUG[status];
     const query: Record<string, any> = { page, per_page: perPage };
     if (search.trim()) query.search = search.trim();
     if (ownerId) query.owner_id = ownerId;
+    if (ticketType && ticketType !== "ALL") query.ticket_type = ticketType;
     return __request(OpenAPI, {
       method: "GET",
       url: `/project/socialTicket/social-tickets/${slug}`,
@@ -86,24 +93,24 @@ export class SocialTicketServices {
 
   // ── Convenience wrappers ──────────────────────────────────────────────────
 
-  public static getRaisedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
-    return SocialTicketServices.getSocialTicketsByStatus("Raised", page, perPage, search, ownerId);
+  public static getRaisedTickets(page = 1, perPage = 25, search = "", ownerId?: number, ticketType?: string) {
+    return SocialTicketServices.getSocialTicketsByStatus("Raised", page, perPage, search, ownerId, ticketType);
   }
 
-  public static getAcceptedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
-    return SocialTicketServices.getSocialTicketsByStatus("Accepted", page, perPage, search, ownerId);
+  public static getAcceptedTickets(page = 1, perPage = 25, search = "", ownerId?: number, ticketType?: string) {
+    return SocialTicketServices.getSocialTicketsByStatus("Accepted", page, perPage, search, ownerId, ticketType);
   }
 
-  public static getCompletedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
-    return SocialTicketServices.getSocialTicketsByStatus("Completed", page, perPage, search, ownerId);
+  public static getCompletedTickets(page = 1, perPage = 25, search = "", ownerId?: number, ticketType?: string) {
+    return SocialTicketServices.getSocialTicketsByStatus("Completed", page, perPage, search, ownerId, ticketType);
   }
 
-  public static getClosedTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
-    return SocialTicketServices.getSocialTicketsByStatus("Closed", page, perPage, search, ownerId);
+  public static getClosedTickets(page = 1, perPage = 25, search = "", ownerId?: number, ticketType?: string) {
+    return SocialTicketServices.getSocialTicketsByStatus("Closed", page, perPage, search, ownerId, ticketType);
   }
 
-  public static getCancelledTickets(page = 1, perPage = 25, search = "", ownerId?: number) {
-    return SocialTicketServices.getSocialTicketsByStatus("Cancelled", page, perPage, search, ownerId);
+  public static getCancelledTickets(page = 1, perPage = 25, search = "", ownerId?: number, ticketType?: string) {
+    return SocialTicketServices.getSocialTicketsByStatus("Cancelled", page, perPage, search, ownerId, ticketType);
   }
 
   // ── Ticket mutation ───────────────────────────────────────────────────────
