@@ -58,13 +58,25 @@ def login_link(customer_name, link, phone_number, stype="normal"):
 def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
     if not name:
         name = "Vendor"
-        
-    # Clean phone number — BhashSMS requires number WITHOUT country code (91)
-    phone_str = str(phone_number).strip()
-    if phone_str.startswith("+91"):
-        phone_str = phone_str[3:]
-    elif phone_str.startswith("91") and len(phone_str) > 10:
-        phone_str = phone_str[2:]
+
+    # Clean phone number — BhashSMS requires clean 10-digit Indian number without 91 or 0
+    raw_digits = "".join(filter(str.isdigit, str(phone_number or "")))
+    if len(raw_digits) == 12 and raw_digits.startswith("91"):
+        phone_str = raw_digits[2:]
+    elif len(raw_digits) == 11 and raw_digits.startswith("0"):
+        phone_str = raw_digits[1:]
+    else:
+        phone_str = raw_digits
+
+    if not phone_str or len(phone_str) != 10:
+        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')")
+        logging.warning(f"MR {mrid} - Invalid phone number for WhatsApp: {phone_number}")
+        return False
+
+    if not public_url or not (str(public_url).startswith("http://") or str(public_url).startswith("https://")):
+        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: Invalid document URL (must be full http/https link): '{public_url}'")
+        logging.error(f"MR {mrid} - Invalid document URL for WhatsApp: {public_url}")
+        return False
 
     payload = {
         "user": user,
@@ -79,14 +91,17 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         "url": public_url,
     }
     try:
+        print(f"[PO Release WA] 📤 MR {mrid} → Sending PO PDF to '{name}' at '{phone_str}'")
+        print(f"[PO Release WA] 📄 Document URL: {public_url}")
         response = requests.get(api_url, params=payload, timeout=30)
-        print(f"[PO Release WA] MR {mrid} → Request URL: {response.url}")
-        print(f"[PO Release WA] MR {mrid} → BhashSMS Response: {response.text}")
-        logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code}")
-        logging.info(f"{mrid} - Response text: {response.text}")
+        print(f"[PO Release WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {response.text.strip()}")
+        logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code} - {response.text.strip()}")
+        return response.text
     except requests.exceptions.RequestException as e:
-        print(f"[PO Release WA] MR {mrid} → Error: {e}")
+        print(f"[PO Release WA] ❌ MR {mrid} → Request Error: {e}")
         logging.error(f"{mrid} - Error sending PO Release SMS: {e}")
+        return None
+
 
 
 def send_whatsapp_message(phone_number, vendor_name, rfq_id, stype="normal"):
@@ -220,10 +235,8 @@ def send_quality_terms_approval_link(
     """
     Sends a WhatsApp notification to the vendor containing the approval link
     for Quality & Return terms via BhashSMS API.
-    Template name on BhashSMS/Meta: hdc_quality_terms  (UTILITY - APPROVED)
+    Template name on BhashSMS/Meta: hdc_quality_return_terms (UTILITY - APPROVED)
     Params: {{1}} vendor_name, {{2}} po_number/mrid, {{3}} approval_link
-    Link is embedded in the body text (same pattern as new_rfq_notification_with_link).
-    Uses WA Utility Credits pool on BhashSMS (sendmsgutil.php).
     """
     if not vendor_name:
         vendor_name = "Vendor"
@@ -231,12 +244,19 @@ def send_quality_terms_approval_link(
     if not po_number:
         po_number = f"PO-REQ #{mrid}"
 
-    # Clean phone number — BhashSMS requires number WITHOUT country code (91)
-    phone_str = str(phone_number).strip()
-    if phone_str.startswith("+91"):
-        phone_str = phone_str[3:]
-    elif phone_str.startswith("91") and len(phone_str) > 10:
-        phone_str = phone_str[2:]
+    # Clean phone number — BhashSMS requires clean 10-digit Indian number without 91 or 0
+    raw_digits = "".join(filter(str.isdigit, str(phone_number or "")))
+    if len(raw_digits) == 12 and raw_digits.startswith("91"):
+        phone_str = raw_digits[2:]
+    elif len(raw_digits) == 11 and raw_digits.startswith("0"):
+        phone_str = raw_digits[1:]
+    else:
+        phone_str = raw_digits
+
+    if not phone_str or len(phone_str) != 10:
+        print(f"[QualityTerms WA] ❌ MR {mrid} → SKIPPED: Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')")
+        logging.warning(f"MR {mrid} - Invalid phone number for Quality Terms WhatsApp: {phone_number}")
+        return False
 
     payload = {
         "user": user,
@@ -246,20 +266,20 @@ def send_quality_terms_approval_link(
         "text": "hdc_quality_return_terms",  # ← APPROVED Utility template on BhashSMS
         "priority": priority,
         "stype": stype,
-        "Params": f"{vendor_name},{po_number},{approval_link}",
+        "params": f"{vendor_name},{po_number},{approval_link}",
     }
 
     try:
+        print(f"[QualityTerms WA] 📤 MR {mrid} → Sending Quality & Return Terms link to '{vendor_name}' at '{phone_str}'")
+        print(f"[QualityTerms WA] 🔗 Approval Link: {approval_link}")
         response = requests.get(api_url, params=payload, timeout=30)
-        # Log the full request URL so you can debug exactly what was sent
-        print(f"[QualityTermsWA] MR {mrid} → Request URL: {response.url}")
-        print(f"[QualityTermsWA] MR {mrid} → BhashSMS Response: {response.text}")
+        print(f"[QualityTerms WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {response.text.strip()}")
         logging.info(
-            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code}"
+            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code} - {response.text.strip()}"
         )
-        logging.info(f"MR {mrid} - BhashSMS Response: {response.text}")
         return response.text
     except Exception as e:
+        print(f"[QualityTerms WA] ❌ MR {mrid} → Error: {e}")
         logging.error(
             f"MR {mrid} - Error sending Quality Terms WhatsApp to {vendor_name}: {e}"
         )

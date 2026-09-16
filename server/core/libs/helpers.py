@@ -4309,6 +4309,19 @@ def social_ticket_created_email(
 
             <tr>
               <td style="padding:8px 0;">
+                <strong>Ticket Type:</strong>
+              </td>
+
+              <td>
+                <span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:bold;background:#ede9fe;color:#6d28d9;">
+                  {getattr(ticket, 'ticket_type', 'Content') or 'Content'}
+                </span>
+                {f'<span style="margin-left:8px;font-size:12px;color:#6b7280;">(Ref: {ticket.reference_ticket.ticket_number if ticket.reference_ticket else f"#{ticket.reference_ticket_id}"})</span>' if ticket.reference_ticket_id else ''}
+              </td>
+            </tr>
+
+            <tr>
+              <td style="padding:8px 0;">
                 <strong>Priority:</strong>
               </td>
 
@@ -4460,6 +4473,13 @@ def social_ticket_update_email(
           <p>
             <strong>Updated By:</strong>
             {updated_by_name}
+          </p>
+
+          <p>
+            <strong>Ticket Type:</strong>
+            <span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:bold;background:#ede9fe;color:#6d28d9;">
+              {getattr(ticket, 'ticket_type', 'Content') or 'Content'}
+            </span>
           </p>
 
           <p>

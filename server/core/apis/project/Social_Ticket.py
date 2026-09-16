@@ -192,6 +192,18 @@ def create_social_tickets(user_id, user_role):
                     "customer_phone"
                 ),
 
+                ticket_type=(
+                    data.get("ticket_type")
+                    if data.get("ticket_type") in ["Content", "Creatives", "Content + Creative"]
+                    else "Content"
+                ),
+
+                reference_ticket_id=(
+                    data.get("reference_ticket_id")
+                    if data.get("reference_ticket_id")
+                    else None
+                ),
+
                 status="Raised",
             )
 
@@ -358,6 +370,7 @@ def get_social_tickets(user_id, user_role):
             .options(
                 joinedload(SocialTicket.assigned_agent),
                 joinedload(SocialTicket.creator_user),
+                joinedload(SocialTicket.reference_ticket),
             )
             .filter(
                 SocialTicket.parent_id.is_(None)
@@ -426,6 +439,14 @@ def get_social_tickets(user_id, user_role):
                     "status": t.status,
 
                     "priority": t.priority,
+
+                    "ticket_type": getattr(t, "ticket_type", "Content") or "Content",
+
+                    "reference_ticket_id": t.reference_ticket_id,
+
+                    "reference_ticket_number": (
+                        t.reference_ticket.ticket_number if t.reference_ticket else None
+                    ),
 
                     "source_platform": t.source_platform,
 
@@ -768,6 +789,120 @@ def update_social_ticket(
             )
 
         # ---------------------------------
+        # ✅ TICKET TYPE UPDATE
+        # ---------------------------------
+
+        if "ticket_type" in data:
+
+            new_ticket_type = data["ticket_type"]
+
+            if (
+                new_ticket_type in ["Content", "Creatives", "Content + Creative"]
+                and new_ticket_type != ticket.ticket_type
+            ):
+
+                changes.append(
+                    f"Ticket type changed from "
+                    f"{ticket.ticket_type} → {new_ticket_type}"
+                )
+
+                ticket.ticket_type = new_ticket_type
+
+        # ---------------------------------
+        # ✅ AUTOMATED CREATIVE TICKET SPAWN
+        # If Content + Creative is Closed, spawn Creatives ticket assigned to Sanket
+        # ---------------------------------
+
+        spawned_ticket = None
+
+        if (
+            "status" in data
+            and data.get("status") == "Closed"
+            and ticket.ticket_type == "Content + Creative"
+        ):
+
+            existing_spawn = SocialTicket.query.filter_by(
+                reference_ticket_id=ticket.id
+            ).first()
+
+            if not existing_spawn:
+
+                sanket_user = User.query.filter(
+                    User.email.ilike("sanket@hairdramacompany.com")
+                ).first()
+
+                sanket_id = sanket_user.id if sanket_user else None
+
+                spawned_ticket = SocialTicket(
+                    parent_id=None,
+                    subject=(
+                        f"[Creative] {ticket.subject}"
+                        if not ticket.subject.startswith("[Creative]")
+                        else ticket.subject
+                    ),
+                    description=ticket.description,
+                    priority=ticket.priority,
+                    deadline_date=ticket.deadline_date,
+                    source_platform=ticket.source_platform,
+                    source_link=ticket.source_link,
+                    customer_handle=ticket.customer_handle,
+                    customer_name=ticket.customer_name,
+                    customer_phone=ticket.customer_phone,
+                    ticket_type="Creatives",
+                    reference_ticket_id=ticket.id,
+                    assigned_agent_id=sanket_id,
+                    created_by=user_id,
+                    status="Raised",
+                )
+
+                db.session.add(spawned_ticket)
+                db.session.flush()
+                spawned_ticket.ticket_number = f"SOC-{spawned_ticket.id}"
+
+                # Cross-referencing remarks
+                remark_original = SocialTicketRemark(
+                    ticket_id=ticket.id,
+                    user_id=user_id,
+                    remark_text=(
+                        f"System: Ticket closed. Follow-up Creative ticket "
+                        f"{spawned_ticket.ticket_number} auto-generated and assigned to Sanket."
+                    ),
+                )
+
+                remark_spawned = SocialTicketRemark(
+                    ticket_id=spawned_ticket.id,
+                    user_id=user_id,
+                    remark_text=(
+                        f"System: Creative ticket generated from closed Content + Creative ticket "
+                        f"{ticket.ticket_number or f'SOC-{ticket.id}'}."
+                    ),
+                )
+
+                db.session.add(remark_original)
+                db.session.add(remark_spawned)
+
+                changes.append(
+                    f"Generated follow-up Creative ticket {spawned_ticket.ticket_number} assigned to Sanket"
+                )
+
+                # Email notification to Sanket
+                if sanket_user and sanket_user.email:
+                    try:
+                        creator = User.query.get(user_id)
+                        creator_name = creator.email if creator else "System"
+                        subject_mail, html_body = social_ticket_created_email(
+                            ticket=spawned_ticket,
+                            created_by_name=creator_name,
+                        )
+                        send_ticket_email_async(
+                            subject=subject_mail,
+                            html_body=html_body,
+                            recipients=[sanket_user.email],
+                        )
+                    except Exception as mail_err:
+                        logging.error(f"Error sending email to Sanket: {mail_err}")
+
+        # ---------------------------------
         # ✅ AUDIT
         # ---------------------------------
 
@@ -855,14 +990,21 @@ def update_social_ticket(
         # ✅ RESPONSE
         # ---------------------------------
 
-        return APIResponse.respond(
-            {
-                "message":
-                "Ticket updated successfully",
+        response_payload = {
+            "message": "Ticket updated successfully",
+            "id": ticket.id,
+        }
 
-                "id":
-                ticket.id,
-            },
+        if spawned_ticket:
+            response_payload["spawned_ticket_id"] = spawned_ticket.id
+            response_payload["spawned_ticket_number"] = spawned_ticket.ticket_number
+            response_payload["message"] = (
+                f"Ticket closed. Follow-up Creative ticket {spawned_ticket.ticket_number} "
+                f"created and assigned to Sanket."
+            )
+
+        return APIResponse.respond(
+            response_payload,
             200,
         )
 
@@ -1210,6 +1352,7 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
                 "subject": sub.subject,
                 "status": sub.status,
                 "priority": sub.priority,
+                "ticket_type": getattr(sub, "ticket_type", "Content") or "Content",
                 "assigned_agent": (
                     {
                         "id": agent.id,
@@ -1233,6 +1376,9 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
                 "created_at": sub.created_at.isoformat(),
             })
 
+        # Check for spawned creative ticket (if this ticket was referenced by one)
+        spawned = SocialTicket.query.filter_by(reference_ticket_id=ticket.id).first()
+
         # 5. Final response
         return APIResponse.respond({
             "id": ticket.id,
@@ -1242,6 +1388,30 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
             "description": ticket.description,
             "status": ticket.status,
             "priority": ticket.priority,
+            "ticket_type": getattr(ticket, "ticket_type", "Content") or "Content",
+            "reference_ticket_id": ticket.reference_ticket_id,
+            "reference_ticket": (
+                {
+                    "id": ticket.reference_ticket.id,
+                    "ticket_number": ticket.reference_ticket.ticket_number,
+                    "subject": ticket.reference_ticket.subject,
+                    "status": ticket.reference_ticket.status,
+                    "ticket_type": getattr(ticket.reference_ticket, "ticket_type", "Content") or "Content",
+                }
+                if ticket.reference_ticket
+                else None
+            ),
+            "spawned_creative_ticket": (
+                {
+                    "id": spawned.id,
+                    "ticket_number": spawned.ticket_number,
+                    "subject": spawned.subject,
+                    "status": spawned.status,
+                    "ticket_type": getattr(spawned, "ticket_type", "Creatives") or "Creatives",
+                }
+                if spawned
+                else None
+            ),
             "created_at": ticket.created_at.isoformat(),
             "deadline_date": (
                 ticket.deadline_date.isoformat()
@@ -1260,7 +1430,7 @@ def get_social_ticket_details(user_id, user_role, ticket_id):
 # ✅ SHARED SERIALIZER  (remark pre-fetched — no per-row DB call)
 # =============================================================================
 
-def _serialize_ticket(t, sub_ticket_counts, latest_remark=None):
+def _serialize_ticket(t, sub_ticket_counts, latest_remark=None, spawned_creative=None):
     """
     Serialize a SocialTicket ORM object to a dict.
     latest_remark must be pre-fetched by the caller in bulk to avoid N+1.
@@ -1272,6 +1442,12 @@ def _serialize_ticket(t, sub_ticket_counts, latest_remark=None):
         "description": t.description,
         "status": t.status,
         "priority": t.priority,
+        "ticket_type": getattr(t, "ticket_type", "Content") or "Content",
+        "reference_ticket_id": t.reference_ticket_id,
+        "reference_ticket_number": (
+            t.reference_ticket.ticket_number if t.reference_ticket else None
+        ),
+        "spawned_creative_ticket": spawned_creative,
         "source_platform": t.source_platform,
         "source_link": t.source_link,
         "customer_handle": t.customer_handle,
@@ -1418,16 +1594,16 @@ def _get_tickets_by_status(status: str):
             page = 1
 
         # -----------------------------------
-        # Shared filter list
+        # Base status filter list (before ticket_type filter) for accurate category counts
         # -----------------------------------
-        filters = [
+        base_status_filters = [
             SocialTicket.parent_id.is_(None),
             SocialTicket.status == status,
         ]
 
         if search:
             pattern = f"%{search}%"
-            filters.append(
+            base_status_filters.append(
                 or_(
                     SocialTicket.ticket_number.ilike(pattern),
                     SocialTicket.subject.ilike(pattern),
@@ -1438,7 +1614,31 @@ def _get_tickets_by_status(status: str):
             )
 
         if owner_id:
-            filters.append(SocialTicket.assigned_agent_id == owner_id)
+            base_status_filters.append(SocialTicket.assigned_agent_id == owner_id)
+
+        # -----------------------------------
+        # Aggregate type counts for this status tab
+        # -----------------------------------
+        type_count_rows = (
+            db.session.query(SocialTicket.ticket_type, func.count(SocialTicket.id))
+            .filter(*base_status_filters)
+            .group_by(SocialTicket.ticket_type)
+            .all()
+        )
+        type_counts = {"Content": 0, "Creatives": 0, "Content + Creative": 0, "ALL": 0}
+        total_for_status = 0
+        for tt, cnt in type_count_rows:
+            key = tt or "Content"
+            type_counts[key] = type_counts.get(key, 0) + cnt
+            total_for_status += cnt
+        type_counts["ALL"] = total_for_status
+
+        # Active filters (with ticket_type applied)
+        filters = list(base_status_filters)
+
+        ticket_type = request.args.get("ticket_type", "").strip()
+        if ticket_type and ticket_type in ["Content", "Creatives", "Content + Creative"]:
+            filters.append(SocialTicket.ticket_type == ticket_type)
 
         # -----------------------------------
         # 1. LEAN COUNT
@@ -1457,6 +1657,7 @@ def _get_tickets_by_status(status: str):
             .options(
                 joinedload(SocialTicket.assigned_agent),
                 joinedload(SocialTicket.creator_user),
+                joinedload(SocialTicket.reference_ticket),
             )
             .filter(*filters)
             .order_by(SocialTicket.created_at.desc())
@@ -1477,6 +1678,7 @@ def _get_tickets_by_status(status: str):
             return APIResponse.respond(
                 {
                     "tickets": [],
+                    "type_counts": type_counts,
                     "pagination": {
                         "page": page,
                         "per_page": per_page,
@@ -1521,16 +1723,42 @@ def _get_tickets_by_status(status: str):
         )
 
         # -----------------------------------
+        # 5. BULK SPAWNED CREATIVE TICKETS — 1 query
+        # -----------------------------------
+        spawned_creative_rows = (
+            db.session.query(
+                SocialTicket.id,
+                SocialTicket.ticket_number,
+                SocialTicket.reference_ticket_id,
+            )
+            .filter(SocialTicket.reference_ticket_id.in_(ticket_ids))
+            .all()
+        )
+        spawned_creative_map = {
+            r.reference_ticket_id: {
+                "id": r.id,
+                "ticket_number": r.ticket_number,
+            }
+            for r in spawned_creative_rows
+        }
+
+        # -----------------------------------
         # SERIALIZE (no DB calls inside loop)
         # -----------------------------------
         result = [
-            _serialize_ticket(t, sub_ticket_counts, latest_remark_map.get(t.id))
+            _serialize_ticket(
+                t,
+                sub_ticket_counts,
+                latest_remark_map.get(t.id),
+                spawned_creative_map.get(t.id),
+            )
             for t in tickets
         ]
 
         return APIResponse.respond(
             {
                 "tickets": result,
+                "type_counts": type_counts,
                 "pagination": {
                     "page": page,
                     "per_page": per_page,
