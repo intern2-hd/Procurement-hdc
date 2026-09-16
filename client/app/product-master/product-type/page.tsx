@@ -692,6 +692,7 @@ function TypeProductsView({
     const arr = Array.from(files).slice(0, 5);
     selectedImages.current = arr;
     setImagePreviews(arr.map((f) => URL.createObjectURL(f)));
+    e.target.value = "";
   };
 
   const handleSaveProduct = async () => {

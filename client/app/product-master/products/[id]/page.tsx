@@ -7,6 +7,7 @@ import { differenceInDays, formatDistanceToNow, set } from "date-fns";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { MultiSelectTag } from "@/components/ui/tags";
 import { User } from "@/middleware/models/User";
 import { Badge } from "@/components/ui/badge";
@@ -437,7 +438,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     { name: "sku", label: "SKU", type: "text" },
     { name: "fnsku", label: "FNSKU(amazon)", type: "text" },
     { name: "name", label: "Name", type: "text" },
-    { name: "description", label: "Description", type: "text" },
+    { name: "description", label: "Description", type: "textarea" },
     { name: "barcode", label: "EAN(barcode)", type: "text" },
     { name: "asin", label: "ASIN(Amazon)", type: "text" },
     { name: "blinkit_item_code", label: "Blinkit Item Code", type: "text" },
@@ -1241,20 +1242,24 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
   const userId = useStore((state) => state.user?.id);
   const [isTransferring, setIsTransferring] = useState(false);
-  const canTransferToCommercial = product?.main_product_type_id === 7 && (role === 7 || userId === 16);
+  const canTransferToCommercial =
+    product?.main_product_type_id === 7 && (role === 7 || userId === 16);
 
   const handleTransferToCommercial = async () => {
     try {
       setIsTransferring(true);
       const token = useStore.getState().token;
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/product/transfer-to-commercial`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+      const res = await fetch(
+        `${process.env.NEXT_PUBLIC_API_BASE_URL}/product/transfer-to-commercial`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ id: product.id }),
         },
-        body: JSON.stringify({ id: product.id }),
-      });
+      );
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
         throw new Error(errorData.message || "Failed to transfer product");
@@ -2063,6 +2068,25 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                           handleChange(field.name as keyof ProductForm, value)
                         }
                         placeholder={`Select ${field.label}`}
+                      />
+                    ) : field.type === "textarea" ? (
+                      <Textarea
+                        value={formState?.[field.name as keyof ProductForm] ?? ""}
+                        ref={(el) => {
+                          if (el) {
+                            el.style.height = "auto";
+                            el.style.height = `${el.scrollHeight + 2}px`;
+                          }
+                        }}
+                        onChange={(e) => {
+                          e.target.style.height = "auto";
+                          e.target.style.height = `${e.target.scrollHeight + 2}px`;
+                          handleChange(
+                            field.name as keyof ProductForm,
+                            e.target.value,
+                          );
+                        }}
+                        className="resize-none overflow-hidden"
                       />
                     ) : (
                       <Input
