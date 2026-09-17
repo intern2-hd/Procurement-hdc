@@ -5,6 +5,7 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 export interface PlannerDrop {
   id: number;
   drop_number: number;
+  vendor_dispatch_date: string | null;
   expected_date: string | null;
   dispatch_date: string | null;
 }
@@ -58,12 +59,34 @@ export class PlannerService {
 
   public static updateDrop(
     dropId: number,
-    data: { expected_date?: string; dispatch_date?: string },
+    data: {
+      expected_date?: string;
+      vendor_dispatch_date?: string;
+      dispatch_date?: string;
+    },
   ): CancelablePromise<PlannerDrop> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/planner/drops/${dropId}`,
       body: data,
+    });
+  }
+
+  public static exportTemplate(): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/export-template",
+      responseType: "blob",
+    });
+  }
+
+  public static uploadTemplate(
+    formData: FormData,
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/upload-template",
+      body: formData,
     });
   }
 

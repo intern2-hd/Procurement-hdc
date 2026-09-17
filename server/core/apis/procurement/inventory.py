@@ -37,30 +37,33 @@ def log_memory_usage(label=""):
 
 
 def format_quantity(value):
-    import pandas as pd
-
-    if pd.isna(value) or str(value).strip() == "":
+    if value is None or str(value).strip() == "" or str(value).lower() == "nan":
         return None
     else:
-        return float(str(value).split(" ")[0])
+        try:
+            return float(str(value).split(" ")[0])
+        except ValueError:
+            return None
 
 
 def format_value(value):
-    import pandas as pd
-
-    if pd.isna(value) or str(value).strip() == "":
+    if value is None or str(value).strip() == "" or str(value).lower() == "nan":
         return None
     else:
-        return float(value)
+        try:
+            return float(value)
+        except ValueError:
+            return None
 
 
 def format_value_add(value):
-    import pandas as pd
-
-    if pd.isna(value) or str(value).strip() == "":
+    if value is None or str(value).strip() == "" or str(value).lower() == "nan":
         return 0
     else:
-        return round(float(value), 2)
+        try:
+            return round(float(value), 2)
+        except ValueError:
+            return 0
 
 
 @inventory_resources.route("/list", methods=["GET"], strict_slashes=False)
@@ -133,7 +136,9 @@ def bulk_upload(user_id, user_role):
     Protected by a global Redis lock — returns 409 if another upload is already running.
     """
     import tempfile
+    import time
 
+    t_start = time.time()
     # --- Global upload lock check (prevents concurrent uploads on 512 MB Render) ---
     if not _acquire_upload_lock("inventory"):
         status = _get_upload_lock_status()
@@ -146,6 +151,8 @@ def bulk_upload(user_id, user_role):
             409,
         )
 
+    t_lock = time.time()
+    print(f"[TIMER] Lock acquired in {t_lock - t_start:.2f}s")
     log_memory_usage("Start of bulk_upload")
 
     files = request.files
@@ -162,11 +169,16 @@ def bulk_upload(user_id, user_role):
         with tempfile.NamedTemporaryFile(delete=False, suffix=".tmp") as temp_file:
             file.save(temp_file.name)
             temp_file_path = temp_file.name
+        t_save = time.time()
+        print(f"[TIMER] File saved to disk in {t_save - t_lock:.2f}s")
 
         # Validate headers first with minimal memory usage
         header_validation_result = validate_file_headers(temp_file_path, filename)
         if header_validation_result is not None:
             return header_validation_result
+
+        t_val = time.time()
+        print(f"[TIMER] Headers validated in {t_val - t_save:.2f}s")
 
         # Clear existing data
         try:
@@ -174,7 +186,10 @@ def bulk_upload(user_id, user_role):
                 text(f"TRUNCATE TABLE {Inventory.__tablename__} RESTART IDENTITY;")
             )
             db.session.commit()
-            print("Successfully deleted all Inventory data")
+            t_trunc = time.time()
+            print(
+                f"[TIMER] Successfully TRUNCATED Inventory data in {t_trunc - t_val:.2f}s"
+            )
         except Exception as e:
             return HDCoError.server_error(rollback_db=True, error=e)
 
@@ -199,17 +214,38 @@ def bulk_upload(user_id, user_role):
 
         stock_updates = {}  # To collect {sku: quantity}
 
+        t_prep = time.time()
+        print(f"[TIMER] Target SKUs fetched in {t_prep - t_trunc:.2f}s")
+
         # Process file in streaming chunks
         result = process_file_in_chunks(
             temp_file_path, filename, target_skus, stock_updates
         )
 
+        t_chunks = time.time()
+        print(f"[TIMER] process_file_in_chunks completed in {t_chunks - t_prep:.2f}s")
+
         # After successful inventory import, sync the stock in one shot
         if stock_updates:
             try:
-                # Re-query products because process_file_in_chunks calls db.session.expunge_all(),
-                # which detaches all previously queried objects from the session.
-                target_products = Product.query.filter(
+                # Use bulk update for extremely fast stock synchronization
+                # 1. First, fetch just the IDs and SKUs of the target products
+                product_data = (
+                    db.session.query(Product.id, Product.sku)
+                    .filter(
+                        Product.type.in_(
+                            [
+                                TypeEnum.raw_material,
+                                TypeEnum.packaging,
+                                TypeEnum.semi_finished,
+                            ]
+                        )
+                    )
+                    .all()
+                )
+
+                # 2. Reset ALL target products to 0 in a single fast query
+                db.session.query(Product).filter(
                     Product.type.in_(
                         [
                             TypeEnum.raw_material,
@@ -217,26 +253,57 @@ def bulk_upload(user_id, user_role):
                             TypeEnum.semi_finished,
                         ]
                     )
-                ).all()
+                ).update({Product.available_stock: 0}, synchronize_session=False)
 
+                # 3. Prepare bulk updates for the products that were in the sheet
+                mappings = []
+                from core.libs import helpers
+
+                now = helpers.get_ist_now()
                 updated_count = 0
-                for product in target_products:
-                    sku_key = product.sku.strip().lower() if product.sku else ""
-                    # 1. Reset to 0 first (as requested)
-                    product.available_stock = 0
 
-                    # 2. Update if SKU in file and quantity is positive
-                    if sku_key in stock_updates:
-                        qty = stock_updates[sku_key]
-                        product.available_stock = int(qty or 0)
-                        from core.libs import helpers
+                for pid, psku in product_data:
+                    if psku:
+                        sku_key = psku.strip().lower()
+                        if sku_key in stock_updates:
+                            mappings.append(
+                                {
+                                    "id": pid,
+                                    "available_stock": int(stock_updates[sku_key] or 0),
+                                    "stock_updated_at": now,
+                                }
+                            )
+                            updated_count += 1
 
-                        product.stock_updated_at = helpers.get_ist_now()
-                        updated_count += 1
+                # 4. Perform bulk update using raw SQL CASE statements for 0-latency network overhead
+                if mappings:
+                    table_name = Product.__tablename__
+                    batch_size = 500
+                    for i in range(0, len(mappings), batch_size):
+                        batch = mappings[i : i + batch_size]
+
+                        # Build CASE statements for available_stock
+                        stock_cases = " ".join(
+                            [
+                                f"WHEN {m['id']} THEN {m['available_stock']}"
+                                for m in batch
+                            ]
+                        )
+                        ids_str = ",".join([str(m["id"]) for m in batch])
+                        now_str = batch[0]["stock_updated_at"]
+
+                        sql = f"""
+                        UPDATE {table_name}
+                        SET available_stock = CASE id {stock_cases} END,
+                            stock_updated_at = '{now_str}'
+                        WHERE id IN ({ids_str});
+                        """
+                        db.session.execute(text(sql))
 
                 db.session.commit()
+                t_stock = time.time()
                 print(
-                    f"Product stock synchronization completed. Updated {updated_count} items."
+                    f"[TIMER] Product stock synchronization completed. Updated {updated_count} items in {t_stock - t_chunks:.2f}s."
                 )
 
                 # 3. Save Tally Inventory upload time to AppSettings
@@ -267,10 +334,12 @@ def bulk_upload(user_id, user_role):
                         sync_rm_cycle_count_batch,
                     )
 
+                    t_sync_start = time.time()
                     sync_res = sync_rm_cycle_count_batch()
+                    t_sync_end = time.time()
                     if sync_res:
                         print(
-                            f"[RM-CycleCount] Auto-synced batch {sync_res['batch_id']} with {sync_res['items_count']} items."
+                            f"[TIMER] [RM-CycleCount] Auto-synced batch {sync_res['batch_id']} with {sync_res['items_count']} items in {t_sync_end - t_sync_start:.2f}s."
                         )
                 except Exception as rm_err:
                     print(
@@ -434,11 +503,25 @@ def process_excel_in_chunks(
     wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
     ws = wb.active
 
+    empty_consecutive_rows = 0
+
     try:
         for row in ws.iter_rows(values_only=True):
             row_index += 1
             if row_index <= HEADER_SKIP_ROWS:
                 continue  # skip header / metadata rows
+
+            # If the first column (SKU) is empty, increment counter
+            if not row or row[0] is None or str(row[0]).strip() == "":
+                empty_consecutive_rows += 1
+                if empty_consecutive_rows > 50:
+                    print(
+                        "Reached 50 consecutive empty rows. Stopping Excel processing early to avoid max_row hangs."
+                    )
+                    break
+                continue
+            else:
+                empty_consecutive_rows = 0
 
             chunk_rows.append(list(row))
 
@@ -525,23 +608,24 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
                 if sku_lower in target_skus:
                     stock_updates[sku_lower] = qty
 
-                item = Inventory(
-                    sku=sku,
-                    total_quantity=qty,
-                    quantity_30_days=format_quantity(row[3]),
-                    value_30_days=format_value(row[4]),
-                    quantity_30_60_days=format_quantity(row[5]),
-                    value_30_60_days=format_value(row[6]),
-                    quantity_60_90_days=format_quantity(row[7]),
-                    value_60_90_days=format_value(row[8]),
-                    quantity_90_180_days=format_quantity(row[9]),
-                    value_90_180_days=format_value(row[10]),
-                    quantity_180_365_days=format_quantity(row[11]),
-                    value_180_365_days=format_value(row[12]),
-                    quantity_365_days=format_quantity(row[13]),
-                    value_365_days=format_value(row[14]),
-                    quantity_negative_stock=format_quantity(row[15]),
-                    total_value=round(
+                # Prepare dictionary for raw SQL bulk insert (bypasses ORM entirely)
+                item_dict = {
+                    "sku": sku,
+                    "total_quantity": qty,
+                    "quantity_30_days": format_quantity(row[3]),
+                    "value_30_days": format_value(row[4]),
+                    "quantity_30_60_days": format_quantity(row[5]),
+                    "value_30_60_days": format_value(row[6]),
+                    "quantity_60_90_days": format_quantity(row[7]),
+                    "value_60_90_days": format_value(row[8]),
+                    "quantity_90_180_days": format_quantity(row[9]),
+                    "value_90_180_days": format_value(row[10]),
+                    "quantity_180_365_days": format_quantity(row[11]),
+                    "value_180_365_days": format_value(row[12]),
+                    "quantity_365_days": format_quantity(row[13]),
+                    "value_365_days": format_value(row[14]),
+                    "quantity_negative_stock": format_quantity(row[15]),
+                    "total_value": round(
                         format_value_add(row[4])
                         + format_value_add(row[6])
                         + format_value_add(row[8])
@@ -550,8 +634,8 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
                         + format_value_add(row[14]),
                         2,
                     ),
-                )
-                inventory_items.append(item)
+                }
+                inventory_items.append(item_dict)
 
             except Exception as e:
                 print(f"Error processing row: {e}")
@@ -560,7 +644,10 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
         # Batch insert to database
         if inventory_items:
             try:
-                db.session.add_all(inventory_items)
+                # Use raw SQL insert().values() for GUARANTEED 1-roundtrip bulk insert over network
+                from sqlalchemy import insert
+
+                db.session.execute(insert(Inventory).values(inventory_items))
                 db.session.commit()
                 imported_count += len(inventory_items)
 
