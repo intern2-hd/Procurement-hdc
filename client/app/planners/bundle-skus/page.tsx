@@ -33,7 +33,18 @@ import {
   Search,
   AlertTriangle,
   Lock,
+  Upload,
+  Download,
+  ChevronDown,
+  FileDown,
+  FileUp,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { format, formatDistanceToNow, isPast, parseISO } from "date-fns";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -139,6 +150,68 @@ interface BundlePlanCardProps {
   onDispatchFocus: (bundleId: number, dropId: number) => void;
   onDispatchBlur: (bundleId: number, dropId: number) => void;
   onRemove: (id: number, sku: string) => void;
+}
+
+function DispatchInput({
+  value,
+  maxP,
+  busy,
+  canEdit,
+  onFocus,
+  onChange,
+  onBlur,
+}: {
+  value: number;
+  maxP: number;
+  busy: boolean;
+  canEdit: boolean;
+  onFocus: () => void;
+  onChange: (qty: number) => void;
+  onBlur: () => void;
+}) {
+  const [localValue, setLocalValue] = useState<string>(
+    value > 0 ? String(value) : "",
+  );
+
+  useEffect(() => {
+    setLocalValue(value > 0 ? String(value) : "");
+  }, [value]);
+
+  const commitValue = () => {
+    let qty = parseInt(localValue) || 0;
+    if (qty < 0) qty = 0;
+    if (qty > maxP) {
+      qty = maxP;
+      toast.warning(`Cannot exceed max produceable (${maxP})`, {
+        id: "max-prod-warning",
+      });
+      setLocalValue(String(maxP));
+    } else {
+      setLocalValue(qty > 0 ? String(qty) : "");
+    }
+    onChange(qty);
+  };
+
+  return (
+    <Input
+      type="number"
+      className="h-9 text-center font-bold text-primary bg-white mx-auto w-[100px]"
+      value={localValue}
+      placeholder={`max ${maxP}`}
+      disabled={busy || !canEdit}
+      onFocus={onFocus}
+      onChange={(e) => setLocalValue(e.target.value)}
+      onBlur={(e) => {
+        commitValue();
+        onBlur();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
 }
 
 const BundlePlanCard = React.memo(
@@ -370,22 +443,15 @@ const BundlePlanCard = React.memo(
                     colSpan={2}
                     className="border-l-2 border-muted p-2"
                   >
-                    <Input
-                      type="number"
-                      className="h-9 text-center font-bold text-primary bg-white mx-auto w-[100px]"
-                      value={dispatches[String(bundle.id)]?.[drop.id] || ""}
-                      placeholder={`max ${maxP}`}
-                      disabled={busy || !canEdit}
+                    <DispatchInput
+                      value={dispatches[String(bundle.id)]?.[drop.id] || 0}
+                      maxP={maxP}
+                      busy={busy}
+                      canEdit={canEdit}
                       onFocus={() => onDispatchFocus(bundle.id, drop.id)}
-                      onChange={(e) => {
-                        let qty = parseInt(e.target.value) || 0;
-                        if (qty < 0) qty = 0;
-                        if (qty > maxP) {
-                          qty = maxP;
-                          toast.warning(`Cannot exceed max produceable (${maxP})`, {
-                            id: "max-prod-warning",
-                          });
-                        }
+                      onChange={(qty) => {
+                        if (dispatches[String(bundle.id)]?.[drop.id] === qty)
+                          return;
                         setDispatches((prev) => ({
                           ...prev,
                           [String(bundle.id)]: {
@@ -395,11 +461,6 @@ const BundlePlanCard = React.memo(
                         }));
                       }}
                       onBlur={() => onDispatchBlur(bundle.id, drop.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.currentTarget.blur();
-                        }
-                      }}
                     />
                   </TableCell>
                 );
@@ -491,6 +552,7 @@ const BeautySkuPlanner = () => {
         skusData,
         plannerData,
         bundleInvData,
+        individualSkusData,
         tallySyncRes,
         stockSyncRes,
       ] = await Promise.all([
@@ -498,17 +560,20 @@ const BeautySkuPlanner = () => {
         PlannerService.getSavedSkus(),
         PlannerService.getPlannerData(),
         DashboardService.getBundleInventory(),
+        DashboardService.getIndividualSkus(),
         InventoryService.getLastUploadTime(),
         OrderSkuService.getLastStockUploadTime(),
       ]);
       setDrops(dropsRes.drops);
       setSavedSkus(skusData);
-      setAllBundles(bundleInvData);
+
+      const combinedData = [...bundleInvData, ...individualSkusData];
+      setAllBundles(combinedData);
       setLastTallySyncTime(tallySyncRes.last_upload_time);
       setLastStockSyncTime(stockSyncRes.last_stock_upload_time);
 
       const bundleMap: Record<string, BundleProduct> = {};
-      bundleInvData.forEach((b) => {
+      combinedData.forEach((b) => {
         bundleMap[b.sku] = b;
       });
       setBundleDetails(bundleMap);
@@ -719,8 +784,13 @@ const BeautySkuPlanner = () => {
         drop_id: dropId,
         quantity: qty,
       });
-    } catch {
-      toast.error("Failed to save receipt");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to save receipt",
+      );
     }
   };
 
@@ -796,7 +866,14 @@ const BeautySkuPlanner = () => {
         bundle_sku_id: bundleId,
         drop_id: dropId,
         quantity: qty,
-      }).catch(() => toast.error("Failed to save dispatch"));
+      }).catch((err: any) =>
+        toast.error(
+          err.body?.data?.error ||
+            err.body?.error ||
+            err.body?.message ||
+            "Failed to save dispatch",
+        ),
+      );
     }
   }, []);
 
@@ -809,8 +886,13 @@ const BeautySkuPlanner = () => {
       setDrops(res.drops);
       setAddDropOpen(false);
       toast.success("Drop added");
-    } catch {
-      toast.error("Failed to add drop");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to add drop",
+      );
     } finally {
       setBusy(false);
     }
@@ -825,10 +907,87 @@ const BeautySkuPlanner = () => {
       setDrops(res.drops);
       setDeleteDropTarget(null);
       toast.success(`Drop deleted (renumbered)`);
-    } catch {
-      toast.error("Failed to delete drop");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to delete drop",
+      );
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleUpdateVendorDispatchDate = async (dropId: number, date: Date) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await PlannerService.updateDrop(dropId, {
+        vendor_dispatch_date: format(date, "yyyy-MM-dd"),
+      });
+      await loadData();
+      toast.success("Vendor dispatch date updated");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to update date",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportTemplate = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await PlannerService.exportTemplate();
+      // OpenAPI client might return text directly if it doesn't parse responseType: blob correctly
+      const blob =
+        typeof res === "string"
+          ? new Blob([res], { type: "text/csv" })
+          : (res as Blob);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "planner_receipts_template.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to export template",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadTemplate = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (busy) return;
+    setBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      await PlannerService.uploadTemplate(formData);
+      toast.success("Template uploaded successfully");
+      await loadData();
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error || err.body?.error || "Failed to upload template",
+      );
+    } finally {
+      setBusy(false);
+      e.target.value = ""; // Reset input
     }
   };
 
@@ -839,11 +998,15 @@ const BeautySkuPlanner = () => {
       await PlannerService.updateDrop(dropId, {
         expected_date: format(date, "yyyy-MM-dd"),
       });
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
+      await loadData();
       toast.success("Receive date updated (renumbered)");
-    } catch {
-      toast.error("Failed to update date");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to update date",
+      );
     } finally {
       setBusy(false);
     }
@@ -861,11 +1024,15 @@ const BeautySkuPlanner = () => {
       await PlannerService.updateDrop(dropId, {
         dispatch_date: format(date, "yyyy-MM-dd"),
       });
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
+      await loadData();
       toast.success("Assemble deadline updated");
-    } catch {
-      toast.error("Assemble deadline cannot be before the receive date");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Assemble deadline cannot be before the receive date",
+      );
     } finally {
       setBusy(false);
     }
@@ -881,8 +1048,13 @@ const BeautySkuPlanner = () => {
       setAddSkuOpen(false);
       setSkuSearch("");
       toast.success(`Bundle ${sku} added`);
-    } catch {
-      toast.error("Failed to add SKU");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to add SKU",
+      );
     } finally {
       setBusy(false);
     }
@@ -895,8 +1067,13 @@ const BeautySkuPlanner = () => {
       await PlannerService.removeSkuFromPlanner(id);
       setSavedSkus((prev) => prev.filter((s) => s.id !== id));
       toast.success(`${sku} removed`);
-    } catch {
-      toast.error("Failed to remove SKU");
+    } catch (err: any) {
+      toast.error(
+        err.body?.data?.error ||
+          err.body?.error ||
+          err.body?.message ||
+          "Failed to remove SKU",
+      );
     } finally {
       setBusy(false);
     }
@@ -999,6 +1176,54 @@ const BeautySkuPlanner = () => {
               Read-only
             </span>
           )}
+
+          {/* Upload Template Hidden Input */}
+          <input
+            type="file"
+            id="template-upload"
+            accept=".csv"
+            className="hidden"
+            onChange={handleUploadTemplate}
+          />
+
+          {/* Export/Upload Controls */}
+          {canEdit && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="gap-2 font-medium border-dashed hover:border-primary/50 transition-all shadow-sm"
+                >
+                  <Upload className="h-4 w-4 text-muted-foreground" />
+                  <span>Template</span>
+                  <ChevronDown className="h-3 w-3 text-muted-foreground/70" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-[180px] p-1.5 shadow-lg rounded-xl border"
+              >
+                <DropdownMenuItem
+                  onClick={handleExportTemplate}
+                  className="flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors"
+                >
+                  <FileDown className="h-4 w-4 text-primary shrink-0" />
+                  <span className="text-xs font-semibold">Download Template</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() =>
+                    document.getElementById("template-upload")?.click()
+                  }
+                  className="flex items-center gap-2 p-2 rounded-lg mt-1 cursor-pointer transition-colors"
+                >
+                  <FileUp className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <span className="text-xs font-semibold">Upload CSV</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {/* Add Drop */}
           {canEdit && (
             <Popover open={addDropOpen} onOpenChange={setAddDropOpen}>
@@ -1030,7 +1255,7 @@ const BeautySkuPlanner = () => {
                   className="gap-2"
                   disabled={busy}
                 >
-                  <Plus className="h-4 w-4" /> Add Bundle
+                  <Plus className="h-4 w-4" /> Add SKU
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-[350px] p-0" align="end">
@@ -1130,6 +1355,43 @@ const BeautySkuPlanner = () => {
                         <Trash2 className="h-3 w-3" />
                       </Button>
                     )}
+                  </div>
+                  {/* Vendor Dispatch Date Picker */}
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-[11px] text-muted-foreground w-[55px]">
+                      Vend:
+                    </span>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 text-xs gap-1 px-1.5"
+                          disabled={busy || !canEdit}
+                        >
+                          <Calendar className="h-3 w-3" />
+                          {drop.vendor_dispatch_date
+                            ? format(
+                                parseISO(drop.vendor_dispatch_date),
+                                "dd-MMM-yy",
+                              )
+                            : "Set"}
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-auto p-0">
+                        <CalendarComponent
+                          mode="single"
+                          selected={
+                            drop.vendor_dispatch_date
+                              ? parseISO(drop.vendor_dispatch_date)
+                              : undefined
+                          }
+                          onSelect={(d) =>
+                            d && handleUpdateVendorDispatchDate(drop.id, d)
+                          }
+                        />
+                      </PopoverContent>
+                    </Popover>
                   </div>
                   {/* Receive Date */}
                   <div className="flex items-center gap-2 mb-1">

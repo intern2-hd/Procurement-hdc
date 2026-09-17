@@ -18,6 +18,9 @@ class PlannerDrop(db.Model):
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     drop_number = db.Column(db.Integer, nullable=False)
     expected_date = db.Column(db.Date, nullable=True)  # When components arrive
+    vendor_dispatch_date = db.Column(
+        db.Date, nullable=True
+    )  # When components are shipped by vendor
     dispatch_date = db.Column(db.Date, nullable=True)  # When bundles ship out
 
 
