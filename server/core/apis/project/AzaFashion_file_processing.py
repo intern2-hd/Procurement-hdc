@@ -593,7 +593,7 @@ def get_aza_file(user_id, user_role, ticket_id):
                 "file_id": f.id,
                 "ticket_id": f.ticket_id,
                 "original_filename": f.original_filename,
-                "uploaded_po_url": f.uploaded_po_url,
+                "uploaded_po_url": get_sas_url(f.uploaded_po_url) if f.uploaded_po_url else None,
                 "uploaded_at": f.uploaded_at.isoformat() if f.uploaded_at else None,
                 "po_number": f.po_number,
                 "gst_no": f.gst_no,
