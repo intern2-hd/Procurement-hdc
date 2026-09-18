@@ -20,6 +20,7 @@ from core.libs.azure_blob import get_sas_url, optimize_and_upload, upload_file, 
 from core.libs.helpers import get_ist_now, extract_vinculum_invoice_fields, extract_eway_bill_fields
 
 from core.models.product.product import Product
+from core.models.product.hsn import hsnCode
 from core.models.Project.Broadway_file import BroadwayFile, BroadwayFileItem
 from core.models.Project.States import State
 from core.models.Project.Ticket import Ticket
@@ -266,15 +267,11 @@ def extract_broadway_po_data(pdf_path):
             rate_val = safe_float(nums[0]) if len(nums) > 0 else 0.0
             qty_val  = safe_float(nums[1]) if len(nums) > 1 else 0.0
 
-            # Look up IGST rate from the tax summary table extracted above
-            igst_rate_for_item = hsn_igst_map.get(hsn_code_val, 0.0) if hsn_code_val else 0.0
-
             extracted["items"].append({
                 "ean_code":  ean_match.group(1),
                 "hsn_code":  hsn_code_val,
                 "qty":       qty_val,
                 "unit_rate": rate_val,
-                "igst_rate": igst_rate_for_item,
             })
         except Exception as exc:
             print(f"[Broadway] Row parse error line {i}: {exc}")
@@ -375,8 +372,12 @@ def upload_broadway_file(user_id, user_role, ticket_id):
             # Lookup product by EAN barcode
             product = Product.query.filter(Product.barcode == ean).first()
 
-            # Use IGST rate extracted directly from the PDF tax summary table
-            igst_rate = safe_float(row.get("igst_rate", 0))
+            # Lookup tax rate from hsn_code DB table matching hsn_code.code column
+            igst_rate = 0.0
+            if hsn_val:
+                hsn_obj = hsnCode.get_by_code(str(hsn_val).strip())
+                if hsn_obj and hsn_obj.tax is not None:
+                    igst_rate = safe_float(hsn_obj.tax)
 
             tax_value = (unit_rate * igst_rate) / 100
             final_unit_price = round(unit_rate + tax_value, 2)
