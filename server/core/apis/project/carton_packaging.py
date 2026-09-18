@@ -357,41 +357,56 @@ def get_carton_items(user_id, user_role, ticket_id):
 # Helper: serialise a TicketCarton to dict
 # ---------------------------------------------------------------------------
 
-def _serialise_carton(c: TicketCarton) -> dict:
+def _serialise_carton(c: TicketCarton, blinkit_items_map: dict = None) -> dict:
     items_data = []
+    is_blinkit = (c.barcode and c.barcode.startswith("BLK-")) or bool(blinkit_items_map)
+
     for i in c.items:
+        sku_obj = i.ticket_sku.sku if i.ticket_sku else None
+
+        # Default values from Product
+        mrp = sku_obj.mrp if sku_obj and sku_obj.mrp is not None else ""
+        item_code = sku_obj.blinkit_item_code if sku_obj and sku_obj.blinkit_item_code else ""
+        barcode = sku_obj.barcode if sku_obj and sku_obj.barcode else ""
+
+        # If it's a blinkit carton and we have blinkit items for this ticket, take MRP from Blinkit items
+        if is_blinkit and blinkit_items_map:
+            b_item = None
+            if i.ticket_sku_id in blinkit_items_map.get("by_ticket_sku_id", {}):
+                b_item = blinkit_items_map["by_ticket_sku_id"][i.ticket_sku_id]
+            elif sku_obj and sku_obj.id in blinkit_items_map.get("by_sku_id", {}):
+                b_item = blinkit_items_map["by_sku_id"][sku_obj.id]
+            elif item_code and item_code in blinkit_items_map.get("by_item_code", {}):
+                b_item = blinkit_items_map["by_item_code"][item_code]
+
+            if b_item:
+                if b_item.mrp is not None:
+                    mrp = b_item.mrp
+                if b_item.item_code:
+                    item_code = b_item.item_code
+                if b_item.barcode:
+                    barcode = b_item.barcode
+
         items_data.append({
             "id": i.id,
             "ticket_sku_id": i.ticket_sku_id,
             "qty": i.qty,
             "sku_name": (
-                i.ticket_sku.sku.sku
-                if i.ticket_sku and i.ticket_sku.sku
+                sku_obj.sku
+                if sku_obj
                 else None
             ),
             "product_name": (
-                i.ticket_sku.sku.name
-                if i.ticket_sku and i.ticket_sku.sku
+                sku_obj.name
+                if sku_obj
                 else ""
             ),
-            "mrp": (
-                i.ticket_sku.sku.mrp
-                if i.ticket_sku and i.ticket_sku.sku
-                else ""
-            ),
-            "barcode": (
-                i.ticket_sku.sku.barcode
-                if i.ticket_sku and i.ticket_sku.sku
-                else ""
-            ),
-            "item_code": (
-                i.ticket_sku.sku.blinkit_item_code
-                if i.ticket_sku and i.ticket_sku.sku
-                else ""
-            ),
+            "mrp": mrp,
+            "barcode": barcode,
+            "item_code": item_code,
             "swiggy_item_code": (
-                i.ticket_sku.sku.swiggy_item_code
-                if i.ticket_sku and i.ticket_sku.sku
+                sku_obj.swiggy_item_code
+                if sku_obj
                 else ""
             ),
         })
@@ -432,7 +447,34 @@ def get_cartons(user_id, user_role, ticket_id):
             .order_by(TicketCarton.id.asc())
             .all()
         )
-        result = [_serialise_carton(c) for c in cartons]
+
+        from core.models.Project.Blinkit_file import BlinkitFile, BlinkitFileItem
+        blinkit_files = BlinkitFile.query.filter_by(ticket_id=ticket_id).all()
+        blinkit_items_map = {}
+        if blinkit_files:
+            file_ids = [f.id for f in blinkit_files]
+            b_items = BlinkitFileItem.query.filter(BlinkitFileItem.file_id.in_(file_ids)).all()
+            ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
+            sku_to_tsku = {ts.sku_id: ts.id for ts in ticket_skus}
+
+            by_ticket_sku_id = {}
+            by_sku_id = {}
+            by_item_code = {}
+            for bi in b_items:
+                if bi.sku_id:
+                    by_sku_id[bi.sku_id] = bi
+                    if bi.sku_id in sku_to_tsku:
+                        by_ticket_sku_id[sku_to_tsku[bi.sku_id]] = bi
+                if bi.item_code:
+                    by_item_code[bi.item_code] = bi
+
+            blinkit_items_map = {
+                "by_ticket_sku_id": by_ticket_sku_id,
+                "by_sku_id": by_sku_id,
+                "by_item_code": by_item_code,
+            }
+
+        result = [_serialise_carton(c, blinkit_items_map) for c in cartons]
         return APIResponse.respond({"data": result}, 200)
 
     except Exception as e:

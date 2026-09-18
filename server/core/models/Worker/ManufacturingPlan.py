@@ -20,6 +20,7 @@ class ManufacturingPlan(db.Model):
     created_by = db.Column(db.Integer, db.ForeignKey("users.id"))
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
     location = db.Column(db.String(100), default="Ahmedabad", nullable=True)
+    is_priority = db.Column(db.Boolean, default=False, nullable=True, index=True)
 
     mra_excel_url = db.Column(db.String(500), nullable=True)
     mra_excel_filename = db.Column(db.String(300), nullable=True)
