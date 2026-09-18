@@ -63,6 +63,14 @@ export default function BOMForm({
       (bomingSkus ?? []).map((item) => ({
         value: item.sku,
         label: item.sku,
+        renderLabel: (
+          <div className="flex flex-col">
+            <span className="font-medium">{item.sku}</span>
+            {item.name && (
+              <span className="text-xs text-muted-foreground">{item.name}</span>
+            )}
+          </div>
+        ),
       })),
     [bomingSkus, isBundle],
   );
@@ -70,11 +78,24 @@ export default function BOMForm({
   // Build selected for MultiSelect from bombing data
   const multiSelected = useMemo(
     () =>
-      (bombingData ?? []).map((item) => ({
-        value: item.sku,
-        label: item.sku,
-      })),
-    [bombingData],
+      (bombingData ?? []).map((item) => {
+        const skuData = (bomingSkus ?? []).find((s) => s.sku === item.sku);
+        return {
+          value: item.sku,
+          label: item.sku,
+          renderLabel: (
+            <div className="flex flex-col">
+              <span className="font-medium">{item.sku}</span>
+              {skuData?.name && (
+                <span className="text-xs text-muted-foreground">
+                  {skuData.name}
+                </span>
+              )}
+            </div>
+          ),
+        };
+      }),
+    [bombingData, bomingSkus],
   );
 
   // Open drawer with images (we'll show all selected SKUs' images, with clicked one first)
@@ -296,7 +317,12 @@ export default function BOMForm({
                         <div className="min-w-0">
                           <div className="font-medium truncate">{item.sku}</div>
                           <div className="text-xs text-muted-foreground truncate">
-                            {item.id ? `BOM id: ${item.id}` : "New component"}
+                            {(() => {
+                              const bsku = (bomingSkus ?? []).find(
+                                (s) => s.sku === item.sku,
+                              );
+                              return bsku?.name ? bsku.name : null;
+                            })()}
                           </div>
                         </div>
                       </TableCell>
