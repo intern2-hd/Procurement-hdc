@@ -2,10 +2,11 @@ import pandas as pd
 import tempfile
 import os
 import gc
+import io
 from datetime import datetime, timedelta
 import pytz
 
-from flask import Blueprint, request
+from flask import Blueprint, request, send_file
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -470,6 +471,7 @@ def get_rm_batch_details(user_id, user_role):
                     "product_id": item.product_id,
                     "product_name": item.product.name if item.product else "",
                     "image_url": item.product.image_url if item.product else "",
+                    "uom": item.product.unit_of_measure if item.product else "",
                     "status": item.status,
                     "items": [],
                 }
@@ -615,3 +617,390 @@ def verify_rm_sku(user_id, user_role):
 
         traceback.print_exc()
         return HDCoError.server_error(error=str(e))
+
+
+# ---------------------------------------------------------------------------
+# EXCEL DOWNLOAD — Prahlad downloads this, fills Physical Qty, re-uploads
+# ---------------------------------------------------------------------------
+@raw_material_cycle_count_resources.route(
+    "/download-rm-batch-excel/<int:batch_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def download_rm_batch_excel(user_id, user_role, batch_id):
+    """
+    Generate and return an Excel file for a given RM cycle count batch.
+    Columns: SKU | Product Name | UOM | System Stock | Physical Count (blank for Pending)
+    Prahlad fills in the Physical Count column and uploads it back via upload-rm-batch-counts.
+    """
+    try:
+        batch = CycleCountBatch.query.filter_by(
+            id=batch_id, batch_type="RawMaterial"
+        ).first()
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        items = (
+            CycleCountBatchItem.query.filter_by(batch_id=batch.id)
+            .order_by(CycleCountBatchItem.sku)
+            .all()
+        )
+
+        rows = []
+        for item in items:
+            uom = item.product.unit_of_measure if item.product else ""
+            prod_name = item.product.name if item.product else ""
+            rows.append(
+                {
+                    "SKU": item.sku,
+                    "Product Name": prod_name,
+                    "UOM": uom or "Pcs",
+                    "System Stock": item.system_qty,
+                    # Physical Count: pre-fill if already counted, else leave blank
+                    "Physical Count": (
+                        int(item.physical_qty)
+                        if item.physical_qty is not None
+                        else ""
+                    ),
+                    "Status": item.status,
+                    "Remarks": item.remarks or "",
+                }
+            )
+
+        df = pd.DataFrame(rows)
+
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="RM Cycle Count")
+
+            # Style the sheet
+            wb = writer.book
+            ws = writer.sheets["RM Cycle Count"]
+
+            # Set column widths
+            col_widths = {
+                "A": 22,  # SKU
+                "B": 45,  # Product Name
+                "C": 12,  # UOM
+                "D": 16,  # System Stock
+                "E": 18,  # Physical Count
+                "F": 14,  # Status
+                "G": 40,  # Remarks
+            }
+            for col_letter, width in col_widths.items():
+                ws.column_dimensions[col_letter].width = width
+
+            # Light yellow highlight for Physical Count column header (E1) to guide Prahlad
+            from openpyxl.styles import PatternFill, Font, Alignment
+
+            yellow_fill = PatternFill(
+                start_color="FFF9C4", end_color="FFF9C4", fill_type="solid"
+            )
+            header_font = Font(bold=True)
+            for cell in ws[1]:  # header row
+                cell.font = header_font
+                cell.alignment = Alignment(horizontal="center")
+            ws["E1"].fill = yellow_fill  # highlight Physical Count header
+
+            # Highlight Physical Count cells for Pending items
+            light_green_fill = PatternFill(
+                start_color="E8F5E9", end_color="E8F5E9", fill_type="solid"
+            )
+            for row_idx, item in enumerate(items, start=2):  # data starts at row 2
+                if item.status == "Pending":
+                    ws[f"E{row_idx}"].fill = light_green_fill
+
+        output.seek(0)
+        safe_batch_name = batch.batch_name.replace("/", "-").replace(" ", "_")
+        filename = f"{safe_batch_name}_cycle_count.xlsx"
+
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename,
+        )
+
+    except Exception as e:
+        import traceback
+
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+# ---------------------------------------------------------------------------
+# MISMATCHED REPORT — Download only the Auto-Rectified (Closed) SKUs
+# ---------------------------------------------------------------------------
+@raw_material_cycle_count_resources.route(
+    "/download-rm-batch-mismatched-excel/<int:batch_id>",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+def download_rm_batch_mismatched_excel(user_id, user_role, batch_id):
+    """
+    Generate and return a Discrepancy Report Excel for a given RM cycle count batch.
+    Only includes items with status='Closed' (Auto-Rectified, i.e. physical != system).
+    Columns: SKU | Product Name | UOM | System Stock | Physical Count | Difference | Difference % | Rectified At | Remarks
+    """
+    try:
+        batch = CycleCountBatch.query.filter_by(
+            id=batch_id, batch_type="RawMaterial"
+        ).first()
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        items = (
+            CycleCountBatchItem.query.filter_by(batch_id=batch.id, status="Closed")
+            .order_by(CycleCountBatchItem.sku)
+            .all()
+        )
+
+        if not items:
+            return APIResponse.respond(
+                {"message": "No mismatched (auto-rectified) items found in this batch."},
+                404,
+            )
+
+        rows = []
+        for item in items:
+            uom = (item.product.unit_of_measure if item.product else "") or "Pcs"
+            prod_name = item.product.name if item.product else ""
+            sys_qty = item.system_qty or 0
+            phy_qty = int(item.physical_qty) if item.physical_qty is not None else 0
+            diff = phy_qty - sys_qty
+            diff_pct = round((diff / sys_qty * 100), 2) if sys_qty != 0 else None
+            rectified_at_str = (
+                item.rectified_at.strftime("%d %b %Y %H:%M")
+                if item.rectified_at
+                else ""
+            )
+            rows.append(
+                {
+                    "SKU": item.sku,
+                    "Product Name": prod_name,
+                    "UOM": uom,
+                    "System Stock": sys_qty,
+                    "Physical Count": phy_qty,
+                    "Difference": diff,
+                    "Difference %": diff_pct if diff_pct is not None else "N/A",
+                    "Rectified At": rectified_at_str,
+                    "Remarks": item.remarks or "",
+                }
+            )
+
+        df = pd.DataFrame(rows)
+
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine="openpyxl") as writer:
+            df.to_excel(writer, index=False, sheet_name="Discrepancy Report")
+
+            ws = writer.sheets["Discrepancy Report"]
+
+            col_widths = {
+                "A": 22, "B": 45, "C": 10, "D": 16,
+                "E": 18,  "F": 14, "G": 15, "H": 20, "I": 45,
+            }
+            for col_letter, width in col_widths.items():
+                ws.column_dimensions[col_letter].width = width
+
+            from openpyxl.styles import PatternFill, Font, Alignment
+
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="C0392B", end_color="C0392B", fill_type="solid")
+            center = Alignment(horizontal="center")
+
+            for cell in ws[1]:
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = center
+
+            red_row_fill = PatternFill(start_color="FFEBEE", end_color="FFEBEE", fill_type="solid")
+            orange_row_fill = PatternFill(start_color="FFF3E0", end_color="FFF3E0", fill_type="solid")
+            red_font = Font(color="C62828", bold=True)
+            orange_font = Font(color="E65100", bold=True)
+
+            for row_idx, item in enumerate(items, start=2):
+                sys_qty = item.system_qty or 0
+                phy_qty = int(item.physical_qty) if item.physical_qty is not None else 0
+                diff_val = phy_qty - sys_qty
+                row_fill = red_row_fill if diff_val < 0 else orange_row_fill
+                diff_font = red_font if diff_val < 0 else orange_font
+
+                for col_idx in range(1, 10):
+                    ws.cell(row=row_idx, column=col_idx).fill = row_fill
+
+                ws.cell(row=row_idx, column=6).font = diff_font
+                ws.cell(row=row_idx, column=7).font = diff_font
+
+        output.seek(0)
+        safe_batch_name = batch.batch_name.replace("/", "-").replace(" ", "_")
+        filename = f"{safe_batch_name}_MISMATCHED_report.xlsx"
+
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename,
+        )
+
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+# ---------------------------------------------------------------------------
+# EXCEL UPLOAD — Prahlad uploads the filled Physical Count Excel
+# ---------------------------------------------------------------------------
+@raw_material_cycle_count_resources.route(
+    "/upload-rm-batch-counts", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+def upload_rm_batch_counts(user_id, user_role):
+    """
+    Accepts a filled Physical Count Excel (downloaded from download-rm-batch-excel).
+    Reads the SKU → Physical Count mapping and calls the same auto-rectify logic as verify_rm_sku.
+    Expected columns in the uploaded file: SKU | Physical Count
+    """
+    try:
+        batch_id = request.form.get("batch_id")
+        if not batch_id:
+            return APIResponse.respond({"message": "batch_id is required as form field"}, 400)
+
+        if "file" not in request.files:
+            return APIResponse.respond({"message": "No file uploaded"}, 400)
+
+        file = request.files["file"]
+        filename = file.filename.lower() if file.filename else ""
+        if not (filename.endswith(".xlsx") or filename.endswith(".csv")):
+            return APIResponse.respond(
+                {"message": "Invalid file format. Upload the .xlsx or .csv downloaded template."}, 400
+            )
+
+        batch = CycleCountBatch.query.filter_by(
+            id=int(batch_id), batch_type="RawMaterial"
+        ).first()
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        # Parse file
+        temp_path = None
+        try:
+            suffix = ".xlsx" if filename.endswith(".xlsx") else ".csv"
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                file.save(tmp.name)
+                temp_path = tmp.name
+
+            if filename.endswith(".xlsx"):
+                df = pd.read_excel(temp_path, engine="openpyxl", dtype=str)
+            else:
+                df = pd.read_csv(temp_path, dtype=str)
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                os.unlink(temp_path)
+            gc.collect()
+
+        # Normalise column names
+        df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
+
+        if "sku" not in df.columns or "physical_count" not in df.columns:
+            return APIResponse.respond(
+                {
+                    "message": "Required columns missing. File must have 'SKU' and 'Physical Count' columns."
+                },
+                400,
+            )
+
+        df = df[["sku", "physical_count"]].dropna(subset=["sku"])
+        df["sku"] = df["sku"].astype(str).str.strip()
+        df["physical_count"] = df["physical_count"].astype(str).str.strip()
+
+        now = helpers.get_ist_now_aware()
+        processed = []
+        skipped = []
+        errors = []
+
+        for _, row in df.iterrows():
+            sku_val = row["sku"]
+            raw_qty = row["physical_count"]
+
+            # Skip blank physical_count rows (not yet filled)
+            if not raw_qty or raw_qty.lower() in ("", "nan", "none", "-"):
+                skipped.append({"sku": sku_val, "reason": "Physical count not filled"})
+                continue
+
+            try:
+                physical_qty = int(float(raw_qty))
+                if physical_qty < 0:
+                    raise ValueError("Negative quantity")
+            except (ValueError, TypeError):
+                errors.append({"sku": sku_val, "reason": f"Invalid qty: '{raw_qty}'"})
+                continue
+
+            items = CycleCountBatchItem.query.filter_by(
+                batch_id=batch.id, sku=sku_val
+            ).all()
+            if not items:
+                skipped.append({"sku": sku_val, "reason": "SKU not in batch"})
+                continue
+
+            for item in items:
+                item.physical_qty = physical_qty
+                item.counted_at = now
+                item.counted_by = user_id
+
+                if physical_qty == item.system_qty:
+                    item.status = "Matched"
+                    item.rectified_physical_qty = physical_qty
+                    item.remarks = "Matched physically (via Excel upload)"
+                else:
+                    item.status = "Closed"
+                    item.rectified_physical_qty = physical_qty
+                    item.rectification_reason = "Discrepancy (Auto-Rectified via Excel)"
+                    item.remarks = (
+                        f"Auto-rectified: System was {item.system_qty}, "
+                        f"physical count entered {physical_qty} (Excel upload)"
+                    )
+                    item.rectified_at = now
+                    item.rectified_by = user_id
+
+                    if item.product:
+                        item.product.available_stock = physical_qty
+                        item.product.stock_updated_at = now
+
+            processed.append(sku_val)
+
+        db.session.flush()
+
+        # Check if batch is fully completed
+        pending_count = CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == batch.id,
+            CycleCountBatchItem.status == "Pending",
+        ).count()
+
+        if pending_count == 0:
+            batch.status = "Completed"
+            batch.completed_at = now
+        else:
+            batch.status = "Pending"
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Excel counts uploaded. {len(processed)} SKUs updated, {len(skipped)} skipped, {len(errors)} errors.",
+                "processed": processed,
+                "skipped": skipped,
+                "errors": errors,
+                "batch_status": batch.status,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
