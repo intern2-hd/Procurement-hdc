@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useRef } from "react";
 import {
   UploadCloud,
   CheckCircle,
@@ -14,7 +14,11 @@ import {
   ClipboardList,
   Check,
   AlertCircle,
-  Clock
+  Clock,
+  Download,
+  FileUp,
+  Pencil,
+  X
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -47,6 +51,7 @@ interface SkuGroup {
   product_id: number;
   product_name: string;
   image_url: string | null;
+  uom: string | null;
   status: string;
   items: BinItem[];
 }
@@ -72,6 +77,9 @@ interface DashboardContentProps {
   onUploadInventory: (file: File) => Promise<void>;
   onSyncTodayBatch?: (options?: { lookback_days?: number; fallback_all_rm?: boolean }) => Promise<void>;
   onVerifySku: (sku: string, physicalQty: number) => Promise<void>;
+  onDownloadBatchExcel?: (batchId: number, batchName: string) => Promise<void>;
+  onUploadBatchCounts?: (batchId: number, file: File) => Promise<void>;
+  onDownloadMismatchedExcel?: (batchId: number, batchName: string) => Promise<void>;
   activeTab: "PENDING" | "COMPLETED" | "CLOSED";
   onTabChange: (tab: "PENDING" | "COMPLETED" | "CLOSED") => void;
   lastUploadTime?: string | null;
@@ -87,6 +95,9 @@ export default function RmCycleCountDashboardContent({
   onUploadInventory,
   onSyncTodayBatch,
   onVerifySku,
+  onDownloadBatchExcel,
+  onUploadBatchCounts,
+  onDownloadMismatchedExcel,
   activeTab,
   onTabChange,
   lastUploadTime
@@ -98,6 +109,14 @@ export default function RmCycleCountDashboardContent({
   const [loadingBatchId, setLoadingBatchId] = useState<number | null>(null);
   const [physicalInputs, setPhysicalInputs] = useState<Record<string, string>>({});
   const [verifyingSkus, setVerifyingSkus] = useState<Record<string, boolean>>({});
+  const [downloadingExcel, setDownloadingExcel] = useState(false);
+  const [downloadingMismatched, setDownloadingMismatched] = useState(false);
+  const [uploadingCounts, setUploadingCounts] = useState(false);
+  const uploadCountsRef = useRef<HTMLInputElement>(null);
+  // editingSkus: sku → true means this SKU's card is in edit mode
+  const [editingSkus, setEditingSkus] = useState<Record<string, boolean>>({});
+  // editInputs: sku → the new qty string (pre-filled with existing physical_qty)
+  const [editInputs, setEditInputs] = useState<Record<string, string>>({});
 
   const formatUploadTime = (dateStr?: string | null) => {
     if (!dateStr) return null;
@@ -153,6 +172,27 @@ export default function RmCycleCountDashboardContent({
     setVerifyingSkus((prev) => ({ ...prev, [sku]: true }));
     try {
       await onVerifySku(sku, qty);
+    } finally {
+      setVerifyingSkus((prev) => ({ ...prev, [sku]: false }));
+    }
+  };
+
+  const handleEditSaveClick = async (sku: string) => {
+    const val = editInputs[sku];
+    if (val === undefined || val.trim() === "") {
+      toast.error("Please enter a physical count");
+      return;
+    }
+    const qty = parseInt(val.trim());
+    if (isNaN(qty) || qty < 0) {
+      toast.error("Please enter a valid non-negative number");
+      return;
+    }
+    setVerifyingSkus((prev) => ({ ...prev, [sku]: true }));
+    try {
+      await onVerifySku(sku, qty);
+      // Exit edit mode on success
+      setEditingSkus((prev) => ({ ...prev, [sku]: false }));
     } finally {
       setVerifyingSkus((prev) => ({ ...prev, [sku]: false }));
     }
@@ -375,16 +415,85 @@ export default function RmCycleCountDashboardContent({
 
         {/* Right Columns: Verification panel */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex items-center justify-between">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-lg font-black tracking-tight text-slate-800 dark:text-white flex items-center gap-2">
               <FileSpreadsheet size={18} className="text-orange-600 dark:text-orange-400" />
               INVENTORY SYNCHRONIZATION LOG
             </h2>
             {selectedBatch && (
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
                   Active: <strong className="text-orange-600 dark:text-orange-400 uppercase">{selectedBatch.batch_name}</strong>
                 </span>
+                {/* Download Excel button */}
+                {onDownloadBatchExcel && (
+                  <button
+                    type="button"
+                    disabled={downloadingExcel}
+                    onClick={async () => {
+                      setDownloadingExcel(true);
+                      try {
+                        await onDownloadBatchExcel(selectedBatch.id, selectedBatch.batch_name);
+                      } finally {
+                        setDownloadingExcel(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition disabled:opacity-50 shadow-sm"
+                  >
+                    {downloadingExcel ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                    Download Excel
+                  </button>
+                )}
+                {/* Upload Counts button */}
+                {onUploadBatchCounts && (
+                  <>
+                    <input
+                      type="file"
+                      ref={uploadCountsRef}
+                      accept=".xlsx,.csv"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file || !selectedBatch) return;
+                        setUploadingCounts(true);
+                        try {
+                          await onUploadBatchCounts(selectedBatch.id, file);
+                        } finally {
+                          setUploadingCounts(false);
+                          if (uploadCountsRef.current) uploadCountsRef.current.value = "";
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingCounts}
+                      onClick={() => uploadCountsRef.current?.click()}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition disabled:opacity-50 shadow-sm"
+                    >
+                      {uploadingCounts ? <Loader2 size={12} className="animate-spin" /> : <FileUp size={12} />}
+                      Upload Counts
+                    </button>
+                  </>
+                )}
+                {/* Mismatched Report button — only shows if batch has Closed items */}
+                {onDownloadMismatchedExcel && (selectedBatch?.tab_counts?.CLOSED ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    disabled={downloadingMismatched}
+                    onClick={async () => {
+                      setDownloadingMismatched(true);
+                      try {
+                        await onDownloadMismatchedExcel(selectedBatch!.id, selectedBatch!.batch_name);
+                      } finally {
+                        setDownloadingMismatched(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold transition disabled:opacity-50 shadow-sm"
+                  >
+                    {downloadingMismatched ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}
+                    Mismatched Report
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -482,6 +591,11 @@ export default function RmCycleCountDashboardContent({
                                 )}
                               </h4>
                               <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{group.product_name}</p>
+                              {group.uom && (
+                                <span className="inline-block mt-1 text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800">
+                                  {group.uom}
+                                </span>
+                              )}
                             </div>
                           </div>
 
@@ -516,6 +630,55 @@ export default function RmCycleCountDashboardContent({
                                 )}
                                 Verify & Submit
                               </button>
+                            )}
+
+                            {/* Edit button for Matched/Closed SKUs */}
+                            {isGroupCompleted && !editingSkus[group.sku] && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  // Pre-fill with current physical qty
+                                  const currentQty = group.items[0]?.physical_qty;
+                                  setEditInputs((prev) => ({
+                                    ...prev,
+                                    [group.sku]: currentQty != null ? String(currentQty) : "",
+                                  }));
+                                  setEditingSkus((prev) => ({ ...prev, [group.sku]: true }));
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-slate-700 hover:bg-slate-600 dark:bg-slate-700 dark:hover:bg-slate-600 font-bold text-xs text-white transition flex items-center gap-1.5 shadow-sm"
+                              >
+                                <Pencil size={12} />
+                                Edit
+                              </button>
+                            )}
+
+                            {/* Save / Cancel while in edit mode */}
+                            {isGroupCompleted && editingSkus[group.sku] && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditSaveClick(group.sku)}
+                                  disabled={verifyingSkus[group.sku]}
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 font-bold text-xs text-white transition disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                                >
+                                  {verifyingSkus[group.sku] ? (
+                                    <Loader2 size={12} className="animate-spin" />
+                                  ) : (
+                                    <Check size={12} />
+                                  )}
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingSkus((prev) => ({ ...prev, [group.sku]: false }))
+                                  }
+                                  className="px-3 py-1.5 rounded-xl bg-slate-200 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 font-bold text-xs text-slate-700 dark:text-white transition flex items-center gap-1 shadow-sm"
+                                >
+                                  <X size={12} />
+                                  Cancel
+                                </button>
+                              </div>
                             )}
                           </div>
                         </div>
@@ -563,6 +726,27 @@ export default function RmCycleCountDashboardContent({
                                               }
                                             }}
                                             className="w-full bg-white dark:bg-slate-900 border-2 border-emerald-500/50 focus:border-emerald-500 rounded-lg p-1.5 text-center text-sm font-black text-slate-900 dark:text-white focus:outline-none transition"
+                                          />
+                                        ) : editingSkus[group.sku] ? (
+                                          /* Edit-mode input — pre-filled with current physical qty */
+                                          <input
+                                            type="number"
+                                            min="0"
+                                            placeholder="New physical qty..."
+                                            value={editInputs[group.sku] ?? ""}
+                                            autoFocus
+                                            onChange={(e) =>
+                                              setEditInputs((prev) => ({
+                                                ...prev,
+                                                [group.sku]: e.target.value,
+                                              }))
+                                            }
+                                            onKeyDown={(e) => {
+                                              if (e.key === "Enter") handleEditSaveClick(group.sku);
+                                              if (e.key === "Escape")
+                                                setEditingSkus((prev) => ({ ...prev, [group.sku]: false }));
+                                            }}
+                                            className="w-full bg-white dark:bg-slate-900 border-2 border-blue-500/60 focus:border-blue-500 rounded-lg p-1.5 text-center text-sm font-black text-slate-900 dark:text-white focus:outline-none transition"
                                           />
                                         ) : (
                                           <div

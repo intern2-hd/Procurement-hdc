@@ -87,6 +87,18 @@ export class ManufacturingPlanService {
         });
     }
 
+    public static updatePlanPriority(planId: number, isPriority?: boolean): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "PATCH",
+            url: `/worker/manufacturing-plan/update-priority/${planId}`,
+            body: isPriority !== undefined ? { is_priority: isPriority } : {},
+            errors: {
+                404: "Plan Not Found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
     /**
      * Get details of a specific plan including SKU-wise batch adjustment.
      * @param id The Plan ID
@@ -130,6 +142,28 @@ export class ManufacturingPlanService {
             body: data,
             errors: {
                 400: "Bad Request",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    /**
+     * Adjust Available Stock for a Product / SKU.
+     * Restricted to Role 7 (Dev) or User IDs 11 & 466.
+     */
+    public static adjustStock(data: {
+        sku_id: number;
+        new_stock: number;
+        remarks?: string;
+    }): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: "/worker/manufacturing-plan/adjust-stock",
+            body: data,
+            errors: {
+                400: "Bad Request - Invalid Stock",
+                403: "Unauthorized - Role 7 or User 11/466 required",
+                404: "Product Not Found",
                 500: "Internal Server Error",
             },
         });
@@ -231,7 +265,9 @@ public static updatePlanItems(
      */
     public static createDailyBatch(data: {
         plan_id: number;
-        items: Array<{ sku_id: number; batch_qty: number }>;
+        daily_plan_name?: string;
+        batch_type?: string;
+        items: Array<{ sku_id: number; batch_qty: number; is_sfg?: boolean }>;
     }): CancelablePromise<any> {
         return __request(OpenAPI, {
             method: "POST",

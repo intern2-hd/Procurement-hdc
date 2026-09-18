@@ -81,6 +81,7 @@ export default function SfgProcessTable({ data, refetch }: SfgProcessTableProps)
         await ManufacturingPlanService.createDailyBatch({
           plan_id: planId,
           daily_plan_name: dailyPlanName,
+          batch_type: "SFG",
           items: items
         });
       }

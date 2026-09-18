@@ -332,4 +332,66 @@ export class CycleCountService {
       },
     });
   }
+
+  /**
+   * Download Excel template for a specific RM cycle count batch.
+   * The Excel has SKU, Product Name, UOM, System Stock, Physical Count columns.
+   * Prahlad fills in Physical Count and uploads it back.
+   * @param batchId ID of the batch
+   */
+  public static getDownloadRmBatchExcel(batchId: number): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/rm-cycle-count/download-rm-batch-excel/${batchId}`,
+      responseType: "blob",
+      errors: {
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Upload filled Physical Count Excel to bulk-update batch item counts.
+   * Triggers same auto-rectification as verify-rm-sku for each row.
+   * @param batchId ID of the batch
+   * @param file The filled Excel file
+   */
+  public static postUploadRmBatchCounts(batchId: number, file: File): CancelablePromise<any> {
+    const formData = new FormData();
+    formData.append("batch_id", String(batchId));
+    formData.append("file", file);
+
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/rm-cycle-count/upload-rm-batch-counts",
+      body: formData,
+      errors: {
+        400: "Invalid File or Parameters",
+        404: "Batch not found",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Download the Discrepancy / Mismatched Report Excel for a batch.
+   * Only includes Auto-Rectified (Closed) items with SKU, UOM, System Stock,
+   * Physical Count, Difference, Difference %, Rectified At columns.
+   * @param batchId ID of the batch
+   */
+  public static getDownloadRmBatchMismatchedExcel(batchId: number): CancelablePromise<Blob> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/warehouse/rm-cycle-count/download-rm-batch-mismatched-excel/${batchId}`,
+      responseType: "blob",
+      errors: {
+        404: "Batch not found or no mismatched items",
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

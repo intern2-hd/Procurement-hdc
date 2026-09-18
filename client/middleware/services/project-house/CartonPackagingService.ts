@@ -59,9 +59,11 @@ export interface CartonCreateItem {
 
 export type CartonChannel =
   | "blinkit"
+  | "swiggy"
   | "hamleys"
   | "hamleys-stores"
   | "amazon-fba"
+  | "broadway"
   | "offline"
   | "generic";
 
