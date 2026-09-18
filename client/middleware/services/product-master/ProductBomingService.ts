@@ -5,6 +5,7 @@ import { request as __request } from "../../core/request";
 export type ProductBombingSku = {
   id: number;
   sku: string;
+  name?: string;
   unit_of_measure: string;
   quantity: number;
   product_id: number;
@@ -70,7 +71,7 @@ export class ProductBomingService {
     });
   }
 
-   public static getNewBomingByProductId(productId: number): CancelablePromise<any> {
+  public static getNewBomingByProductId(productId: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "GET",
       url: `/product/bombing/get-Modified-Bom-Data/${productId}`,
@@ -94,7 +95,7 @@ export class ProductBomingService {
     });
   }
 
-  public static approveBom(productId: number,): CancelablePromise<any> {
+  public static approveBom(productId: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/product/bombing/approve/${productId}`,

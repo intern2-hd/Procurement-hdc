@@ -3152,7 +3152,14 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                             )}
 
                             {/* SKU */}
-                            <span className="font-medium">{item.sku}</span>
+                            <div className="flex flex-col">
+                              <span className="font-medium">{item.sku}</span>
+                              {item.name && (
+                                <span className="text-xs text-muted-foreground">
+                                  {item.name}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </TableCell>
 
@@ -3206,7 +3213,14 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                               >
                                 <span className="text-muted-foreground">↳</span>
 
-                                <span>{child.sku}</span>
+                                <div className="flex flex-col">
+                                  <span>{child.sku}</span>
+                                  {child.name && (
+                                    <span className="text-xs text-muted-foreground">
+                                      {child.name}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </TableCell>
 
