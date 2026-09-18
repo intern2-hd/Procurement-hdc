@@ -1545,7 +1545,16 @@ def draw_blinkit_master_carton(
 
         c.drawString(left_x, y, "MRP")
         c.drawString(colon_x, y, ":")
-        c.drawString(value_x, y, f"Rs. {mrp}/-")
+        display_mrp = mrp
+        try:
+            val = float(mrp)
+            if val.is_integer():
+                display_mrp = int(val)
+            else:
+                display_mrp = f"{val:.2f}"
+        except (ValueError, TypeError):
+            pass
+        c.drawString(value_x, y, f"Rs. {display_mrp}/-")
 
         # Inclusive tax text
         y -= 12

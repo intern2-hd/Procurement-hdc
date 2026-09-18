@@ -34,6 +34,7 @@ import { Activity, ShieldAlert, CheckCircle2, XCircle, Clock, ExternalLink, Load
 type GateEntry = {
   id: number;
   gate_entry_no?: string;
+  location?: string;
   created_at?: string;
   vendor_name?: string;
   parcel_name?: string;
@@ -358,6 +359,7 @@ export default function GateEntryList({
               <SelectValue placeholder="Select Location" />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="All">All Locations</SelectItem>
               <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
               <SelectItem value="Delhi">Delhi</SelectItem>
             </SelectContent>
@@ -430,7 +432,22 @@ export default function GateEntryList({
                     className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
                     onClick={() => handleOpenReview(e)}
                   >
-                    <TableCell className="font-semibold">{e.gate_entry_no}</TableCell>
+                    <TableCell className="font-semibold">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{e.gate_entry_no}</span>
+                        {e.location && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              e.location === "Delhi"
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            }`}
+                          >
+                            {e.location}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
                     <TableCell className="font-semibold text-blue-600">{e.grn_qty || e.total_grn_qty || 0}</TableCell>
                     <TableCell className="font-semibold text-red-600">{e.failed_qty ?? "—"}</TableCell>
@@ -492,7 +509,22 @@ export default function GateEntryList({
                     }`}
                     onClick={() => router.push(`/procurement/process/${e.id}`)}
                   >
-                    <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{e.gate_entry_no}</span>
+                        {e.location && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              e.location === "Delhi"
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            }`}
+                          >
+                            {e.location}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
                     <TableCell>{e.process_type}</TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
@@ -870,7 +902,20 @@ export default function GateEntryList({
                   <div className="flex justify-between">
                     <div>
                       <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">Gate Entry</div>
-                      <div className="font-bold text-base">{e.gate_entry_no}</div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-base">{e.gate_entry_no}</span>
+                        {e.location && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                              e.location === "Delhi"
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            }`}
+                          >
+                            {e.location}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <span
@@ -909,7 +954,20 @@ export default function GateEntryList({
                 <div className="flex justify-between">
                   <div>
                     <div className="text-sm text-muted-foreground">Entry</div>
-                    <div className="font-semibold text-lg">{e.gate_entry_no}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-lg">{e.gate_entry_no}</span>
+                      {e.location && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                            e.location === "Delhi"
+                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                          }`}
+                        >
+                          {e.location}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <div className="text-xs text-gray-500">

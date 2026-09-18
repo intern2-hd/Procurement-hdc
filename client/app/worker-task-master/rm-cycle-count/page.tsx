@@ -91,6 +91,59 @@ export default function RmCycleCountPage() {
     }
   };
 
+  /** Download the Excel template for a batch — Prahlad fills Physical Count column */
+  const handleDownloadBatchExcel = async (batchId: number, batchName: string) => {
+    try {
+      toast.info("Generating Excel template...");
+      const blob = await CycleCountService.getDownloadRmBatchExcel(batchId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${batchName.replace(/\s+/g, "_")}_cycle_count.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Excel downloaded successfully!");
+    } catch (error: any) {
+      toast.error(error.message || "Failed to download Excel");
+    }
+  };
+
+  /** Upload the filled Physical Count Excel — triggers bulk auto-rectification */
+  const handleUploadBatchCounts = async (batchId: number, file: File) => {
+    try {
+      toast.info("Uploading Physical Count Excel...");
+      const res = await CycleCountService.postUploadRmBatchCounts(batchId, file);
+      toast.success(res.message || "Counts uploaded and auto-rectified!");
+      const updated = await CycleCountService.getRmBatchDetails(batchId);
+      setSelectedBatch(updated);
+      fetchBatches();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to upload counts");
+      throw error;
+    }
+  };
+
+  /** Download Discrepancy / Mismatched Report — only Auto-Rectified (Closed) SKUs */
+  const handleDownloadMismatchedExcel = async (batchId: number, batchName: string) => {
+    try {
+      toast.info("Generating Mismatched Report...");
+      const blob = await CycleCountService.getDownloadRmBatchMismatchedExcel(batchId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${batchName.replace(/\s+/g, "_")}_MISMATCHED_report.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Mismatched Report downloaded!");
+    } catch (error: any) {
+      toast.error(error.message || "No mismatched items found or failed to download");
+    }
+  };
+
   return (
     <div className="p-6 md:p-8 max-w-[1600px] mx-auto min-h-screen bg-slate-50 dark:bg-slate-900/50">
       <RmCycleCountDashboardContent
@@ -103,6 +156,9 @@ export default function RmCycleCountPage() {
         onUploadInventory={handleUploadInventory}
         onSyncTodayBatch={handleSyncTodayBatch}
         onVerifySku={handleVerifySku}
+        onDownloadBatchExcel={handleDownloadBatchExcel}
+        onUploadBatchCounts={handleUploadBatchCounts}
+        onDownloadMismatchedExcel={handleDownloadMismatchedExcel}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         lastUploadTime={lastUploadTime}

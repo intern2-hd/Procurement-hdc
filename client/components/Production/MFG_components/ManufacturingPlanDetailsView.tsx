@@ -30,30 +30,45 @@ import {
   ClipboardList,
   UserCheck,
   ChevronDown, ChevronUp, Boxes, Trash2,
-  Lock, ShieldAlert, Package, Layers, Mail
+  Lock, ShieldAlert, Package, Layers, Mail,
+  SlidersHorizontal
 } from "lucide-react";
 import { toast } from "sonner";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
+import useStore from "@/stores/authStore";
 import MraPlanDetails from "../MFG_components/Mra_Plan_Details";
 import DailyProductionBatchList from "../MFG_components/Mfg_daily_batch_list";
 import PlanTaskAllocation from "./PlanTaskAllocation";
 import ProductionQcTab from "./ProductionQcTab";
 
 export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers }) {
+  // --- Auth & Permissions ---
+  const { user } = useStore();
+  const canAdjustStock = user?.role === 7 || user?.id === 11 || user?.id === 466;
+
   // --- UI States ---
   const [isEditing, setIsEditing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isCreatingBatch, setIsCreatingBatch] = useState(false);
   const [isDeletingSku, setIsDeletingSku] = useState(null);
-  const [editedItems, setEditedItems] = useState([]);
+  const [editedItems, setEditedItems] = useState<any[]>([]);
   
+  // --- Stock Adjustment State ---
+  const [stockToAdjust, setStockToAdjust] = useState<{
+    sku_id: number;
+    sku_code: string;
+    product_name?: string;
+    current_stock: number;
+  } | null>(null);
+  const [bomRefreshTrigger, setBomRefreshTrigger] = useState(0);
+
   // --- Daily Plan Assignment States ---
   const [dailyPlanName, setDailyPlanName] = useState("");
-  const [customBatchQtys, setCustomBatchQtys] = useState({}); // Stores custom qty inputs: { itemId: number }
-  const [selectedIds, setSelectedIds] = useState([]);
+  const [customBatchQtys, setCustomBatchQtys] = useState<Record<string | number, number>>({}); // Stores custom qty inputs: { itemId: number }
+  const [selectedIds, setSelectedIds] = useState<any[]>([]);
   const [sfgSelectedIds, setSfgSelectedIds] = useState<number[]>([]);
   const [sfgCustomBatchQtys, setSfgCustomBatchQtys] = useState<Record<number, number>>({});
-  const [expandedRows, setExpandedRows] = useState([]);
+  const [expandedRows, setExpandedRows] = useState<any[]>([]);
   // --- SFG Lock State: { [skuId]: BomComponent[] } — populated by BOMStatusTable callbacks ---
   const [lockedFgItems, setLockedFgItems] = useState<Record<number, any[]>>({});
   // --- Lock Dialog ---
@@ -63,6 +78,25 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
     readyFgIds: number[];
   } | null>(null);
   const [isSendingMail, setIsSendingMail] = useState(false);
+
+  const handleStockUpdated = () => {
+    onRefresh();
+    setBomRefreshTrigger(prev => prev + 1);
+    if (lockDialogInfo && stockToAdjust) {
+      const updatedViolations = (lockDialogInfo.violations || []).filter(
+        (v: any) => (v.sfg_sku_id || v.component_id) !== stockToAdjust.sku_id
+      );
+      if (updatedViolations.length === 0) {
+        setLockDialogInfo(null);
+        toast.success("All BOM shortages resolved! You can now create the daily dispatch.");
+      } else {
+        setLockDialogInfo(prev => prev ? {
+          ...prev,
+          violations: updatedViolations,
+        } : null);
+      }
+    }
+  };
 
   // --- Helpers ---
   const selectableItems = plan.items.filter(item => !item.is_fully_assigned);
@@ -178,10 +212,17 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
 
       const allItemsToBatch = [...itemsToBatch, ...sfgItemsToBatch];
 
+      const isRepair = Boolean(
+        plan?.is_repair ||
+        plan?.plan_name?.toLowerCase().includes("repair") ||
+        plan?.plan_name?.toLowerCase().includes("r&m")
+      );
+
       await ManufacturingPlanService.createDailyBatch({
         plan_id: plan.id,
         daily_plan_name: dailyPlanName,
-        items: allItemsToBatch
+        items: allItemsToBatch,
+        ...(isRepair ? { batch_type: "repair & maintance" } : {})
       });
 
       toast.success("Daily Production Dispatch Created!");
@@ -436,7 +477,23 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                         </div>
                       </TableCell>
                       <TableCell className="text-center font-mono text-sm font-bold text-slate-500">
-                        {item.available_stock !== undefined ? item.available_stock.toLocaleString() : "0"}
+                        <div className="flex items-center justify-center gap-1.5">
+                          <span>{item.available_stock !== undefined ? item.available_stock.toLocaleString() : "0"}</span>
+                          {canAdjustStock && (
+                            <button
+                              onClick={() => setStockToAdjust({
+                                sku_id: item.sku_id,
+                                sku_code: item.sku_code,
+                                product_name: item.product_name,
+                                current_stock: item.available_stock || 0
+                              })}
+                              className="p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-slate-100 transition-colors"
+                              title="Adjust Stock (Dev / Admin)"
+                            >
+                              <SlidersHorizontal size={12} />
+                            </button>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="text-center font-bold text-slate-600 text-lg">
                         {isEditing ? (
@@ -564,6 +621,9 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                                     [skuId]: shortages,
                                   }));
                                 }}
+                                canAdjustStock={canAdjustStock}
+                                onAdjustStock={(stockItem) => setStockToAdjust(stockItem)}
+                                refreshTrigger={bomRefreshTrigger}
                               />
                             </TableCell>
                       </TableRow>
@@ -650,25 +710,46 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
                               <p className="text-[10px] font-semibold text-slate-500 truncate max-w-[200px]">{s.sfg_name}</p>
                             </div>
                           </div>
-                          <div className="text-right">
-                            {s.lock_reason === "raw_material_pending" ? (
-                              <Badge className="bg-red-100 text-red-800 border-none font-black text-[9px] uppercase tracking-wider">
-                                RM Issue Pending
-                              </Badge>
-                            ) : s.lock_reason === "production_pending" ? (
-                              <Badge className="bg-orange-100 text-orange-800 border-none font-black text-[9px] uppercase tracking-wider">
-                                Production Pending
-                              </Badge>
-                            ) : s.lock_reason === "tally_pending" ? (
-                              <Badge className="bg-amber-100 text-amber-800 border-none font-black text-[9px] uppercase tracking-wider">
-                                Tally Pending
-                              </Badge>
-                            ) : (
-                              <Badge className="bg-rose-100 text-rose-800 border-none font-black text-[9px] uppercase tracking-wider">
-                                No Batch
-                              </Badge>
+                          <div className="text-right flex items-center gap-3">
+                            <div>
+                              {s.lock_reason === "raw_material_pending" ? (
+                                <Badge className="bg-red-100 text-red-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                  RM Issue Pending
+                                </Badge>
+                              ) : s.lock_reason === "production_pending" ? (
+                                <Badge className="bg-orange-100 text-orange-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                  Production Pending
+                                </Badge>
+                              ) : s.lock_reason === "extra_material_pending" ? (
+                                <Badge className="bg-amber-100 text-amber-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                  Extra Material Pending
+                                </Badge>
+                              ) : s.lock_reason === "tally_pending" ? (
+                                <Badge className="bg-amber-100 text-amber-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                  Tally Pending
+                                </Badge>
+                              ) : (
+                                <Badge className="bg-rose-100 text-rose-800 border-none font-black text-[9px] uppercase tracking-wider">
+                                  No Batch
+                                </Badge>
+                              )}
+                              <p className="text-[9px] font-bold text-slate-400 mt-0.5">Stock: {s.available_stock}</p>
+                            </div>
+                            {canAdjustStock && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setStockToAdjust({
+                                  sku_id: s.sfg_sku_id || s.component_id,
+                                  sku_code: s.sfg_sku,
+                                  product_name: s.sfg_name,
+                                  current_stock: s.available_stock || 0
+                                })}
+                                className="h-7 px-2.5 text-[10px] font-bold text-indigo-600 border-indigo-200 hover:bg-indigo-50 rounded-xl"
+                              >
+                                Adjust Stock
+                              </Button>
                             )}
-                            <p className="text-[9px] font-bold text-slate-400 mt-0.5">Stock: {s.available_stock}</p>
                           </div>
                         </div>
                       ))}
@@ -757,6 +838,14 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
   />
 </TabsContent>
       </Tabs>
+
+      {/* 📦 STOCK ADJUSTMENT MODAL */}
+      <StockAdjustmentModal
+        isOpen={!!stockToAdjust}
+        onClose={() => setStockToAdjust(null)}
+        sku={stockToAdjust}
+        onStockUpdated={handleStockUpdated}
+      />
     </div>
   );
 }
@@ -764,8 +853,32 @@ export default function ManufacturingPlanDetailsView({ plan, onRefresh,allUsers 
 // ─────────────────────────────────────────────────────────────────────────────
 // BOM STATUS TABLE — shows sub-assembly/RM components + stock + lock detection
 // ─────────────────────────────────────────────────────────────────────────────
-function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSelectedIds, sfgCustomBatchQtys, setSfgCustomBatchQtys, onLockStatusChange }) {
-  const [bomData, setBomData] = useState([]);
+function BOMStatusTable({ 
+  planId, 
+  skuId, 
+  parentSkuCode, 
+  sfgSelectedIds, 
+  setSfgSelectedIds, 
+  sfgCustomBatchQtys, 
+  setSfgCustomBatchQtys, 
+  onLockStatusChange,
+  canAdjustStock,
+  onAdjustStock,
+  refreshTrigger
+}: {
+  planId: number;
+  skuId: number;
+  parentSkuCode: string;
+  sfgSelectedIds: number[];
+  setSfgSelectedIds: React.Dispatch<React.SetStateAction<number[]>>;
+  sfgCustomBatchQtys: Record<number, number>;
+  setSfgCustomBatchQtys: React.Dispatch<React.SetStateAction<Record<number, number>>>;
+  onLockStatusChange?: (skuId: number, shortages: any[]) => void;
+  canAdjustStock?: boolean;
+  onAdjustStock?: (item: any) => void;
+  refreshTrigger?: number;
+}) {
+  const [bomData, setBomData] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -776,18 +889,19 @@ function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSe
       setBomData(arr);
 
       // ── Lock detection: find SFGs with zero stock AND tally not complete ──
-      const shortages = arr.filter(b => {
+      const shortages = arr.filter((b: any) => {
         const isSfg = b.product_type === 'Semi Finished';
         const hasNoStock = (b.available_stock ?? 0) <= 0;
         const tallyNotDone = !b.sfg_tally_complete;
         return isSfg && hasNoStock && tallyNotDone;
-      }).map(b => ({
+      }).map((b: any) => ({
         fg_sku: parentSkuCode,
         fg_sku_id: skuId,
         sfg_sku: b.sku_code,
+        sfg_sku_id: b.component_id,
         sfg_name: b.product_name,
         available_stock: b.available_stock,
-        lock_reason: !b.has_batch_in_plan ? "no_batch" : "tally_pending"
+        lock_reason: b.stage || (!b.has_batch_in_plan ? "no_batch" : "tally_pending")
       }));
 
       onLockStatusChange?.(skuId, shortages);
@@ -797,7 +911,7 @@ function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSe
       console.error(err);
       setLoading(false);
     });
-  }, [planId, skuId]);
+  }, [planId, skuId, refreshTrigger]);
 
   if (loading) return (
     <div className="p-5 flex items-center justify-center gap-2 text-xs text-slate-400">
@@ -845,7 +959,7 @@ function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSe
               <TableHead className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Component</TableHead>
               <TableHead className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Type</TableHead>
               <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Available Stock</TableHead>
-              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Tally Status</TableHead>
+              <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Stage Status</TableHead>
               <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">Batch Qty</TableHead>
               <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider">RM Issued</TableHead>
               <TableHead className="text-center text-[9px] font-black uppercase text-slate-400 tracking-wider rounded-r-lg">Production</TableHead>
@@ -896,23 +1010,57 @@ function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSe
 
                   {/* Available stock */}
                   <TableCell className="text-center">
-                    <span className={`text-sm font-black ${ (bom.available_stock ?? 0) <= 0 ? 'text-rose-600' : 'text-emerald-600' }`}>
-                      {bom.available_stock ?? 0}
-                    </span>
+                    <div className="flex items-center justify-center gap-1">
+                      <span className={`text-sm font-black ${ (bom.available_stock ?? 0) <= 0 ? 'text-rose-600' : 'text-emerald-600' }`}>
+                        {bom.available_stock ?? 0}
+                      </span>
+                      {canAdjustStock && (
+                        <button
+                          onClick={() => onAdjustStock?.({
+                            sku_id: bom.component_id,
+                            sku_code: bom.sku_code,
+                            product_name: bom.product_name,
+                            current_stock: bom.available_stock ?? 0
+                          })}
+                          className="p-1 text-slate-400 hover:text-indigo-600 rounded hover:bg-slate-100 transition-colors"
+                          title="Adjust Stock (Dev / Admin)"
+                        >
+                          <SlidersHorizontal size={11} />
+                        </button>
+                      )}
+                    </div>
                     {isLockRow && (
                       <p className="text-[8px] font-black text-rose-500 uppercase tracking-wider">Short</p>
                     )}
                   </TableCell>
 
-                  {/* Tally status */}
+                  {/* Stage / Tally status */}
                   <TableCell className="text-center">
                     {isSfg(bom.product_type) ? (
-                      bom.sfg_tally_complete ? (
-                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-none text-[8px] font-black uppercase">Tally Done</Badge>
-                      ) : bom.has_batch_in_plan ? (
-                        <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-none text-[8px] font-black uppercase">Tally Pending</Badge>
+                      bom.stage === "tally_done" || bom.sfg_tally_complete ? (
+                        <Badge className="bg-emerald-100 text-emerald-700 hover:bg-emerald-100 border-none text-[8px] font-black uppercase">
+                          Tally Done
+                        </Badge>
+                      ) : bom.stage === "extra_material_pending" ? (
+                        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-none text-[8px] font-black uppercase">
+                          Extra Mat Pending
+                        </Badge>
+                      ) : bom.stage === "production_pending" ? (
+                        <Badge className="bg-orange-100 text-orange-800 hover:bg-orange-100 border-none text-[8px] font-black uppercase">
+                          Prod Pending
+                        </Badge>
+                      ) : bom.stage === "raw_material_pending" ? (
+                        <Badge className="bg-rose-100 text-rose-700 hover:bg-rose-100 border-none text-[8px] font-black uppercase">
+                          RM Pending
+                        </Badge>
+                      ) : bom.stage === "tally_pending" ? (
+                        <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100 border-none text-[8px] font-black uppercase">
+                          Tally Pending
+                        </Badge>
                       ) : (
-                        <Badge className="bg-rose-100 text-rose-600 hover:bg-rose-100 border-none text-[8px] font-black uppercase">No Batch</Badge>
+                        <Badge className="bg-rose-100 text-rose-600 hover:bg-rose-100 border-none text-[8px] font-black uppercase">
+                          No Batch
+                        </Badge>
                       )
                     ) : (
                       <span className="text-[9px] text-slate-300 font-black">—</span>
@@ -975,5 +1123,118 @@ function BOMStatusTable({ planId, skuId, parentSkuCode, sfgSelectedIds, setSfgSe
         </div>
       )}
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// STOCK ADJUSTMENT MODAL — restricted to Role 7, User ID 11, User ID 466
+// ─────────────────────────────────────────────────────────────────────────────
+function StockAdjustmentModal({ isOpen, onClose, sku, onStockUpdated }: {
+  isOpen: boolean;
+  onClose: () => void;
+  sku: { sku_id: number; sku_code: string; product_name?: string; current_stock: number } | null;
+  onStockUpdated: () => void;
+}) {
+  const [newStock, setNewStock] = useState(sku?.current_stock ?? 0);
+  const [remarks, setRemarks] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (sku) {
+      setNewStock(sku.current_stock ?? 0);
+      setRemarks("");
+    }
+  }, [sku]);
+
+  const handleSubmit = async () => {
+    if (!sku) return;
+    if (newStock < 0) {
+      toast.error("Stock quantity cannot be negative");
+      return;
+    }
+    try {
+      setSubmitting(true);
+      await ManufacturingPlanService.adjustStock({
+        sku_id: sku.sku_id,
+        new_stock: Number(newStock),
+        remarks: remarks || "Manual adjustment in Mfg Plan",
+      });
+      toast.success(`Stock for ${sku.sku_code} adjusted to ${newStock}!`);
+      onStockUpdated();
+      onClose();
+    } catch (err: any) {
+      toast.error(err?.body?.error || err?.message || "Failed to adjust stock");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={isOpen} onOpenChange={onClose}>
+      <DialogContent className="sm:max-w-[420px] rounded-3xl p-6 shadow-2xl">
+        <div className="flex items-center gap-3 pb-3 border-b">
+          <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-2xl">
+            <Boxes className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-black text-slate-800">Adjust Physical Stock</h3>
+            <p className="font-mono text-xs font-bold text-indigo-600 uppercase">{sku?.sku_code}</p>
+          </div>
+        </div>
+
+        {sku?.product_name && (
+          <p className="text-xs text-slate-500 font-medium line-clamp-2">{sku.product_name}</p>
+        )}
+
+        <div className="space-y-4 py-2">
+          <div className="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-100">
+            <div>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Current Stock</p>
+              <p className="text-lg font-black text-slate-700">{sku?.current_stock ?? 0}</p>
+            </div>
+            <div>
+              <p className="text-[10px] font-black text-indigo-500 uppercase tracking-wider">New Stock</p>
+              <p className="text-lg font-black text-indigo-600">{newStock}</p>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">New Available / Physical Stock</label>
+            <Input
+              type="number"
+              min="0"
+              value={newStock}
+              onChange={(e) => setNewStock(parseInt(e.target.value) || 0)}
+              className="text-lg font-black h-12 rounded-xl"
+              autoFocus
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Remarks (Optional)</label>
+            <Input
+              placeholder="e.g. Physical count verified on floor"
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              className="text-xs h-10 rounded-xl"
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2 border-t">
+          <Button variant="ghost" onClick={onClose} disabled={submitting} className="rounded-xl">
+            Cancel
+          </Button>
+          <Button
+            onClick={handleSubmit}
+            disabled={submitting}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl px-5"
+          >
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
+            Confirm Stock Update
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
