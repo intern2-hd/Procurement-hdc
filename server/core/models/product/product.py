@@ -575,7 +575,7 @@ class Product(db.Model):
         """
 
         return db.session.query(
-            cls.id, cls.sku, cls.unit_of_measure, cls.image_url, cls.type
+            cls.id, cls.sku, cls.name, cls.unit_of_measure, cls.image_url, cls.type
         ).all()
 
     @classmethod

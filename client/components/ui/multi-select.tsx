@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 type Option = {
   label: string;
   value: string;
+  renderLabel?: React.ReactNode;
 };
 
 interface MultiSelectProps {
@@ -160,7 +161,7 @@ export const MultiSelect: React.FC<MultiSelectProps> = ({
                         isSelected ? "opacity-100" : "opacity-0",
                       )}
                     />
-                    {option.label}
+                    {option.renderLabel || option.label}
                   </CommandItem>
                 );
               })}

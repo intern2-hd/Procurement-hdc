@@ -739,6 +739,7 @@ def get_bombing_skus(user_id, user_role):
             {
                 "id": r.id,
                 "sku": r.sku,
+                "name": r.name,
                 "unit_of_measure": r.unit_of_measure,
                 "image_url": (
                     get_sas_url(r.image_url, is_image=True) if r.image_url else None
