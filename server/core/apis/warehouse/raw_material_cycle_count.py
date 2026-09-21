@@ -22,6 +22,7 @@ from core.models.Worker.ProductionDailyPlan import (
 )
 from core.models.Worker.ManufacturingPlan import ManufacturingPlan
 from core.models.product.product import Product, TypeEnum
+from core.models.user.user import User
 
 raw_material_cycle_count_resources = Blueprint(
     "raw_material_cycle_count_resources", __name__
@@ -53,18 +54,35 @@ def _get_recently_counted_ids(days: int = 15, location: str = "Ahmedabad") -> se
     in any batch for this location within the last `days` days.
     These SKUs are excluded from new batches — they were already physically
     counted within the cycle window and don't need recounting.
+    Handles legacy batches where location IS NULL (all treated as Ahmedabad).
     """
     now_datetime = helpers.get_ist_now_datetime()
     threshold_date = (now_datetime - timedelta(days=days)).date()
+
+    if location and location.lower() == "ahmedabad":
+        loc_condition = db.or_(
+            CycleCountBatch.location == location,
+            CycleCountBatch.location.is_(None),
+        )
+    elif location:
+        loc_condition = CycleCountBatch.location == location
+    else:
+        loc_condition = db.or_(
+            CycleCountBatch.location == "Ahmedabad",
+            CycleCountBatch.location.is_(None),
+        )
 
     rows = (
         db.session.query(CycleCountBatchItem.product_id)
         .join(CycleCountBatch, CycleCountBatchItem.batch_id == CycleCountBatch.id)
         .filter(
             CycleCountBatch.batch_type == "RawMaterial",
-            CycleCountBatch.location == location,
-            CycleCountBatch.batch_date >= threshold_date,
-            CycleCountBatchItem.status.in_(["Matched", "Closed"]),
+            loc_condition,
+            db.or_(
+                CycleCountBatch.batch_date >= threshold_date,
+                CycleCountBatchItem.counted_at >= now_datetime - timedelta(days=days),
+            ),
+            CycleCountBatchItem.status.in_(["Matched", "Closed", "Completed"]),
         )
         .distinct()
         .all()
@@ -150,8 +168,15 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location=
     recently_counted_ids = _get_recently_counted_ids(days=15, location=location)
 
     # Find or create today's batch scoped to this location
-    batch = CycleCountBatch.query.filter_by(
-        batch_date=today, batch_type="RawMaterial", location=location
+    loc_batch_filter = (
+        db.or_(CycleCountBatch.location == location, CycleCountBatch.location.is_(None))
+        if location and location.lower() == "ahmedabad"
+        else CycleCountBatch.location == location
+    )
+    batch = CycleCountBatch.query.filter(
+        CycleCountBatch.batch_date == today,
+        CycleCountBatch.batch_type == "RawMaterial",
+        loc_batch_filter,
     ).first()
     if not batch:
         loc_name = location or "Ahmedabad"
@@ -165,6 +190,15 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location=
         db.session.add(batch)
         db.session.flush()
 
+    # Clean up any existing Pending items in this batch that were already counted in the last 15 days
+    if recently_counted_ids:
+        CycleCountBatchItem.query.filter(
+            CycleCountBatchItem.batch_id == batch.id,
+            CycleCountBatchItem.product_id.in_(recently_counted_ids),
+            CycleCountBatchItem.status == "Pending",
+        ).delete(synchronize_session=False)
+        db.session.flush()
+
     # Fetch all existing items for this batch
     existing_items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
     existing_item_map = {item.product_id: item for item in existing_items}
@@ -174,8 +208,8 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location=
     new_items = []
 
     for p in issued_products:
-        # Skip if already counted in last 15 days (but allow updating existing items in THIS batch)
-        if p.id in recently_counted_ids and p.id not in existing_item_map:
+        # Skip if already counted in last 15 days
+        if p.id in recently_counted_ids:
             skipped_counted += 1
             continue
 
@@ -228,7 +262,10 @@ def sync_today_batch(user_id, user_role):
         data = request.get_json(silent=True) or {}
         lookback_days = int(data.get("lookback_days", 15))
         fallback_all_rm = bool(data.get("fallback_all_rm", False))
-        location = str(data.get("location", "Ahmedabad")).strip() or "Ahmedabad"
+        location = str(data.get("location", "")).strip()
+        if not location:
+            req_user = User.get_by_id(user_id)
+            location = getattr(req_user, "location", None) or "Ahmedabad"
 
         res = sync_rm_cycle_count_batch(
             lookback_days=lookback_days,
@@ -438,8 +475,15 @@ def upload_rm_inventory_batch(user_id, user_role):
             gc.collect()
 
         # Find or create today's batch scoped to this location
-        batch = CycleCountBatch.query.filter_by(
-            batch_date=today, batch_type="RawMaterial", location=location
+        loc_batch_filter = (
+            db.or_(CycleCountBatch.location == location, CycleCountBatch.location.is_(None))
+            if location and location.lower() == "ahmedabad"
+            else CycleCountBatch.location == location
+        )
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.batch_date == today,
+            CycleCountBatch.batch_type == "RawMaterial",
+            loc_batch_filter,
         ).first()
 
         if not batch:
@@ -453,6 +497,15 @@ def upload_rm_inventory_batch(user_id, user_role):
                 status="Pending",
             )
             db.session.add(batch)
+            db.session.flush()
+
+        # Clean up any existing Pending items in this batch that were already counted in the last 15 days
+        if recently_counted_ids:
+            CycleCountBatchItem.query.filter(
+                CycleCountBatchItem.batch_id == batch.id,
+                CycleCountBatchItem.product_id.in_(recently_counted_ids),
+                CycleCountBatchItem.status == "Pending",
+            ).delete(synchronize_session=False)
             db.session.flush()
 
         items_processed = 0
@@ -523,11 +576,24 @@ def upload_rm_inventory_batch(user_id, user_role):
 def list_rm_batches(user_id, user_role):
     try:
         location = request.args.get("location", "").strip() or None
+        if not location:
+            req_user = User.get_by_id(user_id)
+            user_loc = getattr(req_user, "location", None)
+            if user_loc and user_role not in [1, 7]:
+                location = user_loc
         today_date = helpers.get_ist_now_datetime().date()
 
         query = CycleCountBatch.query.filter_by(batch_type="RawMaterial")
         if location:
-            query = query.filter(CycleCountBatch.location == location)
+            if location.lower() == "ahmedabad":
+                query = query.filter(
+                    db.or_(
+                        CycleCountBatch.location == location,
+                        CycleCountBatch.location.is_(None),
+                    )
+                )
+            else:
+                query = query.filter(CycleCountBatch.location == location)
         batches = query.order_by(CycleCountBatch.created_at.desc()).all()
 
         result = []
@@ -575,6 +641,9 @@ def list_rm_batches(user_id, user_role):
 @check_jwt
 def get_rm_batch_details(user_id, user_role):
     try:
+        from sqlalchemy.orm import joinedload
+        from core.libs.azure_blob import get_sas_url
+
         batch_id = request.args.get("id")
         if not batch_id:
             return APIResponse.respond({"message": "Batch ID required"}, 400)
@@ -585,18 +654,30 @@ def get_rm_batch_details(user_id, user_role):
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
-        items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
+        # Eagerly load product in a single query — avoids N+1 problem
+        items = (
+            CycleCountBatchItem.query
+            .filter_by(batch_id=batch.id)
+            .options(joinedload(CycleCountBatchItem.product))
+            .all()
+        )
 
         # Group by SKU
         sku_map = {}
         for item in items:
             if item.sku not in sku_map:
+                p = item.product
+                raw_img = p.image_url if p else None
+                try:
+                    image_url = get_sas_url(raw_img, is_image=True) if raw_img else None
+                except Exception:
+                    image_url = raw_img  # fallback to raw if SAS generation fails
                 sku_map[item.sku] = {
                     "sku": item.sku,
                     "product_id": item.product_id,
-                    "product_name": item.product.name if item.product else "",
-                    "image_url": item.product.image_url if item.product else "",
-                    "uom": item.product.unit_of_measure if item.product else "",
+                    "product_name": p.name if p else "",
+                    "image_url": image_url,
+                    "uom": p.unit_of_measure if p else "",
                     "status": item.status,
                     "items": [],
                 }
@@ -817,12 +898,22 @@ def delete_today_batch(user_id, user_role):
     """
     try:
         data = request.get_json(silent=True) or {}
-        location = str(data.get("location", "Ahmedabad")).strip() or "Ahmedabad"
+        location = str(data.get("location", "")).strip()
+        if not location:
+            req_user = User.get_by_id(user_id)
+            location = getattr(req_user, "location", None) or "Ahmedabad"
 
         today = helpers.get_ist_now_datetime().date()
 
-        batch = CycleCountBatch.query.filter_by(
-            batch_date=today, batch_type="RawMaterial", location=location
+        loc_filter = (
+            db.or_(CycleCountBatch.location == location, CycleCountBatch.location.is_(None))
+            if location.lower() == "ahmedabad"
+            else CycleCountBatch.location == location
+        )
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.batch_date == today,
+            CycleCountBatch.batch_type == "RawMaterial",
+            loc_filter,
         ).first()
 
         if not batch:
