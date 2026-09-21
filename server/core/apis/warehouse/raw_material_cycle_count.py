@@ -576,15 +576,18 @@ def upload_rm_inventory_batch(user_id, user_role):
 def list_rm_batches(user_id, user_role):
     try:
         location = request.args.get("location", "").strip() or None
+
         if not location:
             req_user = User.get_by_id(user_id)
             user_loc = getattr(req_user, "location", None)
             if user_loc and user_role not in [1, 7]:
                 location = user_loc
+
         today_date = helpers.get_ist_now_datetime().date()
 
         query = CycleCountBatch.query.filter_by(batch_type="RawMaterial")
         if location:
+
             if location.lower() == "ahmedabad":
                 query = query.filter(
                     db.or_(
@@ -594,6 +597,7 @@ def list_rm_batches(user_id, user_role):
                 )
             else:
                 query = query.filter(CycleCountBatch.location == location)
+
         batches = query.order_by(CycleCountBatch.created_at.desc()).all()
 
         result = []

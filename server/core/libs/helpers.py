@@ -5637,14 +5637,21 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Build public URL using request.url_root (same pattern as mr.py PO release)
-    base_url = (url_root or "").rstrip("/")
+    # Build public URL using APPLICATION_URL / RENDER_EXTERNAL_URL or request.url_root
+    base_url = (
+        os.getenv("APPLICATION_URL")
+        or os.getenv("BACKEND_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or (url_root or "")
+    ).rstrip("/")
+    if base_url.startswith("http://") and not ("localhost" in base_url or "127.0.0.1" in base_url):
+        base_url = "https://" + base_url[len("http://"):]
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
 
-    # Delete the image after 120 seconds delay (same as mr.py delete_file_later)
-    delete_file_later(img_path, delay=120)
+    # Delete the image after 300 seconds delay (gives BhashSMS and OpenWA time to download)
+    delete_file_later(img_path, delay=300)
 
     return {"token": token, "path": img_path, "public_url": public_url}
 
