@@ -226,6 +226,13 @@ class Product(db.Model):
         "MainProductType", foreign_keys=[main_product_type_id]
     )
 
+    npd_project_id = db.Column(
+        db.Integer,
+        db.ForeignKey("npd_projects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     sub_category = db.Column(
         db.Integer,
         db.ForeignKey(productSubCategory.id, ondelete="SET NULL"),
