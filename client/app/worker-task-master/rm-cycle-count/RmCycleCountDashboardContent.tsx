@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useRef } from "react";
+import React, { useState, useMemo, useRef, useCallback } from "react";
 import {
   UploadCloud,
   CheckCircle,
@@ -98,6 +98,7 @@ interface DashboardContentProps {
   activeTab: "PENDING" | "COMPLETED" | "CLOSED";
   onTabChange: (tab: "PENDING" | "COMPLETED" | "CLOSED") => void;
   lastUploadTime?: string | null;
+  currentLocation?: string;
 }
 
 export default function RmCycleCountDashboardContent({
@@ -117,7 +118,8 @@ export default function RmCycleCountDashboardContent({
   onDeleteTodayBatch,
   activeTab,
   onTabChange,
-  lastUploadTime
+  lastUploadTime,
+  currentLocation = "Ahmedabad",
 }: DashboardContentProps) {
   const [showStockModal, setShowStockModal] = useState(false);
   const [inventoryFile, setInventoryFile] = useState<File | null>(null);
@@ -256,30 +258,35 @@ export default function RmCycleCountDashboardContent({
               <ClipboardList className="text-orange-600 dark:text-orange-500 h-8 w-8" />
               RAW MATERIAL CYCLE COUNT
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full text-xs font-black tracking-wider uppercase bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
-              Ahmedabad
+            <span className={`px-2.5 py-0.5 rounded-full text-xs font-black tracking-wider uppercase border flex items-center gap-1.5 ${
+              (currentLocation || "").toLowerCase().includes("delhi")
+                ? "bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800"
+                : "bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border-orange-200 dark:border-orange-800"
+            }`}>
+              <MapPin size={11} />
+              {currentLocation || "Ahmedabad"}
             </span>
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wider">
-            Auto-rectified cycle count for raw materials issued in Ahmedabad in the last 15 days
+            Auto-rectified cycle count for raw materials issued in {currentLocation || "Ahmedabad"} in the last 15 days
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           {onSyncTodayBatch && (
             <div className="flex items-center bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl p-1 shadow-sm">
               <button
-                onClick={() => onSyncTodayBatch({ lookback_days: 15 })}
+                onClick={() => onSyncTodayBatch({ lookback_days: 15, location: currentLocation })}
                 className="flex items-center gap-2 px-3.5 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 font-bold transition text-slate-700 dark:text-slate-200 text-xs sm:text-sm"
-                title="Sync RM batch for materials issued in the last 15 days (includes today)"
+                title={`Sync RM batch for materials issued in ${currentLocation} in the last 15 days (includes today)`}
               >
-                <RefreshCw size={15} className="text-orange-500" />
-                Sync Today's Batch
+                <RefreshCw size={15} className={(currentLocation || "").toLowerCase().includes("delhi") ? "text-blue-500" : "text-orange-500"} />
+                Sync Today's Batch ({currentLocation})
               </button>
               <div className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1" />
               <button
-                onClick={() => onSyncTodayBatch({ lookback_days: 60, fallback_all_rm: true })}
+                onClick={() => onSyncTodayBatch({ lookback_days: 60, fallback_all_rm: true, location: currentLocation })}
                 className="px-2.5 py-1.5 rounded-lg bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-900/60 font-semibold text-xs transition"
-                title="Local / Dev testing: Fallback to all active Raw Materials or 60 days"
+                title={`Local / Dev testing: Fallback to all active Raw Materials or 60 days for ${currentLocation}`}
               >
                 Dev Fallback (All RM)
               </button>
@@ -687,17 +694,33 @@ export default function RmCycleCountDashboardContent({
                       >
                         <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-855">
                           <div className="flex items-center gap-3">
-                            {group.image_url ? (
-                              <img
-                                src={group.image_url}
-                                alt={group.sku}
-                                className="w-12 h-12 object-cover rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-                              />
-                            ) : (
-                              <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-400 dark:text-slate-600 font-bold text-xs">
-                                No Img
-                              </div>
-                            )}
+                            {/* SKU image thumbnail with hover preview */}
+                            <div className="relative group/imgpreview flex-shrink-0">
+                              {group.image_url ? (
+                                <>
+                                  <img
+                                    src={group.image_url}
+                                    alt={group.sku}
+                                    className="w-12 h-12 object-cover rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 cursor-zoom-in transition-transform duration-200 group-hover/imgpreview:scale-105 group-hover/imgpreview:shadow-lg"
+                                  />
+                                  {/* Hover preview popup */}
+                                  <div className="pointer-events-none absolute left-0 bottom-full mb-2 z-50 opacity-0 group-hover/imgpreview:opacity-100 transition-opacity duration-200 origin-bottom-left">
+                                    <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl p-1.5">
+                                      <img
+                                        src={group.image_url}
+                                        alt={group.sku}
+                                        className="w-48 h-48 object-contain rounded-xl bg-white dark:bg-slate-900"
+                                      />
+                                      <p className="text-[10px] font-bold text-center text-slate-500 dark:text-slate-400 mt-1 px-1 truncate max-w-[192px]">{group.product_name}</p>
+                                    </div>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="w-12 h-12 rounded-lg bg-gradient-to-br from-slate-100 to-slate-200 dark:from-slate-800 dark:to-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-400 dark:text-slate-600 text-[10px] font-black tracking-wide uppercase">
+                                  N/A
+                                </div>
+                              )}
+                            </div>
                             <div>
                               <h4 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
                                 {group.sku}
