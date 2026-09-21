@@ -53,7 +53,16 @@ def get_blob_service_client():
 
 def get_container_client():
     client = get_blob_service_client()
-    return client.get_container_client(CONTAINER_NAME)
+    container_client = client.get_container_client(CONTAINER_NAME)
+
+    # Auto-create the container in local dev if it doesn't exist
+    if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
+        try:
+            container_client.create_container()
+        except Exception:
+            pass  # Ignore if it already exists
+
+    return container_client
 
 
 def upload_file(

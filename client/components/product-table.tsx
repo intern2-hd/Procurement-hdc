@@ -235,6 +235,9 @@ export const ProductTable = ({
         if (product.competitor_price == null)
           parallelMissing.push("Competitor Price");
         if (product.min_launch_qty == null) parallelMissing.push("Min Launch Qty");
+        if (product.is_bundle && product.has_packaging_bom === false) {
+          parallelMissing.push("BOM Packaging Component");
+        }
 
         const renderParallelTags = () => {
           return parallelMissing.map((m) => (
@@ -269,6 +272,14 @@ export const ProductTable = ({
               <span className="px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-transparent dark:border-amber-900/50 rounded text-xs whitespace-nowrap">
                 Barcode
               </span>
+              {renderParallelTags()}
+            </div>
+          );
+        }
+
+        if (product.is_bundle && product.has_packaging_bom === false) {
+          return (
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
               {renderParallelTags()}
             </div>
           );

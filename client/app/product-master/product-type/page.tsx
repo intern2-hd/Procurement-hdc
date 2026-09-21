@@ -486,7 +486,7 @@ function TypeProductsView({
   useEffect(() => {
     if (createOpen) {
       setIsLoadingSkus(true);
-      ProductBomingService.getBomingskus()
+      ProductBomingService.getBomingskus(formState.is_bundle)
         .then((res) => {
           setBombingSkus(res || []);
         })
@@ -497,7 +497,7 @@ function TypeProductsView({
           setIsLoadingSkus(false);
         });
     }
-  }, [createOpen]);
+  }, [createOpen, formState.is_bundle]);
 
   const handleFormChange = (field: string, value: any) => {
     if (field === "is_bundle") {
@@ -747,37 +747,19 @@ function TypeProductsView({
         ...formState,
         main_product_type_id: mainType.id === -1 ? null : mainType.id,
       };
-      const newProduct = await ProductsService.postProductCreate(payload);
+      const newProduct = await ProductsService.postProductCreateFullTransaction(
+        payload,
+        bombingFormState.bombingData || [],
+        selectedImages.current || [],
+      );
       const newProductId = newProduct.id;
 
       let successMessage = `Product ${formState.sku} created!`;
-
-      // 2. Iterate and save the 'boming data' for each selected SKU.
-      if (newProductId && bombingFormState.bombingData?.length > 0) {
-        await Promise.all(
-          bombingFormState.bombingData.map((bomItem: any) =>
-            ProductBomingService.postProductionBoming({
-              product_id: newProductId as number,
-              sku: bomItem.sku,
-              unit_of_measure: bomItem.unit_of_measure,
-              quantity: Number(bomItem.quantity),
-              image_url: bomItem.image_url,
-            }),
-          ),
-        );
-        successMessage = `Product ${formState.sku} and BOM data created successfully!`;
-      }
-
-      // 3. Upload images
-      if (newProductId && selectedImages.current.length > 0) {
-        const imgRes = await ProductsImageService.postProductImageImages(
-          newProductId,
-          selectedImages.current,
-        );
-        await ProductsService.patchProductEdit({
-          id: newProductId,
-          image_url: imgRes.image_urls.join(","),
-        });
+      if (
+        bombingFormState.bombingData?.length > 0 ||
+        selectedImages.current.length > 0
+      ) {
+        successMessage = `Product ${formState.sku}, BOM data, and images created successfully!`;
       }
 
       toast.success(successMessage);
@@ -793,7 +775,12 @@ function TypeProductsView({
       setImagePreviews([]);
       loadProducts(1, selectedProductType);
     } catch (err: any) {
-      toast.error(err?.body?.message || err?.message || "Failed to create product");
+      toast.error(
+        err?.body?.data?.message ||
+          err?.body?.message ||
+          err?.message ||
+          "Failed to create product",
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -858,7 +845,20 @@ function TypeProductsView({
           </Button>
           <ProductFormDialog
             open={createOpen}
-            setOpen={setCreateOpen}
+            setOpen={(val) => {
+              setCreateOpen(val);
+              if (!val) {
+                setFormState({
+                  ...initialFormState,
+                  value: "LOW",
+                  utilization: "LOW",
+                  preferred_vendor_ids: [],
+                });
+                setBombingFormState({ bombingData: [], selectedSkus: [] });
+                selectedImages.current = [];
+                setImagePreviews([]);
+              }
+            }}
             formState={formState}
             handleFormChange={handleFormChange}
             handleImageChange={handleImageChange}

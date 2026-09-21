@@ -230,6 +230,40 @@ export class ProductsService {
       },
     });
   }
+
+  /**
+   * Create a new product, BOM, and Images in a single transaction.
+   * <br/>
+   * @param productData
+   * @param bombingData
+   * @param images
+   * @returns any Product created successfully.
+   * @throws ApiError
+   */
+  public static postProductCreateFullTransaction(
+    productData: any,
+    bombingData: any[],
+    images: File[],
+  ): CancelablePromise<{
+    id?: number;
+    name?: string;
+    sku?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/product/create",
+      formData: {
+        productData: JSON.stringify(productData),
+        bombingData: JSON.stringify(bombingData),
+        images: images,
+      },
+      mediaType: "multipart/form-data",
+      errors: {
+        409: `Barcode or SKU already exists.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
   /**
    * Delete a product.
    * <br/>

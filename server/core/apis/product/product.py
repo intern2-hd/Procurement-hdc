@@ -53,7 +53,22 @@ product_resources = Blueprint("product_resources", __name__)
 @role_required([1, 2, 7])
 def create(user_id, user_role):
     """Create a new product using the request."""
-    payload = request.get_json()
+    bombing_data = []
+    files = []
+    if request.is_json:
+        payload = request.get_json()
+    else:
+        import json
+
+        payload_str = request.form.get("productData")
+        if not payload_str:
+            return APIResponse.respond({"message": "productData is required"}, 400)
+        payload = json.loads(payload_str)
+        bombing_data_str = request.form.get("bombingData")
+        if bombing_data_str:
+            bombing_data = json.loads(bombing_data_str)
+        files = request.files.getlist("images")
+
     print(payload)
 
     # Required fields
@@ -208,6 +223,141 @@ def create(user_id, user_role):
 
         db.session.add(product)
         db.session.flush()  # Ensure `product.id` is available before M2M inserts
+
+        # Handle BOM
+        if bombing_data:
+            from core.models.product.BOMMaterial import BOMMaterial
+
+            # Bundle Validation
+            if product.is_bundle:
+                incoming_skus = {
+                    item.get("sku") for item in bombing_data if item.get("sku")
+                }
+                if incoming_skus:
+                    unapproved_skus = (
+                        db.session.query(Product.sku)
+                        .filter(
+                            Product.sku.in_(incoming_skus),
+                            Product.is_product_approved == False,
+                        )
+                        .all()
+                    )
+                    if unapproved_skus:
+                        db.session.rollback()
+                        unapproved_list = [sku for (sku,) in unapproved_skus]
+                        return APIResponse.respond(
+                            {
+                                "message": f"The following components are not approved and cannot be added to a bundle BOM: {', '.join(unapproved_list)}"
+                            },
+                            400,
+                        )
+
+            seen_skus = set()
+            for item in bombing_data:
+                comp_sku = item.get("sku")
+                if not comp_sku:
+                    continue
+                if comp_sku in seen_skus:
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": f"Component {comp_sku} already exists in BOM"},
+                        400,
+                    )
+                seen_skus.add(comp_sku)
+
+                comp_product = Product.get_by_sku(comp_sku)
+                if not comp_product:
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": f"SKU '{comp_sku}' not found"}, 404
+                    )
+
+                if product.is_bundle:
+                    allowed_types = [
+                        TypeEnum.finished_goods.value,
+                        TypeEnum.packaging.value,
+                        TypeEnum.semi_finished.value,
+                        TypeEnum.raw_material.value,
+                    ]
+                    if (
+                        comp_product.type
+                        and comp_product.type.value not in allowed_types
+                    ):
+                        db.session.rollback()
+                        return APIResponse.respond(
+                            {
+                                "message": f"Bundle component '{comp_sku}' must be FG, Packaging, SFG, or RM"
+                            },
+                            400,
+                        )
+
+                qty = item.get("quantity")
+                if qty is None:
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": f"Missing quantity for SKU '{comp_sku}'"}, 400
+                    )
+                try:
+                    qty = float(qty)
+                except (TypeError, ValueError):
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": f"Quantity must be a number for SKU '{comp_sku}'"},
+                        400,
+                    )
+                uom = item.get("unit_of_measure") or comp_product.unit_of_measure
+                bom_material = BOMMaterial(
+                    parent_id=product.id,
+                    component_id=comp_product.id,
+                    qty_per_unit=qty,
+                    uom=uom,
+                    level=1,
+                    created_by=user_id,
+                    created_at=get_ist_now(),
+                )
+                db.session.add(bom_material)
+
+            product.is_bom_approved = True
+            product.bom_approved_by = user_id
+            product.bom_approved_at = get_ist_now()
+            product.has_bom = True
+
+        # Handle Images
+        if files:
+            from core.libs.azure_blob import upload_file
+            from PIL import Image
+
+            UPLOAD_FOLDER = os.path.join(os.getcwd(), "upload")
+            os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+            new_blobs = []
+            for file in files:
+                if file and "." in file.filename:
+                    unique_name = f"{uuid4().hex}.webp"
+                    temp_path = os.path.join(UPLOAD_FOLDER, unique_name)
+
+                    img = Image.open(file).convert("RGB")
+                    max_width = 1200
+                    if img.width > max_width:
+                        w_percent = max_width / float(img.width)
+                        new_height = int((float(img.height) * float(w_percent)))
+                        img = img.resize(
+                            (max_width, new_height), Image.Resampling.LANCZOS
+                        )
+
+                    img.save(temp_path, "WEBP", quality=75, optimize=True)
+                    blob_name = f"product-images/{product.sku}/{unique_name}"
+                    uploaded_blob = upload_file(blob_name, temp_path)
+                    new_blobs.append(uploaded_blob)
+                    os.remove(temp_path)
+
+            if new_blobs:
+                images_to_keep = new_blobs[:3]
+                if len(images_to_keep) > 0:
+                    product.image_url = images_to_keep[0]
+                if len(images_to_keep) > 1:
+                    product.final_image_url = ",".join(images_to_keep[1:])
+
         # is_bundle = payload.get("is_bundle", False)
         # if is_bundle:
         #     # For a newly created bundle, we rely on the EDIT endpoint to enforce BOM presence,
@@ -443,49 +593,57 @@ def edit(user_id, user_role):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@product_resources.route("/transfer-to-commercial", methods=["POST"], strict_slashes=False)
+@product_resources.route(
+    "/transfer-to-commercial", methods=["POST"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 7])
 def transfer_to_commercial(user_id, user_role):
     payload = request.get_json()
     product_id = payload.get("id")
-    
+
     if not product_id:
         return APIResponse.respond({"message": "Product ID is required"}, 400)
-        
+
     product = Product.get_by_id(product_id)
     if not product:
         return APIResponse.respond({"message": "Product does not exist"}, 404)
-        
+
     # Validation: Ensure it is a Sample (main_product_type_id == 7)
     if product.main_product_type_id != 7:
-        return APIResponse.respond({"message": "Only Sample products can be transferred."}, 400)
-        
+        return APIResponse.respond(
+            {"message": "Only Sample products can be transferred."}, 400
+        )
+
     try:
         from core.models.product.category_sequence import CategorySequence
         from core.models.product.main_product_type import MainProductType
         from core.models.product.category.category import productCategory
-        
+
         commercial_type = MainProductType.get_by_id(2)
         if not commercial_type:
-             return APIResponse.respond({"message": "Commercial MainProductType (ID=2) not found"}, 404)
-             
+            return APIResponse.respond(
+                {"message": "Commercial MainProductType (ID=2) not found"}, 404
+            )
+
         sample_type = MainProductType.get_by_id(7)
-        sample_prefix = sample_type.prefix_code if sample_type and sample_type.prefix_code else "S"
+        sample_prefix = (
+            sample_type.prefix_code if sample_type and sample_type.prefix_code else "S"
+        )
         commercial_prefix = commercial_type.prefix_code or ""
-             
+
         transferred_skus = []
         visited = set()
-        
+
         def transfer_product(p, shared_seq=None):
             if p.id in visited:
                 return
             visited.add(p.id)
-            
+
             # Check if it is a sample
             if p.main_product_type_id != 7:
                 return
-            
+
             old_sku = p.sku
             category_id = p.category
             if category_id:
@@ -498,13 +656,15 @@ def transfer_to_commercial(user_id, user_role):
                         shared_seq = next_seq
                     else:
                         next_seq = shared_seq
-                    
+
                     cat_code = category.three_letter_code or (
                         category.code[:3].upper() if category.code else "XXX"
                     )
-                    
-                    old_prefix_part = old_sku.split('-')[0] if '-' in old_sku else old_sku
-                    
+
+                    old_prefix_part = (
+                        old_sku.split("-")[0] if "-" in old_sku else old_sku
+                    )
+
                     # Safely remove the sample prefix from the string before the category code
                     # to handle cases like MSEBND -> MEBND (where 'S' is in the middle of the prefix)
                     if cat_code in old_prefix_part:
@@ -514,20 +674,23 @@ def transfer_to_commercial(user_id, user_role):
                         new_prefix_part = pre_cat + cat_code + post_cat
                     else:
                         if sample_prefix in old_prefix_part:
-                            new_prefix_part = old_prefix_part.replace(sample_prefix, "", 1)
+                            new_prefix_part = old_prefix_part.replace(
+                                sample_prefix, "", 1
+                            )
                         else:
                             new_prefix_part = old_prefix_part
-                    
+
                     new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
                     p.sku = new_sku
                     p.main_product_type_id = 2
-                    
+
                     # Reset Approval
                     if p.id != product_id:
                         # It is a BOM component (SFG), so automatically approve it
                         p.is_product_approved = True
                         p.approved_by_id = user_id
                         import datetime
+
                         p.approved_at = datetime.datetime.utcnow()
                         p.updated_by = user_id
                     else:
@@ -537,9 +700,9 @@ def transfer_to_commercial(user_id, user_role):
                         p.approved_at = None
                         p.updated_by = user_id
                         p.requires_barcode_sku = True
-                    
+
                     transferred_skus.append((old_sku, new_sku))
-            
+
             # Check BOM recursively
             boms = BOMMaterial.query.filter_by(parent_id=p.id).all()
             for bom in boms:
@@ -548,20 +711,25 @@ def transfer_to_commercial(user_id, user_role):
                     transfer_product(comp, shared_seq)
 
         transfer_product(product)
-        
+
         db.session.commit()
         cache.clear()
-        
+
         # Send mail
         from core.libs.product_email import send_product_transfer_notification
+
         send_product_transfer_notification(transferred_skus, user_id)
-        
+
         from .schemas import product_schema
-        return APIResponse.respond({
-            "message": "Successfully transferred to Commercial",
-            "transferred": [{"old": t[0], "new": t[1]} for t in transferred_skus],
-            "product": product_schema.dump(product)
-        }, 200)
+
+        return APIResponse.respond(
+            {
+                "message": "Successfully transferred to Commercial",
+                "transferred": [{"old": t[0], "new": t[1]} for t in transferred_skus],
+                "product": product_schema.dump(product),
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -718,6 +886,30 @@ def get_pending_action_summary(user_id, user_role):
             if p.min_launch_qty is None:
                 active_pending_keys.add("min_launch_qty")
 
+            packaging_bom_missing = False
+            if p.is_bundle:
+                from core.models.product.BOMMaterial import BOMMaterial
+                from core.models.product.product import (
+                    Product as ComponentProduct,
+                    TypeEnum,
+                )
+
+                has_packaging_bom = (
+                    BOMMaterial.query.join(
+                        ComponentProduct,
+                        BOMMaterial.component_id == ComponentProduct.id,
+                    )
+                    .filter(
+                        BOMMaterial.parent_id == p.id,
+                        ComponentProduct.type == TypeEnum.packaging,
+                    )
+                    .first()
+                )
+
+                if not has_packaging_bom:
+                    active_pending_keys.add("packaging_bom")
+                    packaging_bom_missing = True
+
             if stage2_missing:
                 continue
 
@@ -727,7 +919,7 @@ def get_pending_action_summary(user_id, user_role):
                 active_pending_keys.add("barcode")
                 barcode_missing = True
 
-            if barcode_missing:
+            if barcode_missing or packaging_bom_missing:
                 continue
 
             # Stage 4 checks
@@ -898,7 +1090,21 @@ def list_products(user_id, user_role):
             Product.requires_barcode_sku == False,
         )
 
-        stage3_ready_conds = db.and_(stage2_ready_conds, barcode_cond)
+        ComponentProduct = db.aliased(Product)
+        packaging_bom_cond = db.or_(
+            Product.is_bundle == False,
+            db.session.query(BOMMaterial.id)
+            .join(ComponentProduct, BOMMaterial.component_id == ComponentProduct.id)
+            .filter(
+                BOMMaterial.parent_id == Product.id,
+                ComponentProduct.type == TypeEnum.packaging,
+            )
+            .exists(),
+        )
+
+        stage3_ready_conds = db.and_(
+            stage2_ready_conds, barcode_cond, packaging_bom_cond
+        )
 
         if pending_action:
             # Optimize: Pending actions only apply to unapproved finished goods
@@ -907,7 +1113,9 @@ def list_products(user_id, user_role):
                 Product.type == TypeEnum.finished_goods,
             )
 
-            if pending_action == "name_desc":
+            if pending_action == "packaging_bom":
+                products_query = products_query.filter(db.not_(packaging_bom_cond))
+            elif pending_action == "name_desc":
                 products_query = products_query.filter(
                     db.or_(
                         Product.name == None,
@@ -1503,7 +1711,8 @@ def bulk_update_bins(user_id, user_role):
             None,
         )
         bin_col = next(
-            (c for c in df.columns if c in ["bin", "rm_bin", "location", "main_bin"]), None
+            (c for c in df.columns if c in ["bin", "rm_bin", "location", "main_bin"]),
+            None,
         )
         delhi_bin_col = next(
             (c for c in df.columns if c in ["delhi_bin", "rm_delhi_bin", "delhi"]), None
@@ -1513,7 +1722,9 @@ def bulk_update_bins(user_id, user_role):
             None,
         )
 
-        print(f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, DELHI BIN: {delhi_bin_col}, Name: {name_col}")
+        print(
+            f"Identified Columns - SKU: {sku_col}, BIN: {bin_col}, DELHI BIN: {delhi_bin_col}, Name: {name_col}"
+        )
 
         if not sku_col:
             return APIResponse.respond(
@@ -1536,8 +1747,16 @@ def bulk_update_bins(user_id, user_role):
         # 4. Process the data
         for _, row in df.iterrows():
             sku_val = str(row[sku_col]).strip() if pd.notna(row[sku_col]) else None
-            bin_val = str(row[bin_col]).strip() if bin_col and pd.notna(row[bin_col]) else None
-            delhi_bin_val = str(row[delhi_bin_col]).strip() if delhi_bin_col and pd.notna(row[delhi_bin_col]) else None
+            bin_val = (
+                str(row[bin_col]).strip()
+                if bin_col and pd.notna(row[bin_col])
+                else None
+            )
+            delhi_bin_val = (
+                str(row[delhi_bin_col]).strip()
+                if delhi_bin_col and pd.notna(row[delhi_bin_col])
+                else None
+            )
             name_val = (
                 str(row[name_col]).strip()
                 if name_col and pd.notna(row[name_col])
@@ -1555,7 +1774,7 @@ def bulk_update_bins(user_id, user_role):
                     product.rm_bin = bin_val
                 if delhi_bin_val is not None:
                     product.rm_delhi_bin = delhi_bin_val
-                    
+
                 product.updated_by = user_id
 
                 # Ensure it remains a Raw Material for your Fast-Fetch API

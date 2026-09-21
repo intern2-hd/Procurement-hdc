@@ -260,6 +260,23 @@ def get_pending_stage_info(product):
     if not product.min_launch_qty:
         parallel_pending["aarti@hairdramacompany.com"] = ["Min Launch Qty"]
 
+    is_packaging_bom_missing = False
+    if product.is_bundle:
+        has_packaging_bom = (
+            db.session.query(BOMMaterial.id)
+            .join(Product, BOMMaterial.component_id == Product.id)
+            .filter(
+                BOMMaterial.parent_id == product.id, Product.type == TypeEnum.packaging
+            )
+            .first()
+            is not None
+        )
+        if not has_packaging_bom:
+            is_packaging_bom_missing = True
+            parallel_pending["sanket@hairdramacompany.com"] = parallel_pending.get(
+                "sanket@hairdramacompany.com", []
+            ) + ["BOM Packaging Component"]
+
     def merge_parallel(target_dict):
         for k, v in parallel_pending.items():
             target_dict[k] = target_dict.get(k, []) + v
@@ -272,12 +289,18 @@ def get_pending_stage_info(product):
     # --- STAGE 3: Barcode Check ---
     requires_barcode = product.requires_barcode_sku is not False
 
+    stage3_pending = {}
+
     if requires_barcode and (not product.barcode or not product.barcode.strip()):
         barcode_pending = {
             "nagji@hairdramacompany.com": ["Barcode Registration"],
             "tulsiram.prajapat@hairdramacompany.com": ["Barcode Registration"],
         }
-        return 3, merge_parallel(barcode_pending)
+        for k, v in barcode_pending.items():
+            stage3_pending[k] = stage3_pending.get(k, []) + v
+
+    if stage3_pending or is_packaging_bom_missing:
+        return 3, merge_parallel(stage3_pending)
 
     # --- STAGE 4: ERP Integrations (Vinculum & Tally) ---
     erp_pending = {}
@@ -1248,30 +1271,32 @@ def send_product_transfer_notification(transferred_skus, user_id=None):
     """
     Sends an email when a product (and its BOM) is transferred from Sample to Commercial.
     """
+
     def thread_task():
         with app.app_context():
             try:
                 from core.libs.mr_email import setup_mail
+
                 # the global import handles User
                 mail = setup_mail()
-                
+
                 # Setup recipients
                 recipients = [
                     "modiutsav2003@gmail.com",
                     "veerendra.kumar@hairdramacompany.com",
                     "preksha@hairdramacompany.com",
-                    "kusum.chauhan@hairdramacompany.com"
+                    "kusum.chauhan@hairdramacompany.com",
                 ]
-                
+
                 if user_id:
                     user = User.query.get(user_id)
                     if user and user.email and user.email not in recipients:
                         recipients.append(user.email)
-                
+
                 # Format the list of transferred SKUs for the email body
-                skus_list_html = "".join([
-                    f"<li>{old} ➔ <b>{new}</b></li>" for old, new in transferred_skus
-                ])
+                skus_list_html = "".join(
+                    [f"<li>{old} ➔ <b>{new}</b></li>" for old, new in transferred_skus]
+                )
 
                 mail_body = f"""
                 <html>
