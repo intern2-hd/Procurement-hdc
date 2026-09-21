@@ -144,6 +144,35 @@ export default function RmCycleCountPage() {
     }
   };
 
+  /** Mark a batch as verified (managerial sign-off) */
+  const handleVerifyBatch = async (batchId: number) => {
+    try {
+      const res = await CycleCountService.postVerifyBatch(batchId);
+      toast.success(res.message || "Batch verified successfully!");
+      fetchBatches();
+      if (selectedBatch?.id === batchId) {
+        const updated = await CycleCountService.getRmBatchDetails(batchId);
+        setSelectedBatch(updated);
+      }
+    } catch (error: any) {
+      toast.error(error.message || "Failed to verify batch");
+      throw error;
+    }
+  };
+
+  /** Delete today's batch for the current location — allows re-creation */
+  const handleDeleteTodayBatch = async (location: string = "Ahmedabad") => {
+    try {
+      const res = await CycleCountService.deleteRmTodayBatch(location);
+      toast.success(res.message || "Today's batch deleted. You can now re-create it.");
+      setSelectedBatch(null);
+      fetchBatches();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to delete batch");
+      throw error;
+    }
+  };
+
   return (
     <div className="p-6 md:p-8 max-w-[1600px] mx-auto min-h-screen bg-slate-50 dark:bg-slate-900/50">
       <RmCycleCountDashboardContent
@@ -159,6 +188,8 @@ export default function RmCycleCountPage() {
         onDownloadBatchExcel={handleDownloadBatchExcel}
         onUploadBatchCounts={handleUploadBatchCounts}
         onDownloadMismatchedExcel={handleDownloadMismatchedExcel}
+        onVerifyBatch={handleVerifyBatch}
+        onDeleteTodayBatch={handleDeleteTodayBatch}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         lastUploadTime={lastUploadTime}

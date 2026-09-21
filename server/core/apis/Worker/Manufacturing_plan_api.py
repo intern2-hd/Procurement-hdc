@@ -117,6 +117,28 @@ def send_shortage_mail_task(app, p_name, viol, u_email, plan_location=None):
         except Exception as e:
             print("Error sending mail:", str(e))
 
+def _build_best_link_map(links):
+    """Map sku_id -> ManufacturingTicketLink, prioritizing batched links and links with material issued
+    over leftover unbatched links (daily_plan_id is None).
+    """
+    result = {}
+    for link in links:
+        if link.sku_id not in result:
+            result[link.sku_id] = link
+        else:
+            current = result[link.sku_id]
+            # 1. Prefer batched link (daily_plan_id is not None) over unbatched leftover link
+            if not current.daily_plan_id and link.daily_plan_id:
+                result[link.sku_id] = link
+            # 2. If both or neither are batched, prefer the one where material is issued
+            elif not current.is_material_issued and link.is_material_issued:
+                result[link.sku_id] = link
+            # 3. If both have same issuance status, prefer higher daily_plan_id
+            elif link.daily_plan_id and current.daily_plan_id and link.daily_plan_id > current.daily_plan_id:
+                result[link.sku_id] = link
+    return result
+
+
 @Manufacturing_Plan_Routes.route("/send-shortage-email", methods=["POST"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7, 4, 3])
@@ -539,7 +561,7 @@ def get_plan_details(user_id, user_role):
                 .all()
             )
 
-            mfg_link_map = {link.sku_id: link for link in mfg_links}
+            mfg_link_map = _build_best_link_map(mfg_links)
 
             # =====================================================
             # BATCHED QTY
@@ -930,7 +952,7 @@ def get_bom_status(user_id, user_role):
             )
             .all()
         )
-        sfg_link_map = {link.sku_id: link for link in sfg_links}
+        sfg_link_map = _build_best_link_map(sfg_links)
 
         result = []
         for bom in bom_items:
@@ -1548,7 +1570,7 @@ def create_production_dispatch(user_id, user_role):
                     ManufacturingTicketLink.plan_id == plan_id,
                     ManufacturingTicketLink.sku_id.in_(sfg_component_ids)
                 ).all()
-                sfg_link_map = {link.sku_id: link for link in sfg_links}
+                sfg_link_map = _build_best_link_map(sfg_links)
 
             # Validating each SKU
             for sku_id in payload_sku_ids:

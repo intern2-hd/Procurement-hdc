@@ -69,6 +69,25 @@ def task_creation(user_id, user_role):
             qty = item.get("qty")
             ticket_id = item.get("ticket_id")
             mfg_link_id = item.get("mfg_link_id")
+            if mfg_link_id:
+                link_obj = db.session.get(ManufacturingTicketLink, mfg_link_id)
+                # If the passed link is an unbatched leftover (daily_plan_id is None), resolve to the batched link
+                if link_obj and not link_obj.daily_plan_id:
+                    batched_link = (
+                        ManufacturingTicketLink.query.filter(
+                            ManufacturingTicketLink.plan_id == link_obj.plan_id,
+                            ManufacturingTicketLink.sku_id == link_obj.sku_id,
+                            ManufacturingTicketLink.daily_plan_id.isnot(None),
+                        )
+                        .order_by(
+                            ManufacturingTicketLink.is_material_issued.desc(),
+                            ManufacturingTicketLink.daily_plan_id.desc(),
+                            ManufacturingTicketLink.id.desc(),
+                        )
+                        .first()
+                    )
+                    if batched_link:
+                        mfg_link_id = batched_link.id
             qc_line_id = item.get("qc_line_id")
 
             if not sku_id or not qty:
@@ -443,9 +462,32 @@ def update_task_status(user_id, user_role, task_id):
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
                     if link and not link.is_material_issued:
-                        return APIResponse.respond({
-                            "error": "Raw Material Issue is pending. You cannot start this newly assigned task until materials are issued by the store."
-                        }, 403)
+                        # 🔍 Check if material was issued on another link for the same plan & SKU (e.g. batched link vs unbatched leftover link)
+                        issued_link = (
+                            ManufacturingTicketLink.query.filter(
+                                ManufacturingTicketLink.plan_id == link.plan_id,
+                                ManufacturingTicketLink.sku_id == link.sku_id,
+                                ManufacturingTicketLink.is_material_issued == True,
+                            )
+                            .order_by(
+                                ManufacturingTicketLink.daily_plan_id.desc().nullslast(),
+                                ManufacturingTicketLink.id.desc(),
+                            )
+                            .first()
+                        )
+                        if issued_link:
+                            # Auto-heal: re-link task to the active batched & issued link
+                            task.mfg_link_id = issued_link.id
+                            if task.group_id:
+                                ProductionTask.query.filter(
+                                    ProductionTask.group_id == task.group_id,
+                                    ProductionTask.mfg_link_id == link.id,
+                                ).update({"mfg_link_id": issued_link.id}, synchronize_session=False)
+                            link = issued_link
+                        else:
+                            return APIResponse.respond({
+                                "error": "Raw Material Issue is pending. You cannot start this newly assigned task until materials are issued by the store."
+                            }, 403)
 
             # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
             active_sessions = TaskSession.query.filter_by(

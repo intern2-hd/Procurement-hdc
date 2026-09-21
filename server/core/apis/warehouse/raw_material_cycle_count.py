@@ -15,7 +15,12 @@ from core.libs.user_helper import role_required
 from core.libs import helpers
 
 from core.models.warehouse.cycle_count import CycleCountBatch, CycleCountBatchItem
-from core.models.Worker.ProductionDailyPlan import MaterialIssueLine
+from core.models.Worker.ProductionDailyPlan import (
+    MaterialIssueLine,
+    DispatchManifest,
+    ProductionDispatch,
+)
+from core.models.Worker.ManufacturingPlan import ManufacturingPlan
 from core.models.product.product import Product, TypeEnum
 
 raw_material_cycle_count_resources = Blueprint(
@@ -23,46 +28,101 @@ raw_material_cycle_count_resources = Blueprint(
 )
 
 
-def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False):
+# ---------------------------------------------------------------------------
+# HELPER: build location filter for ManufacturingPlan
+# ---------------------------------------------------------------------------
+def _build_loc_filter(location: str):
+    """Return a SQLAlchemy filter for ManufacturingPlan.location."""
+    if location and location.lower() == "ahmedabad":
+        return db.or_(
+            ManufacturingPlan.location == "Ahmedabad",
+            ManufacturingPlan.location.ilike("%ahmedabad%"),
+            ManufacturingPlan.location.is_(None),
+        )
+    elif location:
+        return ManufacturingPlan.location.ilike(f"%{location}%")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# HELPER: get set of product_ids already counted in the last N days
+# ---------------------------------------------------------------------------
+def _get_recently_counted_ids(days: int = 15, location: str = "Ahmedabad") -> set:
     """
-    Finds materials issued in the last `lookback_days` days from MaterialIssueLine,
-    and creates/updates today's CycleCountBatch (batch_type='RawMaterial')
-    using the current Product.available_stock as the baseline system_qty.
-    Includes today's issuances and local dev fallback if no recent issuances exist.
+    Returns a set of product_ids that have been counted (Matched or Closed)
+    in any batch for this location within the last `days` days.
+    These SKUs are excluded from new batches — they were already physically
+    counted within the cycle window and don't need recounting.
+    """
+    now_datetime = helpers.get_ist_now_datetime()
+    threshold_date = (now_datetime - timedelta(days=days)).date()
+
+    rows = (
+        db.session.query(CycleCountBatchItem.product_id)
+        .join(CycleCountBatch, CycleCountBatchItem.batch_id == CycleCountBatch.id)
+        .filter(
+            CycleCountBatch.batch_type == "RawMaterial",
+            CycleCountBatch.location == location,
+            CycleCountBatch.batch_date >= threshold_date,
+            CycleCountBatchItem.status.in_(["Matched", "Closed"]),
+        )
+        .distinct()
+        .all()
+    )
+    return {row.product_id for row in rows}
+
+
+def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location="Ahmedabad"):
+    """
+    Finds materials issued in the last `lookback_days` days in Ahmedabad (or specified location)
+    from MaterialIssueLine joined with DispatchManifest -> ProductionDispatch -> ManufacturingPlan,
+    and creates/updates today's CycleCountBatch (batch_type='RawMaterial', location=location).
+
+    SKUs already counted (Matched or Closed) in any batch for this location
+    within the last 15 days are excluded — they don't need to be recounted.
     """
     now_datetime = helpers.get_ist_now_datetime()
     threshold = now_datetime - timedelta(days=lookback_days)
     today = now_datetime.date()
 
-    issued_lines = (
+    loc_filter = _build_loc_filter(location)
+
+    issued_query = (
         db.session.query(MaterialIssueLine.component_id)
+        .join(DispatchManifest, MaterialIssueLine.manifest_id == DispatchManifest.id)
+        .join(ProductionDispatch, DispatchManifest.dispatch_id == ProductionDispatch.id)
+        .join(ManufacturingPlan, ProductionDispatch.plan_id == ManufacturingPlan.id)
         .filter(
             MaterialIssueLine.added_at >= threshold,
             db.or_(
                 MaterialIssueLine.issued_qty > 0, MaterialIssueLine.extra_issued_qty > 0
             ),
         )
-        .distinct()
-        .all()
     )
+    if loc_filter is not None:
+        issued_query = issued_query.filter(loc_filter)
 
-    issued_component_ids = [
-        row.component_id for row in issued_lines if row.component_id
-    ]
+    issued_lines = issued_query.distinct().all()
+    issued_component_ids = [row.component_id for row in issued_lines if row.component_id]
 
     if not issued_component_ids:
         if fallback_all_rm:
-            # Fallback for local testing: load active raw materials
-            issued_products = (
-                Product.query.filter(Product.type == TypeEnum.raw_material)
-                .limit(50)
-                .all()
-            )
+            prod_query = Product.query.filter(Product.type == TypeEnum.raw_material)
+            if location and location.lower() == "ahmedabad":
+                prod_query = prod_query.filter(
+                    db.or_(
+                        Product.rm_bin.isnot(None),
+                        Product.rm_delhi_bin.is_(None),
+                    )
+                )
+            issued_products = prod_query.limit(50).all()
         else:
-            # Automatically check extended 60-day window for local/dev environments
             extended_threshold = now_datetime - timedelta(days=60)
-            fallback_lines = (
+            fallback_query = (
                 db.session.query(MaterialIssueLine.component_id)
+                .join(DispatchManifest, MaterialIssueLine.manifest_id == DispatchManifest.id)
+                .join(ProductionDispatch, DispatchManifest.dispatch_id == ProductionDispatch.id)
+                .join(ManufacturingPlan, ProductionDispatch.plan_id == ManufacturingPlan.id)
                 .filter(
                     MaterialIssueLine.added_at >= extended_threshold,
                     db.or_(
@@ -70,55 +130,71 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False):
                         MaterialIssueLine.extra_issued_qty > 0,
                     ),
                 )
-                .distinct()
-                .all()
             )
-            fallback_ids = [
-                row.component_id for row in fallback_lines if row.component_id
-            ]
+            if loc_filter is not None:
+                fallback_query = fallback_query.filter(loc_filter)
+
+            fallback_lines = fallback_query.distinct().all()
+            fallback_ids = [row.component_id for row in fallback_lines if row.component_id]
             if fallback_ids:
-                issued_products = Product.query.filter(
-                    Product.id.in_(fallback_ids)
-                ).all()
+                issued_products = Product.query.filter(Product.id.in_(fallback_ids)).all()
             else:
                 return None
     else:
-        issued_products = Product.query.filter(
-            Product.id.in_(issued_component_ids)
-        ).all()
+        issued_products = Product.query.filter(Product.id.in_(issued_component_ids)).all()
 
     if not issued_products:
         return None
 
+    # --- Exclude SKUs already counted in last 15 days for this location ---
+    recently_counted_ids = _get_recently_counted_ids(days=15, location=location)
+
+    # Find or create today's batch scoped to this location
     batch = CycleCountBatch.query.filter_by(
-        batch_date=today, batch_type="RawMaterial"
+        batch_date=today, batch_type="RawMaterial", location=location
     ).first()
     if not batch:
+        loc_name = location or "Ahmedabad"
         batch = CycleCountBatch(
             batch_date=today,
             batch_type="RawMaterial",
-            batch_name=f"RM-CycleCount-{today.strftime('%Y-%m-%d')}",
+            location=location,
+            batch_name=f"RM-CycleCount-{loc_name}-{today.strftime('%Y-%m-%d')}",
             status="Pending",
         )
         db.session.add(batch)
         db.session.flush()
 
-    # Fetch all existing items for this batch to avoid N+1 queries
+    # Fetch all existing items for this batch
     existing_items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
     existing_item_map = {item.product_id: item for item in existing_items}
 
     items_processed = 0
+    skipped_counted = 0
     new_items = []
 
     for p in issued_products:
+        # Skip if already counted in last 15 days (but allow updating existing items in THIS batch)
+        if p.id in recently_counted_ids and p.id not in existing_item_map:
+            skipped_counted += 1
+            continue
+
         item = existing_item_map.get(p.id)
         system_qty = p.available_stock or 0
+
+        if location and location.lower() == "ahmedabad":
+            bin_name = p.rm_bin or "RM Factory Floor (Ahmedabad)"
+        elif location:
+            bin_name = f"RM Factory Floor ({location})"
+        else:
+            bin_name = p.rm_bin or "RM Factory Floor"
+
         if not item:
             new_item = CycleCountBatchItem(
                 batch_id=batch.id,
                 product_id=p.id,
                 sku=p.sku,
-                bin="RM Factory Floor",
+                bin=bin_name,
                 inv_bucket="Saleable",
                 system_qty=system_qty,
                 physical_qty=None,
@@ -135,7 +211,11 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False):
         db.session.add_all(new_items)
 
     db.session.commit()
-    return {"batch_id": batch.id, "items_count": items_processed}
+    return {
+        "batch_id": batch.id,
+        "items_count": items_processed,
+        "skipped_already_counted": skipped_counted,
+    }
 
 
 @raw_material_cycle_count_resources.route(
@@ -148,21 +228,27 @@ def sync_today_batch(user_id, user_role):
         data = request.get_json(silent=True) or {}
         lookback_days = int(data.get("lookback_days", 15))
         fallback_all_rm = bool(data.get("fallback_all_rm", False))
+        location = str(data.get("location", "Ahmedabad")).strip() or "Ahmedabad"
 
         res = sync_rm_cycle_count_batch(
-            lookback_days=lookback_days, fallback_all_rm=fallback_all_rm
+            lookback_days=lookback_days,
+            fallback_all_rm=fallback_all_rm,
+            location=location,
         )
         if not res:
             return APIResponse.respond(
                 {
-                    "message": f"No materials issued in the last {lookback_days} days. Cycle count batch not created. Tip: You can select Fallback / All RM for local testing."
+                    "message": f"No materials issued in {location} in the last {lookback_days} days. Cycle count batch not created."
                 },
                 200,
             )
+        skipped = res.get("skipped_already_counted", 0)
+        skip_msg = f" ({skipped} SKUs skipped — already counted in last 15 days)" if skipped else ""
         return APIResponse.respond(
             {
-                "message": f"Successfully synced today's RM cycle count batch with {res['items_count']} items.",
+                "message": f"Successfully synced today's {location} RM cycle count batch with {res['items_count']} items.{skip_msg}",
                 "batch_id": res["batch_id"],
+                "skipped_already_counted": skipped,
             },
             200,
         )
@@ -199,10 +285,17 @@ def upload_rm_inventory_batch(user_id, user_role):
         now_datetime = helpers.get_ist_now_datetime()
         fifteen_days_ago = now_datetime - timedelta(days=15)
         today = now_datetime.date()
+        location = (request.form.get("location") or request.args.get("location") or "Ahmedabad").strip()
 
-        # Get unique component SKUs issued in the last 15 days (or extended 60-day fallback for local dev)
+        # Location filter
+        loc_filter = _build_loc_filter(location)
+
+        # Get unique component SKUs issued in this location in the last 15 days
         issued_lines = (
             db.session.query(MaterialIssueLine.component_id)
+            .join(DispatchManifest, MaterialIssueLine.manifest_id == DispatchManifest.id)
+            .join(ProductionDispatch, DispatchManifest.dispatch_id == ProductionDispatch.id)
+            .join(ManufacturingPlan, ProductionDispatch.plan_id == ManufacturingPlan.id)
             .filter(
                 MaterialIssueLine.added_at >= fifteen_days_ago,
                 db.or_(
@@ -210,20 +303,25 @@ def upload_rm_inventory_batch(user_id, user_role):
                     MaterialIssueLine.extra_issued_qty > 0,
                 ),
             )
-            .distinct()
-            .all()
         )
+        if loc_filter is not None:
+            issued_lines = issued_lines.filter(loc_filter)
+        issued_lines = issued_lines.distinct().all()
 
         issued_component_ids = [
             row.component_id for row in issued_lines if row.component_id
         ]
 
         if not issued_component_ids:
-            # Check 60-day extended fallback
+            # Check 60-day extended fallback for this location
             extended_threshold = now_datetime - timedelta(days=60)
             fallback_lines = (
                 db.session.query(MaterialIssueLine.component_id)
+                .join(DispatchManifest, MaterialIssueLine.manifest_id == DispatchManifest.id)
+                .join(ProductionDispatch, DispatchManifest.dispatch_id == ProductionDispatch.id)
+                .join(ManufacturingPlan, ProductionDispatch.plan_id == ManufacturingPlan.id)
                 .filter(
+                    loc_filter,
                     MaterialIssueLine.added_at >= extended_threshold,
                     db.or_(
                         MaterialIssueLine.issued_qty > 0,
@@ -239,24 +337,31 @@ def upload_rm_inventory_batch(user_id, user_role):
 
         if not issued_component_ids:
             # Fallback to active raw materials so local testing is never blocked
-            raw_mat_prods = (
-                Product.query.filter(Product.type == TypeEnum.raw_material)
-                .limit(50)
-                .all()
-            )
+            prod_query = Product.query.filter(Product.type == TypeEnum.raw_material)
+            if location.lower() == "ahmedabad":
+                prod_query = prod_query.filter(
+                    db.or_(
+                        Product.rm_bin.isnot(None),
+                        Product.rm_delhi_bin.is_(None),
+                    )
+                )
+            raw_mat_prods = prod_query.limit(50).all()
             issued_component_ids = [p.id for p in raw_mat_prods]
 
         if not issued_component_ids:
             return APIResponse.respond(
                 {
-                    "message": "No materials were issued in the last 15 days. Cycle count batch not created."
+                    "message": f"No materials were issued in {location} in the last 15 days. Cycle count batch not created."
                 },
                 200,
             )
 
-        issued_products = Product.query.filter(
-            Product.id.in_(issued_component_ids)
-        ).all()
+        # --- Exclude SKUs already counted in last 15 days for this location ---
+        recently_counted_ids = _get_recently_counted_ids(days=15, location=location)
+
+        issued_products = Product.query.filter(Product.id.in_(issued_component_ids)).all()
+        # Filter out recently counted SKUs before building the map
+        issued_products = [p for p in issued_products if p.id not in recently_counted_ids]
         issued_skus = {p.sku.strip().lower(): p for p in issued_products if p.sku}
 
         # Parse uploaded file with streaming to avoid heavy memory overhead
@@ -332,16 +437,18 @@ def upload_rm_inventory_batch(user_id, user_role):
                 os.unlink(temp_file_path)
             gc.collect()
 
-        # Create Cycle Count Batch
+        # Find or create today's batch scoped to this location
         batch = CycleCountBatch.query.filter_by(
-            batch_date=today, batch_type="RawMaterial"
+            batch_date=today, batch_type="RawMaterial", location=location
         ).first()
 
         if not batch:
-            batch_name = f"RM-CycleCount-{today.strftime('%Y-%m-%d')}"
+            loc_name = location or "Ahmedabad"
+            batch_name = f"RM-CycleCount-{loc_name}-{today.strftime('%Y-%m-%d')}"
             batch = CycleCountBatch(
                 batch_date=today,
                 batch_type="RawMaterial",
+                location=location,
                 batch_name=batch_name,
                 status="Pending",
             )
@@ -354,6 +461,13 @@ def upload_rm_inventory_batch(user_id, user_role):
             # Use uploaded stock if available, else product's current available stock
             system_qty = int(stock_updates.get(sku_key, p.available_stock or 0))
 
+            if location and location.lower() == "ahmedabad":
+                bin_name = p.rm_bin or "RM Factory Floor (Ahmedabad)"
+            elif location:
+                bin_name = f"RM Factory Floor ({location})"
+            else:
+                bin_name = p.rm_bin or "RM Factory Floor"
+
             # Check if item already exists in today's batch
             item = CycleCountBatchItem.query.filter_by(
                 batch_id=batch.id, product_id=p.id
@@ -363,7 +477,7 @@ def upload_rm_inventory_batch(user_id, user_role):
                     batch_id=batch.id,
                     product_id=p.id,
                     sku=p.sku,
-                    bin="RM Factory Floor",
+                    bin=bin_name,
                     inv_bucket="Saleable",
                     system_qty=system_qty,
                     physical_qty=None,
@@ -388,7 +502,7 @@ def upload_rm_inventory_batch(user_id, user_role):
 
         return APIResponse.respond(
             {
-                "message": f"Successfully created RM cycle count batch with {items_processed} items pending physical count.",
+                "message": f"Successfully created RM cycle count batch for {location} with {items_processed} items pending physical count.",
                 "batch_id": batch.id,
             },
             200,
@@ -408,11 +522,13 @@ def upload_rm_inventory_batch(user_id, user_role):
 @check_jwt
 def list_rm_batches(user_id, user_role):
     try:
-        batches = (
-            CycleCountBatch.query.filter_by(batch_type="RawMaterial")
-            .order_by(CycleCountBatch.created_at.desc())
-            .all()
-        )
+        location = request.args.get("location", "").strip() or None
+        today_date = helpers.get_ist_now_datetime().date()
+
+        query = CycleCountBatch.query.filter_by(batch_type="RawMaterial")
+        if location:
+            query = query.filter(CycleCountBatch.location == location)
+        batches = query.order_by(CycleCountBatch.created_at.desc()).all()
 
         result = []
         for b in batches:
@@ -422,18 +538,27 @@ def list_rm_batches(user_id, user_role):
                 CycleCountBatchItem.status.in_(["Matched", "Completed", "Closed"]),
             ).count()
 
+            verified_by_name = None
+            if b.verified_by and b.verified_user:
+                verified_by_name = getattr(b.verified_user, "name", str(b.verified_by))
+
             result.append(
                 {
                     "id": b.id,
                     "batch_date": b.batch_date.strftime("%d %b %Y"),
                     "batch_name": b.batch_name,
+                    "location": b.location or "Ahmedabad",
                     "status": b.status,
                     "created_at": b.created_at.strftime("%Y-%m-%d %H:%M:%S"),
                     "completed_at": (
-                        b.completed_at.strftime("%Y-%m-%d %H:%M:%S")
-                        if b.completed_at
-                        else None
+                        b.completed_at.strftime("%Y-%m-%d %H:%M:%S") if b.completed_at else None
                     ),
+                    "verified_by": b.verified_by,
+                    "verified_by_name": verified_by_name,
+                    "verified_at": (
+                        b.verified_at.strftime("%Y-%m-%d %H:%M:%S") if b.verified_at else None
+                    ),
+                    "is_today": b.batch_date == today_date,
                     "total_items": total_items,
                     "completed_items": completed_items,
                 }
@@ -501,18 +626,28 @@ def get_rm_batch_details(user_id, user_role):
             "CLOSED": sum(1 for g in sku_map.values() if g["status"] == "Closed"),
         }
 
+        today_date = helpers.get_ist_now_datetime().date()
+        verified_by_name = None
+        if batch.verified_by and batch.verified_user:
+            verified_by_name = getattr(batch.verified_user, "name", str(batch.verified_by))
+
         return APIResponse.respond(
             {
                 "id": batch.id,
                 "batch_date": batch.batch_date.strftime("%d %b %Y"),
                 "batch_name": batch.batch_name,
+                "location": batch.location or "Ahmedabad",
                 "status": batch.status,
                 "created_at": batch.created_at.strftime("%Y-%m-%d %H:%M:%S"),
                 "completed_at": (
-                    batch.completed_at.strftime("%Y-%m-%d %H:%M:%S")
-                    if batch.completed_at
-                    else None
+                    batch.completed_at.strftime("%Y-%m-%d %H:%M:%S") if batch.completed_at else None
                 ),
+                "verified_by": batch.verified_by,
+                "verified_by_name": verified_by_name,
+                "verified_at": (
+                    batch.verified_at.strftime("%Y-%m-%d %H:%M:%S") if batch.verified_at else None
+                ),
+                "is_today": batch.batch_date == today_date,
                 "skus": list(sku_map.values()),
                 "tab_counts": tab_counts,
             },
@@ -619,10 +754,109 @@ def verify_rm_sku(user_id, user_role):
         return HDCoError.server_error(error=str(e))
 
 
+
+# ---------------------------------------------------------------------------
+# POST /verify-batch  — Managerial sign-off: mark entire batch as Verified
+# ---------------------------------------------------------------------------
+@raw_material_cycle_count_resources.route(
+    "/verify-batch", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7])
+def verify_batch(user_id, user_role):
+    """
+    Mark a batch as 'Verified' — records who verified it and when.
+    This is a managerial sign-off AFTER all physical counts are done.
+    """
+    try:
+        data = request.get_json() or {}
+        batch_id = data.get("batch_id")
+        if not batch_id:
+            return APIResponse.respond({"message": "batch_id is required"}, 400)
+
+        batch = CycleCountBatch.query.filter_by(id=batch_id, batch_type="RawMaterial").first()
+        if not batch:
+            return APIResponse.respond({"message": "Batch not found"}, 404)
+
+        now = helpers.get_ist_now_aware()
+        batch.verified_by = user_id
+        batch.verified_at = now
+        batch.status = "Verified"
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": "Batch marked as verified successfully.",
+                "batch_id": batch.id,
+                "verified_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+# ---------------------------------------------------------------------------
+# DELETE /delete-today-batch  — Remove today's batch for a location
+# ---------------------------------------------------------------------------
+@raw_material_cycle_count_resources.route(
+    "/delete-today-batch", methods=["DELETE"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 7])
+def delete_today_batch(user_id, user_role):
+    """
+    Deletes today's RM cycle count batch for the given location.
+    Cascade-deletes all batch items. Allows re-creation after config changes.
+    Only today's batch can be deleted — older batches are protected.
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        location = str(data.get("location", "Ahmedabad")).strip() or "Ahmedabad"
+
+        today = helpers.get_ist_now_datetime().date()
+
+        batch = CycleCountBatch.query.filter_by(
+            batch_date=today, batch_type="RawMaterial", location=location
+        ).first()
+
+        if not batch:
+            return APIResponse.respond(
+                {
+                    "message": f"No batch found for today ({today.strftime('%d %b %Y')}) in {location}. Nothing to delete."
+                },
+                404,
+            )
+
+        batch_name = batch.batch_name
+        db.session.delete(batch)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Batch '{batch_name}' deleted. You can now re-create today's {location} batch.",
+                "deleted_batch_name": batch_name,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        import traceback
+        traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
 # ---------------------------------------------------------------------------
 # EXCEL DOWNLOAD — Prahlad downloads this, fills Physical Qty, re-uploads
 # ---------------------------------------------------------------------------
 @raw_material_cycle_count_resources.route(
+
     "/download-rm-batch-excel/<int:batch_id>", methods=["GET"], strict_slashes=False
 )
 @check_jwt
@@ -654,12 +888,12 @@ def download_rm_batch_excel(user_id, user_role, batch_id):
                     "SKU": item.sku,
                     "Product Name": prod_name,
                     "UOM": uom or "Pcs",
+                    "Bin": item.bin or "",
+                    "Location": batch.location or "Ahmedabad",
                     "System Stock": item.system_qty,
                     # Physical Count: pre-fill if already counted, else leave blank
                     "Physical Count": (
-                        int(item.physical_qty)
-                        if item.physical_qty is not None
-                        else ""
+                        int(item.physical_qty) if item.physical_qty is not None else ""
                     ),
                     "Status": item.status,
                     "Remarks": item.remarks or "",
@@ -672,42 +906,49 @@ def download_rm_batch_excel(user_id, user_role, batch_id):
         with pd.ExcelWriter(output, engine="openpyxl") as writer:
             df.to_excel(writer, index=False, sheet_name="RM Cycle Count")
 
-            # Style the sheet
             wb = writer.book
             ws = writer.sheets["RM Cycle Count"]
 
-            # Set column widths
             col_widths = {
                 "A": 22,  # SKU
                 "B": 45,  # Product Name
-                "C": 12,  # UOM
-                "D": 16,  # System Stock
-                "E": 18,  # Physical Count
-                "F": 14,  # Status
-                "G": 40,  # Remarks
+                "C": 10,  # UOM
+                "D": 25,  # Bin
+                "E": 16,  # Location
+                "F": 16,  # System Stock
+                "G": 18,  # Physical Count  ← Prahlad fills this
+                "H": 14,  # Status
+                "I": 40,  # Remarks
             }
             for col_letter, width in col_widths.items():
                 ws.column_dimensions[col_letter].width = width
 
-            # Light yellow highlight for Physical Count column header (E1) to guide Prahlad
             from openpyxl.styles import PatternFill, Font, Alignment
 
-            yellow_fill = PatternFill(
-                start_color="FFF9C4", end_color="FFF9C4", fill_type="solid"
-            )
+            yellow_fill = PatternFill(start_color="FFF9C4", end_color="FFF9C4", fill_type="solid")
             header_font = Font(bold=True)
-            for cell in ws[1]:  # header row
+            for cell in ws[1]:
                 cell.font = header_font
                 cell.alignment = Alignment(horizontal="center")
-            ws["E1"].fill = yellow_fill  # highlight Physical Count header
+            ws["G1"].fill = yellow_fill  # highlight Physical Count header (now col G)
 
-            # Highlight Physical Count cells for Pending items
-            light_green_fill = PatternFill(
-                start_color="E8F5E9", end_color="E8F5E9", fill_type="solid"
-            )
-            for row_idx, item in enumerate(items, start=2):  # data starts at row 2
+            light_green_fill = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
+            for row_idx, item in enumerate(items, start=2):
                 if item.status == "Pending":
-                    ws[f"E{row_idx}"].fill = light_green_fill
+                    ws[f"G{row_idx}"].fill = light_green_fill
+
+            # Add batch metadata below data
+            meta_row = len(items) + 3
+            ws.cell(row=meta_row, column=1, value="Batch Name:").font = Font(bold=True)
+            ws.cell(row=meta_row, column=2, value=batch.batch_name)
+            ws.cell(row=meta_row + 1, column=1, value="Location:").font = Font(bold=True)
+            ws.cell(row=meta_row + 1, column=2, value=batch.location or "Ahmedabad")
+            ws.cell(row=meta_row + 2, column=1, value="Batch Date:").font = Font(bold=True)
+            ws.cell(row=meta_row + 2, column=2, value=batch.batch_date.strftime("%d %b %Y"))
+            if batch.verified_at:
+                vname = getattr(batch.verified_user, "name", str(batch.verified_by or "")) if batch.verified_user else str(batch.verified_by or "")
+                ws.cell(row=meta_row + 3, column=1, value="Verified By:").font = Font(bold=True)
+                ws.cell(row=meta_row + 3, column=2, value=f"{vname} at {batch.verified_at.strftime('%d %b %Y %H:%M')}")
 
         output.seek(0)
         safe_batch_name = batch.batch_name.replace("/", "-").replace(" ", "_")
@@ -770,15 +1011,15 @@ def download_rm_batch_mismatched_excel(user_id, user_role, batch_id):
             diff = phy_qty - sys_qty
             diff_pct = round((diff / sys_qty * 100), 2) if sys_qty != 0 else None
             rectified_at_str = (
-                item.rectified_at.strftime("%d %b %Y %H:%M")
-                if item.rectified_at
-                else ""
+                item.rectified_at.strftime("%d %b %Y %H:%M") if item.rectified_at else ""
             )
             rows.append(
                 {
                     "SKU": item.sku,
                     "Product Name": prod_name,
                     "UOM": uom,
+                    "Bin": item.bin or "",
+                    "Location": batch.location or "Ahmedabad",
                     "System Stock": sys_qty,
                     "Physical Count": phy_qty,
                     "Difference": diff,
@@ -797,8 +1038,8 @@ def download_rm_batch_mismatched_excel(user_id, user_role, batch_id):
             ws = writer.sheets["Discrepancy Report"]
 
             col_widths = {
-                "A": 22, "B": 45, "C": 10, "D": 16,
-                "E": 18,  "F": 14, "G": 15, "H": 20, "I": 45,
+                "A": 22, "B": 45, "C": 10, "D": 25, "E": 16,
+                "F": 16, "G": 18, "H": 14, "I": 15, "J": 20, "K": 45,
             }
             for col_letter, width in col_widths.items():
                 ws.column_dimensions[col_letter].width = width
@@ -826,11 +1067,24 @@ def download_rm_batch_mismatched_excel(user_id, user_role, batch_id):
                 row_fill = red_row_fill if diff_val < 0 else orange_row_fill
                 diff_font = red_font if diff_val < 0 else orange_font
 
-                for col_idx in range(1, 10):
+                for col_idx in range(1, 12):  # now 11 columns
                     ws.cell(row=row_idx, column=col_idx).fill = row_fill
 
-                ws.cell(row=row_idx, column=6).font = diff_font
-                ws.cell(row=row_idx, column=7).font = diff_font
+                ws.cell(row=row_idx, column=8).font = diff_font   # Difference (col H)
+                ws.cell(row=row_idx, column=9).font = diff_font   # Difference % (col I)
+
+            # Add batch metadata below data
+            meta_row = len(items) + 3
+            ws.cell(row=meta_row, column=1, value="Batch Name:").font = Font(bold=True)
+            ws.cell(row=meta_row, column=2, value=batch.batch_name)
+            ws.cell(row=meta_row + 1, column=1, value="Location:").font = Font(bold=True)
+            ws.cell(row=meta_row + 1, column=2, value=batch.location or "Ahmedabad")
+            ws.cell(row=meta_row + 2, column=1, value="Batch Date:").font = Font(bold=True)
+            ws.cell(row=meta_row + 2, column=2, value=batch.batch_date.strftime("%d %b %Y"))
+            if batch.verified_at:
+                vname = getattr(batch.verified_user, "name", str(batch.verified_by or "")) if batch.verified_user else str(batch.verified_by or "")
+                ws.cell(row=meta_row + 3, column=1, value="Verified By:").font = Font(bold=True)
+                ws.cell(row=meta_row + 3, column=2, value=f"{vname} at {batch.verified_at.strftime('%d %b %Y %H:%M')}")
 
         output.seek(0)
         safe_batch_name = batch.batch_name.replace("/", "-").replace(" ", "_")
