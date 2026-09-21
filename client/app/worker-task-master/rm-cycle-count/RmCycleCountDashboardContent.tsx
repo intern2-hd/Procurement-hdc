@@ -18,7 +18,10 @@ import {
   Download,
   FileUp,
   Pencil,
-  X
+  X,
+  Trash2,
+  ShieldCheck,
+  MapPin,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -26,9 +29,14 @@ interface Batch {
   id: number;
   batch_date: string;
   batch_name: string;
+  location: string;
   status: string;
   created_at: string;
   completed_at: string | null;
+  verified_by: number | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  is_today: boolean;
   total_items: number;
   completed_items: number;
 }
@@ -60,9 +68,14 @@ interface BatchDetails {
   id: number;
   batch_date: string;
   batch_name: string;
+  location: string;
   status: string;
   created_at: string;
   completed_at: string | null;
+  verified_by: number | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  is_today: boolean;
   skus: SkuGroup[];
   tab_counts: Record<string, number>;
 }
@@ -80,6 +93,8 @@ interface DashboardContentProps {
   onDownloadBatchExcel?: (batchId: number, batchName: string) => Promise<void>;
   onUploadBatchCounts?: (batchId: number, file: File) => Promise<void>;
   onDownloadMismatchedExcel?: (batchId: number, batchName: string) => Promise<void>;
+  onVerifyBatch?: (batchId: number) => Promise<void>;
+  onDeleteTodayBatch?: (location: string) => Promise<void>;
   activeTab: "PENDING" | "COMPLETED" | "CLOSED";
   onTabChange: (tab: "PENDING" | "COMPLETED" | "CLOSED") => void;
   lastUploadTime?: string | null;
@@ -98,6 +113,8 @@ export default function RmCycleCountDashboardContent({
   onDownloadBatchExcel,
   onUploadBatchCounts,
   onDownloadMismatchedExcel,
+  onVerifyBatch,
+  onDeleteTodayBatch,
   activeTab,
   onTabChange,
   lastUploadTime
@@ -112,6 +129,9 @@ export default function RmCycleCountDashboardContent({
   const [downloadingExcel, setDownloadingExcel] = useState(false);
   const [downloadingMismatched, setDownloadingMismatched] = useState(false);
   const [uploadingCounts, setUploadingCounts] = useState(false);
+  const [verifyingBatch, setVerifyingBatch] = useState(false);
+  const [deletingBatch, setDeletingBatch] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const uploadCountsRef = useRef<HTMLInputElement>(null);
   // editingSkus: sku → true means this SKU's card is in edit mode
   const [editingSkus, setEditingSkus] = useState<Record<string, boolean>>({});
@@ -231,12 +251,17 @@ export default function RmCycleCountDashboardContent({
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
         <div>
-          <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-3">
-            <ClipboardList className="text-orange-600 dark:text-orange-500 h-8 w-8" />
-            RAW MATERIAL CYCLE COUNT
-          </h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-3">
+              <ClipboardList className="text-orange-600 dark:text-orange-500 h-8 w-8" />
+              RAW MATERIAL CYCLE COUNT
+            </h1>
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-black tracking-wider uppercase bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-200 dark:border-orange-800">
+              Ahmedabad
+            </span>
+          </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wider">
-            Auto-rectified cycle count based on recent production issuance and inventory upload
+            Auto-rectified cycle count for raw materials issued in Ahmedabad in the last 15 days
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -356,6 +381,8 @@ export default function RmCycleCountDashboardContent({
               batches.map((b) => {
                 const completionPercent = b.total_items > 0 ? Math.round((b.completed_items / b.total_items) * 100) : 0;
                 const isSelected = selectedBatch?.id === b.id;
+                const isVerified = !!b.verified_at;
+                const isDelhi = (b.location || "").toLowerCase().includes("delhi");
 
                 return (
                   <div
@@ -368,20 +395,46 @@ export default function RmCycleCountDashboardContent({
                     }`}
                   >
                     <div className="flex justify-between items-start gap-2 mb-2">
-                      <div>
-                        <h3 className="font-black text-slate-900 dark:text-white text-base group-hover:text-orange-600 dark:group-hover:text-orange-400 transition flex items-center gap-2">
+                      <div className="flex-1 min-w-0">
+                        <h3 className="font-black text-slate-900 dark:text-white text-sm group-hover:text-orange-600 dark:group-hover:text-orange-400 transition flex items-center gap-2 flex-wrap">
                           {b.batch_name}
                           {loadingBatchId === b.id && (
                             <Loader2 size={14} className="animate-spin text-orange-600 dark:text-orange-400" />
                           )}
                         </h3>
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider block mt-0.5">
-                          Date: {b.batch_date}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-1">
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400 font-semibold uppercase tracking-wider">
+                            {b.batch_date}
+                          </span>
+                          {/* Location badge */}
+                          <span className={`inline-flex items-center gap-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full tracking-wider ${
+                            isDelhi
+                              ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
+                              : "bg-orange-500/10 text-orange-700 dark:text-orange-400 border border-orange-500/20"
+                          }`}>
+                            <MapPin size={8} />
+                            {b.location || "Ahmedabad"}
+                          </span>
+                          {/* Today badge */}
+                          {b.is_today && (
+                            <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 tracking-wider">
+                              Today
+                            </span>
+                          )}
+                          {/* Verified badge */}
+                          {isVerified && (
+                            <span className="inline-flex items-center gap-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-violet-500/10 text-violet-700 dark:text-violet-400 border border-violet-500/20 tracking-wider">
+                              <ShieldCheck size={8} />
+                              Verified
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <span
-                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider ${
-                          b.status === "Completed" || b.status === "Closed"
+                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider flex-shrink-0 ${
+                          b.status === "Verified"
+                            ? "bg-violet-500/10 text-violet-600 dark:text-violet-400 border border-violet-500/20"
+                            : b.status === "Completed" || b.status === "Closed"
                             ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
                             : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20"
                         }`}
@@ -390,9 +443,9 @@ export default function RmCycleCountDashboardContent({
                       </span>
                     </div>
 
-                    <div className="mt-4 space-y-1.5">
+                    <div className="mt-3 space-y-1.5">
                       <div className="flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
-                        <span>Items Auto-Rectified</span>
+                        <span>Auto-Rectified</span>
                         <span className="text-slate-850 dark:text-white font-black">
                           {b.completed_items} / {b.total_items} ({completionPercent}%)
                         </span>
@@ -400,12 +453,57 @@ export default function RmCycleCountDashboardContent({
                       <div className="w-full bg-slate-100 dark:bg-slate-900 rounded-full h-1.5 overflow-hidden">
                         <div
                           className={`h-full rounded-full transition-all duration-500 ${
-                            b.status === "Completed" || b.status === "Closed" ? "bg-emerald-500" : "bg-orange-600 dark:bg-orange-500"
+                            b.status === "Verified" ? "bg-violet-500"
+                            : b.status === "Completed" || b.status === "Closed" ? "bg-emerald-500"
+                            : "bg-orange-600 dark:bg-orange-500"
                           }`}
                           style={{ width: `${completionPercent}%` }}
                         />
                       </div>
                     </div>
+
+                    {/* Verify & Delete action buttons */}
+                    {(onVerifyBatch || (onDeleteTodayBatch && b.is_today)) && (
+                      <div
+                        className="mt-3 flex items-center gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {/* Verify button — shown if not yet verified */}
+                        {onVerifyBatch && !isVerified && (
+                          <button
+                            type="button"
+                            disabled={verifyingBatch}
+                            onClick={async () => {
+                              setVerifyingBatch(true);
+                              try { await onVerifyBatch(b.id); }
+                              finally { setVerifyingBatch(false); }
+                            }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[10px] font-bold transition disabled:opacity-50 shadow-sm"
+                          >
+                            {verifyingBatch ? <Loader2 size={10} className="animate-spin" /> : <ShieldCheck size={10} />}
+                            Mark Verified
+                          </button>
+                        )}
+                        {/* Verified info */}
+                        {isVerified && b.verified_by_name && (
+                          <span className="text-[9px] text-violet-600 dark:text-violet-400 font-semibold flex items-center gap-0.5">
+                            <ShieldCheck size={9} />
+                            By {b.verified_by_name}
+                          </span>
+                        )}
+                        {/* Delete Today's Batch */}
+                        {onDeleteTodayBatch && b.is_today && (
+                          <button
+                            type="button"
+                            onClick={() => setShowDeleteConfirm(true)}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600/80 hover:bg-red-600 text-white text-[10px] font-bold transition shadow-sm ml-auto"
+                          >
+                            <Trash2 size={10} />
+                            Delete Batch
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -497,6 +595,23 @@ export default function RmCycleCountDashboardContent({
               </div>
             )}
           </div>
+
+          {/* Batch Verified Info Banner */}
+          {selectedBatch?.verified_at && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-violet-50 dark:bg-violet-900/20 border border-violet-200 dark:border-violet-800 text-xs">
+              <ShieldCheck size={14} className="text-violet-600 dark:text-violet-400 flex-shrink-0" />
+              <span className="text-violet-700 dark:text-violet-300 font-bold">
+                Verified{selectedBatch.verified_by_name ? ` by ${selectedBatch.verified_by_name}` : ""}
+              </span>
+              <span className="text-violet-500 dark:text-violet-400 font-medium">
+                &mdash; {selectedBatch.verified_at}
+              </span>
+              <span className="ml-auto inline-flex items-center gap-0.5 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-400 border border-violet-200 dark:border-violet-700">
+                <MapPin size={8} />
+                {selectedBatch.location || "Ahmedabad"}
+              </span>
+            </div>
+          )}
 
           {!selectedBatch ? (
             <div className="flex flex-col items-center justify-center py-20 bg-slate-100/50 dark:bg-slate-800/10 border border-dashed border-slate-200 dark:border-slate-800 rounded-3xl text-center">
@@ -865,6 +980,69 @@ export default function RmCycleCountDashboardContent({
           </div>
         </div>
       )}
+
+      {/* Delete Confirmation Modal */}
+      {showDeleteConfirm && (() => {
+        const todayBatch = batches.find(b => b.is_today);
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-6 w-full max-w-sm">
+              <div className="flex items-start gap-3 mb-4">
+                <div className="flex-shrink-0 w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/30 flex items-center justify-center">
+                  <Trash2 className="text-red-600 dark:text-red-400" size={18} />
+                </div>
+                <div>
+                  <h3 className="font-black text-slate-900 dark:text-white text-base">Delete Today's Batch?</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    This will permanently delete{" "}
+                    <strong className="text-slate-800 dark:text-white">{todayBatch?.batch_name}</strong>{" "}
+                    and all its items. You can re-create it after.
+                  </p>
+                  {todayBatch && (
+                    <span className={`mt-2 inline-flex items-center gap-1 text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full ${
+                      (todayBatch.location || "").toLowerCase().includes("delhi")
+                        ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20"
+                        : "bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20"
+                    }`}>
+                      <MapPin size={8} />
+                      {todayBatch.location || "Ahmedabad"}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="flex gap-3 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="flex-1 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingBatch}
+                  onClick={async () => {
+                    if (!onDeleteTodayBatch) return;
+                    setDeletingBatch(true);
+                    try {
+                      await onDeleteTodayBatch(todayBatch?.location || "Ahmedabad");
+                      setShowDeleteConfirm(false);
+                    } catch (_) {
+                      // error toast handled upstream
+                    } finally {
+                      setDeletingBatch(false);
+                    }
+                  }}
+                  className="flex-1 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-sm font-bold transition disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {deletingBatch ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  Yes, Delete
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -239,9 +239,10 @@ export class CycleCountService {
    * Upload Raw Material Inventory Batch (Excel/CSV)
    * @param file The Excel/CSV file to process
    */
-  public static postUploadRmInventoryBatch(file: File): CancelablePromise<any> {
+  public static postUploadRmInventoryBatch(file: File, location: string = "Ahmedabad"): CancelablePromise<any> {
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("location", location);
 
     return __request(OpenAPI, {
       method: "POST",
@@ -258,11 +259,13 @@ export class CycleCountService {
 
   /**
    * Get list of all raw material cycle count batches
+   * @param location Optional location filter (e.g. "Ahmedabad" or "Delhi")
    */
-  public static getRmBatches(): CancelablePromise<any[]> {
+  public static getRmBatches(location?: string): CancelablePromise<any[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/warehouse/rm-cycle-count/list-raw-material-batches",
+      query: location ? { location } : undefined,
       errors: {
         401: "Unauthorized",
         500: "Internal Server Error",
@@ -321,11 +324,16 @@ export class CycleCountService {
   public static postSyncRmTodayBatch(options?: {
     lookback_days?: number;
     fallback_all_rm?: boolean;
+    location?: string;
   }): CancelablePromise<any> {
+    const payload = {
+      location: "Ahmedabad",
+      ...(options || {}),
+    };
     return __request(OpenAPI, {
       method: "POST",
       url: "/warehouse/rm-cycle-count/sync-today-batch",
-      body: options || {},
+      body: payload,
       errors: {
         401: "Unauthorized",
         500: "Internal Server Error",
@@ -378,7 +386,7 @@ export class CycleCountService {
 
   /**
    * Download the Discrepancy / Mismatched Report Excel for a batch.
-   * Only includes Auto-Rectified (Closed) items with SKU, UOM, System Stock,
+   * Only includes Auto-Rectified (Closed) items with SKU, UOM, Bin, Location, System Stock,
    * Physical Count, Difference, Difference %, Rectified At columns.
    * @param batchId ID of the batch
    */
@@ -390,6 +398,46 @@ export class CycleCountService {
       errors: {
         404: "Batch not found or no mismatched items",
         401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Mark an RM cycle count batch as Verified (managerial sign-off).
+   * Records verified_by (user) and verified_at (timestamp).
+   * @param batchId ID of the batch to verify
+   */
+  public static postVerifyBatch(batchId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/warehouse/rm-cycle-count/verify-batch",
+      body: { batch_id: batchId },
+      errors: {
+        400: "batch_id required",
+        404: "Batch not found",
+        401: "Unauthorized",
+        403: "Access Denied",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Delete today's RM cycle count batch for a given location.
+   * Cascade-deletes all batch items. Allows re-creation after config changes.
+   * Only today's batch can be deleted.
+   * @param location Location name e.g. "Ahmedabad" or "Delhi"
+   */
+  public static deleteRmTodayBatch(location: string = "Ahmedabad"): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: "/warehouse/rm-cycle-count/delete-today-batch",
+      body: { location },
+      errors: {
+        404: "No batch found for today in this location",
+        401: "Unauthorized",
+        403: "Access Denied",
         500: "Internal Server Error",
       },
     });
