@@ -42,6 +42,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     is_bundle = ma.auto_field()
     category = ma.auto_field()
     main_product_type_id = ma.auto_field()
+    npd_project_id = ma.auto_field()
     sub_category = ma.auto_field()
     rm_category_id = ma.auto_field()
     barcode = ma.auto_field()
