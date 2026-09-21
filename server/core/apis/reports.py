@@ -38,6 +38,7 @@ from core.libs.helpers import (
     save_procurement_report_screenshot,
 )
 from core.libs.sms import send_operations_report_whatsapp
+from core.libs.openwa import send_image_to_group as openwa_send_image_to_group
 from core.models.Project.Ticket import Ticket
 from core.models.Project.Social_Ticket import SocialTicket
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
@@ -1701,8 +1702,10 @@ def send_procurement_dashboard_report():
                         url_root=_url_root,
                         **report_context
                     )
+                    image_path = screenshot_info.get("path") if isinstance(screenshot_info, dict) else None
                     image_url = screenshot_info.get("public_url") if isinstance(screenshot_info, dict) else None
 
+                    # ── BhashSMS: individual WhatsApp notifications ────────
                     if image_url:
                         send_operations_report_whatsapp(
                             phone_numbers=["8660043836", "7016898637"],
@@ -1710,12 +1713,34 @@ def send_procurement_dashboard_report():
                             period=period_label,
                             template_name="operation_report",
                         )
+
+                    # ── OpenWA: send image to internal ops WhatsApp group(s) ──
+                    if image_url:
+                        caption = (
+                            f"Hey @971501247643 and @918660043836. Here's Operations & Procurement KPI Report for {period_label}.\n\n"
+                            "Thank you,\n"
+                            "The Hair Drama Company"
+                        )
+                        # Add any number of group IDs or personal numbers here
+                        openwa_group_targets = [
+                            "120363427026141578@g.us",
+                        ]
+                        openwa_mentions = [
+                            "+971501247643",
+                            "+918660043836",
+                        ]
+                        openwa_send_image_to_group(
+                            image_url=image_url,
+                            caption=caption,
+                            targets=openwa_group_targets,
+                            mentions=openwa_mentions,
+                        )
                 except Exception as img_err:
                     logging.error(f"Error sending report WhatsApp: {img_err}")
 
 
 
-        threading.Thread(target=_save_screenshot_bg, daemon=True).start()
+        threading.Thread(target=_save_screenshot_bg, daemon=False).start()
 
         bt_ahm = bulk_tickets["ahmedabad"]
         bt_del = bulk_tickets["delhi"]
