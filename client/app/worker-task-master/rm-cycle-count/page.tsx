@@ -4,9 +4,11 @@ import React, { useState, useEffect } from "react";
 import RmCycleCountDashboardContent from "./RmCycleCountDashboardContent";
 import { CycleCountService } from "@/middleware/services/warehouse/CycleCountService";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 
 export default function RmCycleCountPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation || state.user?.location);
   const [batches, setBatches] = useState<any[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(true);
   const [selectedBatch, setSelectedBatch] = useState<any | null>(null);
@@ -17,7 +19,7 @@ export default function RmCycleCountPage() {
   const fetchBatches = async () => {
     setLoadingBatches(true);
     try {
-      const data = await CycleCountService.getRmBatches();
+      const data = await CycleCountService.getRmBatches(selectedLocation || undefined);
       setBatches(data);
     } catch (error: any) {
       toast.error(error.message || "Error fetching batches");
@@ -40,7 +42,7 @@ export default function RmCycleCountPage() {
   useEffect(() => {
     fetchBatches();
     fetchLastUploadTime();
-  }, []);
+  }, [selectedLocation]);
 
   const handleSelectBatch = async (id: number) => {
     setLoadingDetails(true);
@@ -66,11 +68,15 @@ export default function RmCycleCountPage() {
     }
   };
 
-  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean }) => {
+  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean; location?: string }) => {
     try {
-      toast.info("Synchronizing today's RM cycle count batch...");
-      const res = await CycleCountService.postSyncRmTodayBatch(options);
-      toast.success(res.message || "Today's RM batch synchronized!");
+      const targetLoc = options?.location || selectedLocation || "Ahmedabad";
+      toast.info(`Synchronizing today's RM cycle count batch for ${targetLoc}...`);
+      const res = await CycleCountService.postSyncRmTodayBatch({
+        ...options,
+        location: targetLoc,
+      });
+      toast.success(res.message || `Today's ${targetLoc} RM batch synchronized!`);
       fetchBatches();
     } catch (error: any) {
       toast.error(error.message || "Failed to sync today's batch");
@@ -161,10 +167,11 @@ export default function RmCycleCountPage() {
   };
 
   /** Delete today's batch for the current location — allows re-creation */
-  const handleDeleteTodayBatch = async (location: string = "Ahmedabad") => {
+  const handleDeleteTodayBatch = async (location?: string) => {
     try {
-      const res = await CycleCountService.deleteRmTodayBatch(location);
-      toast.success(res.message || "Today's batch deleted. You can now re-create it.");
+      const targetLoc = location || selectedLocation || "Ahmedabad";
+      const res = await CycleCountService.deleteRmTodayBatch(targetLoc);
+      toast.success(res.message || `Today's ${targetLoc} batch deleted. You can now re-create it.`);
       setSelectedBatch(null);
       fetchBatches();
     } catch (error: any) {
@@ -193,6 +200,7 @@ export default function RmCycleCountPage() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         lastUploadTime={lastUploadTime}
+        currentLocation={selectedLocation || "Ahmedabad"}
       />
     </div>
   );

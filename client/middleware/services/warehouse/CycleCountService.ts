@@ -327,8 +327,8 @@ export class CycleCountService {
     location?: string;
   }): CancelablePromise<any> {
     const payload = {
-      location: "Ahmedabad",
       ...(options || {}),
+      ...(options?.location ? { location: options.location } : {}),
     };
     return __request(OpenAPI, {
       method: "POST",
