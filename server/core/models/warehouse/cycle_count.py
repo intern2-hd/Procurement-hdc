@@ -45,26 +45,38 @@ class CycleCountBatch(db.Model):
     batch_date = db.Column(db.Date, nullable=False, index=True)
     batch_type = db.Column(db.String(50), nullable=False, default="FinishedGoods")
     batch_name = db.Column(db.String(100), nullable=False)
-    status = db.Column(db.String(50), nullable=False, default="Pending")  # 'Pending', 'Completed'
+    # Location for this batch — e.g. "Ahmedabad" or "Delhi"
+    # Allows multiple batches per day (one per location)
+    location = db.Column(db.String(100), nullable=True, index=True)
+    status = db.Column(db.String(50), nullable=False, default="Pending")  # 'Pending', 'Completed', 'Verified'
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=helpers.get_ist_now,
         nullable=False,
     )
     completed_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Batch Verification — who marked this batch as fully verified and when
+    verified_by = db.Column(
+        db.Integer,
+        db.ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    verified_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         db.UniqueConstraint(
-            "batch_date", "batch_type", name="uq_cycle_count_batch_date_type"
+            "batch_date", "batch_type", "location",
+            name="uq_cycle_count_batch_date_type_location"
         ),
     )
 
-    # Relationship to batch items
+    # Relationships
     items = db.relationship(
         "CycleCountBatchItem",
         back_populates="batch",
         cascade="all, delete-orphan",
     )
+    verified_user = db.relationship("User", foreign_keys=[verified_by])
 
 
 class CycleCountBatchItem(db.Model):
