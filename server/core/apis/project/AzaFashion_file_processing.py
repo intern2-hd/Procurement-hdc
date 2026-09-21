@@ -738,8 +738,8 @@ def generate_aza_excel(user_id, user_role, file_id):
                 "Aza Fashions Private Limited",              # Ship To Name
                 ship_addr1,                                  # Ship Address 1
                 ship_addr2,                                  # Ship Address 2
-                "",                                          # Ship Phone1
-                "",                                          # Ship Email1
+                "9974406267",                                # Ship Phone1
+                "manali@hairdramacompany.com",               # Ship Email1
                 "India",                                     # Ship Country
                 ship_state_name,                             # Ship State
                 file_record.ship_city or "",                 # Ship City

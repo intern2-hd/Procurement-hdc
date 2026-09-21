@@ -35,3 +35,4 @@ export * from "./services/project-house/pendencyServices";
 export { MRDepartmentService } from "./services/procurement/MRDepartmentService";
 export { PurchaseListService } from "./services/procurement/PurchaseListService";
 export { IssueService } from "./services/issueService";
+export { NpdProjectServices } from "./services/product-master/NpdProjectServices";
