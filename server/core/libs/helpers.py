@@ -228,7 +228,7 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         return False
 
 
-def send_warehouse_email(subject, recipients, html=None, body=None):
+def send_warehouse_email(subject, recipients, html=None, body=None, attachments=None):
     """
     Direct email sender for Warehouse module.
     Bypasses permanent recipients and sends ONLY to the provided list.
@@ -247,6 +247,10 @@ def send_warehouse_email(subject, recipients, html=None, body=None):
             msg.html = html
         if body:
             msg.body = body
+
+        if attachments:
+            for att in attachments:
+                msg.attach(att["filename"], att["content_type"], att["data"])
 
         print(f"📧 Sending warehouse-only email to: {recipients}")
         with mail.connect() as conn:
@@ -832,13 +836,13 @@ def send_packaging_stock_journal_email(
 # ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
 
 
-
 ASSEMBLING_VINCULUM_TO = ["utsav@hairdramacompany.com"]
 ASSEMBLING_VINCULUM_CC = ["utsav@hairdramacompany.com"]
 ASSEMBLING_PACKAGING_TO = ["utsav@hairdramacompany.com"]
 ASSEMBLING_PACKAGING_CC = ["utsav@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_TO = ["utsav@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_CC = ["utsav@hairdramacompany.com"]
+
 
 def send_assembling_vinculum_email(
     main_recipients,
@@ -3690,9 +3694,7 @@ def extract_city_state_pincode(address_text):
         # Support both formats:
         #   "Bangalore, Karnataka, 562114"   (comma-separated pincode)
         #   "Bangalore, Karnataka - 562114"  (hyphen before pincode)
-        match = re.search(
-            r"([A-Za-z\s]+),\s*([A-Za-z\s]+)[\s,\-]+(\d{6})", line
-        )
+        match = re.search(r"([A-Za-z\s]+),\s*([A-Za-z\s]+)[\s,\-]+(\d{6})", line)
 
         if match:
 
@@ -3850,7 +3852,16 @@ def extract_swiggy_excel_data(file_url):
                 seen.add(line)
 
         # Stop at lines that begin with metadata tags (GSTIN, PAN, Contact, etc.)
-        TRIM_PREFIXES = ("gstin", "pan", "contact", "gst no", "gst:", "cin", "email", "tel:")
+        TRIM_PREFIXES = (
+            "gstin",
+            "pan",
+            "contact",
+            "gst no",
+            "gst:",
+            "cin",
+            "email",
+            "tel:",
+        )
 
         trimmed_lines = []
         for line in cleaned_lines:
@@ -5575,6 +5586,7 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
 
     # ── Locate wkhtmltoimage binary ──────────────────────────────────────────
     import shutil
+
     wkhtmltoimage_bin = (
         os.getenv("WKHTMLTOIMAGE_PATH")
         or shutil.which("wkhtmltoimage")
@@ -5583,14 +5595,15 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
 
     config = (
         imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
-        if wkhtmltoimage_bin and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        if wkhtmltoimage_bin
+        and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
         else None
     )
 
     options = {
-        "format":                   "png",
-        "width":                    750,
-        "quiet":                    "",
+        "format": "png",
+        "width": 750,
+        "quiet": "",
         "enable-local-file-access": "",
     }
 
@@ -5609,6 +5622,7 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
 
         # Convert PNG to optimized JPEG (WhatsApp template standard)
         from PIL import Image
+
         with Image.open(png_path) as img:
             rgb_img = img.convert("RGB")
             rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
@@ -5621,9 +5635,13 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
             pass
 
         file_size = os.path.getsize(jpeg_path)
-        logging.info(f"Report screenshot converted to JPEG → {jpeg_path} (size: {file_size} bytes)")
+        logging.info(
+            f"Report screenshot converted to JPEG → {jpeg_path} (size: {file_size} bytes)"
+        )
         if file_size < 1000:
-            logging.error(f"Report screenshot is suspiciously small ({file_size} bytes) — wkhtmltoimage/Pillow may have failed silently!")
+            logging.error(
+                f"Report screenshot is suspiciously small ({file_size} bytes) — wkhtmltoimage/Pillow may have failed silently!"
+            )
     except Exception as e:
         for p in (png_path, jpeg_path):
             try:
@@ -5644,8 +5662,10 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
         or os.getenv("RENDER_EXTERNAL_URL")
         or (url_root or "")
     ).rstrip("/")
-    if base_url.startswith("http://") and not ("localhost" in base_url or "127.0.0.1" in base_url):
-        base_url = "https://" + base_url[len("http://"):]
+    if base_url.startswith("http://") and not (
+        "localhost" in base_url or "127.0.0.1" in base_url
+    ):
+        base_url = "https://" + base_url[len("http://") :]
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
@@ -5654,9 +5674,6 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     delete_file_later(img_path, delay=300)
 
     return {"token": token, "path": img_path, "public_url": public_url}
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -5682,18 +5699,18 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
     .hdr-title { font-size: 18px; font-weight: 700; color: #ffffff; margin-bottom: 4px; }
     .hdr-subtitle { font-size: 12px; color: #cbd5e1; line-height: 1.4; }
     .badge-alert { display: inline-block; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 4px; margin-top: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
-    
+
     .bd { padding: 24px; }
-    
+
     /* Overview Card */
     .summary-grid { width: 100%; border-collapse: collapse; margin-bottom: 24px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; }
     .summary-grid td { padding: 12px 14px; vertical-align: top; border-bottom: 1px solid #f1f5f9; font-size: 12.5px; }
     .summary-label { font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
     .summary-val { font-size: 13px; font-weight: 600; color: #0f172a; word-break: break-word; }
     .summary-val.highlight { font-size: 18px; font-weight: 800; color: #4338ca; }
-    
+
     .sec-hdr { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: #475569; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; margin-bottom: 14px; }
-    
+
     /* Items Table Wrapper with Vertical Scroll */
     .table-wrapper {
       width: 100%;
@@ -5710,10 +5727,10 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
     .items-table th { background: #f8fafc; padding: 10px 12px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: #64748b; text-align: left; border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 1; }
     .items-table td { padding: 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; color: #1e293b; }
     .items-table tr:last-child td { border-bottom: none; }
-    
+
     .sku-img { width: 68px; height: 68px; border-radius: 6px; object-fit: cover; border: 1px solid #cbd5e1; display: block; margin: auto; }
     .sku-placeholder { width: 68px; height: 68px; border-radius: 6px; background: #f1f5f9; border: 1px dashed #cbd5e1; display: block; margin: auto; text-align: center; line-height: 68px; font-size: 10px; color: #94a3b8; font-weight: 600; }
-    
+
     .mobile-sku-list { display: none; }
     .sku-mobile-card {
       background: #ffffff;
@@ -5723,10 +5740,10 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
       overflow: hidden;
       box-shadow: 0 1px 3px rgba(0,0,0,0.03);
     }
-    
+
     .btn-container { text-align: center; margin: 24px 0 12px 0; }
     .btn-action { display: inline-block; background: #4f46e5; color: #ffffff !important; padding: 12px 24px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 13px; letter-spacing: .3px; }
-    
+
     .ftr { background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 24px; text-align: center; font-size: 11px; color: #94a3b8; line-height: 1.6; }
     .ftr a { color: #6366f1; text-decoration: none; }
 
@@ -5738,20 +5755,20 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
       .hdr-title { font-size: 16px !important; }
       .hdr-subtitle { font-size: 11.5px !important; }
       .bd { padding: 16px !important; }
-      
+
       .summary-grid, .summary-grid tbody, .summary-grid tr, .summary-grid td { display: block !important; width: 100% !important; box-sizing: border-box !important; }
       .summary-grid td { padding: 10px 12px !important; border-bottom: 1px solid #e2e8f0 !important; }
       .summary-grid tr:last-child td:last-child { border-bottom: none !important; }
       .summary-val.highlight { font-size: 16px !important; }
-      
+
       /* Toggle Desktop Table to Mobile Cards */
       .items-table { display: none !important; }
       .mobile-sku-list { display: block !important; width: 100% !important; padding: 6px 0 !important; }
       .table-wrapper { max-height: 420px !important; overflow-y: auto !important; overflow-x: hidden !important; background: #f8fafc !important; }
-      
+
       .btn-container { margin: 20px 0 8px 0 !important; }
       .btn-action { display: block !important; width: 100% !important; box-sizing: border-box !important; text-align: center !important; padding: 12px !important; font-size: 13px !important; }
-      
+
       .ftr { padding: 14px 16px !important; font-size: 10.5px !important; }
     }
   </style>
@@ -5849,12 +5866,12 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
             <div style="width: 140px; height: 140px; border-radius: 8px; background: #f1f5f9; border: 1px dashed #cbd5e1; display: inline-block; text-align: center; line-height: 140px; font-size: 11px; color: #94a3b8; font-weight: 600;">No Image Available</div>
             {% endif %}
           </div>
-          
+
           <!-- Details Section Below Image -->
           <div style="padding: 12px 14px;">
             <div style="font-weight: 700; color: #0f172a; font-size: 14px; line-height: 1.3;">{{ item.sku_code }}</div>
             <div style="font-size: 12px; color: #64748b; margin-top: 2px; margin-bottom: 10px; line-height: 1.4;">{{ item.sku_name or '-' }}</div>
-            
+
             <table style="width: 100%; border-collapse: collapse; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
               <tr>
                 <td style="padding: 8px 10px; border-right: 1px solid #f1f5f9; width: 30%;">
@@ -5915,4 +5932,3 @@ def send_high_value_po_review_email(recipients, **context):
     with mail.connect() as conn:
         conn.send(msg)
     return True
-

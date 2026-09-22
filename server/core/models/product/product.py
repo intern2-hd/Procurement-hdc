@@ -575,15 +575,18 @@ class Product(db.Model):
         return set(sku for (sku,) in results)
 
     @classmethod
-    def get_bombing_skus(cls):
+    def get_bombing_skus(cls, is_bundle=False):
         """
         Retrieves id, sku, and unit_of_measure of all products.
         This method is specifically for the product bombing feature.
         """
-
-        return db.session.query(
+        query = db.session.query(
             cls.id, cls.sku, cls.name, cls.unit_of_measure, cls.image_url, cls.type
-        ).all()
+        )
+        if is_bundle:
+            query = query.filter(cls.is_product_approved == True)
+
+        return query.all()
 
     @classmethod
     def get_type_by_skus(cls, skus: list[str]) -> dict[str, TypeEnum]:

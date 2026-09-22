@@ -722,7 +722,9 @@ function ProductsPage() {
       setIsLoadingSkus(true);
       try {
         // Call the new service to fetch the data
-        const fetchedSkus = await ProductBomingService.getBomingskus();
+        const fetchedSkus = await ProductBomingService.getBomingskus(
+          formState.is_bundle,
+        );
         setBombingSkus(fetchedSkus);
         setBombingMessage({
           type: "success",
@@ -737,7 +739,7 @@ function ProductsPage() {
     };
 
     loadSkus();
-  }, []);
+  }, [formState.is_bundle]);
 
   const handleBombingFormChange = (key: string, value: any) => {
     setBombingFormState((prev) => ({ ...prev, [key]: value }));
@@ -822,60 +824,34 @@ function ProductsPage() {
 
     setIsSubmitting(true);
     try {
-      // 1. Create the product first to get a product ID
-      const newProduct = await ProductsService.postProductCreate(formState);
+      const newProduct = await ProductsService.postProductCreateFullTransaction(
+        formState,
+        bombingFormState.bombingData || [],
+        selectedImages.current || [],
+      );
       productIdRef.current = newProduct.id;
 
       let successMessage = "Product created successfully";
-
-      // 2. Iterate and save the 'boming data' for each selected SKU.
-      if (productIdRef.current && bombingFormState.bombingData?.length > 0) {
-        // Use Promise.all to save all bombing data entries concurrently
-        // This maps each item in bombingData to an async API call
-        await Promise.all(
-          bombingFormState.bombingData?.map((bomItem: any) =>
-            ProductBomingService.postProductionBoming({
-              product_id: productIdRef.current as number, // Pass the correct product ID
-              skus: bomItem.sku, // Pass the SKU directly as a string
-              unit_of_measure: bomItem.unit_of_measure,
-              quantity: Number(bomItem.quantity),
-
-              image_url: bomItem.image_url, // Pass the image URL if available
-            }),
-          ),
-        );
-        successMessage = "Product and BOM data created successfully";
-        console.log("BOM data saved successfully", bombingFormState.bombingData);
-      }
-
-      // 3. Handle image uploads if they exist.
-      if (productIdRef.current && selectedImages.current.length > 0) {
-        const imageUploadResponse =
-          await ProductsImageService.postProductImageImages(
-            productIdRef.current,
-            selectedImages.current,
-          );
-
-        const uploadedImageUrls = imageUploadResponse.image_urls.join(",");
-
-        console.log("Image upload response:", imageUploadResponse);
-
-        await ProductsService.patchProductEdit({
-          id: productIdRef.current,
-          image_url: uploadedImageUrls,
-        });
-
-        // Update the message to reflect all saved data
+      if (
+        bombingFormState.bombingData?.length > 0 ||
+        selectedImages.current.length > 0
+      ) {
         successMessage = "Product, BOM data, and images created successfully";
       }
 
       setIsSubmitting(false);
       toast.success(successMessage);
 
-      setDialogOpen(false);
+      // setDialogOpen(false); // Invalid call removed
       setFormState(initialFormState);
       selectedImages.current = [];
       setImagePreviews([]);
+      setBombingFormState({
+        selectedSkus: [],
+        quantity: "",
+        unitOfMeasure: "",
+        bombingData: [],
+      });
 
       // Clear cache on create
       queryCache.current = {};
@@ -885,7 +861,9 @@ function ProductsPage() {
       console.error("Error saving product or images:", error);
       let errorMessage = "Failed to save product. Please try again.";
       // Check for the pattern you use in your file upload
-      if (error && error.body && typeof error.body.message === "string") {
+      if (error?.body?.data?.message) {
+        errorMessage = error.body.data.message;
+      } else if (error?.body?.message) {
         errorMessage = error.body.message;
       } else if (
         error &&
@@ -1304,6 +1282,11 @@ function ProductsPage() {
                   )}
                   {activePendingActions.includes("bom") && (
                     <SelectItem value="bom">Bill of Materials (BOM)</SelectItem>
+                  )}
+                  {activePendingActions.includes("packaging_bom") && (
+                    <SelectItem value="packaging_bom">
+                      BOM Packaging Component
+                    </SelectItem>
                   )}
                   {activePendingActions.includes("min_batch") && (
                     <SelectItem value="min_batch">Min Batch Quantity</SelectItem>
