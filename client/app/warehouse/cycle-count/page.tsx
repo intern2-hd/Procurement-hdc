@@ -4,49 +4,12 @@ import React, { useState, useEffect } from "react";
 import { CycleCountService } from "@/middleware/services/warehouse/CycleCountService";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
-import CycleCountDashboardContent from "./CycleCountDashboardContent";
-
-interface Batch {
-  id: number;
-  batch_date: string;
-  batch_name: string;
-  status: string;
-  created_at: string;
-  completed_at: string | null;
-  total_items: number;
-  completed_items: number;
-}
-
-interface BinItem {
-  id: number;
-  bin: string;
-  inv_bucket: string;
-  system_qty: number;
-  physical_qty: number | null;
-  status: string;
-  counted_at: string | null;
-  counted_by: string | null;
-}
-
-interface SkuGroup {
-  sku: string;
-  product_id: number;
-  product_name: string;
-  image_url: string | null;
-  status: string;
-  items: BinItem[];
-}
-
-interface BatchDetails {
-  id: number;
-  batch_date: string;
-  batch_name: string;
-  status: string;
-  created_at: string;
-  completed_at: string | null;
-  skus: SkuGroup[];
-  tab_counts?: Record<string, number>;
-}
+import CycleCountDashboardContent, {
+  Batch,
+  BinItem,
+  SkuGroup,
+  BatchDetails,
+} from "./CycleCountDashboardContent";
 
 export default function CycleCountDashboardPage() {
   const [batches, setBatches] = useState<Batch[]>([]);
@@ -102,7 +65,7 @@ export default function CycleCountDashboardPage() {
 
     setLoadingDetails(true);
     try {
-      let data;
+      let data: any;
       if (tab === "PENDING" || tab === "RECTIFICATION") {
         data = await CycleCountService.getBatchDetails(batchId);
       } else if (tab === "COMPLETED") {
