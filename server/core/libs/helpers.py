@@ -5662,8 +5662,10 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
         or os.getenv("RENDER_EXTERNAL_URL")
         or (url_root or "")
     ).rstrip("/")
-    if base_url.startswith("http://") and not ("localhost" in base_url or "127.0.0.1" in base_url):
-        base_url = "https://" + base_url[len("http://"):]
+    if base_url.startswith("http://") and not (
+        "localhost" in base_url or "127.0.0.1" in base_url
+    ):
+        base_url = "https://" + base_url[len("http://") :]
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
