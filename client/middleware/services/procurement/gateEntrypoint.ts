@@ -59,8 +59,6 @@ export class GateEntryPointService {
     });
   }
 
-
-
   public static getGateEntryByInvoiceUpload(
     page: number,
     limit: number,
@@ -81,7 +79,6 @@ export class GateEntryPointService {
       },
     });
   }
-
 
   public static getGateEntryByChallanUpload(
     page: number,
@@ -217,6 +214,27 @@ export class GateEntryPointService {
       },
     });
   }
+
+  /**
+   * Updates only the owner for a specific gate entry.
+   * @param id The ID of the gate entry
+   * @param owner_id The new owner id
+   * @returns CancelablePromise<any>
+   */
+  public static updateGateEntryOwner(
+    id: number,
+    owner_id: number | null,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/procurement/gate-entry/update-owner/${id}`,
+      body: { owner: owner_id },
+      errors: {
+        404: "Gate entry not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
   /**
    * Fetch dashboard overview data
    * Includes:
@@ -229,9 +247,8 @@ export class GateEntryPointService {
   public static getDashboardOverview(
     startDate?: string,
     endDate?: string,
-    breachedOnly?: boolean
+    breachedOnly?: boolean,
   ): CancelablePromise<any> {
-
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/gate-entry/admin/dashboard/overview",
@@ -345,7 +362,10 @@ export class GateEntryPointService {
     });
   }
 
-  public static QcFinialedBatches(gateEntryId: number, body?: any): CancelablePromise<any> {
+  public static QcFinialedBatches(
+    gateEntryId: number,
+    body?: any,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST", // 🚀 CHANGE THIS FROM "GET" TO "POST"
       url: `/procurement/gate-entry/qc/finalize-gate-entry/${gateEntryId}`,
@@ -433,5 +453,4 @@ export class GateEntryPointService {
       },
     });
   }
-
 }

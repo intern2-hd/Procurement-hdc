@@ -121,6 +121,7 @@ class ProductSchema(ma.SQLAlchemySchema):
     requires_barcode_sku = ma.auto_field()
     requires_dimensions = ma.auto_field()
     has_bom = ma.Method("get_has_bom")
+    has_packaging_bom = ma.Method("get_has_packaging_bom")
     is_bom_approved = ma.auto_field()
 
     def get_has_bom(self, obj):
@@ -128,6 +129,21 @@ class ProductSchema(ma.SQLAlchemySchema):
 
         has_new_bom = BOMMaterial.query.filter_by(parent_id=obj.id).first() is not None
         return has_new_bom
+
+    def get_has_packaging_bom(self, obj):
+        if not obj.is_bundle:
+            return False
+
+        from core.models.product.BOMMaterial import BOMMaterial
+        from core.models.product.product import Product, TypeEnum
+
+        packaging_bom = (
+            BOMMaterial.query.join(Product, BOMMaterial.component_id == Product.id)
+            .filter(BOMMaterial.parent_id == obj.id, Product.type == TypeEnum.packaging)
+            .first()
+        )
+
+        return packaging_bom is not None
 
     def get_image_url(self, obj):
         if not obj.image_url:

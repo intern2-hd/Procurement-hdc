@@ -26,6 +26,9 @@ import {
 } from "@/components/ui/select";
 
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
+import { UsersService } from "@/middleware";
+import { User } from "@/middleware/models/User";
+import { Combobox } from "./ui/combobox";
 
 // ---------------------
 // Zod Schema (Updated)
@@ -36,12 +39,29 @@ const gateEntrySchema = z.object({
   parcel_name: z.string().min(1, "Vendor Name is required"),
   packet_count: z.coerce.number().min(1, "Minimum 1 packet").max(9999),
   bill_no: z.string().min(1, "Bill number is required"),
+  owner: z.string().optional(),
 });
 
 type GateEntryFormType = z.infer<typeof gateEntrySchema>;
 
 export default function EntryForm() {
   const [loading, setLoading] = useState(false);
+  const [users, setUsers] = useState<User[]>([]);
+
+  const fetchUsers = async () => {
+    try {
+      const res = await UsersService.getAllUser();
+      if (res) {
+        setUsers(res);
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  };
+
+  useEffect(() => {
+    fetchUsers();
+  }, []);
 
   // 👉 Modal state
   const [successEntry, setSuccessEntry] = useState<string | null>(null);
@@ -212,6 +232,29 @@ export default function EntryForm() {
                 <FormControl>
                   <Input {...field} placeholder="Enter bill number" />
                 </FormControl>
+                <FormMessage className="text-xs text-red-500" />
+              </FormItem>
+            )}
+          />
+
+          {/* Owner */}
+          <FormField
+            control={form.control}
+            name="owner"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel className="text-sm font-medium">
+                  Owner (Optional)
+                </FormLabel>
+                <Combobox
+                  options={users.map((user) => ({
+                    label: `${user.email.split("@")[0]}`,
+                    value: String(user.id),
+                  }))}
+                  value={field.value || ""}
+                  onChange={field.onChange}
+                  placeholder="Select Owner"
+                />
                 <FormMessage className="text-xs text-red-500" />
               </FormItem>
             )}

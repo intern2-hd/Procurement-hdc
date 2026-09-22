@@ -28,6 +28,8 @@ class GateEntry(db.Model):
     skus = db.Column(db.Text, nullable=True)
     # Name on the parcel
 
+    owner = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
+
     process_type = db.Column(
         db.String(50), nullable=True
     )  # document / free_sample / purchase_goods / job_work

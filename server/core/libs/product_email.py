@@ -32,6 +32,12 @@ def format_creation_time(created_val):
     if not dt:
         return str(created_val)
 
+    # Note: Product timestamps use IST values stored in UTC-tagged timestamptz
+    # columns (via helpers.get_ist_now()). The raw value IS already IST,
+    # so no timezone conversion is needed here.
+    if dt.tzinfo is not None:
+        dt = dt.replace(tzinfo=None)
+
     # Format: 08:10 AM 19th may, 2026
     time_str = dt.strftime("%I:%M %p")
     day = dt.day
@@ -87,6 +93,40 @@ def format_duration(start_dt, end_dt):
         parts.append(f"{hours}h")
     if minutes > 0 or not parts:
         parts.append(f"{minutes}m")
+
+    return " ".join(parts)
+
+
+def format_seconds(total_seconds):
+    if total_seconds is None:
+        return "N/A"
+
+    total_seconds = int(total_seconds)
+    if total_seconds < 0:
+        return "0s"
+
+    days = total_seconds // 86400
+    hours = (total_seconds % 86400) // 3600
+    minutes = (total_seconds % 3600) // 60
+    seconds = total_seconds % 60
+
+    parts = []
+    if days > 0:
+        parts.append(f"{days}d")
+        if hours > 0 or minutes > 0:
+            parts.append(f"{hours}h")
+        if minutes > 0:
+            parts.append(f"{minutes}m")
+    elif hours > 0:
+        parts.append(f"{hours}h")
+        if minutes > 0:
+            parts.append(f"{minutes}m")
+    elif minutes > 0:
+        parts.append(f"{minutes}m")
+        if seconds > 0:
+            parts.append(f"{seconds}s")
+    else:
+        parts.append(f"{seconds}s")
 
     return " ".join(parts)
 
@@ -193,30 +233,6 @@ def get_pending_stage_info(product):
             "Procurement Type"
         ]
 
-    # D. Sourcing (Bhavin Solanki) - Only if "Procured" (ID 2)
-    is_procured = any(
-        pt.id == 2 or (pt.name and pt.name.lower() == "procured")
-        for pt in product.procurement_types
-    )
-    has_vendors = (
-        len(product.preferred_vendor_links) > 0
-        if product.preferred_vendor_links
-        else False
-    )
-    if is_procured:
-        bhavin_pending = []
-        if not product.vendor_lead_time or product.vendor_lead_time <= 0:
-            bhavin_pending.append("Vendor Lead Time")
-        if not product.moq or product.moq <= 0:
-            bhavin_pending.append("MOQ")
-        if not has_vendors:
-            bhavin_pending.append("Preferred Vendor Details")
-        if bhavin_pending:
-            stage2_pending["bhavin.solanki@hairdramacompany.com"] = (
-                stage2_pending.get("bhavin.solanki@hairdramacompany.com", [])
-                + bhavin_pending
-            )
-
     # E. BOM (Creator) - Only if Job-work or In-house (IDs 1, 3)
     is_inhouse_or_jobwork = any(
         pt.id in (1, 3) or (pt.name and pt.name.lower() in ("in-house", "job-work"))
@@ -260,6 +276,23 @@ def get_pending_stage_info(product):
     if not product.min_launch_qty:
         parallel_pending["aarti@hairdramacompany.com"] = ["Min Launch Qty"]
 
+    is_packaging_bom_missing = False
+    if product.is_bundle:
+        has_packaging_bom = (
+            db.session.query(BOMMaterial.id)
+            .join(Product, BOMMaterial.component_id == Product.id)
+            .filter(
+                BOMMaterial.parent_id == product.id, Product.type == TypeEnum.packaging
+            )
+            .first()
+            is not None
+        )
+        if not has_packaging_bom:
+            is_packaging_bom_missing = True
+            parallel_pending["sanket@hairdramacompany.com"] = parallel_pending.get(
+                "sanket@hairdramacompany.com", []
+            ) + ["BOM Packaging Component"]
+
     def merge_parallel(target_dict):
         for k, v in parallel_pending.items():
             target_dict[k] = target_dict.get(k, []) + v
@@ -272,12 +305,18 @@ def get_pending_stage_info(product):
     # --- STAGE 3: Barcode Check ---
     requires_barcode = product.requires_barcode_sku is not False
 
+    stage3_pending = {}
+
     if requires_barcode and (not product.barcode or not product.barcode.strip()):
         barcode_pending = {
             "nagji@hairdramacompany.com": ["Barcode Registration"],
             "tulsiram.prajapat@hairdramacompany.com": ["Barcode Registration"],
         }
-        return 3, merge_parallel(barcode_pending)
+        for k, v in barcode_pending.items():
+            stage3_pending[k] = stage3_pending.get(k, []) + v
+
+    if stage3_pending or is_packaging_bom_missing:
+        return 3, merge_parallel(stage3_pending)
 
     # --- STAGE 4: ERP Integrations (Vinculum & Tally) ---
     erp_pending = {}
@@ -1081,16 +1120,18 @@ def send_product_approval_notification(product_id):
                         "shiva@hairdramacompany.com",
                     ]
 
+                from core.libs import helpers
+
                 # Format creation / approval times
                 created_at_str = format_creation_time(product.created_at)
                 approved_at_str = format_creation_time(
-                    product.approved_at or datetime.datetime.utcnow()
+                    product.approved_at or helpers.get_ist_now_datetime()
                 )
 
                 # Calculate total SLA time taken for approval
                 total_sla_taken = format_duration(
                     product.created_at,
-                    product.approved_at or datetime.datetime.utcnow(),
+                    product.approved_at or helpers.get_ist_now_datetime(),
                 )
 
                 # Fetch creator and approver names
@@ -1134,6 +1175,79 @@ def send_product_approval_notification(product_id):
                             size_name = sz.name or "N/A"
                     except Exception:
                         size_name = str(product.size)
+
+                from core.models.product.approval_event import ProductApprovalEvent
+
+                events = (
+                    ProductApprovalEvent.query.filter_by(product_id=product.id)
+                    .order_by(ProductApprovalEvent.stage.asc())
+                    .all()
+                )
+                timeline_html = """
+                <h3 style="color: #333; margin-top: 30px;">Stage Wise Timeline:</h3>
+                <table style="width: 100%; max-width: 800px; border-collapse: collapse; margin-bottom: 20px;">
+                    <tr>
+                        <th style="padding: 8px; border: 1px solid #ddd; background-color: #f9f9f9; text-align: left;">Stage & Total Time</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; background-color: #f9f9f9; text-align: left;">Fields</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; background-color: #f9f9f9; text-align: left;">Time Taken & Done By</th>
+                    </tr>
+                """
+                if not events:
+                    timeline_html += "<tr><td colspan='3' style='padding: 8px; border: 1px solid #ddd;'>No timeline data available.</td></tr>"
+                else:
+                    stages = {}
+                    for ev in events:
+                        stage_name = (
+                            "Parallel Requirements"
+                            if ev.stage == 0
+                            else f"Stage {ev.stage}"
+                        )
+                        if stage_name not in stages:
+                            stages[stage_name] = {"total_time": 0, "events": []}
+
+                        time_taken = ev.time_taken_seconds or 0
+                        stages[stage_name]["total_time"] = max(
+                            stages[stage_name]["total_time"], time_taken
+                        )
+
+                        user_name = "System"
+                        if ev.action_by_id:
+                            u = User.query.get(ev.action_by_id)
+                            if u:
+                                user_name = u.name or u.email
+
+                        stages[stage_name]["events"].append(
+                            {
+                                "field": ev.field_name.replace("_", " ").title(),
+                                "time": format_seconds(time_taken),
+                                "user": user_name,
+                            }
+                        )
+
+                    for s_name, s_data in stages.items():
+                        total_str = format_seconds(s_data["total_time"])
+                        fields_col = "<br>".join(
+                            [f"• {e['field']}" for e in s_data["events"]]
+                        )
+                        time_user_col = "<br>".join(
+                            [f"{e['time']} (by {e['user']})" for e in s_data["events"]]
+                        )
+
+                        timeline_html += f"""
+                        <tr>
+                            <td style="padding: 8px; border: 1px solid #ddd; vertical-align: top;">
+                                <strong>{s_name}</strong><br>
+                                <span style="color: #2e7d32; font-size: 0.9em; font-weight: bold;">SLA: {total_str}</span>
+                            </td>
+                            <td style="padding: 8px; border: 1px solid #ddd; vertical-align: top;">
+                                {fields_col}
+                            </td>
+                            <td style="padding: 8px; border: 1px solid #ddd; vertical-align: top; color: #555;">
+                                {time_user_col}
+                            </td>
+                        </tr>
+                        """
+                timeline_html += "</table>"
 
                 from core.libs.mr_email import setup_mail
 
@@ -1219,6 +1333,9 @@ def send_product_approval_notification(product_id):
                             <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; color: #2e7d32;">{total_sla_taken}</td>
                         </tr>
                     </table>
+
+                    {timeline_html}
+
                     <br>
                     <p style="font-size: 0.9em; color: #777;">Regards,<br>Procure Portal Team</p>
                 </body>
@@ -1248,30 +1365,32 @@ def send_product_transfer_notification(transferred_skus, user_id=None):
     """
     Sends an email when a product (and its BOM) is transferred from Sample to Commercial.
     """
+
     def thread_task():
         with app.app_context():
             try:
                 from core.libs.mr_email import setup_mail
+
                 # the global import handles User
                 mail = setup_mail()
-                
+
                 # Setup recipients
                 recipients = [
                     "modiutsav2003@gmail.com",
                     "veerendra.kumar@hairdramacompany.com",
                     "preksha@hairdramacompany.com",
-                    "kusum.chauhan@hairdramacompany.com"
+                    "kusum.chauhan@hairdramacompany.com",
                 ]
-                
+
                 if user_id:
                     user = User.query.get(user_id)
                     if user and user.email and user.email not in recipients:
                         recipients.append(user.email)
-                
+
                 # Format the list of transferred SKUs for the email body
-                skus_list_html = "".join([
-                    f"<li>{old} ➔ <b>{new}</b></li>" for old, new in transferred_skus
-                ])
+                skus_list_html = "".join(
+                    [f"<li>{old} ➔ <b>{new}</b></li>" for old, new in transferred_skus]
+                )
 
                 mail_body = f"""
                 <html>

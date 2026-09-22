@@ -219,14 +219,6 @@ export const ProductTable = ({
           )
             stage2Missing.push("Dimensions");
         }
-        if (
-          isProcured &&
-          (!product.vendor_lead_time ||
-            !product.moq ||
-            !product.preferred_vendors ||
-            product.preferred_vendors.length === 0)
-        )
-          stage2Missing.push("Vendor details");
         if (isInHouse && !product.min_batch_qty) stage2Missing.push("Min Batch");
         if (isInHouse && !product.has_bom) stage2Missing.push("BOM");
         if (!product.hsn) stage2Missing.push("HSN");
@@ -235,6 +227,9 @@ export const ProductTable = ({
         if (product.competitor_price == null)
           parallelMissing.push("Competitor Price");
         if (product.min_launch_qty == null) parallelMissing.push("Min Launch Qty");
+        if (product.is_bundle && product.has_packaging_bom === false) {
+          parallelMissing.push("BOM Packaging Component");
+        }
 
         const renderParallelTags = () => {
           return parallelMissing.map((m) => (
@@ -269,6 +264,14 @@ export const ProductTable = ({
               <span className="px-2 py-0.5 bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-400 border border-transparent dark:border-amber-900/50 rounded text-xs whitespace-nowrap">
                 Barcode
               </span>
+              {renderParallelTags()}
+            </div>
+          );
+        }
+
+        if (product.is_bundle && product.has_packaging_bom === false) {
+          return (
+            <div className="flex flex-wrap gap-1 max-w-[200px]">
               {renderParallelTags()}
             </div>
           );
@@ -315,12 +318,14 @@ export const ProductTable = ({
         let slaText = "";
         let isOverdue = false;
         if (!product.is_product_approved && product.created_at) {
-          const start = new Date(product.created_at);
-          // Adjust for database offset only if local IST was stored as UTC without offset
-          const hasTimezone = /([+-]\d{2}:?\d{2}|Z)$/.test(product.created_at);
-          if (!hasTimezone) {
-            start.setTime(start.getTime() - 5.5 * 60 * 60 * 1000);
+          // The database returns an IST time but falsely tagged as UTC.
+          // By stripping the timezone suffix, JS parses it in the user's local timezone (IST).
+          let dateStr = product.created_at;
+          if (!dateStr.includes("T") && dateStr.includes(" ")) {
+            dateStr = dateStr.replace(" ", "T");
           }
+          const rawDateStr = dateStr.replace(/([+-]\d{2}:?\d{2}|Z)$/, "");
+          const start = new Date(rawDateStr);
           const now = new Date();
           const diffInMs = now.getTime() - start.getTime();
 

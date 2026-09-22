@@ -80,10 +80,19 @@ def create(user_id, user_role):
         # =========================================
 
         if parent_product.is_bundle:
+            if not component_product.is_product_approved:
+                return APIResponse.respond(
+                    {
+                        "message": f"Component '{sku}' must be approved to be added to a bundle BOM"
+                    },
+                    400,
+                )
 
             allowed_types = [
                 TypeEnum.finished_goods.value,
                 TypeEnum.packaging.value,
+                TypeEnum.semi_finished.value,
+                TypeEnum.raw_material.value,
             ]
 
             if component_product.type.value not in allowed_types:
@@ -407,6 +416,24 @@ def edit_bombing(user_id, user_role):
             incoming_skus = {
                 item.get("sku") for item in incoming_boming_list if item.get("sku")
             }
+            if incoming_skus:
+                unapproved_skus = (
+                    db.session.query(Product.sku)
+                    .filter(
+                        Product.sku.in_(incoming_skus),
+                        Product.is_product_approved == False,
+                    )
+                    .all()
+                )
+                if unapproved_skus:
+                    unapproved_list = [sku for (sku,) in unapproved_skus]
+                    return APIResponse.respond(
+                        {
+                            "message": f"The following components are not approved and cannot be added to a bundle BOM: {', '.join(unapproved_list)}"
+                        },
+                        400,
+                    )
+
             sku_types = Product.get_type_by_skus(list(incoming_skus))
             for sku in incoming_skus:
                 if not sku_types.get(sku):
@@ -680,11 +707,17 @@ def approve_bom(user_id, user_role, product_id):
         # APPROVE BOM
         # =====================================================
 
-        product.is_bom_approved = True
+        parent_product.is_bom_approved = True
+        parent_product.bom_approved_by = user_id
+        parent_product.bom_approved_at = get_ist_now()
 
-        product.bom_approved_by = user_id
+        # Track approval events before commit to capture history
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
 
-        product.bom_approved_at = get_ist_now()
+            track_product_approval_events(parent_product, user_id)
+        except Exception as track_err:
+            print(f"Tracking error: {str(track_err)}")
 
         db.session.commit()
 
@@ -731,8 +764,9 @@ def get_bombing_skus(user_id, user_role):
     Get all SKUs and their unit of measure for the product bombing feature.
     """
     try:
+        is_bundle = request.args.get("is_bundle", "false").lower() == "true"
         # Call the new class method from the Product model
-        records = Product.get_bombing_skus()
+        records = Product.get_bombing_skus(is_bundle=is_bundle)
 
         # The result from the query is a list of tuples, so we convert it to a list of dictionaries
         sku_list = [

@@ -25,6 +25,8 @@ import { GateEntryPointService } from "@/middleware/services/procurement/gateEnt
 import { UsersService } from "@/middleware";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 import { PurchaseListService } from "@/middleware/services/procurement/PurchaseListService";
+import { MRService } from "@/middleware/services/procurement/MRService";
+import { Combobox } from "./ui/combobox";
 import {
   Loader2,
   Search,
@@ -127,7 +129,8 @@ const POSelect = ({ poList, selectedVendor, onSelectPO, poLoading, isLocked }) =
 
   // Deduplicate: group item-level rows into unique PO entries
   const uniquePOs = useMemo(() => {
-    const normalize = (str?: string) => (str || "").toLowerCase().replace(/[^a-z0-9]/gi, "");
+    const normalize = (str?: string) =>
+      (str || "").toLowerCase().replace(/[^a-z0-9]/gi, "");
     const vendorRows = poList.filter(
       (p) => normalize(p.party_name) === normalize(selectedVendor),
     );
@@ -550,6 +553,19 @@ const InvoiceManagementSection = ({
 // 3. Main Component
 export default function GateEntryBifurcation({ entry }) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
+  const [allUsers, setAllUsers] = useState<any[]>([]);
+
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        const res = await UsersService.getAllUser();
+        setAllUsers(res || []);
+      } catch (err) {
+        console.error("Failed to fetch users", err);
+      }
+    };
+    fetchUsers();
+  }, []);
 
   // Vendor states
   const [vendors, setVendors] = useState<any[]>([]);
@@ -650,6 +666,7 @@ export default function GateEntryBifurcation({ entry }) {
     gateEntryNo: entry?.gate_entry_no || null,
     grn_number: entry?.grn_number || "",
     purchase_booking_number: entry?.purchase_booking_number || "",
+    owner: String(entry?.owner || ""),
   });
 
   const updateField = (key, value) => {
@@ -1016,6 +1033,7 @@ export default function GateEntryBifurcation({ entry }) {
       // 🆕 New fields for cash purchase
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
+      owner: form.owner ? Number(form.owner) : null,
       identified_items: [
         ...verifiedItems.filter((i: any) => !i.__snapshot__),
         {
@@ -1061,8 +1079,17 @@ export default function GateEntryBifurcation({ entry }) {
     }
   };
 
-  const handlePoSelection = (orderNumber) => {
+  const handlePoSelection = async (orderNumber) => {
     updateField("po_number", orderNumber);
+    try {
+      const res = await MRService.getAllMRs(1, 10, orderNumber);
+      const matchingMR = res?.data?.find((mr: any) => mr.po_number === orderNumber);
+      if (matchingMR?.owner) {
+        updateField("owner", String(matchingMR.owner));
+      }
+    } catch (err) {
+      console.error("Failed to fetch MR owner:", err);
+    }
   };
 
   const handleVendorReset = () => {
@@ -1071,6 +1098,28 @@ export default function GateEntryBifurcation({ entry }) {
     updateField("po_number", "");
     setSelectedPurchaseListId(null);
     setInvoiceData([]);
+  };
+
+  const [savingOwner, setSavingOwner] = useState(false);
+
+  const handleSaveOwner = async () => {
+    if (!form.owner) {
+      toast.error("Please select an owner first.");
+      return;
+    }
+    try {
+      setSavingOwner(true);
+      await GateEntryPointService.updateGateEntryOwner(
+        entry.id,
+        Number(form.owner),
+      );
+      toast.success("Owner saved successfully!");
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.body?.message || "Failed to save owner");
+    } finally {
+      setSavingOwner(false);
+    }
   };
 
   const [showGrnUI, setShowGrnUI] = useState(true);
@@ -1295,7 +1344,16 @@ export default function GateEntryBifurcation({ entry }) {
             <strong>Gate-Entry No:</strong> {entry?.gate_entry_no}
           </p>
           <p>
-            <strong>Location:</strong> <span className={`font-semibold ${entry?.location === "Delhi" ? "text-red-600 dark:text-red-400" : "text-emerald-600 dark:text-emerald-400"}`}>{entry?.location || "Ahmedabad"}</span>
+            <strong>Location:</strong>{" "}
+            <span
+              className={`font-semibold ${
+                entry?.location === "Delhi"
+                  ? "text-red-600 dark:text-red-400"
+                  : "text-emerald-600 dark:text-emerald-400"
+              }`}
+            >
+              {entry?.location || "Ahmedabad"}
+            </span>
           </p>
           <p>
             <strong>Name on parcel:</strong> {entry?.parcel_name}
@@ -1309,14 +1367,56 @@ export default function GateEntryBifurcation({ entry }) {
           <p>
             <strong>Process Flow:</strong>{" "}
             {entry?.is_challan_flow ? (
-              <Badge variant="outline" className="bg-orange-50 text-orange-700 border-orange-200 ml-1">Challan Flow</Badge>
+              <Badge
+                variant="outline"
+                className="bg-orange-50 text-orange-700 border-orange-200 ml-1"
+              >
+                Challan Flow
+              </Badge>
             ) : (
-              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 ml-1">Normal (Invoice)</Badge>
+              <Badge
+                variant="outline"
+                className="bg-blue-50 text-blue-700 border-blue-200 ml-1"
+              >
+                Normal (Invoice)
+              </Badge>
             )}
           </p>
         </div>
       </div>
       <hr className="dark:border-gray-700" />
+      {/* OWNER (New) */}
+      <section className="space-y-2">
+        <Label htmlFor="owner">Owner</Label>
+        <div className="flex gap-2">
+          <div className="flex-1">
+            <Combobox
+              options={allUsers.map((u) => ({
+                label: `${u.email?.split("@")[0]}`,
+                value: String(u.id),
+              }))}
+              value={form.owner}
+              onChange={(val) => updateField("owner", val)}
+              placeholder="Select Owner"
+              disabled={
+                Boolean(form.po_number) ||
+                (entry?.status !== "pending_verification" &&
+                  entry?.status !== "received")
+              }
+            />
+          </div>
+          {!form.po_number && entry?.status === "received" && (
+            <Button
+              variant="outline"
+              onClick={handleSaveOwner}
+              disabled={savingOwner}
+              className="bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100 hover:text-emerald-800"
+            >
+              {savingOwner ? "Saving..." : "Save Owner"}
+            </Button>
+          )}
+        </div>
+      </section>
       {/* PROCESS TYPE (Unchanged) */}
       <section className="space-y-2">
         <Label htmlFor="process-type">Parcel Type</Label>
