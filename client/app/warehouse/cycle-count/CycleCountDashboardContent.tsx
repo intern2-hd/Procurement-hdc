@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-interface Batch {
+export interface Batch {
   id: number;
   batch_date: string;
   batch_name: string;
@@ -30,7 +30,7 @@ interface Batch {
   completed_items: number;
 }
 
-interface BinItem {
+export interface BinItem {
   id: number;
   bin: string;
   inv_bucket: string;
@@ -46,7 +46,7 @@ interface BinItem {
   rectified_at: string | null;
 }
 
-interface SkuGroup {
+export interface SkuGroup {
   sku: string;
   product_id: number;
   product_name: string;
@@ -55,7 +55,7 @@ interface SkuGroup {
   items: BinItem[];
 }
 
-interface BatchDetails {
+export interface BatchDetails {
   id: number;
   batch_date: string;
   batch_name: string;
@@ -63,6 +63,7 @@ interface BatchDetails {
   created_at: string;
   completed_at: string | null;
   skus: SkuGroup[];
+  tab_counts?: Record<string, number>;
 }
 
 interface DashboardContentProps {

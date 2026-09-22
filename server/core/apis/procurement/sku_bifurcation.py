@@ -31,6 +31,7 @@ def list_by_mrid(user_id, user_role, mrid):
                         sb.qty,
                         sb.tax,
                         sb.comparative_statement,
+                        COALESCE(sb.remarks, MAX(spb.remarks)) as remarks,
                         MAX(spb.prid) as prid,
                         MAX(spb.rfqid) as rfqid
                     FROM sku_bifurcation sb
@@ -45,7 +46,8 @@ def list_by_mrid(user_id, user_role, mrid):
                         sb.rate,
                         sb.qty,
                         sb.tax,
-                        sb.comparative_statement
+                        sb.comparative_statement,
+                        sb.remarks
                     """
                 ),
                 {"mrid": mrid},
