@@ -185,6 +185,7 @@ const MrSkuBifurcationRowComponent = ({
                             qty: 0,
                             uom: "",
                             rate: 0,
+                            remarks: "",
                           }
                         : row,
                     );
@@ -218,6 +219,7 @@ const MrSkuBifurcationRowComponent = ({
                             qty: 0,
                             uom: "",
                             rate: 0,
+                            remarks: "",
                           }
                         : row,
                     );
@@ -242,6 +244,7 @@ const MrSkuBifurcationRowComponent = ({
                       tax: -1,
                       amount_after_tax: (item.rate ?? 0) * item.qty,
                       comparative_statement: "N/A",
+                      remarks: item.remarks ?? "",
                     };
                   });
 
@@ -306,6 +309,7 @@ const MrSkuBifurcationRowComponent = ({
                     form.setValue(`sku_bifurcation.${index}.sku`, "");
                     form.setValue(`sku_bifurcation.${index}.qty`, 0);
                     form.setValue(`sku_bifurcation.${index}.uom`, "");
+                    form.setValue(`sku_bifurcation.${index}.remarks`, "");
                   }}
                 >
                   <SelectTrigger>
@@ -371,7 +375,13 @@ const MrSkuBifurcationRowComponent = ({
                     selectedPrItem?.qty ?? 0,
                   );
 
-                  // 5. Trigger calculations
+                  // 5. Update Remarks
+                  form.setValue(
+                    `sku_bifurcation.${index}.remarks`,
+                    selectedPrItem?.remarks ?? "",
+                  );
+
+                  // 6. Trigger calculations
                   calculateAmountBeforeTax(index);
                 }}
               >
@@ -630,6 +640,27 @@ const MrSkuBifurcationRowComponent = ({
               <FormLabel className="required">Comparision Study</FormLabel>
               <FormControl>
                 <Input placeholder="Enter Comparision Study" {...field} />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      </div>
+
+      {/* Remarks */}
+      <div className="w-full">
+        <FormField
+          control={form.control}
+          name={`sku_bifurcation.${index}.remarks`}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Remarks</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder="Remarks"
+                  {...field}
+                  value={field.value ?? ""}
+                />
               </FormControl>
               <FormMessage />
             </FormItem>

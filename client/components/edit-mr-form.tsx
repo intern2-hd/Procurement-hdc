@@ -112,6 +112,7 @@ const mrFormSchema = z
           comparative_statement: z
             .string()
             .min(1, "Comparative Statement is required"),
+          remarks: z.string().optional(),
         }),
       )
       .min(1, "At least one row is required"),
@@ -309,6 +310,7 @@ export default function EditMRForm({
     tax: -1,
     amount_after_tax: 0,
     comparative_statement: "",
+    remarks: "",
   };
 
   const defaultExtraChargeItem = {
@@ -1574,6 +1576,28 @@ export default function EditMRForm({
                             placeholder="Enter Comparision Study"
                             disabled={!isEditable}
                             {...field}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Remarks */}
+                <div className="w-full">
+                  <FormField
+                    control={form.control}
+                    name={`sku_bifurcation.${index}.remarks`}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Remarks</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Remarks"
+                            disabled={!isEditable}
+                            {...field}
+                            value={field.value ?? ""}
                           />
                         </FormControl>
                         <FormMessage />

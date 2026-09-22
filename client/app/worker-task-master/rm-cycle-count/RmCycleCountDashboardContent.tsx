@@ -88,7 +88,7 @@ interface DashboardContentProps {
   onRefreshBatches: () => Promise<void>;
   onSelectBatch: (id: number) => Promise<void>;
   onUploadInventory: (file: File) => Promise<void>;
-  onSyncTodayBatch?: (options?: { lookback_days?: number; fallback_all_rm?: boolean }) => Promise<void>;
+  onSyncTodayBatch?: (options?: { lookback_days?: number; fallback_all_rm?: boolean; location?: string }) => Promise<void>;
   onVerifySku: (sku: string, physicalQty: number) => Promise<void>;
   onDownloadBatchExcel?: (batchId: number, batchName: string) => Promise<void>;
   onUploadBatchCounts?: (batchId: number, file: File) => Promise<void>;

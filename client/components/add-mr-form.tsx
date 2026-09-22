@@ -149,6 +149,7 @@ const mrFormSchema = z
           comparative_statement: z
             .string()
             .min(1, "Comparative Statement is required"),
+          remarks: z.string().optional(),
         }),
       )
       .min(1, "At least one row is required"),
@@ -275,6 +276,7 @@ interface AddMRProps {
       qty: number;
       rfqid: number;
       rate: number | null;
+      remarks?: string;
       available_stock?: number;
       drr?: number;
       max_stock?: number;
@@ -368,6 +370,7 @@ export default function AddMRForm({
     tax: -1,
     amount_after_tax: 0,
     comparative_statement: "N/A",
+    remarks: "",
   };
 
   const defaultExtraChargeItem = {
@@ -1502,6 +1505,7 @@ export default function AddMRForm({
                             : undefined,
                           payment_terms: "",
                           comparative_statement: "N/A",
+                          remarks: validPrItem.remarks ?? "",
                         });
                       }
                     }

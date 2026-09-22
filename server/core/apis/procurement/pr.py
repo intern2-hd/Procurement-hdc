@@ -683,6 +683,7 @@ def get_prs_ready_for_mr(user_id, user_role):
                 SkuPRBifurcation.qty,
                 SkuPRBifurcation.rfqid,
                 SkuRFQBifurcation.rate_suggested.label("rate"),
+                SkuPRBifurcation.remarks.label("remarks"),
             )
             .join(SkuPRBifurcation, PR.id == SkuPRBifurcation.prid)
             .join(Product, Product.id == SkuPRBifurcation.skuid)
@@ -733,6 +734,7 @@ def get_prs_ready_for_mr(user_id, user_role):
                     "lead_time": row.lt or 14,
                     "value_tag": row.value_tag,
                     "utilization_tag": row.utilization_tag,
+                    "remarks": row.remarks or "",
                 }
             )
 
