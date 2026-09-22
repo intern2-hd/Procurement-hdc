@@ -201,19 +201,95 @@ def sync_gate_entry_status(entry, user_id):
                 recipients.extend(accounts_team)
             elif entry.status == "processed" and entry.is_grn_required:
                 recipients.extend(grn_team)
+            elif entry.status == "pending_verification":
+                if owner_email:
+                    recipients.append(owner_email)
+                recipients.append("abhishek.chavda@hairdramacompany.com")
 
             if updater_email:
                 recipients.append(updater_email)
 
             if recipients:
                 unique_recipients = list(set(recipients))
-                html_content = generate_gate_status_html(
-                    entry, updater.email if updater else "System"
-                )
+                updater_name = updater.email if updater else "System"
+
+                email_attachments = None
+
+                if entry.status == "pending_verification":
+                    # Fetch PR IDs if possible
+                    pr_ids = []
+                    if linked_mr:
+                        from core.models.procurement.sku_pr_bifurcation import (
+                            SkuPRBifurcation,
+                        )
+
+                        spbs = SkuPRBifurcation.query.filter_by(mrid=linked_mr.id).all()
+                        pr_ids = list(set([str(s.prid) for s in spbs if s.prid]))
+
+                    html_content = generate_gate_entry_received_html(
+                        entry, updater_name, linked_mr, pr_ids
+                    )
+                    mail_subject = (
+                        f"Gate Entry Materials Received against PO: {entry.po_number}"
+                    )
+
+                    # Fetch attachments physically
+                    if entry.po_invoices:
+                        import requests
+                        from core.libs.azure_blob import get_sas_url
+
+                        email_attachments = []
+                        for inv in entry.po_invoices:
+                            if inv.file_url:
+                                try:
+                                    sas_url = get_sas_url(inv.file_url, expiry_hours=1)
+                                    resp = requests.get(sas_url, timeout=10)
+                                    if resp.status_code == 200:
+                                        content_type = resp.headers.get(
+                                            "content-type", "application/octet-stream"
+                                        )
+
+                                        # Ensure filename extension matches the actual file_url extension
+                                        import os
+
+                                        actual_ext = (
+                                            os.path.splitext(inv.file_url)[1]
+                                            if inv.file_url
+                                            else ""
+                                        )
+                                        filename = (
+                                            inv.file_name or f"attachment_{inv.id}"
+                                        )
+                                        name_base, name_ext = os.path.splitext(filename)
+                                        if (
+                                            actual_ext
+                                            and name_ext.lower() != actual_ext.lower()
+                                        ):
+                                            filename = f"{name_base}{actual_ext}"
+
+                                        email_attachments.append(
+                                            {
+                                                "filename": filename,
+                                                "content_type": content_type,
+                                                "data": resp.content,
+                                            }
+                                        )
+                                    else:
+                                        print(
+                                            f"Failed to download attachment {inv.file_name}: {resp.status_code} - URL: {sas_url}"
+                                        )
+                                except Exception as e:
+                                    print(
+                                        f"Error downloading attachment {inv.file_name}: {e}"
+                                    )
+                else:
+                    html_content = generate_gate_status_html(entry, updater_name)
+
                 send_warehouse_email(
                     subject=mail_subject,
                     recipients=unique_recipients,
                     html=html_content,
+                    attachments=email_attachments,
                 )
 
 
@@ -1151,6 +1227,109 @@ def get_invoice_flags(gate_entry_id):
     has_invoice = any(not i.is_challan for i in invoices)
 
     return has_challan, has_invoice
+
+
+def generate_gate_entry_received_html(entry, updated_by_name, linked_mr, pr_ids):
+    pr_text = ", ".join(pr_ids) if pr_ids else "N/A"
+    mr_id_text = str(linked_mr.id) if linked_mr else "N/A"
+
+    from core.models.product.product import Product
+
+    items_html = ""
+    if entry.identified_items and isinstance(entry.identified_items, list):
+        items_html = """
+        <h3 style="color: #2563eb; margin-top: 20px;">Identified Items</h3>
+        <table style="width: 100%; border-collapse: collapse; margin-top: 10px;">
+            <thead>
+                <tr style="background: #f1f5f9;">
+                    <th style="padding: 8px; border: 1px solid #e2e8f0; text-align: left;">Product Name</th>
+                    <th style="padding: 8px; border: 1px solid #e2e8f0; text-align: left;">SKU</th>
+                    <th style="padding: 8px; border: 1px solid #e2e8f0; text-align: left;">Material Type</th>
+                    <th style="padding: 8px; border: 1px solid #e2e8f0; text-align: right;">Quantity</th>
+                </tr>
+            </thead>
+            <tbody>
+        """
+        for item in entry.identified_items:
+            if not isinstance(item, dict) or "__snapshot__" in item:
+                continue
+
+            p_name = item.get("product_name", "N/A")
+            sku = item.get("sku", "N/A")
+            qty = item.get("qty", 0)
+
+            material_type = "N/A"
+            if sku != "N/A":
+                prod = Product.query.filter_by(sku=sku).first()
+                if prod and getattr(prod, "type", None):
+                    # In case prod.type is an Enum, use its value, otherwise string
+                    material_type = (
+                        prod.type.value
+                        if hasattr(prod.type, "value")
+                        else str(prod.type)
+                    )
+
+            items_html += f"""
+                <tr>
+                    <td style="padding: 8px; border: 1px solid #e2e8f0;">{p_name}</td>
+                    <td style="padding: 8px; border: 1px solid #e2e8f0;">{sku}</td>
+                    <td style="padding: 8px; border: 1px solid #e2e8f0;">{material_type}</td>
+                    <td style="padding: 8px; border: 1px solid #e2e8f0; text-align: right;">{qty}</td>
+                </tr>
+            """
+        items_html += "</tbody></table>"
+
+    from core.libs.helpers import get_view_timestamp
+
+    entry_time = get_view_timestamp(entry.in_time) if entry.in_time else "N/A"
+
+    return f"""
+    <html>
+    <body style="font-family: sans-serif; color: #1e293b; line-height: 1.6;">
+        <div style="max-width: 600px; border: 1px solid #e2e8f0; padding: 20px; border-radius: 8px;">
+            <h2 style="color: #2563eb; margin-top: 0;">Gate Entry Materials Received</h2>
+            <p>Gate entry has happened against <b>PO #{entry.po_number}</b>.</p>
+
+            <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b; width: 30%;">Gate Entry No.</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{entry.gate_entry_no or 'N/A'}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b; width: 30%;">PO Number</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{entry.po_number}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">MR ID</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{mr_id_text}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">PR ID(s)</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{pr_text}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Vendor</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; font-weight: bold;">{entry.vendor_name or 'N/A'}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Time of Entry</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9;">{entry_time}</td>
+                </tr>
+                <tr>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9; color: #64748b;">Updated By</td>
+                    <td style="padding: 8px; border-bottom: 1px solid #f1f5f9;">{updated_by_name}</td>
+                </tr>
+            </table>
+
+            {items_html}
+
+            <p style="margin-top: 25px; font-size: 13px; color: #ef4444; font-weight: bold;">
+                Please verify the details in the procur App.
+            </p>
+        </div>
+    </body>
+    </html>
+    """
 
 
 def generate_gate_status_html(entry, updated_by_name):
