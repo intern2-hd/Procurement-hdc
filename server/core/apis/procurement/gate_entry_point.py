@@ -317,6 +317,7 @@ def serialize_gate_entry(g):
         "in_time": g.in_time.isoformat() if g.in_time else None,
         "created_at": g.created_at.isoformat(),
         "updated_at": g.updated_at.isoformat(),
+        "owner": g.owner,
         "document_remarks": g.document_remarks,
         "process_type": g.process_type,
         "remarks": g.remarks,
@@ -355,6 +356,7 @@ def create_gate_entry(user_id, user_role):
         packet_count = data.get("packet_count")
         bill_no = data.get("bill_no")
         po_number = data.get("po_number")
+        owner_id = data.get("owner")
 
         if not parcel_name:
             return APIResponse.respond({"message": "Vendor Name is required"}, 400)
@@ -383,6 +385,7 @@ def create_gate_entry(user_id, user_role):
             no_of_packets=packet_count,
             bill_no=bill_no,
             po_number=po_number,
+            owner=owner_id if owner_id else None,
             status="received",
             created_by=user_id,
             updated_by=user_id,
@@ -1085,6 +1088,7 @@ def gate_entry_detail(user_id, user_role, id):
             "in_time": gate_entry.in_time.isoformat() if gate_entry.in_time else None,
             "created_at": gate_entry.created_at,
             "updated_at": gate_entry.updated_at,
+            "owner": gate_entry.owner,
             "document_remarks": gate_entry.document_remarks,
             "process_type": gate_entry.process_type,
             "remarks": gate_entry.remarks,
@@ -1208,6 +1212,8 @@ def update_gate_entry_status(user_id, user_role, id):
 
         is_verified = gate_data.get("is_physical_invoice_checked", False)
 
+        owner_id = gate_data.get("owner")
+
         is_grn_required_val = gate_data.get("is_grn_required")
 
         is_qc_required_val = gate_data.get("is_qc_required")
@@ -1321,6 +1327,8 @@ def update_gate_entry_status(user_id, user_role, id):
         # Common fields update
         # -------------------------
         entry.updated_by = user_id
+        if owner_id:
+            entry.owner = owner_id
 
         if is_grn_required_val is not None:
             # Only update timestamp if it wasn't set before or if value changed
@@ -1438,6 +1446,32 @@ def update_gate_entry_status(user_id, user_role, id):
         db.session.rollback()
         print("Error:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
+    "/update-owner/<int:id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_owner(user_id, user_role, id):
+    """Update just the owner for a gate entry."""
+    try:
+        data = request.get_json() or {}
+        owner_id = data.get("owner")
+
+        entry = GateEntry.query.filter_by(id=id).first()
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+
+        entry.owner = owner_id if owner_id else None
+        entry.updated_by = user_id
+
+        db.session.commit()
+        return {"message": "Owner updated successfully"}, 200
+
+    except Exception as e:
+        print("Error updating owner:", e)
+        return {"message": "An error occurred"}, 500
 
 
 @gate_entry_resource.route(
@@ -2892,9 +2926,15 @@ def save_batch_items(user_id, user_role):
             entry = GateEntry.query.get(batch.gate_entry_id)
             if entry and entry.material_type:
                 email_mapping = {
-                    "1": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
+                    "1": [
+                        "sabina.shaikh@hairdramacompany.com",
+                        "utsav@hairdramacompany.com",
+                    ],
                     "2": ["inv.ahmd@hairdramacompany.com"],
-                    "3": ["sabina.shaikh@hairdramacompany.com","utsav@hairdramacompany.com"],
+                    "3": [
+                        "sabina.shaikh@hairdramacompany.com",
+                        "utsav@hairdramacompany.com",
+                    ],
                     "4": ["inv.ahmd@hairdramacompany.com"],
                     "5": ["nagji@hairdramacompany.com"],
                 }

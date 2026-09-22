@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -29,7 +29,15 @@ import { DialogFooter, DialogHeader } from "./ui/dialog";
 import { Textarea } from "./ui/textarea";
 import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
 import { toast } from "sonner";
-import { Activity, ShieldAlert, CheckCircle2, XCircle, Clock, ExternalLink, Loader2 } from "lucide-react";
+import {
+  Activity,
+  ShieldAlert,
+  CheckCircle2,
+  XCircle,
+  Clock,
+  ExternalLink,
+  Loader2,
+} from "lucide-react";
 
 type GateEntry = {
   id: number;
@@ -67,6 +75,7 @@ type GateEntry = {
   review_note?: string;
   gate_entry_id?: number;
   grn_qty?: number;
+  owner?: string | number;
 };
 
 export default function GateEntryList({
@@ -134,13 +143,40 @@ export default function GateEntryList({
   const [reviewNote, setReviewNote] = useState("");
   const [isActioning, setIsActioning] = useState(false);
 
+  // Users mapping for owner display
+  const [userMap, setUserMap] = useState<Record<string, string>>({});
+
+  // Fetch users for mapping
+  useEffect(() => {
+    const fetchUsers = async () => {
+      try {
+        const { UsersService } = await import("@/middleware");
+        const res = await UsersService.getAllUser();
+        if (res) {
+          const map: Record<string, string> = {};
+          res.forEach((u: any) => {
+            if (u.id && u.email) {
+              map[String(u.id)] = `${u.email.split("@")[0]}`;
+            }
+          });
+          setUserMap(map);
+        }
+      } catch (err) {
+        console.error("Failed to load users for owner mapping:", err);
+      }
+    };
+    fetchUsers();
+  }, []);
+
   const handleOpenReview = async (entry: any) => {
     setReviewDetail(null);
     setReviewNote("");
     setIsReviewModalOpen(true);
     setReviewLoading(true);
     try {
-      const res = await GateEntryPointService.getQcReviewDetail(entry.gate_entry_id || entry.id);
+      const res = await GateEntryPointService.getQcReviewDetail(
+        entry.gate_entry_id || entry.id,
+      );
       setReviewDetail(res?.data || res);
     } catch (err) {
       toast.error("Failed to load review details");
@@ -234,7 +270,7 @@ export default function GateEntryList({
     pbNumber && String(pbNumber).trim() !== "" ? "✔" : "✖";
 
   // number of table columns (keep in sync)
-  const COLUMN_COUNT = 15;
+  const COLUMN_COUNT = 16; // Incremented by 1 for Owner column
 
   return (
     <div className="p-4 sm:p-6">
@@ -394,6 +430,7 @@ export default function GateEntryList({
               <TableRow>
                 <TableHead>Gate-Entry No</TableHead>
                 <TableHead>Received Date</TableHead>
+                <TableHead>Owner</TableHead>
                 <TableHead>Inward-Type</TableHead>
                 <TableHead>Vendor Name</TableHead>
                 <TableHead>Name on Parcel</TableHead>
@@ -415,11 +452,13 @@ export default function GateEntryList({
             {isLoading ? (
               [...Array(6)].map((_, i) => (
                 <TableRow key={i}>
-                  {[...Array(activeTab === "qc-review" ? 9 : COLUMN_COUNT)].map((_, j) => (
-                    <TableCell key={j}>
-                      <Skeleton className="h-5 w-full max-w-[120px]" />
-                    </TableCell>
-                  ))}
+                  {[...Array(activeTab === "qc-review" ? 9 : COLUMN_COUNT)].map(
+                    (_, j) => (
+                      <TableCell key={j}>
+                        <Skeleton className="h-5 w-full max-w-[120px]" />
+                      </TableCell>
+                    ),
+                  )}
                 </TableRow>
               ))
             ) : activeTab === "qc-review" ? (
@@ -430,10 +469,16 @@ export default function GateEntryList({
                     className="cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800"
                     onClick={() => handleOpenReview(e)}
                   >
-                    <TableCell className="font-semibold">{e.gate_entry_no}</TableCell>
+                    <TableCell className="font-semibold">
+                      {e.gate_entry_no}
+                    </TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
-                    <TableCell className="font-semibold text-blue-600">{e.grn_qty || e.total_grn_qty || 0}</TableCell>
-                    <TableCell className="font-semibold text-red-600">{e.failed_qty ?? "—"}</TableCell>
+                    <TableCell className="font-semibold text-blue-600">
+                      {e.grn_qty || e.total_grn_qty || 0}
+                    </TableCell>
+                    <TableCell className="font-semibold text-red-600">
+                      {e.failed_qty ?? "—"}
+                    </TableCell>
                     <TableCell>
                       <span className="font-bold text-red-700 bg-red-50 dark:bg-red-950/20 px-2.5 py-1 rounded text-center inline-block text-xs">
                         {e.failure_rate != null ? `${e.failure_rate}%` : "—"}
@@ -447,24 +492,24 @@ export default function GateEntryList({
                           e.status === "reviewed"
                             ? "bg-emerald-100 text-emerald-800"
                             : e.status === "rejected"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-amber-100 text-amber-800"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-amber-100 text-amber-800"
                         }`}
                       >
                         {e.status === "reviewed"
                           ? "Approved"
                           : e.status === "rejected"
-                          ? "Rejected"
-                          : "Pending Review"}
+                            ? "Rejected"
+                            : "Pending Review"}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button 
-                        size="sm" 
+                      <Button
+                        size="sm"
                         className="bg-slate-900 text-white rounded-xl text-[10px] font-black uppercase tracking-wider px-4"
-                        onClick={(event) => { 
-                          event.stopPropagation(); 
-                          handleOpenReview(e); 
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleOpenReview(e);
                         }}
                       >
                         Review
@@ -474,7 +519,10 @@ export default function GateEntryList({
                 ))}
                 {filteredEntries.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-6 text-gray-500">
+                    <TableCell
+                      colSpan={9}
+                      className="text-center py-6 text-gray-500"
+                    >
                       No QC reviews found
                     </TableCell>
                   </TableRow>
@@ -486,7 +534,8 @@ export default function GateEntryList({
                   <TableRow
                     key={e.id}
                     className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${
-                      e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                      e.status === "qc_receipient_pending" ||
+                      e.status === "pending_receipt_approval"
                         ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
                         : ""
                     }`}
@@ -494,6 +543,9 @@ export default function GateEntryList({
                   >
                     <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
+                    <TableCell className="font-semibold text-blue-700">
+                      {e.owner ? userMap[String(e.owner)] || e.owner : "—"}
+                    </TableCell>
                     <TableCell>{e.process_type}</TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
                     <TableCell>{e.parcel_name || "—"}</TableCell>
@@ -537,35 +589,46 @@ export default function GateEntryList({
                     </TableCell>
                     <TableCell
                       title={
-                        e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval"
+                        e.status === "qc_receipient_pending" ||
+                        e.status === "pending_receipt_approval"
                           ? "Pending Batch Approval"
                           : e.qc_completed
-                          ? "QC Completed"
-                          : "QC Pending"
+                            ? "QC Completed"
+                            : "QC Pending"
                       }
                     >
                       <div className="flex flex-col items-center gap-1">
-                        {(e.status === "qc_receipient_pending" || e.status === "pending_receipt_approval") ? (
-                           <>
-                             <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
-                               WAITING OWNER
-                             </span>
-                             {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && (
-                               <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Time taken for owner receipt">
-                                 {e.timing.owner_receipt}
-                               </span>
-                             )}
-                           </>
+                        {e.status === "qc_receipient_pending" ||
+                        e.status === "pending_receipt_approval" ? (
+                          <>
+                            <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
+                              WAITING OWNER
+                            </span>
+                            {e.timing?.owner_receipt &&
+                              e.timing.owner_receipt !== "N/A" && (
+                                <span
+                                  className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5"
+                                  title="Time taken for owner receipt"
+                                >
+                                  {e.timing.owner_receipt}
+                                </span>
+                              )}
+                          </>
                         ) : !e.is_qc_required ? (
                           <>
                             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
                               Skipped
                             </span>
-                            {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && e.timing.owner_receipt !== "Waiting" && (
-                              <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Owner Receipt SLA">
-                                {e.timing.owner_receipt}
-                              </span>
-                            )}
+                            {e.timing?.owner_receipt &&
+                              e.timing.owner_receipt !== "N/A" &&
+                              e.timing.owner_receipt !== "Waiting" && (
+                                <span
+                                  className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5"
+                                  title="Owner Receipt SLA"
+                                >
+                                  {e.timing.owner_receipt}
+                                </span>
+                              )}
                           </>
                         ) : (
                           <>
@@ -578,14 +641,22 @@ export default function GateEntryList({
                             >
                               {e.qc_completed ? "✔" : "✖"}
                             </span>
-                            <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded" title="QC SLA">
+                            <span
+                              className="text-[10px] font-bold text-emerald-600 bg-emerald-50 px-1.5 rounded"
+                              title="QC SLA"
+                            >
                               {e.timing?.qc}
                             </span>
-                            {e.timing?.owner_receipt && e.timing.owner_receipt !== "N/A" && e.timing.owner_receipt !== "Waiting" && (
-                              <span className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5" title="Owner Receipt SLA">
-                                {e.timing.owner_receipt}
-                              </span>
-                            )}
+                            {e.timing?.owner_receipt &&
+                              e.timing.owner_receipt !== "N/A" &&
+                              e.timing.owner_receipt !== "Waiting" && (
+                                <span
+                                  className="text-[10px] font-bold text-orange-600 bg-orange-50 px-1.5 rounded mt-0.5"
+                                  title="Owner Receipt SLA"
+                                >
+                                  {e.timing.owner_receipt}
+                                </span>
+                              )}
                           </>
                         )}
                       </div>
@@ -696,7 +767,9 @@ export default function GateEntryList({
         <Dialog open={isReviewModalOpen} onOpenChange={setIsReviewModalOpen}>
           <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto bg-white p-6 rounded-[2.5rem] shadow-2xl">
             <DialogHeader className="mb-4">
-              <DialogTitle className="text-2xl font-black text-slate-900 uppercase tracking-tighter">QC Review Details</DialogTitle>
+              <DialogTitle className="text-2xl font-black text-slate-900 uppercase tracking-tighter">
+                QC Review Details
+              </DialogTitle>
               <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
                 Gate Entry: {reviewDetail?.gate_entry_no || "—"}
               </p>
@@ -705,60 +778,102 @@ export default function GateEntryList({
             {reviewLoading ? (
               <div className="flex flex-col items-center justify-center py-12">
                 <Loader2 className="animate-spin text-blue-600 mb-2" size={32} />
-                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Syncing Review Details...</p>
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                  Syncing Review Details...
+                </p>
               </div>
             ) : reviewDetail ? (
               <div className="space-y-6">
                 {/* Summary Metrics */}
                 <div className="grid grid-cols-4 gap-4 bg-slate-50 dark:bg-slate-800 p-4 rounded-3xl border border-slate-100">
                   <div className="text-center font-semibold">
-                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">GRN Qty</p>
-                    <p className="text-lg font-black text-slate-800">{reviewDetail.total_grn_qty}</p>
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">
+                      GRN Qty
+                    </p>
+                    <p className="text-lg font-black text-slate-800">
+                      {reviewDetail.total_grn_qty}
+                    </p>
                   </div>
                   <div className="text-center border-l border-slate-200">
-                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Passed</p>
-                    <p className="text-lg font-black text-emerald-600">{reviewDetail.passed_qty}</p>
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">
+                      Passed
+                    </p>
+                    <p className="text-lg font-black text-emerald-600">
+                      {reviewDetail.passed_qty}
+                    </p>
                   </div>
                   <div className="text-center border-l border-slate-200">
-                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Failed</p>
-                    <p className="text-lg font-black text-red-500">{reviewDetail.failed_qty}</p>
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">
+                      Failed
+                    </p>
+                    <p className="text-lg font-black text-red-500">
+                      {reviewDetail.failed_qty}
+                    </p>
                   </div>
                   <div className="text-center border-l border-slate-200">
-                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">Failure %</p>
-                    <p className="text-lg font-black text-red-600">{reviewDetail.failure_rate}%</p>
+                    <p className="text-[8px] font-black text-slate-400 uppercase mb-1">
+                      Failure %
+                    </p>
+                    <p className="text-lg font-black text-red-600">
+                      {reviewDetail.failure_rate}%
+                    </p>
                   </div>
                 </div>
 
                 {/* Submitter Info */}
                 <div className="grid grid-cols-2 gap-4 text-xs">
                   <div>
-                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Vendor</span>
-                    <span className="font-black text-slate-800">{reviewDetail.vendor_name}</span>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">
+                      Vendor
+                    </span>
+                    <span className="font-black text-slate-800">
+                      {reviewDetail.vendor_name}
+                    </span>
                   </div>
                   <div>
-                    <span className="font-bold text-slate-400 uppercase block text-[9px]">PO Number</span>
-                    <span className="font-black text-slate-800">{reviewDetail.po_number}</span>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">
+                      PO Number
+                    </span>
+                    <span className="font-black text-slate-800">
+                      {reviewDetail.po_number}
+                    </span>
                   </div>
                   <div>
-                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Submitted By</span>
-                    <span className="font-bold text-slate-700">{reviewDetail.submitted_by_name}</span>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">
+                      Submitted By
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      {reviewDetail.submitted_by_name}
+                    </span>
                   </div>
                   <div>
-                    <span className="font-bold text-slate-400 uppercase block text-[9px]">Submitted At</span>
-                    <span className="font-bold text-slate-700">{formatDateGlobal(reviewDetail.submitted_at)}</span>
+                    <span className="font-bold text-slate-400 uppercase block text-[9px]">
+                      Submitted At
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      {formatDateGlobal(reviewDetail.submitted_at)}
+                    </span>
                   </div>
                 </div>
 
                 {/* Reasons and Remarks */}
                 <div className="space-y-2 border-t border-slate-100 pt-4">
                   <div>
-                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Failure Reason</span>
-                    <p className="bg-red-50 text-red-900 p-3 rounded-2xl font-semibold text-xs border border-red-100">{reviewDetail.reason}</p>
+                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">
+                      Failure Reason
+                    </span>
+                    <p className="bg-red-50 text-red-900 p-3 rounded-2xl font-semibold text-xs border border-red-100">
+                      {reviewDetail.reason}
+                    </p>
                   </div>
                   {reviewDetail.remarks && (
                     <div>
-                      <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Remarks</span>
-                      <p className="bg-slate-50 text-slate-800 p-3 rounded-2xl text-xs font-semibold">{reviewDetail.remarks}</p>
+                      <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">
+                        Remarks
+                      </span>
+                      <p className="bg-slate-50 text-slate-800 p-3 rounded-2xl text-xs font-semibold">
+                        {reviewDetail.remarks}
+                      </p>
                     </div>
                   )}
                 </div>
@@ -766,11 +881,23 @@ export default function GateEntryList({
                 {/* Uploaded Images */}
                 {reviewDetail.images && reviewDetail.images.length > 0 && (
                   <div className="border-t border-slate-100 pt-4">
-                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block mb-2">Evidence Images</span>
+                    <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider block mb-2">
+                      Evidence Images
+                    </span>
                     <div className="grid grid-cols-4 gap-2">
                       {reviewDetail.images.map((img: string, idx: number) => (
-                        <a key={idx} href={img} target="_blank" rel="noopener noreferrer" className="relative group block aspect-square rounded-2xl overflow-hidden bg-slate-50 border border-slate-200">
-                          <img src={img} alt={`QC Evid ${idx + 1}`} className="object-cover w-full h-full group-hover:scale-110 transition duration-300" />
+                        <a
+                          key={idx}
+                          href={img}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="relative group block aspect-square rounded-2xl overflow-hidden bg-slate-50 border border-slate-200"
+                        >
+                          <img
+                            src={img}
+                            alt={`QC Evid ${idx + 1}`}
+                            className="object-cover w-full h-full group-hover:scale-110 transition duration-300"
+                          />
                           <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
                             <ExternalLink size={16} className="text-white" />
                           </div>
@@ -785,7 +912,9 @@ export default function GateEntryList({
                   {reviewDetail.status === "pending_review" ? (
                     <>
                       <div className="space-y-1">
-                        <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">Review Note / Remarks</span>
+                        <span className="font-black text-[10px] text-slate-400 uppercase tracking-wider">
+                          Review Note / Remarks
+                        </span>
                         <Textarea
                           placeholder="Provide audit decision reason..."
                           value={reviewNote}
@@ -814,23 +943,45 @@ export default function GateEntryList({
                   ) : (
                     <div className="bg-slate-50 p-4 rounded-3xl space-y-2 border border-slate-100 text-xs font-semibold font-semibold">
                       <div className="flex justify-between items-center">
-                        <span className="font-black text-[10px] text-slate-400 uppercase">Audit Result</span>
-                        <span className={`font-black uppercase tracking-wider text-[10px] ${reviewDetail.status === "reviewed" ? "text-emerald-600" : "text-red-600"}`}>
-                          {reviewDetail.status === "reviewed" ? "Approved" : "Rejected"}
+                        <span className="font-black text-[10px] text-slate-400 uppercase">
+                          Audit Result
+                        </span>
+                        <span
+                          className={`font-black uppercase tracking-wider text-[10px] ${
+                            reviewDetail.status === "reviewed"
+                              ? "text-emerald-600"
+                              : "text-red-600"
+                          }`}
+                        >
+                          {reviewDetail.status === "reviewed"
+                            ? "Approved"
+                            : "Rejected"}
                         </span>
                       </div>
                       <div>
-                        <span className="font-bold text-slate-400 block text-[9px] uppercase">Reviewed By</span>
-                        <span className="font-black text-slate-700">{reviewDetail.reviewed_by_name || "—"}</span>
+                        <span className="font-bold text-slate-400 block text-[9px] uppercase">
+                          Reviewed By
+                        </span>
+                        <span className="font-black text-slate-700">
+                          {reviewDetail.reviewed_by_name || "—"}
+                        </span>
                       </div>
                       <div>
-                        <span className="font-bold text-slate-400 block text-[9px] uppercase">Reviewed At</span>
-                        <span className="font-bold text-slate-600">{formatDateGlobal(reviewDetail.reviewed_at)}</span>
+                        <span className="font-bold text-slate-400 block text-[9px] uppercase">
+                          Reviewed At
+                        </span>
+                        <span className="font-bold text-slate-600">
+                          {formatDateGlobal(reviewDetail.reviewed_at)}
+                        </span>
                       </div>
                       {reviewDetail.review_note && (
                         <div>
-                          <span className="font-bold text-slate-400 block text-[9px] uppercase">Review Note</span>
-                          <span className="font-medium text-slate-800">{reviewDetail.review_note}</span>
+                          <span className="font-bold text-slate-400 block text-[9px] uppercase">
+                            Review Note
+                          </span>
+                          <span className="font-medium text-slate-800">
+                            {reviewDetail.review_note}
+                          </span>
                         </div>
                       )}
                     </div>
@@ -858,8 +1009,8 @@ export default function GateEntryList({
                 </div>
               </div>
             ))
-          : activeTab === "qc-review" ? (
-              filteredEntries.map((e) => (
+          : activeTab === "qc-review"
+            ? filteredEntries.map((e) => (
                 <div
                   key={e.id}
                   className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
@@ -869,7 +1020,9 @@ export default function GateEntryList({
                 >
                   <div className="flex justify-between">
                     <div>
-                      <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">Gate Entry</div>
+                      <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+                        Gate Entry
+                      </div>
                       <div className="font-bold text-base">{e.gate_entry_no}</div>
                     </div>
                     <div>
@@ -878,27 +1031,49 @@ export default function GateEntryList({
                           e.status === "reviewed"
                             ? "bg-emerald-100 text-emerald-800"
                             : e.status === "rejected"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-amber-100 text-amber-800"
+                              ? "bg-red-100 text-red-800"
+                              : "bg-amber-100 text-amber-800"
                         }`}
                       >
                         {e.status === "reviewed"
                           ? "Approved"
                           : e.status === "rejected"
-                          ? "Rejected"
-                          : "Pending"}
+                            ? "Rejected"
+                            : "Pending"}
                       </span>
                     </div>
                   </div>
                   <div className="mt-2 text-xs space-y-1 font-semibold text-slate-700">
-                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Vendor:</span> {e.vendor_name || "—"}</div>
-                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Failure Rate:</span> <span className="font-bold text-red-600">{e.failure_rate}%</span></div>
-                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Failed Qty:</span> {e.failed_qty}</div>
-                    <div><span className="text-slate-400 font-black uppercase text-[9px]">Submitted:</span> {formatDateGlobal(e.submitted_at)}</div>
+                    <div>
+                      <span className="text-slate-400 font-black uppercase text-[9px]">
+                        Vendor:
+                      </span>{" "}
+                      {e.vendor_name || "—"}
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-black uppercase text-[9px]">
+                        Failure Rate:
+                      </span>{" "}
+                      <span className="font-bold text-red-600">
+                        {e.failure_rate}%
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-black uppercase text-[9px]">
+                        Failed Qty:
+                      </span>{" "}
+                      {e.failed_qty}
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-black uppercase text-[9px]">
+                        Submitted:
+                      </span>{" "}
+                      {formatDateGlobal(e.submitted_at)}
+                    </div>
                   </div>
                 </div>
               ))
-            ) : filteredEntries.map((e) => (
+            : filteredEntries.map((e) => (
                 <div
                   key={e.id}
                   className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
@@ -906,92 +1081,92 @@ export default function GateEntryList({
                   role="button"
                   tabIndex={0}
                 >
-                <div className="flex justify-between">
-                  <div>
-                    <div className="text-sm text-muted-foreground">Entry</div>
-                    <div className="font-semibold text-lg">{e.gate_entry_no}</div>
-                  </div>
-
-                  <div className="text-xs text-gray-500">
-                    {formatDateGlobal(e.created_at)}
-                  </div>
-                </div>
-                <div className="mt-2">
-                  <div className="text-sm text-muted-foreground">Inward-Type</div>
-                  <div className="font-semibold text-base">{e.process_type}</div>
-                </div>
-
-                <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
-                  <div>
-                    <span className="font-semibold">Vendor:</span>{" "}
-                    {e.vendor_name || "—"}
-                  </div>
-                  <div>
-                    <span className="font-semibold">Name on parcel:</span>{" "}
-                    {e.parcel_name || "—"}
-                  </div>
-
-                  <div className="flex items-center justify-between mt-2">
+                  <div className="flex justify-between">
                     <div>
-                      <div>
-                        <span className="font-semibold">PO No:</span>{" "}
-                        {e.po_number || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Grn No:</span>{" "}
-                        {e.grn_number || "—"}
-                      </div>
-                      <div>
-                        <span className="font-semibold">Pb No:</span>{" "}
-                        {e.purchase_booking_number || "—"}
-                      </div>
+                      <div className="text-sm text-muted-foreground">Entry</div>
+                      <div className="font-semibold text-lg">{e.gate_entry_no}</div>
                     </div>
 
-                    <div className="flex flex-col items-end space-y-1">
-                      <div>
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.po_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
-                          }`}
-                        >
-                          {poUploadedIndicator(e.po_number)}
-                        </span>
-                      </div>
-                      <div>
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
-                          }`}
-                        >
-                          {grnUploadedIndicator(e.grn_number)}
-                        </span>
-                      </div>
-
-                      <div>
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.purchase_booking_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
-                          }`}
-                        >
-                          {pbUploadedIndicator(e.purchase_booking_number)}
-                        </span>
-                      </div>
+                    <div className="text-xs text-gray-500">
+                      {formatDateGlobal(e.created_at)}
                     </div>
                   </div>
-
                   <div className="mt-2">
-                    <span className="font-semibold">Remarks:</span>{" "}
-                    {e.remarks || e.document_remarks || "—"}
+                    <div className="text-sm text-muted-foreground">Inward-Type</div>
+                    <div className="font-semibold text-base">{e.process_type}</div>
+                  </div>
+
+                  <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
+                    <div>
+                      <span className="font-semibold">Vendor:</span>{" "}
+                      {e.vendor_name || "—"}
+                    </div>
+                    <div>
+                      <span className="font-semibold">Name on parcel:</span>{" "}
+                      {e.parcel_name || "—"}
+                    </div>
+
+                    <div className="flex items-center justify-between mt-2">
+                      <div>
+                        <div>
+                          <span className="font-semibold">PO No:</span>{" "}
+                          {e.po_number || "—"}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Grn No:</span>{" "}
+                          {e.grn_number || "—"}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Pb No:</span>{" "}
+                          {e.purchase_booking_number || "—"}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-end space-y-1">
+                        <div>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                              e.po_number
+                                ? "bg-green-100 text-green-800"
+                                : "bg-red-100 text-red-800"
+                            }`}
+                          >
+                            {poUploadedIndicator(e.po_number)}
+                          </span>
+                        </div>
+                        <div>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                              e.grn_number
+                                ? "bg-green-100 text-green-800"
+                                : "bg-red-100 text-red-800"
+                            }`}
+                          >
+                            {grnUploadedIndicator(e.grn_number)}
+                          </span>
+                        </div>
+
+                        <div>
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+                              e.purchase_booking_number
+                                ? "bg-green-100 text-green-800"
+                                : "bg-red-100 text-red-800"
+                            }`}
+                          >
+                            {pbUploadedIndicator(e.purchase_booking_number)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-2">
+                      <span className="font-semibold">Remarks:</span>{" "}
+                      {e.remarks || e.document_remarks || "—"}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              ))}
 
         {!isLoading && filteredEntries.length === 0 && (
           <p className="text-center text-gray-500">No entries found</p>
