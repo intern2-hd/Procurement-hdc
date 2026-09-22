@@ -45,6 +45,7 @@ import {
   ProductBomingService,
   ProductBombingSku,
 } from "@/middleware/services/product-master/ProductBomingService";
+import { NpdProjectServices } from "@/middleware/services/product-master/NpdProjectServices";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Pagination,
@@ -283,6 +284,7 @@ function TypeProductsView({
   const [allVendors, setAllVendors] = useState<any[]>([]);
   const [procurementTypes, setProcurementTypes] = useState<any[]>([]);
   const [rawMaterialCategories, setRawMaterialCategories] = useState<any[]>([]);
+  const [npdProjects, setNpdProjects] = useState<any[]>([]);
 
   // Bombing states
   const [bomingSkus, setBombingSkus] = useState<any[]>([]);
@@ -495,6 +497,14 @@ function TypeProductsView({
         })
         .finally(() => {
           setIsLoadingSkus(false);
+        });
+
+      NpdProjectServices.getNpdProjectList()
+        .then((res) => {
+          setNpdProjects(res || []);
+        })
+        .catch((err) => {
+          console.error("Failed to load NPD projects:", err);
         });
     }
   }, [createOpen, formState.is_bundle]);
@@ -914,6 +924,7 @@ function TypeProductsView({
             procurementTypes={procurementTypes}
             hideTrigger={mainType.id === -1}
             mainType={mainType}
+            npdProjects={npdProjects}
           />
         </div>
       </div>

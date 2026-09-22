@@ -494,8 +494,14 @@ def create_batch(user_id, user_role):
                 400,
             )
 
-        # Guard batch recreation
-        batch = CycleCountBatch.query.filter_by(batch_date=batch_date).first()
+        # Guard batch recreation (only FinishedGoods batches or legacy NULL batches)
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.batch_date == batch_date,
+            db.or_(
+                CycleCountBatch.batch_type == "FinishedGoods",
+                CycleCountBatch.batch_type.is_(None),
+            ),
+        ).first()
         if batch and batch.status == "Completed":
             print(
                 f"[DEBUG] /create-batch: Completed batch already exists for {batch_date}"
@@ -698,7 +704,7 @@ def create_batch(user_id, user_role):
                 400,
             )
 
-        # 7-day restriction rule
+        # 7-day restriction rule (only consider FinishedGoods or legacy batches)
         from datetime import timedelta
 
         seven_days_ago = batch_date - timedelta(days=7)
@@ -707,6 +713,10 @@ def create_batch(user_id, user_role):
             .filter(
                 CycleCountBatch.batch_date >= seven_days_ago,
                 CycleCountBatch.batch_date < batch_date,
+                db.or_(
+                    CycleCountBatch.batch_type == "FinishedGoods",
+                    CycleCountBatch.batch_type.is_(None),
+                ),
                 CycleCountBatchItem.physical_qty.isnot(None),
             )
             .with_entities(CycleCountBatchItem.sku)
@@ -756,6 +766,8 @@ def create_batch(user_id, user_role):
             batch = CycleCountBatch(
                 batch_date=batch_date,
                 batch_name=batch_name,
+                batch_type="FinishedGoods",
+                location="Ahmedabad",
                 status="Pending",
                 created_at=now,
             )
@@ -862,7 +874,15 @@ def create_batch(user_id, user_role):
 @check_jwt
 def list_batches(user_id, user_role):
     try:
-        batches = CycleCountBatch.query.order_by(
+        # Only return Finished Goods batches — RawMaterial batches have their own dashboard.
+        # Also include legacy NULL batch_type rows (created before RawMaterial type existed —
+        # those are all finished goods batches).
+        batches = CycleCountBatch.query.filter(
+            db.or_(
+                CycleCountBatch.batch_type == "FinishedGoods",
+                CycleCountBatch.batch_type.is_(None),
+            )
+        ).order_by(
             CycleCountBatch.batch_date.desc()
         ).all()
         res = []
@@ -1049,7 +1069,13 @@ def _get_batch_data_by_status(batch, statuses):
 @check_jwt
 def get_batch_details(user_id, user_role, batch_id):
     try:
-        batch = CycleCountBatch.query.get(batch_id)
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.id == batch_id,
+            db.or_(
+                CycleCountBatch.batch_type == "FinishedGoods",
+                CycleCountBatch.batch_type.is_(None),
+            ),
+        ).first()
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
@@ -1067,7 +1093,13 @@ def get_batch_details(user_id, user_role, batch_id):
 @check_jwt
 def get_batch_completed(user_id, user_role, batch_id):
     try:
-        batch = CycleCountBatch.query.get(batch_id)
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.id == batch_id,
+            db.or_(
+                CycleCountBatch.batch_type == "FinishedGoods",
+                CycleCountBatch.batch_type.is_(None),
+            ),
+        ).first()
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 
@@ -1084,7 +1116,13 @@ def get_batch_completed(user_id, user_role, batch_id):
 @check_jwt
 def get_batch_closed(user_id, user_role, batch_id):
     try:
-        batch = CycleCountBatch.query.get(batch_id)
+        batch = CycleCountBatch.query.filter(
+            CycleCountBatch.id == batch_id,
+            db.or_(
+                CycleCountBatch.batch_type == "FinishedGoods",
+                CycleCountBatch.batch_type.is_(None),
+            ),
+        ).first()
         if not batch:
             return APIResponse.respond({"message": "Batch not found"}, 404)
 

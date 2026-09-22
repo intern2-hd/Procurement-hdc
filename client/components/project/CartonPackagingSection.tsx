@@ -90,6 +90,8 @@ interface CartonPackagingSectionProps {
   allSkus?: any[];
   /** The project name of the ticket. */
   projectName?: string;
+  /** Optional passed Blinkit items / PO items from parent */
+  blinkitItems?: any[];
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -100,6 +102,7 @@ export default function CartonPackagingSection({
   title,
   allSkus = [],
   projectName,
+  blinkitItems,
 }: CartonPackagingSectionProps) {
   const [loading, setLoading] = useState(true);
   const [cartons, setCartons] = useState<Carton[]>([]);
@@ -250,6 +253,48 @@ export default function CartonPackagingSection({
     }
   };
 
+  // ─── Helpers to resolve Blinkit item details (MRP & Item Code) ───────────
+
+  const getItemMrp = (item?: any) => {
+    if (!item) return "";
+    if (channelNorm === "blinkit") {
+      const sourceList = (blinkitItems && blinkitItems.length > 0) ? blinkitItems : poItems;
+      const matched = sourceList.find(
+        (p: any) =>
+          (item.ticket_sku_id && p.ticket_sku_id && p.ticket_sku_id === item.ticket_sku_id) ||
+          (item.sku_id && p.sku_id && p.sku_id === item.sku_id) ||
+          (item.item_code && p.item_code && String(p.item_code).trim().toLowerCase() === String(item.item_code).trim().toLowerCase()) ||
+          (item.sku_name && p.sku_name && String(p.sku_name).trim().toLowerCase() === String(item.sku_name).trim().toLowerCase()) ||
+          (item.barcode && p.barcode && String(p.barcode).trim().toLowerCase() === String(item.barcode).trim().toLowerCase())
+      );
+      if (matched && matched.mrp !== undefined && matched.mrp !== null && matched.mrp !== "") {
+        return matched.mrp;
+      }
+    }
+    return item.mrp || "";
+  };
+
+  const getItemCode = (item?: any) => {
+    if (!item) return "";
+    if (channelNorm === "blinkit") {
+      const sourceList = (blinkitItems && blinkitItems.length > 0) ? blinkitItems : poItems;
+      const matched = sourceList.find(
+        (p: any) =>
+          (item.ticket_sku_id && p.ticket_sku_id && p.ticket_sku_id === item.ticket_sku_id) ||
+          (item.sku_id && p.sku_id && p.sku_id === item.sku_id) ||
+          (item.item_code && p.item_code && String(p.item_code).trim().toLowerCase() === String(item.item_code).trim().toLowerCase()) ||
+          (item.sku_name && p.sku_name && String(p.sku_name).trim().toLowerCase() === String(item.sku_name).trim().toLowerCase()) ||
+          (item.barcode && p.barcode && String(p.barcode).trim().toLowerCase() === String(item.barcode).trim().toLowerCase())
+      );
+      if (matched && matched.item_code) {
+        return matched.item_code;
+      }
+    }
+    return channelNorm === "swiggy"
+      ? (item?.swiggy_item_code || item?.item_code || "")
+      : (item?.item_code || "");
+  };
+
   // ─── Print label ─────────────────────────────────────────────────────────
 
   const handlePrint = async (carton: Carton) => {
@@ -266,15 +311,18 @@ export default function CartonPackagingSection({
       const barcodeType = isMultiSku ? "multi_sku_master_carton" : (CHANNEL_BARCODE_TYPE[channelNorm] ?? "master_carton");
       const firstItem = carton.items[0];
 
+      const priceVal = getItemMrp(firstItem);
+      const itemCodeVal = getItemCode(firstItem);
+
       const payload = {
         sku: [firstItem?.sku_name || "MIXED"],
         quantity: [firstItem?.qty || 1],
         barcode: [firstItem?.barcode || carton.barcode],
         barcodetype: [barcodeType],
         productName: [firstItem?.product_name || "Carton"],
-        price: [firstItem?.mrp || ""],
+        price: [priceVal],
         category: [carton.barcode],
-        swiggy_item_code: [channelNorm === "swiggy" ? (firstItem?.swiggy_item_code || firstItem?.item_code || "") : (firstItem?.item_code || "")],
+        swiggy_item_code: [itemCodeVal],
         po_number: [swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""],
         invoice_number: [swiggyVinculum?.invoice_no || ""],
         multi_sku_items: isMultiSku ? [JSON.stringify(carton.items.map((i) => ({ sku: i.sku_name || "SKU", qty: i.qty })))] : [],
@@ -331,9 +379,9 @@ export default function CartonPackagingSection({
         barcode: cartons.map(c => c.items[0]?.barcode || c.barcode),
         barcodetype: cartons.map(() => barcodeType),
         productName: cartons.map(c => c.items[0]?.product_name || "Carton"),
-        price: cartons.map(c => c.items[0]?.mrp || ""),
+        price: cartons.map(c => getItemMrp(c.items[0])),
         category: cartons.map(c => c.barcode),
-        swiggy_item_code: cartons.map(c => channelNorm === "swiggy" ? (c.items[0]?.swiggy_item_code || c.items[0]?.item_code || "") : (c.items[0]?.item_code || "")),
+        swiggy_item_code: cartons.map(c => getItemCode(c.items[0])),
         po_number: cartons.map(() => swiggyVinculum?.po_number || swiggyVinculum?.external_order_no || ""),
         invoice_number: cartons.map(() => swiggyVinculum?.invoice_no || ""),
         multi_sku_items: cartons.map(c => isMultiSku ? JSON.stringify(c.items.map((i) => ({ sku: i.sku_name || "SKU", qty: i.qty }))) : ""),
@@ -530,6 +578,11 @@ export default function CartonPackagingSection({
                               {item.barcode}
                             </span>
                           )}
+                          {item.mrp != null && (item.mrp as any) !== "" && (
+                            <span className="text-xs text-emerald-600 dark:text-emerald-400 font-medium">
+                              MRP: ₹{item.mrp}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-center font-medium">{item.qty}</td>
@@ -657,16 +710,26 @@ export default function CartonPackagingSection({
 
                 {/* Items */}
                 <div className="space-y-1 mb-4">
-                  {carton.items.map((i) => (
-                    <div key={i.id} className="flex justify-between text-sm">
-                      <span className="text-gray-600 dark:text-gray-400 line-clamp-1 mr-2">
-                        {i.sku_name || "SKU"}
-                      </span>
-                      <span className="font-bold text-gray-900 dark:text-white">
-                        × {i.qty}
-                      </span>
-                    </div>
-                  ))}
+                  {carton.items.map((i) => {
+                    const displayMrp = getItemMrp(i);
+                    return (
+                      <div key={i.id} className="flex justify-between items-center text-sm">
+                        <div className="flex flex-col">
+                          <span className="text-gray-600 dark:text-gray-400 line-clamp-1 mr-2">
+                            {i.sku_name || "SKU"}
+                          </span>
+                          {displayMrp ? (
+                            <span className="text-[11px] text-gray-400 font-medium">
+                              MRP: ₹{displayMrp}
+                            </span>
+                          ) : null}
+                        </div>
+                        <span className="font-bold text-gray-900 dark:text-white">
+                          × {i.qty}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Actions */}

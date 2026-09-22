@@ -42,6 +42,7 @@ import {
 type GateEntry = {
   id: number;
   gate_entry_no?: string;
+  location?: string;
   created_at?: string;
   vendor_name?: string;
   parcel_name?: string;
@@ -85,25 +86,25 @@ export default function GateEntryList({
   total_count = 0,
   totalPages = 1,
   activeTab = "pending",
-  setActiveTab = () => {},
-  setPage = () => {},
-  reload = () => {},
+  setActiveTab = () => { },
+  setPage = () => { },
+  reload = () => { },
   searchText = "",
-  setSearchText = () => {},
+  setSearchText = () => { },
   location = "Ahmedabad",
-  setLocation = () => {},
+  setLocation = () => { },
 }: {
   entries?: GateEntry[];
   isLoading?: boolean;
   page?: number;
   activeTab?:
-    | "pending"
-    | "invoice-uploaded"
-    | "QC Pending"
-    | "challan-uploaded"
-    | "grn-uploaded"
-    | "closed"
-    | "qc-review";
+  | "pending"
+  | "invoice-uploaded"
+  | "QC Pending"
+  | "challan-uploaded"
+  | "grn-uploaded"
+  | "closed"
+  | "qc-review";
   setActiveTab?: (
     tab:
       | "pending"
@@ -394,6 +395,7 @@ export default function GateEntryList({
               <SelectValue placeholder="Select Location" />
             </SelectTrigger>
             <SelectContent>
+              <SelectItem value="All">All Locations</SelectItem>
               <SelectItem value="Ahmedabad">Ahmedabad</SelectItem>
               <SelectItem value="Delhi">Delhi</SelectItem>
             </SelectContent>
@@ -470,7 +472,19 @@ export default function GateEntryList({
                     onClick={() => handleOpenReview(e)}
                   >
                     <TableCell className="font-semibold">
-                      {e.gate_entry_no}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{e.gate_entry_no}</span>
+                        {e.location && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                              }`}
+                          >
+                            {e.location}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
                     <TableCell className="font-semibold text-blue-600">
@@ -488,13 +502,12 @@ export default function GateEntryList({
                     <TableCell>{formatDateGlobal(e.submitted_at)}</TableCell>
                     <TableCell>
                       <span
-                        className={`inline-block px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
-                          e.status === "reviewed"
+                        className={`inline-block px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${e.status === "reviewed"
                             ? "bg-emerald-100 text-emerald-800"
                             : e.status === "rejected"
                               ? "bg-red-100 text-red-800"
                               : "bg-amber-100 text-amber-800"
-                        }`}
+                          }`}
                       >
                         {e.status === "reviewed"
                           ? "Approved"
@@ -533,15 +546,28 @@ export default function GateEntryList({
                 {filteredEntries.map((e) => (
                   <TableRow
                     key={e.id}
-                    className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${
-                      e.status === "qc_receipient_pending" ||
-                      e.status === "pending_receipt_approval"
+                    className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${e.status === "qc_receipient_pending" ||
+                        e.status === "pending_receipt_approval"
                         ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
                         : ""
-                    }`}
+                      }`}
                     onClick={() => router.push(`/procurement/process/${e.id}`)}
                   >
-                    <TableCell className="font-medium">{e.gate_entry_no}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{e.gate_entry_no}</span>
+                        {e.location && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
+                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                              }`}
+                          >
+                            {e.location}
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
                     <TableCell className="font-semibold text-blue-700">
                       {e.owner ? userMap[String(e.owner)] || e.owner : "—"}
@@ -556,11 +582,10 @@ export default function GateEntryList({
                     >
                       <div className="flex flex-col items-center gap-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.po_number
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.po_number
                               ? "bg-green-100 text-green-800"
                               : "bg-red-100 text-red-800"
-                          }`}
+                            }`}
                         >
                           {poUploadedIndicator(e.po_number)}
                         </span>
@@ -574,11 +599,10 @@ export default function GateEntryList({
                     >
                       <div className="flex flex-col items-center gap-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.grn_number
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.grn_number
                               ? "bg-green-100 text-green-800"
                               : "bg-red-100 text-red-800"
-                          }`}
+                            }`}
                         >
                           {grnUploadedIndicator(e.grn_number)}
                         </span>
@@ -590,7 +614,7 @@ export default function GateEntryList({
                     <TableCell
                       title={
                         e.status === "qc_receipient_pending" ||
-                        e.status === "pending_receipt_approval"
+                          e.status === "pending_receipt_approval"
                           ? "Pending Batch Approval"
                           : e.qc_completed
                             ? "QC Completed"
@@ -599,7 +623,7 @@ export default function GateEntryList({
                     >
                       <div className="flex flex-col items-center gap-1">
                         {e.status === "qc_receipient_pending" ||
-                        e.status === "pending_receipt_approval" ? (
+                          e.status === "pending_receipt_approval" ? (
                           <>
                             <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
                               WAITING OWNER
@@ -633,11 +657,10 @@ export default function GateEntryList({
                         ) : (
                           <>
                             <span
-                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                                e.qc_completed
+                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.qc_completed
                                   ? "bg-emerald-100 text-emerald-800"
                                   : "bg-amber-100 text-amber-800"
-                              }`}
+                                }`}
                             >
                               {e.qc_completed ? "✔" : "✖"}
                             </span>
@@ -670,11 +693,10 @@ export default function GateEntryList({
                     >
                       <div className="flex flex-col items-center gap-1">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                            e.purchase_booking_number
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.purchase_booking_number
                               ? "bg-green-100 text-green-800"
                               : "bg-red-100 text-red-800"
-                          }`}
+                            }`}
                         >
                           {pbUploadedIndicator(e.purchase_booking_number)}
                         </span>
@@ -947,11 +969,10 @@ export default function GateEntryList({
                           Audit Result
                         </span>
                         <span
-                          className={`font-black uppercase tracking-wider text-[10px] ${
-                            reviewDetail.status === "reviewed"
+                          className={`font-black uppercase tracking-wider text-[10px] ${reviewDetail.status === "reviewed"
                               ? "text-emerald-600"
                               : "text-red-600"
-                          }`}
+                            }`}
                         >
                           {reviewDetail.status === "reviewed"
                             ? "Approved"
@@ -997,184 +1018,202 @@ export default function GateEntryList({
       <div className="sm:hidden space-y-4">
         {isLoading
           ? [...Array(4)].map((_, i) => (
-              <div key={i} className="border rounded-lg p-4 space-y-3 bg-card">
-                <div className="flex justify-between items-center">
-                  <Skeleton className="h-5 w-32" />
-                  <Skeleton className="h-4 w-20" />
-                </div>
+            <div key={i} className="border rounded-lg p-4 space-y-3 bg-card">
+              <div className="flex justify-between items-center">
+                <Skeleton className="h-5 w-32" />
+                <Skeleton className="h-4 w-20" />
+              </div>
+              <Skeleton className="h-4 w-full" />
+              <div className="grid grid-cols-2 gap-2">
                 <Skeleton className="h-4 w-full" />
-                <div className="grid grid-cols-2 gap-2">
-                  <Skeleton className="h-4 w-full" />
-                  <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-full" />
+              </div>
+            </div>
+          ))
+          : activeTab === "qc-review"
+            ? filteredEntries.map((e) => (
+              <div
+                key={e.id}
+                className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+                onClick={() => handleOpenReview(e)}
+                role="button"
+                tabIndex={0}
+              >
+                <div className="flex justify-between">
+                  <div>
+                    <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">Gate Entry</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-base">{e.gate_entry_no}</span>
+                      {e.location && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
+                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            }`}
+                        >
+                          {e.location}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span
+                      className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${e.status === "reviewed"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : e.status === "rejected"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                    >
+                      {e.status === "reviewed"
+                        ? "Approved"
+                        : e.status === "rejected"
+                          ? "Rejected"
+                          : "Pending"}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 text-xs space-y-1 font-semibold text-slate-700">
+                  <div>
+                    <span className="text-slate-400 font-black uppercase text-[9px]">
+                      Vendor:
+                    </span>{" "}
+                    {e.vendor_name || "—"}
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-black uppercase text-[9px]">
+                      Failure Rate:
+                    </span>{" "}
+                    <span className="font-bold text-red-600">
+                      {e.failure_rate}%
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-black uppercase text-[9px]">
+                      Failed Qty:
+                    </span>{" "}
+                    {e.failed_qty}
+                  </div>
+                  <div>
+                    <span className="text-slate-400 font-black uppercase text-[9px]">
+                      Submitted:
+                    </span>{" "}
+                    {formatDateGlobal(e.submitted_at)}
+                  </div>
                 </div>
               </div>
             ))
-          : activeTab === "qc-review"
-            ? filteredEntries.map((e) => (
-                <div
-                  key={e.id}
-                  className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
-                  onClick={() => handleOpenReview(e)}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div className="flex justify-between">
-                    <div>
-                      <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">
-                        Gate Entry
-                      </div>
-                      <div className="font-bold text-base">{e.gate_entry_no}</div>
-                    </div>
-                    <div>
-                      <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
-                          e.status === "reviewed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : e.status === "rejected"
-                              ? "bg-red-100 text-red-800"
-                              : "bg-amber-100 text-amber-800"
-                        }`}
-                      >
-                        {e.status === "reviewed"
-                          ? "Approved"
-                          : e.status === "rejected"
-                            ? "Rejected"
-                            : "Pending"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-2 text-xs space-y-1 font-semibold text-slate-700">
-                    <div>
-                      <span className="text-slate-400 font-black uppercase text-[9px]">
-                        Vendor:
-                      </span>{" "}
-                      {e.vendor_name || "—"}
-                    </div>
-                    <div>
-                      <span className="text-slate-400 font-black uppercase text-[9px]">
-                        Failure Rate:
-                      </span>{" "}
-                      <span className="font-bold text-red-600">
-                        {e.failure_rate}%
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 font-black uppercase text-[9px]">
-                        Failed Qty:
-                      </span>{" "}
-                      {e.failed_qty}
-                    </div>
-                    <div>
-                      <span className="text-slate-400 font-black uppercase text-[9px]">
-                        Submitted:
-                      </span>{" "}
-                      {formatDateGlobal(e.submitted_at)}
-                    </div>
-                  </div>
-                </div>
-              ))
             : filteredEntries.map((e) => (
-                <div
-                  key={e.id}
-                  className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
-                  onClick={() => router.push(`/procurement/process/${e.id}`)}
-                  role="button"
-                  tabIndex={0}
-                >
-                  <div className="flex justify-between">
-                    <div>
-                      <div className="text-sm text-muted-foreground">Entry</div>
-                      <div className="font-semibold text-lg">{e.gate_entry_no}</div>
-                    </div>
-
-                    <div className="text-xs text-gray-500">
-                      {formatDateGlobal(e.created_at)}
+              <div
+                key={e.id}
+                className="border rounded-lg p-4 bg-white shadow-sm cursor-pointer active:scale-[0.98] transition"
+                onClick={() => router.push(`/procurement/process/${e.id}`)}
+                role="button"
+                tabIndex={0}
+              >
+                <div className="flex justify-between">
+                  <div>
+                    <div className="text-sm text-muted-foreground">Entry</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-lg">{e.gate_entry_no}</span>
+                      {e.location && (
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
+                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            }`}
+                        >
+                          {e.location}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="mt-2">
-                    <div className="text-sm text-muted-foreground">Inward-Type</div>
-                    <div className="font-semibold text-base">{e.process_type}</div>
-                  </div>
 
-                  <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
-                    <div>
-                      <span className="font-semibold">Vendor:</span>{" "}
-                      {e.vendor_name || "—"}
-                    </div>
-                    <div>
-                      <span className="font-semibold">Name on parcel:</span>{" "}
-                      {e.parcel_name || "—"}
-                    </div>
-
-                    <div className="flex items-center justify-between mt-2">
-                      <div>
-                        <div>
-                          <span className="font-semibold">PO No:</span>{" "}
-                          {e.po_number || "—"}
-                        </div>
-                        <div>
-                          <span className="font-semibold">Grn No:</span>{" "}
-                          {e.grn_number || "—"}
-                        </div>
-                        <div>
-                          <span className="font-semibold">Pb No:</span>{" "}
-                          {e.purchase_booking_number || "—"}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col items-end space-y-1">
-                        <div>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                              e.po_number
-                                ? "bg-green-100 text-green-800"
-                                : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {poUploadedIndicator(e.po_number)}
-                          </span>
-                        </div>
-                        <div>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                              e.grn_number
-                                ? "bg-green-100 text-green-800"
-                                : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {grnUploadedIndicator(e.grn_number)}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                              e.purchase_booking_number
-                                ? "bg-green-100 text-green-800"
-                                : "bg-red-100 text-red-800"
-                            }`}
-                          >
-                            {pbUploadedIndicator(e.purchase_booking_number)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-2">
-                      <span className="font-semibold">Remarks:</span>{" "}
-                      {e.remarks || e.document_remarks || "—"}
-                    </div>
+                  <div className="text-xs text-gray-500">
+                    {formatDateGlobal(e.created_at)}
                   </div>
                 </div>
-              ))}
+                <div className="mt-2">
+                  <div className="text-sm text-muted-foreground">Inward-Type</div>
+                  <div className="font-semibold text-base">{e.process_type}</div>
+                </div>
 
-        {!isLoading && filteredEntries.length === 0 && (
-          <p className="text-center text-gray-500">No entries found</p>
-        )}
-      </div>
+                <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">
+                  <div>
+                    <span className="font-semibold">Vendor:</span>{" "}
+                    {e.vendor_name || "—"}
+                  </div>
+                  <div>
+                    <span className="font-semibold">Name on parcel:</span>{" "}
+                    {e.parcel_name || "—"}
+                  </div>
 
-      {/* PAGINATION */}
-      <div className="flex flex-col sm:flex-row justify-center items-center gap-4 mt-6">
+                  <div className="flex items-center justify-between mt-2">
+                    <div>
+                      <div>
+                        <span className="font-semibold">PO No:</span>{" "}
+                        {e.po_number || "—"}
+                      </div>
+                      <div>
+                        <span className="font-semibold">Grn No:</span>{" "}
+                        {e.grn_number || "—"}
+                      </div>
+                      <div>
+                        <span className="font-semibold">Pb No:</span>{" "}
+                        {e.purchase_booking_number || "—"}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end space-y-1">
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.po_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                            }`}
+                        >
+                          {poUploadedIndicator(e.po_number)}
+                        </span>
+                      </div>
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.grn_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                            }`}
+                        >
+                          {grnUploadedIndicator(e.grn_number)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.purchase_booking_number
+                              ? "bg-green-100 text-green-800"
+                              : "bg-red-100 text-red-800"
+                            }`}
+                        >
+                          {pbUploadedIndicator(e.purchase_booking_number)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2">
+                    <span className="font-semibold">Remarks:</span>{" "}
+                    {e.remarks || e.document_remarks || "—"}
+                  </div>
+                </div>
+              </div>
+            ))}
+
+          {!isLoading && filteredEntries.length === 0 && (
+            <p className="text-center text-gray-500">No entries found</p>
+          )}
+        </div>
+
+      {/* PAGINATION */ }
+              < div className = "flex flex-col sm:flex-row justify-center items-center gap-4 mt-6" >
         <Button
           variant="outline"
           disabled={page <= 1}

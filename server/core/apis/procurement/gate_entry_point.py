@@ -500,8 +500,10 @@ def list_po_pending_entries(user_id, user_role):
         # NEW LOGIC: Must have no PO AND NOT be a Document or Free Sample
         # list_po_pending_entries
         # Fixed base_filter for list_po_pending_entries
-        base_filter = and_(
-            GateEntry.location == location,
+        # NEW LOGIC: Must have no PO AND NOT be a Document or Free Sample
+        # list_po_pending_entries
+        # Fixed base_filter for list_po_pending_entries
+        filter_conditions = [
             # 1. Exclude auto-closed types
             or_(
                 GateEntry.process_type == None,
@@ -531,7 +533,12 @@ def list_po_pending_entries(user_id, user_role):
                     GateEntry.purchase_booking_number == "",
                 ),
             ),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            filter_conditions.append(GateEntry.location == location)
+
+        base_filter = and_(*filter_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -600,8 +607,7 @@ def list_po_uploaded_entries(user_id, user_role):
         # ---------------------------------------------------------
         # HYBRID FILTER: GRN Pending Tab (Quadrants 1 & 2)
         # ---------------------------------------------------------
-        base_filter = and_(
-            GateEntry.location == location,
+        filter_conditions = [
             # Basic Requirements: Must have a PO and not be auto-closed types
             GateEntry.po_number.isnot(None),
             GateEntry.po_number != "",
@@ -635,7 +641,12 @@ def list_po_uploaded_entries(user_id, user_role):
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
             ),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            filter_conditions.append(GateEntry.location == location)
+
+        base_filter = and_(*filter_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -695,8 +706,7 @@ def list_qc_pending_entries(user_id, user_role):
         # ---------------------------------------------------------
         # HYBRID FILTER: QC Pending Tab
         # ---------------------------------------------------------
-        qc_filter = and_(
-            GateEntry.location == location,
+        qc_conditions = [
             # 1. Must have a GRN number already assigned
             GateEntry.grn_number.isnot(None),
             GateEntry.grn_number != "",
@@ -724,7 +734,12 @@ def list_qc_pending_entries(user_id, user_role):
                 GateEntry.purchase_booking_number == None,
                 GateEntry.purchase_booking_number == "",
             ),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            qc_conditions.append(GateEntry.location == location)
+
+        qc_filter = and_(*qc_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -814,8 +829,7 @@ def list_challan_entries(user_id, user_role):
         # --------------------------------------
         # 🔹 MAIN FILTER LOGIC (Updated for QC)
         # --------------------------------------
-        base_filter = and_(
-            GateEntry.location == location,
+        filter_conditions = [
             GateEntry.id.in_(challan_ids_subquery),
             or_(
                 GateEntry.purchase_booking_number.is_(None),
@@ -846,7 +860,12 @@ def list_challan_entries(user_id, user_role):
                 # Processed status usually implies logic is done
                 GateEntry.status == "processed",
             ),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            filter_conditions.append(GateEntry.location == location)
+
+        base_filter = and_(*filter_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -1008,12 +1027,16 @@ def list_pb_uploaded_entries(user_id, user_role):
         # ---------------------------
         # Combine Filters
         # ---------------------------
-        base_filter = and_(
-            GateEntry.location == location,
+        filter_conditions = [
             GateEntry.status != "pending_receipt_approval",
             GateEntry.status != "qc_receipient_pending",
             or_(standard_pb, skipped_grn_pb, status_pb),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            filter_conditions.append(GateEntry.location == location)
+
+        base_filter = and_(*filter_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -1091,10 +1114,14 @@ def list_process_closed_entries(user_id, user_role):
         # Special workflow is finished (Document or Free Sample)
         auto_closed = GateEntry.process_type.in_(["document", "free_sample"])
 
-        base_filter = and_(
-            GateEntry.location == location,
+        filter_conditions = [
             or_(standard_closed, auto_closed, staus_closed),
-        )
+        ]
+
+        if location and location.lower() != "all":
+            filter_conditions.append(GateEntry.location == location)
+
+        base_filter = and_(*filter_conditions)
 
         # 🔍 Global search filter
         if search:
@@ -3737,7 +3764,7 @@ def get_qc_reviews(user_id, user_role):
 
         query = QCReview.query.join(GateEntry)
 
-        if location:
+        if location and location.lower() != "all":
             query = query.filter(GateEntry.location == location)
 
         if status:
@@ -3770,6 +3797,7 @@ def get_qc_reviews(user_id, user_role):
                     "id": r.id,
                     "gate_entry_id": r.gate_entry_id,
                     "gate_entry_no": r.gate_entry.gate_entry_no,
+                    "location": r.gate_entry.location,
                     "vendor_name": r.gate_entry.vendor_name
                     or r.gate_entry.parcel_name
                     or "N/A",

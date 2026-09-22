@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { 
   RefreshCw, Download, Eye, Loader2, CalendarDays, 
-  Lock, AlertTriangle, CheckCircle2 
+  Lock, AlertTriangle, CheckCircle2, Star 
 } from "lucide-react";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { toast } from "sonner";
@@ -40,6 +40,21 @@ export default function ManufacturingPlanList({ plans, onRefresh }) {
       onRefresh();
     },
     onError: () => toast.error("Failed to close manufacturing plan")
+  });
+
+  // --- ⭐ PRIORITY TOGGLE MUTATION ---
+  const priorityMutation = useMutation({
+    mutationFn: ({ planId, isPriority }: { planId: number; isPriority: boolean }) =>
+      ManufacturingPlanService.updatePlanPriority(planId, isPriority),
+    onSuccess: (res, vars) => {
+      if (vars.isPriority) {
+        toast.success(`Plan #${vars.planId} marked as Priority (pinned to top)`);
+      } else {
+        toast.info(`Plan #${vars.planId} priority removed`);
+      }
+      onRefresh();
+    },
+    onError: () => toast.error("Failed to update plan priority")
   });
 
   const handleDownload = async (plan: any) => {
@@ -81,7 +96,8 @@ export default function ManufacturingPlanList({ plans, onRefresh }) {
       <Table>
         <TableHeader className="bg-slate-900">
           <TableRow className="h-16 border-none hover:bg-slate-900">
-            <TableHead className="w-[80px] text-center text-slate-400 font-black uppercase text-[9px] tracking-widest">View</TableHead>
+            <TableHead className="w-[60px] text-center text-slate-400 font-black uppercase text-[9px] tracking-widest">Priority</TableHead>
+            <TableHead className="w-[70px] text-center text-slate-400 font-black uppercase text-[9px] tracking-widest">View</TableHead>
             <TableHead className="w-[100px] text-slate-400 font-black uppercase text-[9px] tracking-widest">Plan ID</TableHead>
             <TableHead className="min-w-[250px] text-slate-400 font-black uppercase text-[9px] tracking-widest">Project Name</TableHead>
             <TableHead className="text-slate-400 font-black uppercase text-[9px] tracking-widest">Registration Date</TableHead>
@@ -101,7 +117,38 @@ export default function ManufacturingPlanList({ plans, onRefresh }) {
             </TableRow>
           ) : (
             plans.map((plan) => (
-              <TableRow key={plan.id} className="h-24 hover:bg-indigo-50/20 transition-all group border-b border-slate-50">
+              <TableRow 
+                key={plan.id} 
+                className={cn(
+                  "h-24 transition-all group border-b border-slate-50",
+                  plan.is_priority 
+                    ? "bg-amber-50/40 hover:bg-amber-50/70 border-l-4 border-l-amber-500" 
+                    : "hover:bg-indigo-50/20"
+                )}
+              >
+                {/* 0. PRIORITY STAR TOGGLE */}
+                <TableCell className="text-center">
+                  <button
+                    type="button"
+                    title={plan.is_priority ? "Priority Plan (Pinned to top) - Click to unpin" : "Mark as Priority"}
+                    disabled={priorityMutation.isPending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      priorityMutation.mutate({ planId: plan.id, isPriority: !plan.is_priority });
+                    }}
+                    className="p-2 rounded-xl hover:bg-white hover:shadow-md transition-all active:scale-90"
+                  >
+                    <Star 
+                      className={cn(
+                        "h-5 w-5 transition-all duration-200",
+                        plan.is_priority 
+                          ? "text-amber-500 fill-amber-400 drop-shadow-[0_2px_8px_rgba(245,158,11,0.5)] scale-110" 
+                          : "text-slate-300 hover:text-amber-400 hover:scale-110"
+                      )}
+                    />
+                  </button>
+                </TableCell>
+
                 {/* 1. VIEW ACTION */}
                 <TableCell className="text-center">
                   <Button 

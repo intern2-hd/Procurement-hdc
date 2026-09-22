@@ -730,6 +730,7 @@ def create(user_id, user_role):
                 qty=item["qty"],
                 tax=tax,
                 comparative_statement=item["comparative_statement"],
+                remarks=item.get("remarks"),
             )
             db.session.add(sku_bifurcation)
 

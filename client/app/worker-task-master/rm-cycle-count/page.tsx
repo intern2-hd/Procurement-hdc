@@ -4,9 +4,11 @@ import React, { useState, useEffect } from "react";
 import RmCycleCountDashboardContent from "./RmCycleCountDashboardContent";
 import { CycleCountService } from "@/middleware/services/warehouse/CycleCountService";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 
 export default function RmCycleCountPage() {
+  const selectedLocation = useStore((state) => state.selectedLocation || state.user?.location);
   const [batches, setBatches] = useState<any[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(true);
   const [selectedBatch, setSelectedBatch] = useState<any | null>(null);
@@ -17,7 +19,7 @@ export default function RmCycleCountPage() {
   const fetchBatches = async () => {
     setLoadingBatches(true);
     try {
-      const data = await CycleCountService.getRmBatches();
+      const data = await CycleCountService.getRmBatches(selectedLocation || undefined);
       setBatches(data);
     } catch (error: any) {
       toast.error(error.message || "Error fetching batches");
@@ -40,7 +42,7 @@ export default function RmCycleCountPage() {
   useEffect(() => {
     fetchBatches();
     fetchLastUploadTime();
-  }, []);
+  }, [selectedLocation]);
 
   const handleSelectBatch = async (id: number) => {
     setLoadingDetails(true);
@@ -66,11 +68,15 @@ export default function RmCycleCountPage() {
     }
   };
 
-  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean }) => {
+  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean; location?: string }) => {
     try {
-      toast.info("Synchronizing today's RM cycle count batch...");
-      const res = await CycleCountService.postSyncRmTodayBatch(options);
-      toast.success(res.message || "Today's RM batch synchronized!");
+      const targetLoc = options?.location || selectedLocation || "Ahmedabad";
+      toast.info(`Synchronizing today's RM cycle count batch for ${targetLoc}...`);
+      const res = await CycleCountService.postSyncRmTodayBatch({
+        ...options,
+        location: targetLoc,
+      });
+      toast.success(res.message || `Today's ${targetLoc} RM batch synchronized!`);
       fetchBatches();
     } catch (error: any) {
       toast.error(error.message || "Failed to sync today's batch");
@@ -91,6 +97,89 @@ export default function RmCycleCountPage() {
     }
   };
 
+  /** Download the Excel template for a batch — Prahlad fills Physical Count column */
+  const handleDownloadBatchExcel = async (batchId: number, batchName: string) => {
+    try {
+      toast.info("Generating Excel template...");
+      const blob = await CycleCountService.getDownloadRmBatchExcel(batchId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${batchName.replace(/\s+/g, "_")}_cycle_count.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Excel downloaded successfully!");
+    } catch (error: any) {
+      toast.error(error.message || "Failed to download Excel");
+    }
+  };
+
+  /** Upload the filled Physical Count Excel — triggers bulk auto-rectification */
+  const handleUploadBatchCounts = async (batchId: number, file: File) => {
+    try {
+      toast.info("Uploading Physical Count Excel...");
+      const res = await CycleCountService.postUploadRmBatchCounts(batchId, file);
+      toast.success(res.message || "Counts uploaded and auto-rectified!");
+      const updated = await CycleCountService.getRmBatchDetails(batchId);
+      setSelectedBatch(updated);
+      fetchBatches();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to upload counts");
+      throw error;
+    }
+  };
+
+  /** Download Discrepancy / Mismatched Report — only Auto-Rectified (Closed) SKUs */
+  const handleDownloadMismatchedExcel = async (batchId: number, batchName: string) => {
+    try {
+      toast.info("Generating Mismatched Report...");
+      const blob = await CycleCountService.getDownloadRmBatchMismatchedExcel(batchId);
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${batchName.replace(/\s+/g, "_")}_MISMATCHED_report.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Mismatched Report downloaded!");
+    } catch (error: any) {
+      toast.error(error.message || "No mismatched items found or failed to download");
+    }
+  };
+
+  /** Mark a batch as verified (managerial sign-off) */
+  const handleVerifyBatch = async (batchId: number) => {
+    try {
+      const res = await CycleCountService.postVerifyBatch(batchId);
+      toast.success(res.message || "Batch verified successfully!");
+      fetchBatches();
+      if (selectedBatch?.id === batchId) {
+        const updated = await CycleCountService.getRmBatchDetails(batchId);
+        setSelectedBatch(updated);
+      }
+    } catch (error: any) {
+      toast.error(error.message || "Failed to verify batch");
+      throw error;
+    }
+  };
+
+  /** Delete today's batch for the current location — allows re-creation */
+  const handleDeleteTodayBatch = async (location?: string) => {
+    try {
+      const targetLoc = location || selectedLocation || "Ahmedabad";
+      const res = await CycleCountService.deleteRmTodayBatch(targetLoc);
+      toast.success(res.message || `Today's ${targetLoc} batch deleted. You can now re-create it.`);
+      setSelectedBatch(null);
+      fetchBatches();
+    } catch (error: any) {
+      toast.error(error.message || "Failed to delete batch");
+      throw error;
+    }
+  };
+
   return (
     <div className="p-6 md:p-8 max-w-[1600px] mx-auto min-h-screen bg-slate-50 dark:bg-slate-900/50">
       <RmCycleCountDashboardContent
@@ -103,9 +192,15 @@ export default function RmCycleCountPage() {
         onUploadInventory={handleUploadInventory}
         onSyncTodayBatch={handleSyncTodayBatch}
         onVerifySku={handleVerifySku}
+        onDownloadBatchExcel={handleDownloadBatchExcel}
+        onUploadBatchCounts={handleUploadBatchCounts}
+        onDownloadMismatchedExcel={handleDownloadMismatchedExcel}
+        onVerifyBatch={handleVerifyBatch}
+        onDeleteTodayBatch={handleDeleteTodayBatch}
         activeTab={activeTab}
         onTabChange={setActiveTab}
         lastUploadTime={lastUploadTime}
+        currentLocation={selectedLocation || "Ahmedabad"}
       />
     </div>
   );

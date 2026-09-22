@@ -150,6 +150,7 @@ interface ProductFormDialogProps {
   procurementTypes: ProcurementType[];
   hideTrigger?: boolean;
   mainType?: any;
+  npdProjects?: { id: number; project_name: string }[];
 }
 
 const MessageAlert = ({ message }: { message: MessageState | null }) => {
@@ -204,6 +205,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   procurementTypes,
   hideTrigger,
   mainType,
+  npdProjects,
 }) => {
   const role = useStore((state) => state.user?.role);
   const isFG = formState.type === "finished_goods";
@@ -542,6 +544,47 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="col-span-1 md:col-span-2 px-4 md:px-6 py-4 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* NPD Project Dropdown at the very top */}
+                {npdProjects && npdProjects.length > 0 && (
+                  <div className="sm:col-span-2 space-y-2 pb-2 border-b border-border/40">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-muted-foreground">
+                        NPD Project (Optional)
+                      </Label>
+                      {formState.npd_project_id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleFormChange("npd_project_id", undefined)
+                          }
+                          className="text-[11px] text-destructive hover:underline font-medium"
+                        >
+                          Clear Selection
+                        </button>
+                      )}
+                    </div>
+                    <Combobox
+                      options={npdProjects.map((p) => ({
+                        value: String(p.id),
+                        label: `#${p.id} - ${p.project_name}`,
+                      }))}
+                      value={
+                        formState.npd_project_id
+                          ? String(formState.npd_project_id)
+                          : ""
+                      }
+                      onChange={(val) =>
+                        handleFormChange(
+                          "npd_project_id",
+                          val ? Number(val) : undefined,
+                        )
+                      }
+                      placeholder="Select NPD Project (ID & Name)"
+                      widthClass="w-full"
+                    />
+                  </div>
+                )}
+
                 {isFG ? (
                   /* ── FINISHED GOODS OPTIMIZED LAYOUT ── */
                   <>

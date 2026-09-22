@@ -137,6 +137,11 @@ export const productNavLinks: NavLink[] = [
   },
   { name: "Sizes", url: "/product-master/sizes", roles: [1, 2, 4, 7] },
   { name: "HSN", url: "/product-master/hsn", roles: [1, 2, 4, 7] },
+  {
+    name: "NPD Projects",
+    url: "/product-master/npd-projects",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
 ];
 
 export const projectNavLinks: NavLink[] = [
@@ -314,11 +319,7 @@ export const warehouseNavLinks: NavLink[] = [
     url: "/warehouse/cycle-count",
     roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
   },
-  {
-    name: "RM Cycle Count",
-    url: "/worker-task-master/rm-cycle-count",
-    roles: [1, 2, 3, 4, 5, 7, 8, 9, 10, 11],
-  },
+ 
   {
     name: "Task Management",
     url: "/warehouse/task-management",

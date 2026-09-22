@@ -73,14 +73,21 @@ from core.libs.helpers import async_task
 from flask_mail import Message
 
 @async_task
-def send_shortage_mail_task(app, p_name, viol, u_email):
+def send_shortage_mail_task(app, p_name, viol, u_email, plan_location=None):
     with app.app_context():
         mail = app.extensions.get('mail')
         if not mail:
             from core.libs.helpers import setup_mail
             mail = setup_mail()
             
-        recipients = ["preksha@hairdramacompany.com","inv.ahmd@hairdramacompany.com","bhuvi@hairdramacompany.com"]
+        recipients = ["preksha@hairdramacompany.com", "bhuvi@hairdramacompany.com"]
+        
+        # If manufacturing plan is from Delhi, route email to Veerendra & Bhaskar
+        if plan_location and "delhi" in str(plan_location).lower():
+            recipients.extend(["veerendra.kumar@hairdramacompany.com", "bhaskar@hairdramacompany.com"])
+        else:
+            recipients.append("inv.ahmd@hairdramacompany.com")
+
         if u_email and u_email not in recipients:
             recipients.append(u_email)
             
@@ -92,19 +99,45 @@ def send_shortage_mail_task(app, p_name, viol, u_email):
             "no_batch": "No Batch Created",
             "raw_material_pending": "Raw Material Issue Pending",
             "production_pending": "Production Pending",
+            "extra_material_pending": "Extra Material Submission Pending",
             "tally_pending": "Tally Entry Pending"
         }
         
-        html = f"<h3>Plan: {p_name} has BOM Shortages</h3><ul>"
+        html = f"<h3>Plan: {p_name} has BOM Shortages</h3>"
+        if plan_location:
+            html += f"<p><strong>Location:</strong> {plan_location}</p>"
+        html += "<ul>"
         for v in viol:
             reason = reason_map.get(v.get('lock_reason'), v.get('lock_reason', 'N/A'))
-            html += f"<li><strong>{v.get('fg_sku', 'N/A')}</strong> requires <strong>{v.get('sfg_sku', 'N/A')}</strong> ({v.get('sfg_name', '')}) - Reason: {reason}</li>"
-        html += "</ul><p>Please complete the required Tally entries or batch creations.</p>"
+            html += f"<li><strong>{v.get('fg_sku', 'N/A')}</strong> requires <strong>{v.get('sfg_sku', 'N/A')}</strong> ({v.get('sfg_name', '')}) - Reason: {reason} (Available Stock: {v.get('available_stock', 0)})</li>"
+        html += "</ul><p>Please complete the required Tally entries, material submissions, or batch creations.</p>"
         msg.html = html
         try:
             mail.send(msg)
         except Exception as e:
             print("Error sending mail:", str(e))
+
+def _build_best_link_map(links):
+    """Map sku_id -> ManufacturingTicketLink, prioritizing batched links and links with material issued
+    over leftover unbatched links (daily_plan_id is None).
+    """
+    result = {}
+    for link in links:
+        if link.sku_id not in result:
+            result[link.sku_id] = link
+        else:
+            current = result[link.sku_id]
+            # 1. Prefer batched link (daily_plan_id is not None) over unbatched leftover link
+            if not current.daily_plan_id and link.daily_plan_id:
+                result[link.sku_id] = link
+            # 2. If both or neither are batched, prefer the one where material is issued
+            elif not current.is_material_issued and link.is_material_issued:
+                result[link.sku_id] = link
+            # 3. If both have same issuance status, prefer higher daily_plan_id
+            elif link.daily_plan_id and current.daily_plan_id and link.daily_plan_id > current.daily_plan_id:
+                result[link.sku_id] = link
+    return result
+
 
 @Manufacturing_Plan_Routes.route("/send-shortage-email", methods=["POST"], strict_slashes=False)
 @check_jwt
@@ -112,15 +145,86 @@ def send_shortage_mail_task(app, p_name, viol, u_email):
 def send_shortage_email(user_id, user_role):
     try:
         data = request.get_json()
+        plan_id = data.get("plan_id")
         plan_name = data.get("plan_name")
         violations = data.get("violations", [])
         
+        plan = ManufacturingPlan.query.get(plan_id) if plan_id else None
+        plan_location = plan.location if plan else None
+        if not plan_name and plan:
+            plan_name = plan.plan_name
+
         req_user = User.get_by_id(user_id)
         
-        send_shortage_mail_task(plan_name, violations, req_user.email if req_user else None)
+        send_shortage_mail_task(plan_name, violations, req_user.email if req_user else None, plan_location)
         
         return APIResponse.respond({"message": "Shortage report email sent successfully"}, 200)
     except Exception as e:
+        traceback.print_exc()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@Manufacturing_Plan_Routes.route("/adjust-stock", methods=["POST"], strict_slashes=False)
+@check_jwt
+def adjust_product_stock(user_id, user_role):
+    """
+    Adjust product available stock.
+    Restricted to dev role 7, user_id 11, or user_id 466.
+    """
+    try:
+        # Authorization check: role 7 (dev/superadmin) or user_id 11 or user_id 466
+        if user_role != 7 and user_id not in [11, 466]:
+            return APIResponse.respond(
+                {"error": "Unauthorized: Only Role 7 or User IDs 11 and 466 can adjust stock."},
+                403,
+            )
+
+        data = request.get_json() or {}
+        sku_id = data.get("sku_id") or data.get("product_id")
+        new_stock = data.get("new_stock")
+        remarks = data.get("remarks", "")
+
+        if sku_id is None or new_stock is None:
+            return APIResponse.respond(
+                {"error": "sku_id and new_stock are required"}, 400
+            )
+
+        try:
+            new_stock_val = int(new_stock)
+            if new_stock_val < 0:
+                return APIResponse.respond(
+                    {"error": "Stock quantity cannot be negative"}, 400
+                )
+        except (ValueError, TypeError):
+            return APIResponse.respond(
+                {"error": "Invalid stock quantity"}, 400
+            )
+
+        product = db.session.get(Product, sku_id)
+        if not product:
+            return APIResponse.respond({"error": "Product not found"}, 404)
+
+        old_stock = product.available_stock or 0
+        product.available_stock = new_stock_val
+        product.stock_updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Stock for {product.sku} updated from {old_stock} to {new_stock_val}",
+                "sku_id": product.id,
+                "sku": product.sku,
+                "product_name": product.name,
+                "old_stock": old_stock,
+                "new_stock": new_stock_val,
+                "updated_at": product.stock_updated_at.isoformat() if product.stock_updated_at else None,
+            },
+            200,
+        )
+
+    except Exception as e:
+        db.session.rollback()
         traceback.print_exc()
         return APIResponse.respond({"error": str(e)}, 500)
 
@@ -241,7 +345,10 @@ def list_plans(user_id, user_role):
     if location:
         query = query.filter(ManufacturingPlan.location == location)
 
-    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    plans = query.order_by(
+        ManufacturingPlan.is_priority.desc().nullslast(),
+        ManufacturingPlan.created_at.desc()
+    ).all()
     return APIResponse.respond(
         [
             {
@@ -250,6 +357,7 @@ def list_plans(user_id, user_role):
                 "month": p.plan_month,
                 "year": p.plan_year,
                 "status": p.status,
+                "is_priority": bool(p.is_priority),
                 "created_at": p.created_at.strftime("%Y-%m-%d"),
             }
             for p in plans
@@ -271,7 +379,10 @@ def list_active_plans(user_id, user_role):
     if location:
         query = query.filter(ManufacturingPlan.location == location)
 
-    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    plans = query.order_by(
+        ManufacturingPlan.is_priority.desc().nullslast(),
+        ManufacturingPlan.created_at.desc()
+    ).all()
     return APIResponse.respond(
         [
             {
@@ -280,6 +391,7 @@ def list_active_plans(user_id, user_role):
                 "month": p.plan_month,
                 "year": p.plan_year,
                 "status": p.status,
+                "is_priority": bool(p.is_priority),
                 "created_at": p.created_at.strftime("%Y-%m-%d"),
             }
             for p in plans
@@ -301,7 +413,10 @@ def list_closed_plans(user_id, user_role):
     if location:
         query = query.filter(ManufacturingPlan.location == location)
 
-    plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+    plans = query.order_by(
+        ManufacturingPlan.is_priority.desc().nullslast(),
+        ManufacturingPlan.created_at.desc()
+    ).all()
     return APIResponse.respond(
         [
             {
@@ -310,6 +425,7 @@ def list_closed_plans(user_id, user_role):
                 "month": p.plan_month,
                 "year": p.plan_year,
                 "status": p.status,
+                "is_priority": bool(p.is_priority),
                 "created_at": p.created_at.strftime("%Y-%m-%d"),
             }
             for p in plans
@@ -335,7 +451,10 @@ def list_open_plans(user_id, user_role):
             query = query.filter(ManufacturingPlan.location == location)
 
         # Filter strictly for 'Open' status
-        open_plans = query.order_by(ManufacturingPlan.created_at.desc()).all()
+        open_plans = query.order_by(
+            ManufacturingPlan.is_priority.desc().nullslast(),
+            ManufacturingPlan.created_at.desc()
+        ).all()
         return APIResponse.respond(
             [
                 {
@@ -344,6 +463,7 @@ def list_open_plans(user_id, user_role):
                     "month": p.plan_month,
                     "year": p.plan_year,
                     "status": p.status,
+                    "is_priority": bool(p.is_priority),
                     "created_at": p.created_at.strftime("%Y-%m-%d"),
                 }
                 for p in open_plans
@@ -352,6 +472,38 @@ def list_open_plans(user_id, user_role):
         )
 
     except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+@Manufacturing_Plan_Routes.route(
+    "/update-priority/<int:plan_id>", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7])
+def update_plan_priority(user_id, user_role, plan_id):
+    """Toggle or set is_priority for a manufacturing plan."""
+    try:
+        plan = db.session.get(ManufacturingPlan, plan_id)
+        if not plan:
+            return APIResponse.respond({"error": "Plan not found"}, 404)
+
+        data = request.get_json(silent=True) or {}
+        if "is_priority" in data:
+            plan.is_priority = bool(data["is_priority"])
+        else:
+            plan.is_priority = not bool(plan.is_priority)
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"Plan #{plan.id} priority updated",
+                "id": plan.id,
+                "is_priority": bool(plan.is_priority),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
 
 
@@ -409,7 +561,7 @@ def get_plan_details(user_id, user_role):
                 .all()
             )
 
-            mfg_link_map = {link.sku_id: link for link in mfg_links}
+            mfg_link_map = _build_best_link_map(mfg_links)
 
             # =====================================================
             # BATCHED QTY
@@ -654,6 +806,28 @@ def get_plan_details(user_id, user_role):
         # RESPONSE
         # =====================================================
 
+        from core.models.Project.Ticket import Ticket
+        is_repair_plan = False
+        if plan.plan_name and ("repair" in plan.plan_name.lower() or "r&m" in plan.plan_name.lower()):
+            is_repair_plan = True
+        else:
+            has_repair_ticket = (
+                db.session.query(ManufacturingTicketLink.id)
+                .join(Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id)
+                .filter(
+                    ManufacturingTicketLink.plan_id == plan.id,
+                    db.or_(
+                        Ticket.ticket_type == "Repair-Maintenance",
+                        Ticket.ticket_type == "Repair & Maintenance",
+                        Ticket.ticket_type.ilike("%repair%"),
+                        Ticket.ticket_type.ilike("%maint%"),
+                    ),
+                )
+                .first()
+            )
+            if has_repair_ticket:
+                is_repair_plan = True
+
         return APIResponse.respond(
             {
                 "id": plan.id,
@@ -662,6 +836,8 @@ def get_plan_details(user_id, user_role):
                 "month": plan.plan_month,
                 "year": plan.plan_year,
                 "status": plan.status,
+                "is_priority": bool(plan.is_priority),
+                "is_repair": is_repair_plan,
                 "items": items_data,
                 "qc_rework_items": qc_rework_items,
             },
@@ -767,18 +943,16 @@ def get_bom_status(user_id, user_role):
             for row in prod_progress
         }
 
-        # 3. Fetch tally_entry_complete status for SFG components in this plan
-        tally_done_links = (
-            db.session.query(ManufacturingTicketLink.sku_id)
+        # 3. Fetch ManufacturingTicketLinks for SFG components in this plan to check accurate workflow stages
+        sfg_links = (
+            db.session.query(ManufacturingTicketLink)
             .filter(
                 ManufacturingTicketLink.plan_id == plan_id,
                 ManufacturingTicketLink.sku_id.in_(component_ids),
-                ManufacturingTicketLink.tally_entry_complete == True,
             )
-            .distinct()
             .all()
         )
-        tally_done_sfg_ids = {row[0] for row in tally_done_links}
+        sfg_link_map = _build_best_link_map(sfg_links)
 
         result = []
         for bom in bom_items:
@@ -793,14 +967,39 @@ def get_bom_status(user_id, user_role):
             issued_data = issue_map.get(c_id, {"issued": 0.0, "extra": 0.0})
             prod_data = prod_map.get(c_id, {"planned": 0.0, "produced": 0.0})
 
-            # Is Production Completed?
-            # If prod_data["planned"] > 0, it means it's an SFG being produced in this plan.
-            is_produced = False
+            has_batch_in_plan = prod_data["planned"] > 0
+            link = sfg_link_map.get(c_id)
+
+            # Workflow stages from ManufacturingTicketLink
+            link_is_material_issued = bool(link.is_material_issued) if link else (issued_data["issued"] > 0)
+            link_is_production_complete = bool(link.is_production_complete) if link else (prod_data["planned"] > 0 and prod_data["produced"] >= prod_data["planned"])
+            link_is_extra_submitted = bool(link.is_extra_material_submitted) if link else (issued_data["extra"] > 0)
+            sfg_tally_complete = bool(link.tally_entry_complete) if link else False
+            tally_voucher_no = link.tally_voucher_no if link else None
+
+            # Calculate detailed pipeline stage
+            if not has_batch_in_plan:
+                stage = "no_batch"
+                stage_label = "No Batch"
+            elif not link_is_material_issued:
+                stage = "raw_material_pending"
+                stage_label = "RM Pending"
+            elif not link_is_production_complete:
+                stage = "production_pending"
+                stage_label = "Production Pending"
+            elif not link_is_extra_submitted:
+                stage = "extra_material_pending"
+                stage_label = "Extra Material Pending"
+            elif not sfg_tally_complete:
+                stage = "tally_pending"
+                stage_label = "Tally Pending"
+            else:
+                stage = "tally_done"
+                stage_label = "Tally Done"
+
+            is_produced = link_is_production_complete
             prod_status_text = "N/A (Raw Material)"
-            has_batch_in_plan = prod_data["planned"] > 0  # True = a batch exists for this SFG in this plan
-            sfg_tally_complete = c_id in tally_done_sfg_ids  # True = tally submitted → FG batch is unblocked
             if has_batch_in_plan:
-                is_produced = prod_data["produced"] >= prod_data["planned"]
                 prod_status_text = (
                     f"{prod_data['produced']} / {prod_data['planned']} Produced"
                 )
@@ -817,12 +1016,15 @@ def get_bom_status(user_id, user_role):
                     "product_type": c_product_type,
                     "has_batch_in_plan": has_batch_in_plan,
                     "sfg_tally_complete": sfg_tally_complete,
-                    "raw_material_issued": issued_data["issued"] > 0,
+                    "tally_voucher_no": tally_voucher_no,
+                    "raw_material_issued": link_is_material_issued,
                     "issued_qty": issued_data["issued"],
-                    "is_extra_material_submitted": issued_data["extra"] > 0,
+                    "is_extra_material_submitted": link_is_extra_submitted,
                     "extra_issued_qty": issued_data["extra"],
                     "production_completed": is_produced,
                     "production_status_text": prod_status_text,
+                    "stage": stage,
+                    "stage_label": stage_label,
                 }
             )
 
@@ -1368,7 +1570,7 @@ def create_production_dispatch(user_id, user_role):
                     ManufacturingTicketLink.plan_id == plan_id,
                     ManufacturingTicketLink.sku_id.in_(sfg_component_ids)
                 ).all()
-                sfg_link_map = {link.sku_id: link for link in sfg_links}
+                sfg_link_map = _build_best_link_map(sfg_links)
 
             # Validating each SKU
             for sku_id in payload_sku_ids:
@@ -1403,6 +1605,8 @@ def create_production_dispatch(user_id, user_role):
                                 lock_reason = "raw_material_pending"
                             elif not link.is_production_complete:
                                 lock_reason = "production_pending"
+                            elif not link.is_extra_material_submitted:
+                                lock_reason = "extra_material_pending"
                             else:
                                 lock_reason = "tally_pending"
                         else:
@@ -1412,6 +1616,7 @@ def create_production_dispatch(user_id, user_role):
                         "fg_sku": fg_sku_code,
                         "fg_sku_id": sku_id,
                         "sfg_sku": component.sku if component else str(bom.component_id),
+                        "sfg_sku_id": bom.component_id,
                         "sfg_name": component.name if component else "Unknown",
                         "available_stock": sfg_stock,
                         "lock_reason": lock_reason,
@@ -1480,7 +1685,12 @@ def create_production_dispatch(user_id, user_role):
             ).filter(
                 ManufacturingTicketLink.plan_id == plan_id,
                 ManufacturingTicketLink.sku_id.in_(all_item_skus),
-                Ticket.ticket_type == "Repair-Maintenance"
+                db.or_(
+                    Ticket.ticket_type == "Repair-Maintenance",
+                    Ticket.ticket_type == "Repair & Maintenance",
+                    Ticket.ticket_type.ilike("%repair%"),
+                    Ticket.ticket_type.ilike("%maint%"),
+                ),
             ).first()
             
             if repair_link:
@@ -1508,14 +1718,47 @@ def create_production_dispatch(user_id, user_role):
                         has_sfg = True
                         break
 
-        # 1. Determine Batch Type based on payload or name
+        # Also check if the manufacturing plan as a whole is linked to a Repair ticket
+        if not is_repair_maintenance:
+            from core.models.Project.Ticket import Ticket
+            any_repair_link = db.session.query(ManufacturingTicketLink).join(
+                Ticket, ManufacturingTicketLink.ticket_id == Ticket.project_id
+            ).filter(
+                ManufacturingTicketLink.plan_id == plan_id,
+                db.or_(
+                    Ticket.ticket_type == "Repair-Maintenance",
+                    Ticket.ticket_type == "Repair & Maintenance",
+                    Ticket.ticket_type.ilike("%repair%"),
+                    Ticket.ticket_type.ilike("%maint%"),
+                ),
+            ).first()
+            if any_repair_link:
+                is_repair_maintenance = True
+
+        # Check plan name, custom daily plan name, or explicit batch_type
+        if not is_repair_maintenance:
+            if main_plan and main_plan.plan_name:
+                p_name = main_plan.plan_name.lower().strip()
+                if "repair" in p_name or "r&m" in p_name or "maint" in p_name:
+                    is_repair_maintenance = True
+            if custom_plan_name:
+                c_name = custom_plan_name.lower().strip()
+                if "repair" in c_name or c_name.startswith("r&m") or "r&m" in c_name or "maint" in c_name:
+                    is_repair_maintenance = True
+            payload_batch_type = data.get("batch_type")
+            if payload_batch_type and ("repair" in payload_batch_type.lower() or "r&m" in payload_batch_type.lower()):
+                is_repair_maintenance = True
+
+        # 1. Determine Batch Type based on repair check, SFG, payload, or custom name
         batch_type_str = "normal"
-        if custom_plan_name.lower().startswith("r&m"):
+        if is_repair_maintenance:
             batch_type_str = "repair & maintance"
         elif any(
             i.get("is_sfg", False) for i in items_to_process
-        ) or custom_plan_name.lower().startswith("sfg"):
+        ) or (custom_plan_name and custom_plan_name.lower().startswith("sfg")):
             batch_type_str = "SFG"
+        elif data.get("batch_type"):
+            batch_type_str = data.get("batch_type")
 
         # 2. Create the Daily Plan (Level 1)
         new_dispatch = ProductionDispatch(
@@ -1930,6 +2173,7 @@ def get_dispatch_details(user_id, user_role, dispatch_id):
                     "id": dispatch.id,
                     "dispatch_no": dispatch.dispatch_no,
                     "status": dispatch.status,
+                    "batch_type": dispatch.batch_type,
                     "plan_name": dispatch.plan.plan_name if dispatch.plan else "N/A",
                     "created_at": (
                         dispatch.created_at.strftime("%Y-%m-%d %H:%M")

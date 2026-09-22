@@ -214,6 +214,24 @@ def upload_myntra_sjit_file(user_id, user_role, ticket_id):
                 400,
             )
 
+        # Validate: unit_cost is required for all items
+        missing_unit_cost = [
+            r.get("sku_code") or r.get("style_id") or f"Row {i+1}"
+            for i, r in enumerate(rows)
+            if not r.get("unit_cost")
+        ]
+        if missing_unit_cost:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return APIResponse.respond(
+                {
+                    "message": "Unit Cost is required for all items. Missing for: "
+                    + ", ".join(str(x) for x in missing_unit_cost[:10])
+                    + (" and more..." if len(missing_unit_cost) > 10 else "")
+                },
+                400,
+            )
+
         # Upload to OneDrive
         item_id = upload_file_by_id(
             access_token=token,
@@ -642,10 +660,10 @@ def generate_myntra_sjit_excel(user_id, user_role, file_id):
                 "",                                # Alternate SKU Code
                 item.quantity or 0,                # Order Qty
                 "01",                              # UOM
-                item.unit_cost or 0.0,                   # Unit Cost
+                item.unit_cost if item.unit_cost else "",  # Unit Cost
                 "",                                # Tax Percent
                 "",                                # Discount Amount
-                item.mrp or 0.0,                               # MRP
+                item.mrp if item.mrp else "",      # MRP
                 "",                                # MFG Date
                 "",                                # lineLevelUdf3
                 "",                                # lineLevelUdf4
