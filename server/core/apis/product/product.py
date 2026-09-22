@@ -144,6 +144,12 @@ def create(user_id, user_role):
     elif Product.get_by_sku(sku):
         return APIResponse.respond({"message": f"sku: {sku} already exists"}, 409)
     try:
+        # Set defaults for newly removed mandatory requirements
+        if payload.get("moq") is None:
+            payload["moq"] = 50
+        if payload.get("vendor_lead_time") is None:
+            payload["vendor_lead_time"] = 5
+
         # List of valid columns to dynamically set
         model_fields = {
             column.name
@@ -383,6 +389,14 @@ def create(user_id, user_role):
                 ProductProcurementType(product_id=product.id, procurement_type_id=pt_id)
             )
 
+        # Track approval events before commit to capture history
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
+
+            track_product_approval_events(product, user_id)
+        except Exception as track_err:
+            print(f"Tracking error: {str(track_err)}")
+
         db.session.commit()
         cache.clear()
 
@@ -567,6 +581,14 @@ def edit(user_id, user_role):
                 ]
 
             db.session.add_all(new_procurement_links)
+
+        # Track approval events before commit to capture history
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
+
+            track_product_approval_events(product, user_id)
+        except Exception as track_err:
+            print(f"Tracking error: {str(track_err)}")
 
         db.session.commit()
         cache.clear()
@@ -865,11 +887,7 @@ def get_pending_action_summary(user_id, user_role):
                 ):
                     active_pending_keys.add("dimensions")
                     stage2_missing = True
-            if is_procured and (
-                not p.vendor_lead_time or not p.moq or not p.preferred_vendor_links
-            ):
-                active_pending_keys.add("vendor")
-                stage2_missing = True
+
             if is_in_house and not p.min_batch_qty:
                 active_pending_keys.add("min_batch")
                 stage2_missing = True
@@ -1379,21 +1397,6 @@ def list_products(user_id, user_role):
 
 
 def get_stage2_conds():
-    procured_cond = db.or_(
-        db.not_(
-            Product.procurement_type_links.any(
-                ProductProcurementType.procurement_type_id == 2
-            )
-        ),
-        db.and_(
-            Product.vendor_lead_time != None,
-            Product.vendor_lead_time > 0,
-            Product.moq != None,
-            Product.moq > 0,
-            Product.preferred_vendor_links.any(),
-        ),
-    )
-
     inhouse_cond = db.or_(
         db.not_(
             Product.procurement_type_links.any(
@@ -1418,8 +1421,11 @@ def get_stage2_conds():
         Product.mrp > 0,
         Product.asp != None,
         Product.asp > 0,
+        Product.cop != None,
+        Product.cop > 0,
         Product.cogs != None,
         Product.cogs > 0,
+        Product.hsn != None,
         db.or_(
             Product.requires_dimensions == False,
             db.and_(
@@ -1427,14 +1433,12 @@ def get_stage2_conds():
                 Product.weight > 0,
                 Product.height_dimension != None,
                 Product.height_dimension > 0,
-                Product.width_dimension != None,
-                Product.width_dimension > 0,
                 Product.length_dimension != None,
                 Product.length_dimension > 0,
+                Product.width_dimension != None,
+                Product.width_dimension > 0,
             ),
         ),
-        Product.hsn != None,
-        procured_cond,
         inhouse_cond,
     )
 
@@ -1628,6 +1632,15 @@ def export_barcode_pending(user_id, user_role):
         # Update db state
         for p in products:
             p.is_barcode_downloaded = True
+
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
+
+            for p in products:
+                track_product_approval_events(p, user_id)
+        except Exception as track_err:
+            print(f"Tracking error during barcode export: {str(track_err)}")
+
         db.session.commit()
         cache.clear()
 

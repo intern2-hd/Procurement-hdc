@@ -1216,14 +1216,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         stage2Missing.push("Dimensions");
     }
 
-    if (
-      isProcured &&
-      (!formState.vendor_lead_time ||
-        !formState.moq ||
-        !formState.preferred_vendor_ids ||
-        formState.preferred_vendor_ids.length === 0)
-    )
-      stage2Missing.push("Vendor details");
     if (isInHouse && !formState.min_batch_qty) stage2Missing.push("Min Batch");
 
     if (!formState.hsn) stage2Missing.push("HSN");

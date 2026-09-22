@@ -707,11 +707,17 @@ def approve_bom(user_id, user_role, product_id):
         # APPROVE BOM
         # =====================================================
 
-        product.is_bom_approved = True
+        parent_product.is_bom_approved = True
+        parent_product.bom_approved_by = user_id
+        parent_product.bom_approved_at = get_ist_now()
 
-        product.bom_approved_by = user_id
+        # Track approval events before commit to capture history
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
 
-        product.bom_approved_at = get_ist_now()
+            track_product_approval_events(parent_product, user_id)
+        except Exception as track_err:
+            print(f"Tracking error: {str(track_err)}")
 
         db.session.commit()
 
