@@ -43,6 +43,7 @@ from core.libs import helpers
 from core.models.Project.Notification_ticket import TicketNotification
 from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
+from core.libs.production_lead_time_service import complete_mfg_ticket_link
 from sqlalchemy.orm import selectinload, contains_eager, aliased
 from core.models.product.bombing import ProductBombing
 
@@ -2076,6 +2077,7 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                         mfg_link.is_qc_complete = True
                         mfg_link.is_vinculum_updated = True
                         db.session.add(mfg_link)
+                        complete_mfg_ticket_link(mfg_link)
 
                 # Collect for email only if qty > 0
                 if received_qty > 0:
