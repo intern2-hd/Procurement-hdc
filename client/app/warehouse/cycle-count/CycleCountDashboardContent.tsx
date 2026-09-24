@@ -28,6 +28,7 @@ export interface Batch {
   completed_at: string | null;
   total_items: number;
   completed_items: number;
+  total_skus?: number;
 }
 
 export interface BinItem {
@@ -64,6 +65,9 @@ export interface BatchDetails {
   completed_at: string | null;
   skus: SkuGroup[];
   tab_counts?: Record<string, number>;
+  total_skus?: number;
+  total_bins?: number;
+  counted_bins?: number;
 }
 
 interface DashboardContentProps {
@@ -500,6 +504,35 @@ export default function CycleCountDashboardContent({
     return batches.reduce((acc, b) => acc + b.completed_items, 0);
   }, [batches]);
 
+  const totalSelectedSkus = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.total_skus !== undefined) return selectedBatch.total_skus;
+    if (selectedBatch.tab_counts) {
+      return (
+        (selectedBatch.tab_counts.PENDING || 0) +
+        (selectedBatch.tab_counts.RECTIFICATION || 0) +
+        (selectedBatch.tab_counts.COMPLETED || 0) +
+        (selectedBatch.tab_counts.CLOSED || 0)
+      );
+    }
+    return selectedBatch.skus.length;
+  }, [selectedBatch]);
+
+  const totalSelectedBins = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.total_bins !== undefined) return selectedBatch.total_bins;
+    return selectedBatch.skus.reduce((acc, s) => acc + s.items.length, 0);
+  }, [selectedBatch]);
+
+  const countedSelectedBins = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.counted_bins !== undefined) return selectedBatch.counted_bins;
+    return selectedBatch.skus.reduce(
+      (acc, s) => acc + s.items.filter((i) => i.status !== "Pending").length,
+      0
+    );
+  }, [selectedBatch]);
+
   return (
     <div className="space-y-8">
       {/* Top Header */}
@@ -648,8 +681,15 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     <div className="mt-4 space-y-1.5">
-                      <div className="flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
-                        <span>Items Counted</span>
+                      <div className="flex justify-between items-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                        <span className="flex items-center gap-1.5">
+                          <span>Bins Counted</span>
+                          {b.total_skus ? (
+                            <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200/60 dark:border-indigo-800/40">
+                              {b.total_skus} SKUs
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="text-slate-850 dark:text-white font-black">
                           {b.completed_items} / {b.total_items} ({completionPercent}%)
                         </span>
@@ -686,9 +726,13 @@ export default function CycleCountDashboardContent({
                 >
                   🖨️ Print Count Sheet (Pending)
                 </button>
-                <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
-                  Active: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong>
-                </span>
+                <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold">
+                  <span>Batch: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong></span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-slate-900 dark:text-white font-extrabold">{totalSelectedSkus} SKUs</span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-slate-500 dark:text-slate-400">{totalSelectedBins} Bins</span>
+                </div>
               </div>
             )}
           </div>
@@ -724,21 +768,58 @@ export default function CycleCountDashboardContent({
                 </div>
 
                 <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto overflow-x-auto">
-                  {(["PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      onClick={() => onTabChange(tab)}
-                      className={`flex-1 md:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider ${
-                        activeTab === tab
-                          ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
-                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                    >
-                      {tab} {selectedBatch?.tab_counts ? selectedBatch.tab_counts[tab] || 0 : 0}
-                    </button>
-                  ))}
+                  {(["PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => {
+                    const count = selectedBatch?.tab_counts ? selectedBatch.tab_counts[tab] || 0 : 0;
+                    return (
+                      <button
+                        key={tab}
+                        onClick={() => onTabChange(tab)}
+                        className={`flex-1 md:flex-none px-3.5 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap ${
+                          activeTab === tab
+                            ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
+                            : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                        }`}
+                      >
+                        <span>{tab}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
+                            activeTab === tab
+                              ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
+                              : "bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                          }`}
+                        >
+                          {count} {count === 1 ? "SKU" : "SKUs"}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Batch Totals Overview Banner */}
+              {selectedBatch && (
+                <div className="flex flex-wrap items-center justify-between text-xs px-4 py-2.5 bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 rounded-xl text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-extrabold text-indigo-700 dark:text-indigo-400 uppercase tracking-wider text-[10px] bg-indigo-100/70 dark:bg-indigo-900/50 px-2 py-0.5 rounded">
+                      Batch Overview
+                    </span>
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {totalSelectedSkus} Unique SKUs
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span>
+                      <strong className="text-slate-900 dark:text-white">{totalSelectedBins}</strong> Total Bins
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span>
+                      <strong className="text-emerald-600 dark:text-emerald-400">{countedSelectedBins}</strong> / {totalSelectedBins} Bins Counted ({Math.round(totalSelectedBins > 0 ? (countedSelectedBins / totalSelectedBins) * 100 : 0)}%)
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                    Tabs categorize SKUs; multiple bins per SKU are grouped inside each card.
+                  </span>
+                </div>
+              )}
 
               {/* Items checklist */}
               <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
@@ -780,6 +861,9 @@ export default function CycleCountDashboardContent({
                                 {isGroupCompleted && (
                                   <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 p-0.5 rounded-full border border-emerald-500/20" />
                                 )}
+                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                  {group.items.length} {group.items.length === 1 ? "Bin" : "Bins"}
+                                </span>
                               </h4>
                               <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{group.product_name}</p>
                             </div>

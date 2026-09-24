@@ -885,13 +885,36 @@ def list_batches(user_id, user_role):
         ).order_by(
             CycleCountBatch.batch_date.desc()
         ).all()
+        batch_ids = [b.id for b in batches]
+        stats_map = {}
+        if batch_ids:
+            from sqlalchemy import func, case
+
+            stats_rows = (
+                db.session.query(
+                    CycleCountBatchItem.batch_id,
+                    func.count(CycleCountBatchItem.id).label("total_items"),
+                    func.count(
+                        case((CycleCountBatchItem.status != "Pending", 1), else_=None)
+                    ).label("completed_items"),
+                    func.count(func.distinct(CycleCountBatchItem.sku)).label("total_skus"),
+                )
+                .filter(CycleCountBatchItem.batch_id.in_(batch_ids))
+                .group_by(CycleCountBatchItem.batch_id)
+                .all()
+            )
+            for row in stats_rows:
+                stats_map[row.batch_id] = {
+                    "total_items": row.total_items,
+                    "completed_items": row.completed_items,
+                    "total_skus": row.total_skus,
+                }
+
         res = []
         for b in batches:
-            total_items = CycleCountBatchItem.query.filter_by(batch_id=b.id).count()
-            completed_items = CycleCountBatchItem.query.filter(
-                CycleCountBatchItem.batch_id == b.id,
-                CycleCountBatchItem.status != "Pending",
-            ).count()
+            stats = stats_map.get(
+                b.id, {"total_items": 0, "completed_items": 0, "total_skus": 0}
+            )
             res.append(
                 {
                     "id": b.id,
@@ -902,8 +925,9 @@ def list_batches(user_id, user_role):
                     "completed_at": (
                         b.completed_at.isoformat() if b.completed_at else None
                     ),
-                    "total_items": total_items,
-                    "completed_items": completed_items,
+                    "total_items": stats["total_items"],
+                    "completed_items": stats["completed_items"],
+                    "total_skus": stats["total_skus"],
                 }
             )
         return APIResponse.respond(res, 200)
@@ -1051,6 +1075,13 @@ def _get_batch_data_by_status(batch, statuses):
         else:
             tab_counts["COMPLETED"] += 1
 
+    total_skus = len(sku_statuses)
+    total_bins = db.session.query(CycleCountBatchItem.id).filter_by(batch_id=batch.id).count()
+    counted_bins = db.session.query(CycleCountBatchItem.id).filter(
+        CycleCountBatchItem.batch_id == batch.id,
+        CycleCountBatchItem.status != "Pending",
+    ).count()
+
     return {
         "id": batch.id,
         "batch_date": batch.batch_date.isoformat(),
@@ -1060,6 +1091,9 @@ def _get_batch_data_by_status(batch, statuses):
         "completed_at": batch.completed_at.isoformat() if batch.completed_at else None,
         "skus": sku_list,
         "tab_counts": tab_counts,
+        "total_skus": total_skus,
+        "total_bins": total_bins,
+        "counted_bins": counted_bins,
     }
 
 

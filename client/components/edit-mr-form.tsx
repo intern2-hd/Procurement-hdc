@@ -348,6 +348,7 @@ export default function EditMRForm({
         ...item,
         prid: item.prid,
         rfqid: item.rfqid,
+        remarks: item.remarks ?? "",
       }))
       : [{ ...defaultSkuItem }],
     extra_charges_bifurcation: extraChargesBifurcation

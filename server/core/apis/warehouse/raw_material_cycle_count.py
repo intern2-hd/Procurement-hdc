@@ -599,14 +599,42 @@ def list_rm_batches(user_id, user_role):
                 query = query.filter(CycleCountBatch.location == location)
 
         batches = query.order_by(CycleCountBatch.created_at.desc()).all()
+        batch_ids = [b.id for b in batches]
+        stats_map = {}
+        if batch_ids:
+            from sqlalchemy import func, case
+
+            stats_rows = (
+                db.session.query(
+                    CycleCountBatchItem.batch_id,
+                    func.count(CycleCountBatchItem.id).label("total_items"),
+                    func.count(
+                        case(
+                            (
+                                CycleCountBatchItem.status.in_(
+                                    ["Matched", "Completed", "Closed"]
+                                ),
+                                1,
+                            ),
+                            else_=None,
+                        )
+                    ).label("completed_items"),
+                )
+                .filter(CycleCountBatchItem.batch_id.in_(batch_ids))
+                .group_by(CycleCountBatchItem.batch_id)
+                .all()
+            )
+            for row in stats_rows:
+                stats_map[row.batch_id] = {
+                    "total_items": row.total_items,
+                    "completed_items": row.completed_items,
+                }
 
         result = []
         for b in batches:
-            total_items = CycleCountBatchItem.query.filter_by(batch_id=b.id).count()
-            completed_items = CycleCountBatchItem.query.filter(
-                CycleCountBatchItem.batch_id == b.id,
-                CycleCountBatchItem.status.in_(["Matched", "Completed", "Closed"]),
-            ).count()
+            stats = stats_map.get(b.id, {"total_items": 0, "completed_items": 0})
+            total_items = stats["total_items"]
+            completed_items = stats["completed_items"]
 
             verified_by_name = None
             if b.verified_by and b.verified_user:
@@ -1352,4 +1380,3 @@ def upload_rm_batch_counts(user_id, user_role):
 
         traceback.print_exc()
         return HDCoError.server_error(error=str(e))
-
