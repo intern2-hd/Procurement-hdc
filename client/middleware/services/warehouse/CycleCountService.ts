@@ -31,13 +31,15 @@ export class CycleCountService {
    * @param movementFile Optional stock movement file
    * @param adjustmentFile Optional stock adjustment report
    * @param transactionFile Optional single transaction report file
+   * @param confirmLargeBatch Optional flag to proceed when batch size exceeds 400 SKUs
    */
   public static postCreateBatch(
     batchDate: string,
     salesFile?: File,
     movementFile?: File,
     adjustmentFile?: File,
-    transactionFile?: File
+    transactionFile?: File,
+    confirmLargeBatch?: boolean
   ): CancelablePromise<any> {
     const formData = new FormData();
     formData.append("batch_date", batchDate);
@@ -45,6 +47,7 @@ export class CycleCountService {
     if (movementFile) formData.append("movement_file", movementFile);
     if (adjustmentFile) formData.append("adjustment_file", adjustmentFile);
     if (transactionFile) formData.append("transaction_file", transactionFile);
+    if (confirmLargeBatch) formData.append("confirm_large_batch", "true");
 
     return __request(OpenAPI, {
       method: "POST",
