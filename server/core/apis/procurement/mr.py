@@ -370,6 +370,12 @@ def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
                 rate_val = bif.rate or 0
                 line_total = qty_val * rate_val
 
+                item_remarks = getattr(bif, "remarks", None)
+                if not item_remarks:
+                    pr_bifs = SkuPRBifurcation.get_by_mrid_skuid(mrid, bif.skuid)
+                    if pr_bifs and getattr(pr_bifs[0], "remarks", None):
+                        item_remarks = pr_bifs[0].remarks
+
                 items.append(
                     {
                         "sku_code": sku_code,
@@ -390,6 +396,7 @@ def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
                             if isinstance(line_total, (int, float))
                             else str(line_total)
                         ),
+                        "remarks": item_remarks or "-",
                     }
                 )
 
