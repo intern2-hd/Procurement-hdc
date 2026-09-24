@@ -94,7 +94,7 @@ def create(user_id, user_role):
             password=hash_password(password) if password else "",
             role=role,
             name=data.get("name"),
-            location=data.get("location", "Ahmedabad")
+            location=data.get("location", "Ahmedabad"),
         )
 
         if role == 6:
@@ -137,7 +137,7 @@ def delete(user_id, user_role):
 
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9])
+@role_required([1, 2, 3, 4, 5, 7, 9, 12])
 @cache.cached(timeout=900, key_prefix="all_users")
 def list_all(user_id, user_role):
     """List all users."""
@@ -189,14 +189,19 @@ def check_jwt_route(user_id, user_role):
         user = User.get_by_id(user_id)
         if user_role == 6:
             return APIResponse.respond(
-                {"email": user.name, "user_role": user_role, "location": getattr(user, 'location', 'Ahmedabad')}, 200
+                {
+                    "email": user.name,
+                    "user_role": user_role,
+                    "location": getattr(user, "location", "Ahmedabad"),
+                },
+                200,
             )
         return APIResponse.respond(
             {
                 "id": user_id,
                 "email": user.email,
                 "user_role": user_role,
-                "location": getattr(user, 'location', 'Ahmedabad')
+                "location": getattr(user, "location", "Ahmedabad"),
             },
             200,
         )
@@ -521,13 +526,15 @@ def list_roles(user_id, user_role):
     location = request.args.get("location")
     if user_role not in [1, 7] or not location:
         # Default to the user's assigned location
-        location = req_user.location if getattr(req_user, 'location', None) else 'Ahmedabad'
+        location = (
+            req_user.location if getattr(req_user, "location", None) else "Ahmedabad"
+        )
 
     from sqlalchemy import or_
-    
+
     query = User.query.filter(User.role == role.id)
-    if location == 'Ahmedabad':
-        query = query.filter(or_(User.location == 'Ahmedabad', User.location.is_(None)))
+    if location == "Ahmedabad":
+        query = query.filter(or_(User.location == "Ahmedabad", User.location.is_(None)))
     else:
         query = query.filter(User.location == location)
 
@@ -642,7 +649,7 @@ def update_worker(user_id, user_role, worker_id):
 
     if department is not None:
         worker.department = department
-        
+
     if role_id is not None:
         worker.role = role_id
 

@@ -205,18 +205,11 @@ export default function RawMaterialsListPage() {
         barcode: form.barcode || form.sku,
       };
 
-      const newProduct = await ProductsService.postProductCreate(payload);
-
-      if (selectedImages.length > 0) {
-        const imgRes = await ProductsImageService.postProductImageImages(
-          newProduct.id,
-          selectedImages,
-        );
-        await ProductsService.patchProductEdit({
-          id: newProduct.id,
-          image_url: imgRes.image_urls.join(","),
-        });
-      }
+      const newProduct = await ProductsService.postProductCreateFullTransaction(
+        payload,
+        [], // No BOM for raw materials via this form
+        selectedImages,
+      );
 
       toast.success("Created successfully");
       setForm({
@@ -236,7 +229,12 @@ export default function RawMaterialsListPage() {
       setSelectedImages([]);
       loadData();
     } catch (err: any) {
-      toast.error(err.message || "Error saving");
+      toast.error(
+        err?.body?.data?.message ||
+          err?.body?.message ||
+          err?.message ||
+          "Error saving",
+      );
     } finally {
       setIsSubmitting(false);
     }

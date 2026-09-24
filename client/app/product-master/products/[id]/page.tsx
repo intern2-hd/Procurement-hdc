@@ -347,7 +347,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
     const loadSkus = async () => {
       setIsLoadingSkus(true);
       try {
-        const fetchedSkus = await ProductBomingService.getBomingskus();
+        const fetchedSkus = await ProductBomingService.getBomingskus(
+          product?.is_bundle,
+        );
         setBombingSkus(fetchedSkus);
         setBombingMessage({
           type: "success",
@@ -361,8 +363,10 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
       }
     };
 
-    loadSkus();
-  }, []);
+    if (product) {
+      loadSkus();
+    }
+  }, [product?.is_bundle]);
 
   useEffect(() => {
     if (productBombingData?.length) {
@@ -1212,32 +1216,43 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         stage2Missing.push("Dimensions");
     }
 
-    if (
-      isProcured &&
-      (!formState.vendor_lead_time ||
-        !formState.moq ||
-        !formState.preferred_vendor_ids ||
-        formState.preferred_vendor_ids.length === 0)
-    )
-      stage2Missing.push("Vendor details");
     if (isInHouse && !formState.min_batch_qty) stage2Missing.push("Min Batch");
 
     if (!formState.hsn) stage2Missing.push("HSN");
 
     // Check BOM for In-House / Job Work
-    const hasBOM =
-      (productBombingData && productBombingData.length > 0) ||
-      (bombingFormState.bombingData && bombingFormState.bombingData.length > 0);
+    const currentBomData =
+      bombingFormState.bombingData && bombingFormState.bombingData.length > 0
+        ? bombingFormState.bombingData
+        : productBombingData || [];
+    const hasBOM = currentBomData.length > 0;
+
     if (isInHouse && !hasBOM) {
       stage2Missing.push("BOM");
+    }
+
+    let isPackagingBomMissing = false;
+    if (formState.is_bundle) {
+      const hasPackagingBom = currentBomData.some(
+        (b: any) => String(b.type || "").toLowerCase() === "packaging",
+      );
+      if (!hasPackagingBom) {
+        isPackagingBomMissing = true;
+      }
     }
 
     const requiresBarcode = formState.requires_barcode_sku !== false;
     const isBarcodeMissing = requiresBarcode && !formState.barcode;
 
-    const isReadyForSync = stage2Missing.length === 0 && !isBarcodeMissing;
+    const isReadyForSync =
+      stage2Missing.length === 0 && !isBarcodeMissing && !isPackagingBomMissing;
 
-    return { stage2Missing, isBarcodeMissing, isReadyForSync };
+    return {
+      stage2Missing,
+      isBarcodeMissing,
+      isPackagingBomMissing,
+      isReadyForSync,
+    };
   };
 
   const userId = useStore((state) => state.user?.id);
@@ -1343,13 +1358,18 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
         const cutoffDate = new Date("2026-06-05T00:00:00Z");
 
         if (createdDate >= cutoffDate) {
-          const { isReadyForSync, stage2Missing, isBarcodeMissing } =
-            checkStageReadiness();
+          const {
+            isReadyForSync,
+            stage2Missing,
+            isBarcodeMissing,
+            isPackagingBomMissing,
+          } = checkStageReadiness();
           if (!isReadyForSync) {
             toast.error(
               `Approved products require all mandatory fields: ${[
                 ...stage2Missing,
                 isBarcodeMissing ? "Barcode" : "",
+                isPackagingBomMissing ? "BOM Packaging Component" : "",
               ]
                 .filter(Boolean)
                 .join(", ")}`,
@@ -1595,7 +1615,6 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
       Object.keys(adjustedForm).forEach((key) => {
         if (key === "id") return;
-        if (key === "bombing") return; // Handled separately
 
         const originalVal = (product as any)?.[key];
         const newVal = (adjustedForm as any)[key];
@@ -1771,8 +1790,12 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
       {/* --- ERP SYNC & APPROVAL CARD --- */}
       {(() => {
-        const { stage2Missing, isBarcodeMissing, isReadyForSync } =
-          checkStageReadiness();
+        const {
+          stage2Missing,
+          isBarcodeMissing,
+          isPackagingBomMissing,
+          isReadyForSync,
+        } = checkStageReadiness();
 
         if (product.is_product_approved) {
           const isActive = product.status?.toLowerCase() === "active";
@@ -1857,7 +1880,11 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       Before syncing to ERP, you must fill all core fields:{" "}
                       <span className="font-semibold text-rose-600 dark:text-rose-400">
-                        {[...stage2Missing, isBarcodeMissing ? "Barcode" : ""]
+                        {[
+                          ...stage2Missing,
+                          isBarcodeMissing ? "Barcode" : "",
+                          isPackagingBomMissing ? "BOM Packaging Component" : "",
+                        ]
                           .filter(Boolean)
                           .join(", ")}
                       </span>

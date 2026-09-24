@@ -29,10 +29,16 @@ export type BomingEditPayload = {
 };
 
 export class ProductBomingService {
-  public static getBomingskus(): CancelablePromise<Array<ProductBombingSku>> {
+  public static getBomingskus(
+    is_bundle?: boolean,
+  ): CancelablePromise<Array<ProductBombingSku>> {
+    const url =
+      is_bundle !== undefined
+        ? `/product/bombing/skus?is_bundle=${is_bundle}`
+        : "/product/bombing/skus";
     return __request(OpenAPI, {
       method: "GET",
-      url: "/product/bombing/skus",
+      url: url,
       errors: {
         500: `Internal server error.`,
         403: `no sku found.`,
