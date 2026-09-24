@@ -5655,17 +5655,8 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Build public URL using APPLICATION_URL / RENDER_EXTERNAL_URL or request.url_root
-    base_url = (
-        os.getenv("APPLICATION_URL")
-        or os.getenv("BACKEND_URL")
-        or os.getenv("RENDER_EXTERNAL_URL")
-        or (url_root or "")
-    ).rstrip("/")
-    if base_url.startswith("http://") and not (
-        "localhost" in base_url or "127.0.0.1" in base_url
-    ):
-        base_url = "https://" + base_url[len("http://") :]
+    # Build public URL using request.url_root (same pattern as mr.py PO release)
+    base_url = (url_root or "").rstrip("/")
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
@@ -5825,11 +5816,12 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
       <table class="items-table">
         <thead>
           <tr>
-            <th style="width: 85px; text-align: center;">Image</th>
+            <th style="width: 80px; text-align: center;">Image</th>
             <th>SKU Code & Name</th>
-            <th style="text-align: center; width: 60px;">Qty</th>
-            <th style="text-align: right; width: 85px;">Rate</th>
-            <th style="text-align: right; width: 105px;">Total Value</th>
+            <th style="text-align: center; width: 55px;">Qty</th>
+            <th style="text-align: right; width: 80px;">Rate</th>
+            <th style="text-align: right; width: 95px;">Total Value</th>
+            <th style="text-align: left; width: 120px;">Remarks</th>
           </tr>
         </thead>
         <tbody>
@@ -5849,6 +5841,7 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
             <td style="text-align: center; font-weight: 600;">{{ item.qty }}</td>
             <td style="text-align: right; color: #475569;">₹{{ item.rate }}</td>
             <td style="text-align: right; font-weight: 700; color: #0f172a;">₹{{ item.total_value }}</td>
+            <td style="color: #475569; font-size: 11.5px; line-height: 1.3;">{{ item.remarks or '-' }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -5888,6 +5881,12 @@ HIGH_VALUE_PO_REVIEW_EMAIL_TEMPLATE = """<!DOCTYPE html>
                 </td>
               </tr>
             </table>
+
+            {% if item.remarks and item.remarks != '-' %}
+            <div style="margin-top: 8px; font-size: 11.5px; color: #475569; background: #f8fafc; padding: 6px 10px; border-radius: 4px; border: 1px solid #e2e8f0; line-height: 1.4;">
+              <span style="font-weight: 700; color: #334155; font-size: 10px; text-transform: uppercase;">Remarks:</span> {{ item.remarks }}
+            </div>
+            {% endif %}
           </div>
         </div>
         {% endfor %}
