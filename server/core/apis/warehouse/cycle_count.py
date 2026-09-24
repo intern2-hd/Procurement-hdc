@@ -572,6 +572,18 @@ def create_batch(user_id, user_role):
                 (c for c in df.columns if c.lower().strip() in date_col_options), None
             )
 
+            cols_lower = [str(c).lower().strip() for c in df.columns]
+            has_bin_col = any(c in ["bin", "bin location", "bin_location", "bin name"] for c in cols_lower)
+            has_bucket_col = any(c in ["inv bucket", "inv_bucket", "bucket", "inventory bucket"] for c in cols_lower)
+
+            if has_bin_col and has_bucket_col and not date_col:
+                return APIResponse.respond(
+                    {
+                        "message": "It appears you uploaded the Main Stock Bin Master spreadsheet instead of a daily Movement/Transaction report. Please upload the transaction/movement report file containing transactions for the selected batch date."
+                    },
+                    400,
+                )
+
             if not sku_col:
                 print(
                     f"[DEBUG] /create-batch: Missing SKU column in transaction file. Columns: {df.columns.tolist()}"
@@ -579,6 +591,14 @@ def create_batch(user_id, user_role):
                 return APIResponse.respond(
                     {
                         "message": "Missing SKU/Item Code column in the uploaded transaction file."
+                    },
+                    400,
+                )
+
+            if not date_col:
+                return APIResponse.respond(
+                    {
+                        "message": "Missing Transaction Date column in the uploaded file. A transaction/movement report must include a date column (e.g. 'Transaction Date' or 'Date') to filter transactions for the selected batch date."
                     },
                     400,
                 )
@@ -597,11 +617,10 @@ def create_batch(user_id, user_role):
 
                 rows_processed += 1
 
-                # If there's a date column, validate date matches batch_date
-                if date_col:
-                    row_date = parse_date_value(row[date_col])
-                    if row_date != batch_date:
-                        continue
+                # Validate date matches batch_date
+                row_date = parse_date_value(row[date_col])
+                if row_date != batch_date:
+                    continue
 
                 date_matched_rows += 1
                 sku_upper = sku_val.upper()
@@ -667,6 +686,18 @@ def create_batch(user_id, user_role):
                     None,
                 )
 
+                cols_lower = [str(c).lower().strip() for c in df.columns]
+                has_bin_col = any(c in ["bin", "bin location", "bin_location", "bin name"] for c in cols_lower)
+                has_bucket_col = any(c in ["inv bucket", "inv_bucket", "bucket", "inventory bucket"] for c in cols_lower)
+
+                if has_bin_col and has_bucket_col and not date_col:
+                    return APIResponse.respond(
+                        {
+                            "message": f"File '{file.filename}' (Key: {key}) appears to be the Main Stock Bin Master spreadsheet instead of a daily Movement/Sales report."
+                        },
+                        400,
+                    )
+
                 if sku_col:
                     for _, row in df.iterrows():
                         sku_val = (
@@ -702,6 +733,27 @@ def create_batch(user_id, user_role):
                     "message": "No valid product SKUs were detected in the uploaded files for the selected batch date. Please ensure the Excel contains a transaction matching the batch date."
                 },
                 400,
+            )
+
+        confirm_large_batch = (
+            str(request.form.get("confirm_large_batch", "")).lower() in ["true", "1", "yes"]
+        )
+
+        if len(detected_skus) > 400 and not confirm_large_batch:
+            print(
+                f"[DEBUG] /create-batch: SKU count exceeds 400 ({len(detected_skus)} SKUs), confirmation required"
+            )
+            return APIResponse.respond(
+                {
+                    "message": f"Large batch detected: {len(detected_skus)} unique SKUs found in uploaded file(s). Daily cycle count batches typically contain under 300 SKUs. Please confirm if you wish to proceed.",
+                    "requires_confirmation": True,
+                    "sku_count": len(detected_skus),
+                },
+                400,
+            )
+        elif len(detected_skus) > 400 and confirm_large_batch:
+            print(
+                f"[DEBUG] /create-batch: Large batch confirmed by user ({len(detected_skus)} SKUs). Proceeding with creation."
             )
 
         # 7-day restriction rule (only consider FinishedGoods or legacy batches)
