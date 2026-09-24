@@ -23,6 +23,7 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs import helpers
+from core.libs.production_lead_time_service import complete_mfg_ticket_link
 import math
 from flask import send_file
 import pandas as pd
@@ -1879,12 +1880,16 @@ def create_production_dispatch(user_id, user_role):
 
                 if remaining_qty >= (link_target_qty - 0.001):
                     link.daily_plan_id = new_dispatch.id
+                    if not link.batch_created_at:
+                        link.batch_created_at = helpers.get_ist_now()
                     link.qty = link_target_qty
                     remaining_qty = max(0.0, remaining_qty - link_target_qty)
                     already_assigned_map[(link.ticket_id, sku_id)] = already_assigned + link_target_qty
                 else:
                     leftover_qty = link_target_qty - remaining_qty
                     link.daily_plan_id = new_dispatch.id
+                    if not link.batch_created_at:
+                        link.batch_created_at = helpers.get_ist_now()
                     link.qty = remaining_qty
 
                     if leftover_qty > 0.01:
@@ -1919,6 +1924,7 @@ def create_production_dispatch(user_id, user_role):
                         is_qc_complete=False,
                         is_vinculum_updated=False,
                         daily_plan_id=new_dispatch.id,
+                        batch_created_at=helpers.get_ist_now(),
                         is_material_issued=False,
                         is_production_complete=False,
                         is_extra_material_submitted=False,
@@ -1939,6 +1945,7 @@ def create_production_dispatch(user_id, user_role):
                             is_qc_complete=any_link.is_qc_complete,
                             is_vinculum_updated=any_link.is_vinculum_updated,
                             daily_plan_id=new_dispatch.id,
+                            batch_created_at=helpers.get_ist_now(),
                         )
                         db.session.add(new_link)
 
@@ -2701,6 +2708,7 @@ def get_mfg_plan_ledgers(user_id, user_role):
                     "is_locked": ticket.is_locked,
                     "has_variance": link.has_variance,
                     "is_variance_resolved": link.is_variance_resolved,
+                    "lead_time_days": link.lead_time_days,
                     "variance_remarks": getattr(manifest, "variance_remarks", None) if manifest else None,
                 }
             )
@@ -2943,6 +2951,7 @@ def get_mfg_plan_completed_ledgers(user_id, user_role):
                     "is_locked": ticket.is_locked,
                     "total_actual_consumption": total_actual,
                     "total_variance_percentage": variance_percentage,
+                    "lead_time_days": link.lead_time_days,
                     "variance_remarks": getattr(manifest, "variance_remarks", None) if manifest else None,
                 }
             )
@@ -3298,6 +3307,7 @@ def force_complete_production(user_id, user_role):
             link.is_qc_complete = True
             link.is_vinculum_updated = True
             link.is_extra_material_submitted = True
+            complete_mfg_ticket_link(link)
             link.completed_qty = (
                 link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0.0)
             )
@@ -3880,6 +3890,7 @@ def submit_tally_voucher(user_id, user_role):
         if sfg_product and sfg_product.type == TypeEnum.semi_finished:
             link.is_qc_complete = True
             link.is_vinculum_updated = True
+            complete_mfg_ticket_link(link, is_sfg=True)
 
         # Evaluate Variance again just to be sure
         manifest = DispatchManifest.query.filter_by(
