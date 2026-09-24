@@ -116,7 +116,13 @@ export default function CycleCountDashboardPage() {
       fetchBatches();
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || "Failed to upload stock bin file");
+      const serverMsg =
+        err.body?.message ||
+        err.body?.error ||
+        (typeof err.body === "string" ? err.body : null) ||
+        err.message ||
+        "Failed to upload stock bin file";
+      toast.error(serverMsg, { duration: 6000 });
       throw err;
     }
   };
@@ -126,7 +132,8 @@ export default function CycleCountDashboardPage() {
     sales: File | null,
     movement: File | null,
     adjustment: File | null,
-    transaction?: File | null
+    transaction?: File | null,
+    confirmLargeBatch?: boolean
   ) => {
     try {
       const res = await CycleCountService.postCreateBatch(
@@ -134,7 +141,8 @@ export default function CycleCountDashboardPage() {
         sales || undefined,
         movement || undefined,
         adjustment || undefined,
-        transaction || undefined
+        transaction || undefined,
+        confirmLargeBatch
       );
       toast.success(res.message || "Batch created successfully!");
       fetchBatches();
@@ -152,8 +160,21 @@ export default function CycleCountDashboardPage() {
       return undefined;
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || "Failed to create batch");
-      throw err;
+      if (err.body?.requires_confirmation) {
+        const confirmErr: any = new Error(err.body.message || "Large batch confirmation required");
+        confirmErr.requires_confirmation = true;
+        confirmErr.sku_count = err.body.sku_count;
+        toast.warning(err.body.message || "Large batch detected. Confirmation required.", { duration: 5000 });
+        throw confirmErr;
+      }
+      const serverMsg =
+        err.body?.message ||
+        err.body?.error ||
+        (typeof err.body === "string" ? err.body : null) ||
+        err.message ||
+        "Failed to create batch";
+      toast.error(serverMsg, { duration: 6000 });
+      throw new Error(serverMsg);
     }
   };
 
