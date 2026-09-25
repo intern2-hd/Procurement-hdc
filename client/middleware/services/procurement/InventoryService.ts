@@ -32,12 +32,16 @@ export class InventoryService {
     });
   }
   // Bulk Upload Inventory data
-  public static postBulkInventory(file: File): CancelablePromise<any> {
+  public static postBulkInventory(
+    file: File,
+    type?: string,
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/procurement/inventory/bulk",
       formData: {
         file: file,
+        ...(type ? { type } : {}),
       },
       errors: {
         500: "Internal Server Error",
@@ -68,6 +72,56 @@ export class InventoryService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/inventory/bulk/status",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Bulk Upload Godown Inventory data
+  public static postBulkGodownInventory(
+    file: File,
+    location?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/procurement/inventory/godown/bulk",
+      formData: {
+        file: file,
+        ...(location ? { location } : {}),
+      },
+      errors: {
+        500: "Internal Server Error",
+        400: "Invalid File / No Matched Items",
+        409: "Upload Lock In Progress",
+      },
+    });
+  }
+
+  // Get last godown inventory upload time
+  public static getGodownLastUploadTime(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/inventory/godown/last_upload_time",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // List godown inventory items
+  public static getGodownInventoryList(
+    location?: string,
+    search?: string,
+  ): CancelablePromise<Array<any>> {
+    const params = new URLSearchParams();
+    if (location) params.append("location", location);
+    if (search) params.append("search", search);
+    const query = params.toString() ? `?${params.toString()}` : "";
+
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/inventory/godown/list${query}`,
       errors: {
         500: "Internal Server Error",
       },

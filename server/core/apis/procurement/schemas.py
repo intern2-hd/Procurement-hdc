@@ -17,6 +17,7 @@ from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurc
 from core.models.procurement.budget import Budget
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.inventory import Inventory
+from core.models.procurement.godown_inventory import GodownInventory
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
@@ -437,6 +438,32 @@ class InventorySchema(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 inventory_schema = InventorySchema()
 inventorys_schema = InventorySchema(many=True)
+
+
+class GodownInventorySchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = GodownInventory
+        load_instance = True
+        include_fk = True
+
+    id = ma.auto_field()
+    location = ma.auto_field()
+    product_id = ma.auto_field()
+    qty = ma.auto_field()
+    uom = ma.auto_field()
+    last_tally_updated_at = ma.auto_field()
+    sku = fields.Method("get_sku")
+    product_name = fields.Method("get_product_name")
+
+    def get_sku(self, obj):
+        return obj.product.sku if obj and obj.product else None
+
+    def get_product_name(self, obj):
+        return obj.product.name if obj and obj.product else None
+
+
+godown_inventory_schema = GodownInventorySchema()
+godown_inventories_schema = GodownInventorySchema(many=True)
 
 
 class RFQSchema(ma.SQLAlchemyAutoSchema):
