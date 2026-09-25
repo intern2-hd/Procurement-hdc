@@ -201,13 +201,23 @@ function MRsPage() {
   // Backend now handles all searching via the debouncedSearch param.
   // No client-side filter needed — allMRs already contains the server-filtered results.
 
+  const inventoryUploadOptions = [
+    { label: "Godown", value: "godown" },
+    { label: "Aging Analysis", value: "aging_analysis" },
+  ];
+
   // Function to implement on file upload Inventory
-  const handleFileUpload = async (file: File) => {
+  const handleFileUpload = async (file: File, uploadType?: string) => {
     setIsUploading(true);
     try {
-      const res = await InventoryService.postBulkInventory(file);
-      invalidateCache();
-      toast.success("File uploaded successfully!");
+      if (uploadType === "godown") {
+        const res = await InventoryService.postBulkGodownInventory(file);
+        toast.success(res.message || "Godown inventory uploaded successfully!");
+      } else {
+        const res = await InventoryService.postBulkInventory(file, uploadType);
+        invalidateCache();
+        toast.success(res.message || "File uploaded successfully!");
+      }
     } catch (err: any) {
       console.error("Inventory Uploading Error: ", err);
       if (err.status === 409) {
@@ -215,9 +225,9 @@ function MRsPage() {
       } else if (err.status == 422) {
         toast.error("Wrong File Structure");
       } else if (err.status == 400) {
-        toast.error("Unsupported File Format");
+        toast.error(err.body?.message || err.message || "Unsupported File Format");
       } else {
-        toast.error(err.message);
+        toast.error(err.body?.message || err.message);
       }
     } finally {
       setIsUploading(false);
@@ -327,9 +337,13 @@ function MRsPage() {
               )}
             </div>
             <UploadFileDialog
+              title="Upload Inventory"
               onUpload={handleFileUpload}
               open={uploadDialogOpen}
               setOpen={setUploadDialogOpen}
+              showUploadOptions={true}
+              customOptions={inventoryUploadOptions}
+              defaultOption="aging_analysis"
             />
             <Button onClick={() => router.push("/procurement/add-mr")}>
               Add New PO-REQs
