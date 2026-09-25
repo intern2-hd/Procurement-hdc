@@ -1209,6 +1209,7 @@ export default function GateEntryBifurcation({ entry }) {
     const invoiceToProcess = allInvoices.find(
       (inv) =>
         inv.gate_entry_id === entry.id &&
+        !inv.is_challan &&
         Boolean(inv.grn_number) &&
         !inv.purchase_booking_number,
     );
@@ -1303,9 +1304,18 @@ export default function GateEntryBifurcation({ entry }) {
     currentStatus === "pending_verification" && !isLocked;
 
   const isAlreadyVerified =
-    ["processed", "pending_grn", "pending_pb", "completed", "grn_done"].includes(
-      currentStatus,
-    ) || isJobWorkOut;
+    [
+      "processed",
+      "pending_grn",
+      "pending_pb",
+      "completed",
+      "grn_done",
+      "invoice_pending",
+      "qc_receipient_pending",
+      "pending_receipt_approval",
+    ].includes(currentStatus) ||
+    entry?.is_physical_invoice_checked ||
+    isJobWorkOut;
 
   // Show the section if a PO is selected and at least one invoice exists
   const hasInvoices =
@@ -1326,7 +1336,8 @@ export default function GateEntryBifurcation({ entry }) {
     return (
       isInPoFlow &&
       form.grn_number && // Must have a GRN
-      entry?.is_qc_required // Must not be finished yet
+      entry?.is_qc_required &&
+      !entry?.qc_completed // Must not be finished yet
       // ❌ !isLocked REMOVED: Now works even if UI is locked
     );
   }, [processType, form.grn_number, entry]); // Removed isLocked from dependencies

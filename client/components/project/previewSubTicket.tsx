@@ -195,6 +195,7 @@ export default function PreviewSubTicket({
     | "marketing"
     | "customer-query"
     | "packaging"
+    | "warehouse"
     | "repair-maintenance"
   >("bulk");
 
@@ -480,6 +481,16 @@ export default function PreviewSubTicket({
           (ticket) =>
             openStatuses.includes(getStatus(ticket)) &&
             (ticket.ticket_type === "Packaging" || ticket.ticket_type === "Assembling"),
+        );
+      }
+
+      // ✅ WAREHOUSE TAB
+      else if (activeFilter === "warehouse") {
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            (ticket.ticket_type === "Bulk-Ond" ||
+              ticket.ticket_type?.toLowerCase() === "bulk-ond"),
         );
       }
 
@@ -936,6 +947,7 @@ export default function PreviewSubTicket({
                 "Bulk",
                 "Inventory",
                 "Packaging",
+                "WareHouse",
                 "Marketing",
                 "Customer-Query",
                 "Repair-Maintenance",
@@ -949,6 +961,7 @@ export default function PreviewSubTicket({
                       | "bulk"
                       | "inventory"
                       | "packaging"
+                      | "warehouse"
                       | "customer-query"
                       | "marketing"
                       | "repair-maintenance",
@@ -963,7 +976,7 @@ export default function PreviewSubTicket({
             }
           `}
               >
-                {filter === "Packaging" ? "Packaging/Assembling" : filter.replace("-", " ")} Tickets
+                {filter === "Packaging" ? "Packaging/Assembling" : filter === "WareHouse" ? "WareHouse" : filter.replace("-", " ")} Tickets
               </button>
             ))}
           </div>

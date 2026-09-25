@@ -31,6 +31,7 @@ const TICKET_TYPES = [
   { label: "Pendency", value: "Pendency" },
   { label: "Packaging", value: "Packaging" },
   { label: "Assembling", value: "Assembling" },
+  { label: "Bulk-Ond", value: "Bulk-Ond" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
@@ -275,7 +276,7 @@ export default function SubTicketForm({
                         onChange={(val) => {
                           field.onChange(val);
 
-                          if (val === "Assembling") {
+                          if (val === "Assembling" || val === "Bulk-Ond") {
                             // force WH-Packaging
                             form.setValue(
                               `tickets.${index}.Assigned_department`,
