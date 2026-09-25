@@ -5,12 +5,33 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.models.procurement.inventory import Inventory
-from sqlalchemy import text
-from .schemas import inventorys_schema
+from core.models.procurement.godown_inventory import GodownInventory
+from sqlalchemy import text, func, insert, delete
+from .schemas import inventorys_schema, godown_inventory_schema, godown_inventories_schema
+import re
 
 # Lightweight stdlib — kept at module level
 import os
 import gc
+
+# ---------------------------------------------------------------------------
+# Module-level constants (built once, reused across every request)
+# ---------------------------------------------------------------------------
+
+# Standard Excel number formats that never carry a UOM string
+_STANDARD_NUM_FMTS = frozenset({
+    "general", "0", "0.00", "#,##0", "#,##0.00", "0%", "0.00%", "@", "text"
+})
+
+# Tokens inside number-format strings that look like UOMs but are date/time placeholders
+_DATE_TIME_TOKENS = frozenset({"yy", "yyyy", "mm", "dd", "hh", "ss", "am", "pm", "am/pm", "general"})
+
+# Colour names that can appear in Excel format strings — never a UOM
+_COLOR_TOKENS = frozenset({"general", "yy", "yyyy", "mm", "dd", "hh", "ss", "am", "pm",
+                           "red", "blue", "green", "black", "white"})
+
+# Particulars cell values that should be skipped (lower-case)
+_SKIP_PARTICULARS = frozenset({"nan", "none", "total", "grand total", "sub total"})
 
 # Heavy libraries (pandas, psutil, openpyxl) are lazy-loaded inside functions.
 # Saves ~80-100 MB of idle RSS on the 512 MB Render server.
@@ -69,7 +90,7 @@ def format_value_add(value):
 @inventory_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9])
-def list(user_id, user_role):
+def list_inventory(user_id, user_role):
     """List all Inventory data."""
     try:
         inventory = Inventory.get_all()
@@ -132,7 +153,8 @@ def get_bulk_upload_status(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 7])
 def bulk_upload(user_id, user_role):
-    """Memory-optimized bulk Upload Inventory data.
+    """Memory-optimized bulk Upload Inventory data (aging analysis).
+    Inserts new records without wiping existing data.
     Protected by a global Redis lock — returns 409 if another upload is already running.
     """
     import tempfile
@@ -180,19 +202,6 @@ def bulk_upload(user_id, user_role):
         t_val = time.time()
         print(f"[TIMER] Headers validated in {t_val - t_save:.2f}s")
 
-        # Clear existing data
-        try:
-            db.session.execute(
-                text(f"TRUNCATE TABLE {Inventory.__tablename__} RESTART IDENTITY;")
-            )
-            db.session.commit()
-            t_trunc = time.time()
-            print(
-                f"[TIMER] Successfully TRUNCATED Inventory data in {t_trunc - t_val:.2f}s"
-            )
-        except Exception as e:
-            return HDCoError.server_error(rollback_db=True, error=e)
-
         # Prepare for stock synchronization
         from core.models.product.product import Product, TypeEnum
 
@@ -215,7 +224,7 @@ def bulk_upload(user_id, user_role):
         stock_updates = {}  # To collect {sku: quantity}
 
         t_prep = time.time()
-        print(f"[TIMER] Target SKUs fetched in {t_prep - t_trunc:.2f}s")
+        print(f"[TIMER] Target SKUs fetched in {t_prep - t_val:.2f}s")
 
         # Process file in streaming chunks
         result = process_file_in_chunks(
@@ -666,3 +675,690 @@ def process_chunk(chunk, batch_size, target_skus, stock_updates):
                 gc.collect()
 
     return imported_count
+
+
+# =========================================================================
+# --- GODOWN INVENTORY ROUTES & PROCESSORS ---
+# =========================================================================
+
+
+@inventory_resources.route("/godown/last_upload_time", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_godown_last_upload_time(user_id, user_role):
+    """Retrieve the last Tally Godown Inventory upload time."""
+    try:
+        from core.models.app_settings import AppSettings
+
+        ts_key = "last_godown_inventory_upload_time"
+        setting = AppSettings.query.filter_by(setting_key=ts_key).first()
+        return APIResponse.respond(
+            {"last_upload_time": setting.setting_value if setting else None}, 200
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@inventory_resources.route("/godown/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_godown_inventory_list(user_id, user_role):
+    """List Godown Inventory data, optionally filtered by location or search term."""
+    try:
+        location = request.args.get("location", "").strip()
+        search = request.args.get("search", "").strip()
+
+        # Pagination params — defaults: page 1, 100 rows per page
+        try:
+            page = max(1, int(request.args.get("page", 1)))
+            limit = min(500, max(1, int(request.args.get("limit", 100))))
+        except (ValueError, TypeError):
+            page = 1
+            limit = 100
+
+        query = GodownInventory.query
+        if location:
+            query = query.filter(GodownInventory.location.ilike(f"%{location}%"))
+
+        if search:
+            from core.models.product.product import Product
+
+            query = query.join(Product).filter(
+                (Product.sku.ilike(f"%{search}%")) | (Product.name.ilike(f"%{search}%"))
+            )
+
+        total = query.count()
+        items = (
+            query.order_by(GodownInventory.id.desc())
+            .offset((page - 1) * limit)
+            .limit(limit)
+            .all()
+        )
+
+        return APIResponse.respond(
+            {
+                "items": godown_inventories_schema.dump(items),
+                "total": total,
+                "page": page,
+                "limit": limit,
+                "pages": max(1, -(-total // limit)),  # ceiling division
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@inventory_resources.route("/godown/bulk", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7])
+def bulk_upload_godown(user_id, user_role):
+    """Bulk upload Godown Inventory data.
+    Excel import flow:
+    1. Read Godown from Excel and store it in location (default: Gujarat).
+    2. Read Particulars, match it with SKU in products table, and store matched id in product_id.
+    3. Read Quantity, extract numeric value into qty (integer), and store its UOM separately in uom.
+    4. Set last_tally_updated_at to upload timestamp.
+    5. When a new Excel is uploaded for an existing location, delete all existing records for that location first.
+    """
+    import tempfile
+    import time
+
+    t_start = time.time()
+    if not _acquire_upload_lock("godown_inventory"):
+        status = _get_upload_lock_status()
+        return APIResponse.respond(
+            {
+                "message": f"Another upload ({status.get('type', 'unknown')}) is already in progress. Please wait for it to finish.",
+                "locked": True,
+                "started_at": status.get("started_at"),
+            },
+            409,
+        )
+
+    files = request.files
+    if "file" not in files:
+        _release_upload_lock()
+        return APIResponse.respond({"message": "No file was uploaded"}, 400)
+
+    file = files["file"]
+    filename = file.filename.lower()
+    default_location_param = request.form.get("location", "").strip()
+
+    temp_file_path = None
+    try:
+        suffix = ".xlsx" if filename.endswith(".xlsx") else (".xls" if filename.endswith(".xls") else ".csv")
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+            file.save(temp_file.name)
+            temp_file_path = temp_file.name
+
+        result = process_godown_file(temp_file_path, filename, default_location_param)
+        return result
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=f"Godown bulk upload failed: {e}")
+    finally:
+        _release_upload_lock()
+        if temp_file_path and os.path.exists(temp_file_path):
+            try:
+                os.unlink(temp_file_path)
+            except Exception as del_err:
+                print(f"Warning: Could not remove temp file {temp_file_path}: {del_err}")
+        gc.collect()
+
+
+def sanitize_uom(uom_str):
+    """Strips quotes, backslashes, and extraneous whitespace from UOM."""
+    if not uom_str or not isinstance(uom_str, str):
+        return None
+    cleaned = uom_str.replace('"', '').replace("'", "").replace('\\', '').strip()
+    return cleaned if cleaned else None
+
+
+def extract_uom_from_number_format(fmt):
+    """Extracts unit of measure from Excel cell.number_format string."""
+    if not fmt or not isinstance(fmt, str):
+        return None
+
+    # Ignore standard/default number formats (module-level constant — not rebuilt each call)
+    if fmt.strip().lower() in _STANDARD_NUM_FMTS:
+        return None
+
+    # 1. Quoted string in format, e.g. `#,##0 "PCS"` or `0.00 "Mtr"` or `0"PCS"`
+    for q in re.findall(r'"([^"]+)"', fmt):
+        q_clean = sanitize_uom(q)
+        if (
+            q_clean
+            and not re.match(r'^[+\-.,#0%$;: ]+$', q_clean)
+            and q_clean.lower() not in _DATE_TIME_TOKENS
+            and re.search(r'[a-zA-Z]', q_clean)
+        ):
+            return q_clean
+
+    # 2. Escaped characters format, e.g. `0\ \P\C\S` or `0\ P\ C\ S`
+    if "\\" in fmt:
+        escaped_parts = re.findall(r'\\([^\\])', fmt)
+        if escaped_parts:
+            cand = sanitize_uom("".join(escaped_parts))
+            if cand and re.search(r'[a-zA-Z]', cand) and cand.lower() not in _DATE_TIME_TOKENS:
+                return cand
+
+    # 3. Unquoted trailing/leading text after standard number tokens
+    # e.g. `#,##0 PCS` or `0.00 Mtr`
+    cleaned = re.sub(r'\[[^\]]*\]', '', fmt)
+    cleaned = re.sub(r'[#0\.,+\-%\$_\*;()@"\'\\]', ' ', cleaned).strip()
+    for w in (sanitize_uom(tok) for tok in cleaned.split() if tok.strip() and re.search(r'[a-zA-Z]', tok.strip())):
+        if w and w.lower() not in _COLOR_TOKENS:
+            return w
+
+    return None
+
+
+def parse_godown_qty_uom(value, number_format=None):
+    """Splits '-120.500 Mtr', '(120.25) PCS', '-50.5', etc. into float (-120.5, 'Mtr') preserving negative values and decimals.
+    If value is purely numeric, attempts to extract UOM from Excel cell number_format.
+    """
+    import pandas as pd
+    _isna = pd.isna  # local alias — avoids repeated attribute lookup in tight loops
+
+    if value is None or (isinstance(value, float) and _isna(value)):
+        return 0.0, None
+
+    fmt_uom = extract_uom_from_number_format(number_format)
+
+    # Direct numeric types (int / float)
+    if isinstance(value, (int, float)):
+        return float(value), fmt_uom
+
+    val_str = str(value).strip()
+    if val_str in ["", "-", "nan", "None", "NAN", "--"]:
+        return 0.0, None
+
+    # Normalize unicode minuses (e.g. −, –) to standard ASCII minus
+    val_str = val_str.replace("−", "-").replace("–", "-")
+
+    is_negative = False
+    uom_part = ""
+    num_part = ""
+
+    # 1. Accounting format: (120) PCS or (120.50)
+    paren_match = re.match(r"^\(([0-9\.,]+)\)\s*(.*)$", val_str)
+    if paren_match:
+        is_negative = True
+        num_part = paren_match.group(1)
+        uom_part = paren_match.group(2).strip()
+    else:
+        # 2. Trailing minus format: 120- PCS or 120.00-
+        trail_match = re.match(r"^([0-9\.,]+)-\s*(.*)$", val_str)
+        if trail_match:
+            is_negative = True
+            num_part = trail_match.group(1)
+            uom_part = trail_match.group(2).strip()
+        else:
+            # 3. Standard leading minus/plus format: -120 PCS, - 120.00 Mtr, 120 PCS
+            std_match = re.match(r"^([+\-]?\s*[0-9\.,]+)\s*(.*)$", val_str)
+            if std_match:
+                raw_num = std_match.group(1).replace(" ", "")
+                if raw_num.startswith("-"):
+                    is_negative = True
+                    num_part = raw_num[1:]
+                elif raw_num.startswith("+"):
+                    num_part = raw_num[1:]
+                else:
+                    num_part = raw_num
+                uom_part = std_match.group(2).strip()
+            else:
+                return 0.0, fmt_uom
+
+    try:
+        qty_clean = num_part.replace(",", "").strip()
+        qty_float = float(qty_clean)
+        if is_negative and qty_float > 0:
+            qty_float = -qty_float
+        raw_final_uom = uom_part or fmt_uom or None
+        return qty_float, sanitize_uom(raw_final_uom)
+    except (ValueError, TypeError):
+        return 0.0, fmt_uom
+
+
+# ---------------------------------------------------------------------------
+# Column-mapping helper shared by both the openpyxl and pandas read paths
+# ---------------------------------------------------------------------------
+
+_PARTICULARS_KEYS = ("particulars", "item name", "sku name", "sku", "product", "material")
+_QTY_KEYS = ("quantity", "qty", "actual qty", "billed qty", "closing qty", "stock qty")
+_GODOWN_KEYS = ("godown", "location", "warehouse", "branch")
+_UOM_KEYS = ("uom", "unit of measure", "units")
+_RATE_KEYS = ("rate", "price", "unit price")
+_VALUE_KEYS = ("value", "amount", "total value", "total amount")
+
+
+def _map_godown_columns(col_names):
+    """Map a list of column-name strings to (particulars_idx, qty_idx, godown_idx, uom_idx, rate_set, value_set).
+
+    Returns indices (int) or None when a column was not found.  rate_set and value_set are
+    sets of indices that should *not* be treated as the qty column.
+    """
+    particulars_idx = qty_idx = godown_idx = uom_idx = None
+    rate_set: set = set()
+    value_set: set = set()
+
+    for i, col in enumerate(col_names):
+        c_low = str(col).lower().strip()
+        if any(k in c_low for k in _RATE_KEYS):
+            rate_set.add(i)
+        elif any(k in c_low for k in _VALUE_KEYS):
+            value_set.add(i)
+        elif any(k in c_low for k in _GODOWN_KEYS):
+            godown_idx = i
+        elif any(k in c_low for k in _UOM_KEYS):
+            uom_idx = i
+        elif any(k in c_low for k in _PARTICULARS_KEYS):
+            if particulars_idx is None:  # first match wins
+                particulars_idx = i
+        elif any(k in c_low for k in _QTY_KEYS):
+            if qty_idx is None:
+                qty_idx = i
+
+    if particulars_idx is None and col_names:
+        particulars_idx = 0
+
+    if qty_idx is None:
+        candidates = [
+            i for i in range(len(col_names))
+            if i != particulars_idx
+            and i not in rate_set
+            and i not in value_set
+            and i != godown_idx
+            and i != uom_idx
+        ]
+        qty_idx = candidates[0] if candidates else (1 if len(col_names) > 1 else None)
+
+    return particulars_idx, qty_idx, godown_idx, uom_idx, rate_set, value_set
+
+
+def process_godown_file(file_path, filename, default_location_override=""):
+    """Reads all sheets from Excel/CSV, matches SKUs, parses qty/uom, wipes old records for godowns, and bulk inserts."""
+    import pandas as pd
+    from core.models.product.product import Product
+    from core.models.app_settings import AppSettings
+    from core.libs import helpers
+    from datetime import datetime
+    import pytz
+
+    # 1. Fetch products for SKU/Name matching
+    products = Product.query.with_entities(
+        Product.id, Product.sku, Product.name, Product.unit_of_measure
+    ).all()
+    sku_map = {}
+    name_map = {}
+    for p in products:
+        if p.sku:
+            sku_map[str(p.sku).strip().upper()] = (p.id, p.unit_of_measure)
+        if p.name:
+            name_map[str(p.name).strip().upper()] = (p.id, p.unit_of_measure)
+
+    records_to_insert = []
+    unmatched_items = []
+    processed_sheets = []
+    now_ist = helpers.get_ist_now()
+
+    wb_openpyxl = None
+    excel_file = None
+    try:
+        file_detected_godown = default_location_override or None
+
+        # Process XLSX with openpyxl to capture custom number_format (UOMs in cell formats)
+        if filename.endswith(".xlsx"):
+            import openpyxl
+
+            wb_openpyxl = openpyxl.load_workbook(file_path, data_only=False)
+            sheet_names = wb_openpyxl.sheetnames
+
+            for sheet_name in sheet_names:
+                ws = wb_openpyxl[sheet_name]
+                all_rows = list(ws.iter_rows(values_only=False))
+                if not all_rows:
+                    continue
+
+                detected_godown = file_detected_godown
+                header_row_idx = None
+
+                for r_idx, row in enumerate(all_rows[:30]):
+                    row_str = " ".join([str(c.value) for c in row if c.value is not None])
+                    if not detected_godown:
+                        godown_match = re.search(
+                            r"(?:godown|location)\s*[:\-]\s*([a-zA-Z0-9_\-]+(?:\s+[a-zA-Z0-9_\-]+)*)",
+                            row_str,
+                            re.IGNORECASE,
+                        )
+                        if godown_match:
+                            detected_godown = godown_match.group(1).strip()
+                            if not file_detected_godown:
+                                file_detected_godown = detected_godown
+
+                    row_lower = row_str.lower()
+                    if any(k in row_lower for k in ["particulars", "item name", "sku", "item"]) and any(
+                        k in row_lower for k in ["quantity", "qty", "closing balance", "actual qty", "billed qty", "balance", "total"]
+                    ):
+                        header_row_idx = r_idx
+                        break
+
+                if header_row_idx is None:
+                    header_row_idx = 0
+
+                header_cells = all_rows[header_row_idx]
+                col_names = [
+                    str(c.value).replace("\n", " ").strip() if c.value is not None else f"col_{i}"
+                    for i, c in enumerate(header_cells)
+                ]
+
+                # Check if next row is a sub-header (e.g. Closing Balance on top, Quantity/Rate below)
+                data_start_idx = header_row_idx + 1
+                if data_start_idx < len(all_rows):
+                    sub_vals = [str(c.value).strip().lower() for c in all_rows[data_start_idx] if c.value is not None]
+                    if any("quantity" in v or "qty" in v for v in sub_vals) and any("rate" in v or "value" in v for v in sub_vals):
+                        for i, c in enumerate(all_rows[data_start_idx]):
+                            if c.value is not None and str(c.value).strip() and not str(c.value).lower().startswith("unnamed"):
+                                col_names[i] = str(c.value).strip()
+                        data_start_idx += 1
+
+                # Column mapping — delegated to shared helper
+                particulars_col_idx, qty_col_idx, godown_col_idx, uom_col_idx, rate_col_indices, value_col_indices = _map_godown_columns(col_names)
+
+                fallback_godown = detected_godown or file_detected_godown or default_location_override or "Gujarat"
+                sheet_items_count = 0
+
+                for row in all_rows[data_start_idx:]:
+                    p_cell = row[particulars_col_idx] if particulars_col_idx is not None and particulars_col_idx < len(row) else None
+                    if not p_cell or p_cell.value is None:
+                        continue
+                    particulars_str = str(p_cell.value).strip()
+                    p_low = particulars_str.lower()
+                    if not particulars_str or p_low in _SKIP_PARTICULARS or "grand total" in p_low or "subtotal" in p_low:
+                        continue
+
+                    # SKU matching
+                    lookup_key = particulars_str.upper()
+                    matched_info = sku_map.get(lookup_key) or name_map.get(lookup_key)
+
+                    if not matched_info:
+                        unmatched_items.append(particulars_str)
+                        continue
+
+                    product_id, prod_uom = matched_info
+
+                    # Location determination
+                    g_cell = row[godown_col_idx] if godown_col_idx is not None and godown_col_idx < len(row) else None
+                    if g_cell and g_cell.value is not None and str(g_cell.value).strip():
+                        row_location = str(g_cell.value).strip()
+                    else:
+                        row_location = fallback_godown
+
+                    # Qty and UOM extraction with number_format support
+                    q_cell = row[qty_col_idx] if qty_col_idx is not None and qty_col_idx < len(row) else None
+                    raw_qty = q_cell.value if q_cell else 0
+                    num_fmt = q_cell.number_format if q_cell else None
+                    qty_val, extracted_uom = parse_godown_qty_uom(raw_qty, num_fmt)
+
+                    u_cell = row[uom_col_idx] if uom_col_idx is not None and uom_col_idx < len(row) else None
+                    if u_cell and u_cell.value is not None and str(u_cell.value).strip():
+                        final_uom = str(u_cell.value).strip()
+                    else:
+                        final_uom = extracted_uom or prod_uom or None
+
+                    records_to_insert.append(
+                        {
+                            "location": row_location,
+                            "product_id": product_id,
+                            "qty": qty_val,
+                            "uom": final_uom,
+                            "last_tally_updated_at": now_ist,
+                        }
+                    )
+                    sheet_items_count += 1
+
+                processed_sheets.append(f"{sheet_name} ({sheet_items_count} items)")
+
+        else:
+            # Fallback for .xls and .csv files via pandas
+            if filename.endswith(".xls"):
+                excel_file = pd.ExcelFile(file_path)
+                sheet_names = excel_file.sheet_names
+            elif filename.endswith(".csv"):
+                excel_file = None
+                sheet_names = ["CSV"]
+            else:
+                return APIResponse.respond(
+                    {"message": "Unsupported file format. Please upload .xlsx, .xls, or .csv"}, 400
+                )
+
+            for sheet_name in sheet_names:
+                detected_godown = file_detected_godown
+                header_row_index = 0
+
+                if excel_file is not None:
+                    try:
+                        preview_df = pd.read_excel(excel_file, sheet_name=sheet_name, header=None, nrows=30)
+                    except Exception as e:
+                        print(f"Skipping sheet {sheet_name} due to preview error: {e}")
+                        continue
+
+                    for idx, row in preview_df.iterrows():
+                        row_str = " ".join([str(v) for v in row.values if pd.notna(v)])
+                        if not detected_godown:
+                            godown_match = re.search(
+                                r"(?:godown|location)\s*[:\-]\s*([a-zA-Z0-9_\-]+(?:\s+[a-zA-Z0-9_\-]+)*)",
+                                row_str,
+                                re.IGNORECASE,
+                            )
+                            if godown_match:
+                                detected_godown = godown_match.group(1).strip()
+                                if not file_detected_godown:
+                                    file_detected_godown = detected_godown
+
+                        row_lower = row_str.lower()
+                        if any(k in row_lower for k in ["particulars", "item name", "sku", "item"]) and any(
+                            k in row_lower for k in ["quantity", "qty", "closing balance", "actual qty", "billed qty", "balance", "total"]
+                        ):
+                            header_row_index = idx
+                            break
+
+                    try:
+                        df = pd.read_excel(excel_file, sheet_name=sheet_name, skiprows=header_row_index)
+                    except Exception as e:
+                        print(f"Error reading sheet {sheet_name}: {e}")
+                        continue
+                else:
+                    preview_df = pd.read_csv(file_path, header=None, nrows=30)
+                    for idx, row in preview_df.iterrows():
+                        row_str = " ".join([str(v) for v in row.values if pd.notna(v)])
+                        if not detected_godown:
+                            godown_match = re.search(
+                                r"(?:godown|location)\s*[:\-]\s*([a-zA-Z0-9_\-]+(?:\s+[a-zA-Z0-9_\-]+)*)",
+                                row_str,
+                                re.IGNORECASE,
+                            )
+                            if godown_match:
+                                detected_godown = godown_match.group(1).strip()
+                                if not file_detected_godown:
+                                    file_detected_godown = detected_godown
+
+                        row_lower = row_str.lower()
+                        if any(k in row_lower for k in ["particulars", "item name", "sku", "item"]) and any(
+                            k in row_lower for k in ["quantity", "qty", "closing balance", "actual qty", "billed qty", "balance", "total"]
+                        ):
+                            header_row_index = idx
+                            break
+
+                    df = pd.read_csv(file_path, skiprows=header_row_index)
+
+                if df.empty or len(df.columns) == 0:
+                    continue
+
+                if len(df) > 0:
+                    first_row_vals = [str(v).strip().lower() for v in df.iloc[0].values if pd.notna(v)]
+                    if any("quantity" in v or "qty" in v for v in first_row_vals) and any("rate" in v or "value" in v for v in first_row_vals):
+                        new_cols = []
+                        for i, col_name in enumerate(df.columns):
+                            val = str(df.iloc[0, i]).strip() if pd.notna(df.iloc[0, i]) else ""
+                            new_cols.append(val if val and not val.lower().startswith("unnamed") else str(col_name))
+                        df.columns = new_cols
+                        df = df.iloc[1:].reset_index(drop=True)
+
+                df.columns = [str(c).replace("\n", " ").strip() for c in df.columns]
+
+                # Column mapping — use shared helper (works on index positions, then convert back to names)
+                col_name_list = list(df.columns)
+                p_idx, q_idx, g_idx, u_idx, r_idxs, v_idxs = _map_godown_columns(col_name_list)
+
+                particulars_col = col_name_list[p_idx] if p_idx is not None else None
+                godown_col      = col_name_list[g_idx] if g_idx is not None else None
+                uom_col         = col_name_list[u_idx] if u_idx is not None else None
+
+                # For qty, prefer columns with mixed alpha-numeric values (e.g. "120 PCS")
+                # when the shared helper found no explicit qty keyword match.
+                if q_idx is not None:
+                    qty_col = col_name_list[q_idx]
+                else:
+                    candidates = [
+                        col_name_list[i] for i in range(len(col_name_list))
+                        if i != p_idx and i not in r_idxs and i not in v_idxs and i != g_idx and i != u_idx
+                    ]
+                    best_candidate = None
+                    max_uom_matches = 0
+                    for cand in candidates:
+                        sample_vals = df[cand].dropna().head(30).astype(str).tolist()
+                        uom_matches = sum(1 for v in sample_vals if re.search(r"[a-zA-Z]", v) and re.search(r"[0-9]", v))
+                        if uom_matches > max_uom_matches:
+                            max_uom_matches = uom_matches
+                            best_candidate = cand
+                    qty_col = best_candidate or (candidates[0] if candidates else (col_name_list[1] if len(col_name_list) > 1 else None))
+
+                fallback_godown = detected_godown or file_detected_godown or default_location_override or "Gujarat"
+                sheet_items_count = 0
+
+                for _, row in df.iterrows():
+                    raw_particulars = row.get(particulars_col)
+                    if pd.isna(raw_particulars):
+                        continue
+
+                    particulars_str = str(raw_particulars).strip()
+                    p_low = particulars_str.lower()
+                    if not particulars_str or p_low in _SKIP_PARTICULARS or "grand total" in p_low or "subtotal" in p_low:
+                        continue
+
+                    lookup_key = particulars_str.upper()
+                    matched_info = sku_map.get(lookup_key) or name_map.get(lookup_key)
+
+                    if not matched_info:
+                        unmatched_items.append(particulars_str)
+                        continue
+
+                    product_id, prod_uom = matched_info
+
+                    if godown_col and pd.notna(row.get(godown_col)) and str(row.get(godown_col)).strip():
+                        row_location = str(row.get(godown_col)).strip()
+                    else:
+                        row_location = fallback_godown
+
+                    raw_qty = row.get(qty_col) if qty_col else 0
+                    qty_val, extracted_uom = parse_godown_qty_uom(raw_qty)
+
+                    if uom_col and pd.notna(row.get(uom_col)) and str(row.get(uom_col)).strip():
+                        final_uom = str(row.get(uom_col)).strip()
+                    else:
+                        final_uom = extracted_uom or prod_uom or None
+
+                    records_to_insert.append(
+                        {
+                            "location": row_location,
+                            "product_id": product_id,
+                            "qty": qty_val,
+                            "uom": final_uom,
+                            "last_tally_updated_at": now_ist,
+                        }
+                    )
+                    sheet_items_count += 1
+
+                processed_sheets.append(f"{sheet_name} ({sheet_items_count} items)")
+
+        if not records_to_insert:
+            return APIResponse.respond(
+                {
+                    "message": f"No valid items found matching existing products in the system. {len(unmatched_items)} items were unmatched across {len(sheet_names)} sheet(s).",
+                    "unmatched_samples": unmatched_items[:10],
+                    "sheets_scanned": sheet_names,
+                },
+                400,
+            )
+
+        # 3. Delete existing records for each godown/location present in the sheets
+        unique_locations = {r["location"].strip() for r in records_to_insert if r.get("location")}
+        for loc in unique_locations:
+            db.session.execute(
+                delete(GodownInventory).where(
+                    func.lower(GodownInventory.location) == loc.lower()
+                )
+            )
+        db.session.flush()
+
+        # 4. Bulk insert the new records in batches of 500 to avoid huge single SQL statements
+        BATCH_SIZE = 500
+        for batch_start in range(0, len(records_to_insert), BATCH_SIZE):
+            batch = records_to_insert[batch_start: batch_start + BATCH_SIZE]
+            db.session.execute(insert(GodownInventory).values(batch))
+        db.session.commit()
+
+        # 5. Update AppSettings last upload timestamp
+        try:
+            ts_key = "last_godown_inventory_upload_time"
+            now_str = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
+
+            # Build the full set of keys we need to upsert in one round-trip
+            loc_keys = {
+                f"last_godown_inventory_upload_time_{loc.lower().replace(' ', '_')}": loc
+                for loc in unique_locations
+            }
+            all_keys = [ts_key] + list(loc_keys.keys())
+
+            # Single SELECT for all keys, then upsert in Python
+            existing_settings = {
+                s.setting_key: s
+                for s in AppSettings.query.filter(AppSettings.setting_key.in_(all_keys)).all()
+            }
+
+            for key in all_keys:
+                if key in existing_settings:
+                    existing_settings[key].setting_value = now_str
+                else:
+                    db.session.add(AppSettings(setting_key=key, setting_value=now_str))
+
+            db.session.commit()
+            cache.clear()
+        except Exception as ts_err:
+            print(f"Warning: Failed to save Godown upload timestamp: {ts_err}")
+
+        return APIResponse.respond(
+            {
+                "message": f"Godown Inventory updated successfully! Imported {len(records_to_insert)} items across {len(sheet_names)} sheet(s) for {', '.join(unique_locations)}.",
+                "imported_count": len(records_to_insert),
+                "locations": list(unique_locations),
+                "sheets_processed": processed_sheets,
+                "unmatched_count": len(unmatched_items),
+            },
+            200,
+        )
+    finally:
+        if wb_openpyxl is not None:
+            try:
+                wb_openpyxl.close()
+            except Exception:
+                pass
+        if excel_file is not None:
+            try:
+                excel_file.close()
+            except Exception:
+                pass
+

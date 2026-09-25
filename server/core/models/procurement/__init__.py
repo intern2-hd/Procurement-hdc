@@ -4,6 +4,7 @@ from .extra_charges_bifurcation import ExtraChargesBifurcation
 from .invoice import Invoice
 from .mr import MR
 from .inventory import Inventory
+from .godown_inventory import GodownInventory
 from .mr_department import MRDepartment
 from .mr_location import MRLocation
 from .mr_reason import MRReason

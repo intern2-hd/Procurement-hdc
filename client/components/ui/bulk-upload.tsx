@@ -28,6 +28,7 @@ interface UploadFileDialogProps {
   setOpen: (value: boolean) => void;
   showUploadOptions?: boolean;
   customOptions?: UploadOption[];
+  defaultOption?: string;
   title?: string;
 }
 
@@ -37,13 +38,21 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
   setOpen,
   showUploadOptions = false,
   customOptions,
+  defaultOption,
   title = "Bulk Upload File",
 }) => {
+  const initialType = defaultOption || customOptions?.[0]?.value || "create";
   const [file, setFile] = React.useState<File | null>(null);
-  const [uploadType, setUploadType] = useState<UploadType>(
-    customOptions?.[0]?.value || "create",
-  );
+  const [uploadType, setUploadType] = useState<UploadType>(initialType);
   const [date, setDate] = React.useState<Date>(new Date());
+
+  React.useEffect(() => {
+    if (open) {
+      setFile(null);
+      setUploadType(defaultOption || customOptions?.[0]?.value || "create");
+      setDate(new Date());
+    }
+  }, [open, customOptions, defaultOption]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = e.target.files?.[0];
@@ -64,7 +73,7 @@ export const UploadFileDialog: React.FC<UploadFileDialogProps> = ({
     // onUpload(file, uploadType, date);
     toast.success(`File "${file.name}" uploaded.`);
     setFile(null);
-    setUploadType("create");
+    setUploadType(defaultOption || customOptions?.[0]?.value || "create");
     setDate(new Date());
     setOpen(false);
   };
