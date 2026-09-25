@@ -5935,3 +5935,214 @@ def send_high_value_po_review_email(recipients, **context):
     with mail.connect() as conn:
         conn.send(msg)
     return True
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Ticket Completion Progress Summary Email  (used by cron)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data):
+    """
+    Sends a rich HTML daily summary email showing cumulative SKU completion
+    progress for every active ticket that has at least one SKU with history.
+
+    tickets_data: list of dicts, each containing:
+        {
+          ticket_id, ticket_name, ticket_type, status,
+          assigned_department, owner_email,
+          skus: [
+            {
+              sku, assigned_qty, completion_qty,
+              daily_breakdown: { "YYYY-MM-DD": delta, ... }
+            },
+            ...
+          ]
+        }
+    """
+    try:
+        mail = setup_mail()
+        if not recipients or not tickets_data:
+            return False
+
+        from datetime import datetime as _dt
+        today_str = _dt.now().strftime("%d %b %Y")
+
+        # ── Build one "ticket card" per ticket ──────────────────────────────
+        ticket_cards_html = ""
+
+        for t in tickets_data:
+            ticket_id    = t.get("ticket_id", "—")
+            ticket_name  = t.get("ticket_name", "—")
+            ticket_type  = t.get("ticket_type", "—")
+            status       = t.get("status", "—")
+            dept         = t.get("assigned_department", "—")
+            owner_email  = t.get("owner_email") or "—"
+            skus         = t.get("skus", [])
+
+            # Status badge colour
+            status_color = {
+                "Raised":      "#f59e0b",
+                "Accepted":    "#3b82f6",
+                "In Progress": "#8b5cf6",
+                "On Hold":     "#ef4444",
+            }.get(status, "#6b7280")
+
+            # ── Build SKU rows ────────────────────────────────────────────
+            sku_rows_html = ""
+            for sku in skus:
+                sku_code       = sku.get("sku", "—")
+                assigned_qty   = sku.get("assigned_qty", 0)
+                completion_qty = sku.get("completion_qty", 0)
+                daily          = sku.get("daily_breakdown", {})
+
+                # Progress percentage (cap at 100%)
+                pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
+                bar_color = "#22c55e" if pct >= 100 else ("#f59e0b" if pct >= 50 else "#3b82f6")
+
+                # Daily breakdown sub-rows sorted by date
+                daily_rows_html = ""
+                for day_str in sorted(daily.keys()):
+                    delta = daily[day_str]
+                    sign  = "+" if delta >= 0 else ""
+                    try:
+                        display_date = _dt.strptime(day_str, "%Y-%m-%d").strftime("%d %b %Y")
+                    except Exception:
+                        display_date = day_str
+                    delta_color = "#16a34a" if delta >= 0 else "#dc2626"
+                    daily_rows_html += f"""
+                    <tr style="background:#f8fafc;">
+                        <td style="padding:5px 12px 5px 28px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
+                            &#128197; {display_date}
+                        </td>
+                        <td colspan="3" style="padding:5px 12px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
+                            Added: <strong style="color:{delta_color};">{sign}{delta}</strong>
+                        </td>
+                    </tr>"""
+
+                sku_rows_html += f"""
+                <tr>
+                    <td style="padding:10px 12px; font-weight:600; color:#1e293b; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                        {sku_code}
+                    </td>
+                    <td style="padding:10px 12px; text-align:center; color:#475569; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                        {assigned_qty}
+                    </td>
+                    <td style="padding:10px 12px; text-align:center; border-bottom:1px solid #e2e8f0;">
+                        <strong style="font-size:14px; color:{bar_color};">{completion_qty}</strong>
+                        <div style="margin-top:5px; background:#e2e8f0; border-radius:4px; height:6px; max-width:120px;">
+                            <div style="height:6px; width:{pct}%; background:{bar_color}; border-radius:4px;"></div>
+                        </div>
+                    </td>
+                    <td style="padding:10px 12px; text-align:center; color:#64748b; border-bottom:1px solid #e2e8f0; font-size:12px; font-weight:700;">
+                        {pct}%
+                    </td>
+                </tr>
+                {daily_rows_html}"""
+
+            ticket_cards_html += f"""
+            <div style="margin-bottom:28px; border:1px solid #e2e8f0; border-radius:12px; overflow:hidden; box-shadow:0 1px 4px rgba(0,0,0,0.06);">
+
+                <!-- Ticket Header -->
+                <div style="background:linear-gradient(135deg,#1e293b 0%,#334155 100%); padding:14px 18px;">
+                    <table style="width:100%; border-collapse:collapse;">
+                        <tr>
+                            <td>
+                                <span style="font-size:11px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px;">Ticket</span>
+                                <div style="margin-top:2px; font-size:15px; color:#f8fafc; font-weight:700;">
+                                    #{ticket_id} &mdash; {ticket_name}
+                                </div>
+                            </td>
+                            <td style="text-align:right; vertical-align:top;">
+                                <span style="display:inline-block; padding:3px 10px; background:{status_color}; color:#fff; border-radius:20px; font-size:11px; font-weight:600;">
+                                    {status}
+                                </span>
+                            </td>
+                        </tr>
+                    </table>
+                    <div style="margin-top:8px; font-size:12px; color:#94a3b8;">
+                        &#127991; {ticket_type} &nbsp;|&nbsp; &#127970; {dept} &nbsp;|&nbsp; &#128100; {owner_email}
+                    </div>
+                </div>
+
+                <!-- SKU Table -->
+                <table style="width:100%; border-collapse:collapse; font-family:sans-serif; font-size:13px;">
+                    <thead>
+                        <tr style="background:#f1f5f9;">
+                            <th style="padding:9px 12px; text-align:left; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">SKU</th>
+                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Assigned Qty</th>
+                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Completed (Cumulative)</th>
+                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Progress</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {sku_rows_html}
+                    </tbody>
+                </table>
+            </div>"""
+
+        # ── Full email HTML ────────────────────────────────────────────────
+        html_body = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Daily Completion Progress Report</title>
+</head>
+<body style="margin:0; padding:0; background:#f0f4f8; font-family:'Segoe UI',Arial,sans-serif;">
+
+<div style="max-width:720px; margin:32px auto; background:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 4px 24px rgba(0,0,0,0.10);">
+
+    <!-- Top Banner -->
+    <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 50%,#0f172a 100%); padding:28px 32px; text-align:center;">
+        <p style="margin:0 0 4px; font-size:12px; color:#94a3b8; text-transform:uppercase; letter-spacing:2px;">Hair Drama Company</p>
+        <h1 style="margin:0; font-size:22px; color:#f8fafc; font-weight:800; letter-spacing:-0.3px;">
+            &#128202; Daily Completion Progress Report
+        </h1>
+        <p style="margin:8px 0 0; font-size:13px; color:#94a3b8;">{today_str}</p>
+    </div>
+
+    <!-- Body -->
+    <div style="padding:28px 28px 8px;">
+        <p style="margin:0 0 20px; font-size:14px; color:#475569; line-height:1.6;">
+            Below is the <strong>cumulative SKU completion progress</strong> for all active tickets
+            that have at least one completion entry recorded. Each SKU shows a
+            day-by-day breakdown of how much qty was added.
+        </p>
+
+        {ticket_cards_html}
+    </div>
+
+    <!-- Footer -->
+    <div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:18px 28px; text-align:center;">
+        <p style="margin:0; font-size:12px; color:#94a3b8;">
+            This is an automated daily report from the
+            <strong style="color:#64748b;">HDC Procurement System</strong>.<br/>
+            To manage tickets, visit
+            <a href="https://procure.hairdrama.in/project-house/Tickets"
+               style="color:#3b82f6; text-decoration:none;">procure.hairdrama.in</a>
+        </p>
+    </div>
+</div>
+
+</body>
+</html>"""
+
+        subject = f"Daily Completion Progress Report — {today_str}"
+
+        msg = Message(
+            subject=subject,
+            recipients=recipients,
+            cc=cc_recipients or [],
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        print(f"Completion progress summary email sent to {recipients}")
+        return True
+
+    except Exception as e:
+        print(f"Completion progress summary email FAILED: {e}")
+        return False

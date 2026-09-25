@@ -111,6 +111,9 @@ def sync_gate_entry_status(entry, user_id):
         .first()
         is not None
     )
+    is_challan = (has_challan and not has_invoice) or bool(
+        entry.is_challan_flow and not has_invoice
+    )
 
     old_status = entry.status
 
@@ -142,7 +145,10 @@ def sync_gate_entry_status(entry, user_id):
                 and not entry.is_received_by_owner
             ):
                 entry.status = "pending_receipt_approval"
-            elif has_challan and not has_invoice:
+            elif entry.is_qc_required is True and not entry.qc_completed:
+                if entry.status != "qc_receipient_pending":
+                    entry.status = "grn_done"
+            elif is_challan:
                 entry.status = "invoice_pending"
             elif entry.grn_number == "Not Required":
                 entry.status = "pending_pb"
@@ -151,7 +157,7 @@ def sync_gate_entry_status(entry, user_id):
 
         # Check for Physical Verification (Initial step)
         elif entry.is_physical_invoice_checked:
-            if has_challan and not has_invoice:
+            if is_challan:
                 entry.status = "processed"
             elif entry.is_grn_required:
                 entry.status = "pending_grn"
@@ -725,6 +731,7 @@ def list_qc_pending_entries(user_id, user_role):
                         GateEntry.status == "qc_pending",
                         GateEntry.status == "grn_done",
                         GateEntry.status == "processed",
+                        GateEntry.status == "invoice_pending",
                     ),
                 ),
                 GateEntry.status == "qc_receipient_pending",
@@ -830,7 +837,10 @@ def list_challan_entries(user_id, user_role):
         # 🔹 MAIN FILTER LOGIC (Updated for QC)
         # --------------------------------------
         filter_conditions = [
-            GateEntry.id.in_(challan_ids_subquery),
+            or_(
+                GateEntry.id.in_(challan_ids_subquery),
+                GateEntry.is_challan_flow == True,
+            ),
             or_(
                 GateEntry.purchase_booking_number.is_(None),
                 GateEntry.purchase_booking_number == "",
@@ -2237,6 +2247,7 @@ def is_qc_pending(entry):
             "qc_pending",
             "grn_done",
             "processed",
+            "invoice_pending",
         ]
         and not entry.purchase_booking_number
     )
@@ -3285,10 +3296,18 @@ def mark_qc_batch_received(batch_id):
                 ]
             )
             if all_received:
-                entry.status = "pending_pb"
+                has_challan, has_invoice = get_invoice_flags(entry.id)
+                is_challan = (has_challan and not has_invoice) or bool(
+                    entry.is_challan_flow and not has_invoice
+                )
+                if is_challan:
+                    entry.status = "invoice_pending"
+                    message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Invoice Pending (Challan Flow).</b>"
+                else:
+                    entry.status = "pending_pb"
+                    message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Purchase Booking.</b>"
                 entry.is_received_by_owner = True
                 entry.is_received_by_owner_at = helpers.get_ist_now()
-                message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Purchase Booking.</b>"
 
         db.session.commit()
 
@@ -3650,7 +3669,14 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         entry.updated_by = user_id
 
         if all_received:
-            entry.status = "pending_pb"  # Move straight to Purchase Booking
+            has_challan, has_invoice = get_invoice_flags(entry.id)
+            is_challan = (has_challan and not has_invoice) or bool(
+                entry.is_challan_flow and not has_invoice
+            )
+            if is_challan:
+                entry.status = "invoice_pending"  # Move to Challan Pending (Invoice Pending)
+            else:
+                entry.status = "pending_pb"  # Move straight to Purchase Booking
             entry.is_received_by_owner = True
             entry.is_received_by_owner_at = helpers.get_ist_now()
         else:
@@ -3952,10 +3978,18 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
             )
 
             if all_received:
-                entry.status = "pending_pb"  # Move straight to Purchase Booking
+                has_challan, has_invoice = get_invoice_flags(entry.id)
+                is_challan = (has_challan and not has_invoice) or bool(
+                    entry.is_challan_flow and not has_invoice
+                )
+                if is_challan:
+                    entry.status = "invoice_pending"
+                    message = "QC Review approved successfully. Gate Entry moved to Invoice Pending."
+                else:
+                    entry.status = "pending_pb"  # Move straight to Purchase Booking
+                    message = "QC Review approved successfully. Gate Entry moved to Purchase Booking."
                 entry.is_received_by_owner = True
                 entry.is_received_by_owner_at = helpers.get_ist_now()
-                message = "QC Review approved successfully. Gate Entry moved to Purchase Booking."
             else:
                 entry.status = "qc_receipient_pending"
                 message = (

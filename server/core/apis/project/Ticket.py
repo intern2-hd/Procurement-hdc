@@ -2026,6 +2026,9 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         updater_email = get_user_email_by_id(user_id)
 
         # 2. Iterate through input data and update records
+        # Track per-SKU changes for the activity log
+        sku_log_entries = []
+
         for item in completion_data:
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
@@ -2059,6 +2062,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     )
                     # Force SQLALchemy to detect the change on mutable types (JSON)
                     ticket_sku_item.completion_history = list(history)
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
 
                 db.session.add(ticket_sku_item)
                 updated_count += 1
@@ -2144,11 +2156,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             ticket.is_locked = True
             db.session.add(ticket)
 
-        # Activity Log for completion qty update
+        # Activity Log for completion qty update — include per-SKU detail
         updater_email = get_user_email_by_id(user_id)
-        log_msg = "Completion quantities updated"
+        if sku_log_entries:
+            sku_detail = "; ".join(sku_log_entries)
+            log_msg = f"Completion qty updated — {sku_detail}"
+        else:
+            log_msg = "Completion quantities updated (no changes)"
         if should_lock_ticket:
-            log_msg += " — ticket locked"
+            log_msg += " | ticket locked"
         ticket.add_log(log_msg, updater_email)
 
         db.session.commit()
@@ -4417,6 +4433,130 @@ def export_vinculum_adj(user_id, user_role, ticket_id):
             download_name=filename,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CRON: Daily Completion Progress Summary Email
+# ─────────────────────────────────────────────────────────────────────────────
+
+@ticket_resources.route("/cron/completion-progress-summary", methods=["POST"], strict_slashes=False)
+def cron_completion_progress_summary():
+    """
+    Cron endpoint — sends a daily email showing cumulative SKU completion progress
+    for all active tickets that have at least one SKU with completion_history.
+
+    Each SKU row shows:
+      • Assigned qty (target)
+      • Cumulative completion qty so far
+      • Per-day breakdown from completion_history (date → delta added)
+
+    Secured with the same HAIRDRAMA_CRON_SECRET_123 Bearer token.
+    """
+    auth_token = request.headers.get("Authorization")
+    if auth_token != "Bearer HAIRDRAMA_CRON_SECRET_123":
+        return {"message": "Unauthorized"}, 403
+
+    try:
+        # Fetch active Bulk-Ond tickets only (not Completed / Cancelled)
+        active_tickets = (
+            db.session.query(Ticket)
+            .filter(
+                Ticket.ticket_type == "Bulk-Ond",
+                Ticket.status.notin_(["Completed", "Cancelled"]),
+            )
+            .all()
+        )
+
+        tickets_with_progress = []
+
+        for ticket in active_tickets:
+            sku_rows = ticket.skus  # via backref on TicketSku
+
+            sku_progress = []
+            for ts in sku_rows:
+                history = ts.completion_history
+                if not history or not isinstance(history, list):
+                    continue
+
+                # Build per-day delta map: date_str → total delta added that day
+                daily_map = {}
+                for entry in history:
+                    raw_ts = entry.get("updated_at")
+                    delta = entry.get("delta", 0)
+                    if raw_ts:
+                        # Parse to date string (IST) – handle both str and datetime
+                        if isinstance(raw_ts, str):
+                            day_str = raw_ts[:10]  # "YYYY-MM-DD"
+                        else:
+                            day_str = raw_ts.strftime("%Y-%m-%d")
+                    else:
+                        day_str = "Unknown"
+
+                    daily_map[day_str] = daily_map.get(day_str, 0) + delta
+
+                product = db.session.get(Product, ts.sku_id)
+                sku_code = product.sku if product else f"SKU#{ts.sku_id}"
+
+                sku_progress.append(
+                    {
+                        "sku": sku_code,
+                        "assigned_qty": ts.qty or 0,
+                        "completion_qty": ts.completion_qty or 0,
+                        "daily_breakdown": daily_map,  # {date: delta}
+                    }
+                )
+
+            if not sku_progress:
+                continue
+
+            # Build owner + requester info
+            owner     = db.session.get(User, ticket.owner_id)     if ticket.owner_id     else None
+            requester = db.session.get(User, ticket.requester_id) if ticket.requester_id else None
+
+            tickets_with_progress.append(
+                {
+                    "ticket_id": ticket.project_id,
+                    "ticket_name": ticket.project_name,
+                    "ticket_type": ticket.ticket_type,
+                    "status": ticket.status,
+                    "assigned_department": ticket.assigned_department,
+                    "owner_email": owner.email if owner else None,
+                    "requester_email": requester.email if requester else None,
+                    "skus": sku_progress,
+                }
+            )
+
+        if not tickets_with_progress:
+            return {"message": "No active tickets with completion history found."}, 200
+
+        # Send the summary email
+        recipients = [
+            "utsav@hairdramacompany.com",
+            "nagji@hairdramacompany.com",
+            "tulsiram.prajapat@hairdramacompany.com",
+        ]
+
+        # Collect every unique requester email across all tickets → CC
+        requester_emails = list({
+            t["requester_email"]
+            for t in tickets_with_progress
+            if t.get("requester_email")
+        })
+        cc_recipients = list({"vivek.pawar@hairdramacompany.com", *requester_emails})
+
+        helpers.send_ticket_completion_summary_email(
+            recipients=recipients,
+            cc_recipients=cc_recipients,
+            tickets_data=tickets_with_progress,
+        )
+
+        return {
+            "message": "Completion progress summary email triggered.",
+            "tickets_included": len(tickets_with_progress),
+        }, 200
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

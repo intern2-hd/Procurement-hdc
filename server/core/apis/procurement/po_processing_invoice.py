@@ -37,6 +37,7 @@ import io
 
 
 from core.libs.helpers import send_email_on_invoice_creation, send_email_on_Grn_creation
+from core.libs import helpers
 
 from core.models.procurement.gate_entry_point import GateEntry
 
@@ -177,6 +178,8 @@ def upload_po_invoice(user_id, user_role, order_number):
 
                     if entry:
                         entry.grn_number = challan.grn_number
+                        entry.invoice_received = True
+                        entry.invoice_received_at = helpers.get_ist_now()
 
                         # Move to Purchase Booking
                         entry.status = "pending_pb"
