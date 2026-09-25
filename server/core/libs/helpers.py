@@ -5655,8 +5655,12 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     img_filename = jpeg_filename
     img_path = jpeg_path
 
-    # Build public URL using request.url_root (same pattern as mr.py PO release)
+    # Build public URL (fixed production URL: https://hairdrama-internal-pbdh.onrender.com)
     base_url = (url_root or "").rstrip("/")
+    if not base_url or "localhost" in base_url or "127.0.0.1" in base_url or "ngrok" in base_url:
+        base_url = "https://hairdrama-internal-pbdh.onrender.com"
+    elif base_url.startswith("http://"):
+        base_url = "https://" + base_url[len("http://"):]
     public_url = f"{base_url}/upload/{img_filename}"
 
     logging.info(f"Report image public URL → {public_url}")
