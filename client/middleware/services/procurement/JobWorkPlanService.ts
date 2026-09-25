@@ -1,0 +1,321 @@
+import type { CancelablePromise } from "../../core/CancelablePromise";
+import { OpenAPI } from "../../core/OpenAPI";
+import { request as __request } from "../../core/request";
+
+export interface BomComponentPayload {
+  component_id: number;
+  sku: string;
+  quantity: number;
+  unit_of_measure: string;
+}
+
+export interface JobWorkPlanItemPayload {
+  sku_id: number;
+  qty: number;
+  vendor_id: number | string;
+  vendor_rate: number;
+  process_type?: string;
+  deadline?: string; // ISO date "YYYY-MM-DD"
+  /** BOM components the user explicitly selected for this SKU (sent to PR) */
+  selected_bom?: BomComponentPayload[];
+}
+
+export interface CreateJobWorkPlanPayload {
+  plan_name: string;
+  pr_id?: number;
+  location?: string;
+  items: JobWorkPlanItemPayload[];
+}
+
+export interface JobWorkPlanItemResponse {
+  id: number;
+  plan_id: number;
+  sku_id: number;
+  sku_code: string;
+  qty: number;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  vendor_rate: number;
+  process_type: string | null;
+  deadline: string | null;
+  completed_qty: number;
+  status: string;
+  created_at: string;
+}
+
+export interface JobWorkPlanResponse {
+  id: number;
+  plan_name: string;
+  pr_id: number | null;
+  is_pr_approved?: boolean;
+  status: string;
+  location: string;
+  created_by: number | null;
+  created_at: string;
+  updated_at: string | null;
+  items: JobWorkPlanItemResponse[];
+}
+
+export interface MaterialAllocationItem {
+  component_id: number;
+  component_sku: string;
+  component_name: string | null;
+  uom: string;
+  unit_bom_qty: number;
+  total_required_qty: number;
+  current_stock: number;
+  issued_qty: number;
+  returned_qty: number;
+  allocations: {
+    sku_id: number;
+    sku_code: string | null;
+    plan_qty: number;
+    vendor_id: number | null;
+    vendor_name: string | null;
+    process_type: string | null;
+    required_qty: number;
+  }[];
+}
+
+export class JobWorkPlanService {
+  /**
+   * Create a new Job Work Plan and persist it to the database.
+   * POST /worker/job-work-plan/create
+   */
+  public static createPlan(
+    body: CreateJobWorkPlanPayload
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/worker/job-work-plan/create",
+      body,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request – missing required fields",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Edit an existing Job Work Plan and synchronize linked PR.
+   * PUT /worker/job-work-plan/<plan_id>/edit
+   */
+  public static updatePlan(
+    planId: number,
+    body: CreateJobWorkPlanPayload
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/worker/job-work-plan/${planId}/edit`,
+      body,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request – cannot edit approved PR",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetch all Job Work Plans (newest first).
+   * GET /worker/job-work-plan/all?search=<query>
+   */
+  public static getAllPlans(
+    search?: string
+  ): CancelablePromise<{
+    data: JobWorkPlanResponse[];
+    total: number;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/worker/job-work-plan/all",
+      query: search ? { search } : undefined,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetch a single Job Work Plan by ID.
+   * GET /worker/job-work-plan/<plan_id>
+   */
+  public static getPlanById(
+    planId: number
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/job-work-plan/${planId}`,
+      errors: {
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetch calculated raw material requirements for this Job Work Plan.
+   * GET /worker/job-work-plan/<plan_id>/materials
+   */
+  public static getPlanMaterials(
+    planId: number
+  ): CancelablePromise<{
+    data: MaterialAllocationItem[];
+    total_components: number;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/job-work-plan/${planId}/materials`,
+      errors: {
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Update the status of a Job Work Plan.
+   * PATCH /worker/job-work-plan/<plan_id>/status
+   */
+  public static updateStatus(
+    planId: number,
+    status: string
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/job-work-plan/${planId}/status`,
+      body: { status },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetch all material issue records for a plan.
+   * GET /worker/job-work-plan/<plan_id>/material-issues
+   */
+  public static getMaterialIssues(
+    planId: number
+  ): CancelablePromise<{ data: MaterialIssueRecord[]; total: number; message: string }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/job-work-plan/${planId}/material-issues`,
+      errors: {
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Upsert material issue records for a plan.
+   * PUT /worker/job-work-plan/<plan_id>/material-issues
+   */
+  public static upsertMaterialIssues(
+    planId: number,
+    issues: MaterialIssueUpsert[]
+  ): CancelablePromise<{ data: MaterialIssueRecord[]; total: number; message: string }> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/worker/job-work-plan/${planId}/material-issues`,
+      body: { issues },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Fetch gate entries linked to this Job Work Plan's PR (PR to Inward tracking).
+   * GET /worker/job-work-plan/<plan_id>/inward-flow
+   */
+  public static getInwardFlow(
+    planId: number
+  ): CancelablePromise<{
+    data: InwardGateEntry[];
+    total: number;
+    pr_id: number | null;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/job-work-plan/${planId}/inward-flow`,
+      errors: {
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+}
+
+export interface InwardGateEntry {
+  id: number;
+  gate_entry_no: string;
+  parcel_name: string | null;
+  vendor_name: string | null;
+  process_type: string | null;
+  status: string;
+  no_of_packets: number | null;
+  bill_no: string | null;
+  grn_number: string | null;
+  purchase_booking_number: string | null;
+  material_type: string | null;
+  total_grn_qty: number | null;
+  is_received_by_owner?: boolean;
+  is_received_by_owner_at?: string | null;
+  is_physical_invoice_checked?: boolean;
+  physical_invoice_checked_at?: string | null;
+  challan_uploaded_at?: string | null;
+  is_challan_flow?: boolean;
+  identified_items?: any;
+  is_qc_required: boolean;
+  qc_completed: boolean;
+  is_grn_required: boolean;
+  grn_done_at: string | null;
+  invoice_received: boolean;
+  invoice_received_at: string | null;
+  purchase_booking_done_at: string | null;
+  closed_at: string | null;
+  in_time: string | null;
+  location: string | null;
+  remarks: string | null;
+  skus: any;
+}
+
+export interface MaterialIssueRecord {
+  id: number;
+  plan_id: number;
+  plan_item_id: number;
+  component_sku: string;
+  bom_target_qty: number;
+  issued_qty: number;
+  extra_issued_qty: number;
+  tally_voucher_no: string | null;
+  tally_return_voucher_no: string | null;
+  returned_qty: number;
+  consumption_qty: number;
+  issued_by: number | null;
+  updated_at: string | null;
+}
+
+export interface MaterialIssueUpsert {
+  plan_item_id: number;
+  component_sku: string;
+  bom_target_qty: number;
+  issued_qty: number;
+  extra_issued_qty: number;
+  tally_voucher_no?: string | null;
+  tally_return_voucher_no?: string | null;
+  returned_qty: number;
+}

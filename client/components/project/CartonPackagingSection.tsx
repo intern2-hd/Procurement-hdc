@@ -107,8 +107,10 @@ export default function CartonPackagingSection({
   const [loading, setLoading] = useState(true);
   const [cartons, setCartons] = useState<Carton[]>([]);
   const [poItems, setPoItems] = useState<CartonItem[]>([]);
-  /** Key: poItem.id → draft qty being packed in this session. */
-  const [packingData, setPackingData] = useState<Record<number, number>>({});
+  /** Key: poItem.id → units per carton draft qty */
+  const [packingQty, setPackingQty] = useState<Record<number, number>>({});
+  /** Key: poItem.id → number of cartons multiplier (default 1) */
+  const [packingMultiplier, setPackingMultiplier] = useState<Record<number, number>>({});
   const [isCreating, setIsCreating] = useState(false);
   const [isPrinting, setIsPrinting] = useState<Record<number, boolean>>({});
 
@@ -190,11 +192,14 @@ export default function CartonPackagingSection({
       // Use ticket_sku_id for packed-qty lookup; fall back to item.id
       const tSkuId = item.ticket_sku_id ?? item.id;
       const alreadyPacked = packedQtyMap[tSkuId] || 0;
-      const currentDraft = packingData[item.id] || 0;
-      const remaining = (item.qty || 0) - (alreadyPacked + currentDraft);
+      const currentQty = packingQty[item.id] || 0;
+      const currentMult = packingMultiplier[item.id] || 1;
+      const currentDraftTotal = currentQty * currentMult;
+      const remaining = (item.qty || 0) - (alreadyPacked + currentDraftTotal);
 
       if (remaining > 0) {
-        setPackingData((prev) => ({ ...prev, [item.id]: currentDraft + 1 }));
+        setPackingQty((prev) => ({ ...prev, [item.id]: currentQty + 1 }));
+        setPackingMultiplier((prev) => ({ ...prev, [item.id]: prev[item.id] || 1 }));
         toast.success(`Scanned: +1 ${item.sku_name || item.item_code}`);
       } else {
         toast.error(
@@ -213,36 +218,78 @@ export default function CartonPackagingSection({
   const handlePack = async () => {
     setIsCreating(true);
     try {
-      const itemsToPack = Object.entries(packingData)
-        .filter(([, qty]) => qty > 0)
-        .map(([idStr, qty]) => {
-          const itemId = parseInt(idStr);
-          const poItem = poItems.find((i) => i.id === itemId);
+      const activeItems = poItems
+        .filter((item) => (packingQty[item.id] || 0) > 0)
+        .map((item) => {
+          const qtyPerCarton = packingQty[item.id] || 0;
+          const multiplier = Math.max(1, packingMultiplier[item.id] || 1);
+          const tSkuId = item.ticket_sku_id ?? null;
+          const alreadyPacked = packedQtyMap[item.ticket_sku_id ?? item.id] || 0;
+          const remainingBeforeDraft = (item.qty || 0) - alreadyPacked;
           return {
-            ticket_sku_id: poItem?.ticket_sku_id ?? null,
-            sku_id: poItem?.sku_id ?? null,
-            qty,
+            item,
+            ticket_sku_id: tSkuId,
+            sku_id: item.sku_id ?? null,
+            qtyPerCarton,
+            multiplier,
+            totalUnits: qtyPerCarton * multiplier,
+            remainingBeforeDraft,
           };
         });
 
-      if (itemsToPack.length === 0) {
+      if (activeItems.length === 0) {
         toast.error("Please add quantities to pack");
         setIsCreating(false);
         return;
       }
 
-      if (!isMultiSku) {
-        // Generate a separate carton for each SKU
-        for (const item of itemsToPack) {
-          await CartonPackagingService.createCarton(ticketId, [item], channelNorm);
+      // Validation
+      for (const it of activeItems) {
+        if (it.totalUnits > it.remainingBeforeDraft) {
+          toast.error(
+            `Total units for ${it.item.sku_name || it.item.item_code} (${it.totalUnits}) exceeds remaining PO quantity (${it.remainingBeforeDraft})`
+          );
+          setIsCreating(false);
+          return;
         }
-        toast.success("Cartons generated successfully");
-      } else {
-        await CartonPackagingService.createCarton(ticketId, itemsToPack, channelNorm);
-        toast.success("Carton generated successfully");
       }
 
-      setPackingData({});
+      if (!isMultiSku) {
+        // Generate separate cartons for each SKU based on multiplier
+        let totalGenerated = 0;
+        for (const it of activeItems) {
+          for (let i = 0; i < it.multiplier; i++) {
+            await CartonPackagingService.createCarton(
+              ticketId,
+              [{ ticket_sku_id: it.ticket_sku_id, sku_id: it.sku_id, qty: it.qtyPerCarton }],
+              channelNorm
+            );
+            totalGenerated++;
+          }
+        }
+        toast.success(`${totalGenerated} carton${totalGenerated > 1 ? "s" : ""} generated successfully`);
+      } else {
+        // Multi-SKU bundling
+        const maxMultiplier = Math.max(...activeItems.map((it) => it.multiplier));
+        let totalGenerated = 0;
+        for (let m = 0; m < maxMultiplier; m++) {
+          const cartonItems = activeItems
+            .filter((it) => m < it.multiplier)
+            .map((it) => ({
+              ticket_sku_id: it.ticket_sku_id,
+              sku_id: it.sku_id,
+              qty: it.qtyPerCarton,
+            }));
+          if (cartonItems.length > 0) {
+            await CartonPackagingService.createCarton(ticketId, cartonItems, channelNorm);
+            totalGenerated++;
+          }
+        }
+        toast.success(`${totalGenerated} carton${totalGenerated > 1 ? "s" : ""} generated successfully`);
+      }
+
+      setPackingQty({});
+      setPackingMultiplier({});
       await loadData(false);
     } catch (err: any) {
       toast.error(err.message || err.body?.message || "Failed to create carton");
@@ -545,16 +592,19 @@ export default function CartonPackagingSection({
                   <th className="px-4 py-3 font-semibold text-center">PO Qty</th>
                   <th className="px-4 py-3 font-semibold text-center">Packed</th>
                   <th className="px-4 py-3 font-semibold text-center">Remaining</th>
-                  <th className="px-4 py-3 font-semibold text-right">Pack Qty</th>
+                  <th className="px-4 py-3 font-semibold text-right min-w-[220px]">Pack Qty (Units × Cartons)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
                 {poItems.map((item) => {
                   const tSkuId = item.ticket_sku_id ?? item.id;
-                  const currentDraft = packingData[item.id] || 0;
-                  const packed = (packedQtyMap[tSkuId] || 0) + currentDraft;
-                  const remaining = (item.qty || 0) - packed;
-                  const isComplete = remaining <= 0;
+                  const qtyPerBox = packingQty[item.id] || 0;
+                  const multiplier = packingMultiplier[item.id] ?? (qtyPerBox > 0 ? 1 : 0);
+                  const currentDraft = qtyPerBox * (multiplier || (qtyPerBox > 0 ? 1 : 0));
+                  const alreadyPacked = packedQtyMap[tSkuId] || 0;
+                  const totalPackedWithDraft = alreadyPacked + currentDraft;
+                  const remaining = (item.qty || 0) - totalPackedWithDraft;
+                  const isComplete = (item.qty || 0) - alreadyPacked <= 0;
 
                   return (
                     <tr
@@ -591,7 +641,7 @@ export default function CartonPackagingSection({
                           isComplete ? "text-emerald-600" : "text-emerald-600"
                         }`}
                       >
-                        {packed}
+                        {alreadyPacked}
                       </td>
                       <td
                         className={`px-4 py-3 text-center font-medium ${
@@ -601,21 +651,64 @@ export default function CartonPackagingSection({
                         {isComplete ? "✓ Done" : remaining}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <input
-                          type="number"
-                          min={0}
-                          max={remaining + currentDraft}
-                          className={`w-20 px-2 py-1 border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 disabled:opacity-40 ${!isSuperUser ? 'cursor-not-allowed bg-gray-50 dark:bg-gray-900 opacity-80' : ''}`}
-                          value={packingData[item.id] || ""}
-                          readOnly={!isSuperUser}
-                          onChange={(e) =>
-                            setPackingData((prev) => ({
-                              ...prev,
-                              [item.id]: parseInt(e.target.value) || 0,
-                            }))
-                          }
-                          disabled={isComplete && currentDraft === 0}
-                        />
+                        <div className="flex flex-col items-end gap-1">
+                          <div className="flex items-center gap-1.5 justify-end">
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="Qty"
+                                title="Units per carton"
+                                className="w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                                value={packingQty[item.id] || ""}
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value) || 0;
+                                  setPackingQty((prev) => ({
+                                    ...prev,
+                                    [item.id]: val,
+                                  }));
+                                  if (val > 0 && !packingMultiplier[item.id]) {
+                                    setPackingMultiplier((prev) => ({
+                                      ...prev,
+                                      [item.id]: 1,
+                                    }));
+                                  }
+                                }}
+                                disabled={isComplete}
+                              />
+                              <span className="absolute -top-2 left-2 px-1 bg-white dark:bg-gray-800 text-[9px] font-bold text-gray-400 pointer-events-none">
+                                Qty
+                              </span>
+                            </div>
+                            <span className="text-gray-400 font-bold text-xs">×</span>
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="Boxes"
+                                title="Number of cartons multiplier"
+                                className="w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                                value={packingMultiplier[item.id] || ""}
+                                onChange={(e) => {
+                                  const val = parseInt(e.target.value) || 0;
+                                  setPackingMultiplier((prev) => ({
+                                    ...prev,
+                                    [item.id]: val,
+                                  }));
+                                }}
+                                disabled={isComplete}
+                              />
+                              <span className="absolute -top-2 left-2 px-1 bg-white dark:bg-gray-800 text-[9px] font-bold text-gray-400 pointer-events-none">
+                                Boxes
+                              </span>
+                            </div>
+                          </div>
+                          {currentDraft > 0 && (
+                            <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 font-semibold">
+                              = {currentDraft} units ({multiplier || 1} carton{(multiplier || 1) > 1 ? "s" : ""})
+                            </span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -628,7 +721,7 @@ export default function CartonPackagingSection({
         <div className="flex justify-end mt-4">
           <button
             onClick={handlePack}
-            disabled={isCreating || Object.values(packingData).every((v) => !v)}
+            disabled={isCreating || Object.values(packingQty).every((v) => !v)}
             className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white px-5 py-2.5 rounded-xl font-bold transition-all disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {isCreating ? <Loader2 size={18} className="animate-spin" /> : <Plus size={18} />}

@@ -20,6 +20,11 @@ from core.models.Worker.ManufacturingPlan import (
     ManufacturingPlan,
     ManufacturingPlanItem,
 )
+from core.models.Worker.JobWorkPlan import (
+    JobWorkPlan,
+    JobWorkPlanItem,
+)
+from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.models.Worker.ProductionTask import ProductionTask
 from core.models.Worker.TaskSession import TaskSession

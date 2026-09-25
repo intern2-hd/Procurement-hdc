@@ -577,27 +577,68 @@ def scan_carton(user_id, user_role, ticket_id):
     """Mark a carton barcode as scanned."""
     try:
         data = request.get_json()
-        barcode = (data.get("barcode") or "").strip()
-        if not barcode:
+        barcode_input = (data.get("barcode") or "").strip()
+        if not barcode_input:
             return APIResponse.respond({"message": "Barcode is required"}, 400)
 
-        carton = TicketCarton.query.filter_by(
-            ticket_id=ticket_id, barcode=barcode
+        # 1. Exact or case-insensitive match
+        carton = TicketCarton.query.filter(
+            TicketCarton.ticket_id == ticket_id,
+            db.func.upper(TicketCarton.barcode) == barcode_input.upper()
         ).first()
+
+        # 2. Suffix / Substring match (e.g. if prefix differs like BOX vs BLK, or only suffix was scanned)
+        if not carton:
+            parts = barcode_input.upper().split("-")
+            if len(parts) >= 2:
+                # e.g., "2714-0001" or numeric carton sequence
+                suffix = "-".join(parts[-2:])
+                carton = TicketCarton.query.filter(
+                    TicketCarton.ticket_id == ticket_id,
+                    TicketCarton.barcode.ilike(f"%{suffix}")
+                ).first()
+            elif len(parts) == 1 and parts[0]:
+                carton = TicketCarton.query.filter(
+                    TicketCarton.ticket_id == ticket_id,
+                    TicketCarton.barcode.ilike(f"%{parts[0]}")
+                ).first()
+
+        # 3. Numeric ID fallback
+        if not carton and barcode_input.isdigit():
+            carton = TicketCarton.query.filter(
+                TicketCarton.ticket_id == ticket_id,
+                TicketCarton.id == int(barcode_input)
+            ).first()
+
         if not carton:
             return APIResponse.respond(
                 {"message": "Invalid barcode or carton does not belong to this ticket"}, 404
             )
 
         if carton.is_scanned:
-            return APIResponse.respond({"message": "Carton is already scanned"}, 400)
+            return APIResponse.respond(
+                {
+                    "message": f"Carton {carton.barcode} is already scanned",
+                    "barcode": carton.barcode,
+                    "carton_id": carton.id,
+                    "is_duplicate": True,
+                },
+                400,
+            )
 
         carton.is_scanned = True
         carton.scanned_at = get_ist_now()
         carton.scanned_by = user_id
 
         db.session.commit()
-        return APIResponse.respond({"message": "Carton scanned successfully"}, 200)
+        return APIResponse.respond(
+            {
+                "message": f"Carton {carton.barcode} scanned successfully",
+                "barcode": carton.barcode,
+                "carton_id": carton.id,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
