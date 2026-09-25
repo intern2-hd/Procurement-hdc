@@ -36,6 +36,7 @@ const TICKET_TYPES = [
   { label: "Pendency", value: "Pendency" },
   { label: "Packaging", value: "Packaging" },
   { label: "Assembling", value: "Assembling" },
+  { label: "Bulk-Ond", value: "Bulk-Ond" },
   { label: "NPD", value: "NPD" },
   { label: "PMN", value: "PMN" },
   { label: "Customization", value: "Customization" },
@@ -642,6 +643,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
           const currentChannelType = form.watch(`tickets.${index}.channel`);
           const isBulk = currentTicketType === "Bulk";
           const isAssembling = currentTicketType === "Assembling";
+          const isBulkOnd = currentTicketType === "Bulk-Ond";
 
           const currentCountry = form.watch(`tickets.${index}.shipped_to_country`);
           const currentStateIso = form.watch(
@@ -761,7 +763,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                                   "collection",
                                   { shouldDirty: true },
                                 );
-                              } else if (val === "Assembling") {
+                              } else if (val === "Assembling" || val === "Bulk-Ond") {
                                 // force WH-Packaging
                                 form.setValue(
                                   `tickets.${index}.Assigned_department`,
@@ -854,7 +856,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                             onChange={field.onChange}
                             placeholder="Select Department"
                             className="w-full"
-                            disabled={isBulk || isAssembling}
+                            disabled={isBulk || isAssembling || isBulkOnd}
                           />
                         )}
                       />

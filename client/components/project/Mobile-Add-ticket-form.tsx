@@ -62,7 +62,33 @@ export default function MobileTicketCard({
                 <Combobox
                   options={TICKET_TYPES}
                   value={field.value || ""}
-                  onChange={field.onChange}
+                  onChange={(val) => {
+                    field.onChange(val);
+                    if (val === "Bulk") {
+                      form.setValue(
+                        `tickets.${index}.Assigned_department`,
+                        "collection",
+                        { shouldDirty: true },
+                      );
+                    } else if (val === "Assembling" || val === "Bulk-Ond") {
+                      form.setValue(
+                        `tickets.${index}.Assigned_department`,
+                        "WH-Packaging",
+                        { shouldDirty: true },
+                      );
+                    } else {
+                      const dept = form.getValues(
+                        `tickets.${index}.Assigned_department`,
+                      );
+                      if (dept === "collection" || dept === "WH-Packaging") {
+                        form.setValue(
+                          `tickets.${index}.Assigned_department`,
+                          "",
+                          { shouldDirty: true },
+                        );
+                      }
+                    }
+                  }}
                   placeholder="Select Type"
                 />
               )}
@@ -114,6 +140,9 @@ export default function MobileTicketCard({
                   value={field.value || ""}
                   onChange={field.onChange}
                   placeholder="Select Department"
+                  disabled={["Bulk", "Assembling", "Bulk-Ond"].includes(
+                    form.watch(`tickets.${index}.ticket_type`),
+                  )}
                 />
               )}
             />

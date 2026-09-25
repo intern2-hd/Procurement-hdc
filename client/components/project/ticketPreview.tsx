@@ -150,7 +150,7 @@ export default function TicketPreview({
   const [selectedTicketId, setSelectedTicketId] = useState<number | null>(null);
 
   const searchParams = useSearchParams();
-  const initialTab = (searchParams.get("tab") as any) || "bulk";
+  const initialTab = (searchParams.get("tab")?.toLowerCase() as any) || "bulk";
   const searchId = searchParams.get("id");
   const setSearchTerm = useSearchStore((state) => state.setSearchTerm);
 
@@ -417,6 +417,7 @@ export default function TicketPreview({
     | "bulk"
     | "inventory"
     | "packaging"
+    | "warehouse"
     | "All"
     | "marketing"
     | "customer-query"
@@ -1091,6 +1092,16 @@ export default function TicketPreview({
         );
       }
 
+      // ✅ WAREHOUSE TAB
+      else if (activeFilter === "warehouse") {
+        workingTickets = workingTickets.filter(
+          (ticket) =>
+            openStatuses.includes(getStatus(ticket)) &&
+            (ticket.ticket_type === "Bulk-Ond" ||
+              ticket.ticket_type?.toLowerCase() === "bulk-ond"),
+        );
+      }
+
       // ✅ MARKETING TAB
       else if (activeFilter === "marketing") {
         const marketingTypes = [
@@ -1595,6 +1606,7 @@ export default function TicketPreview({
                 "Bulk",
                 "Inventory",
                 "Packaging",
+                "WareHouse",
                 "Marketing",
                 "Customer-Query",
                 "Repair-Maintenance",
@@ -1608,6 +1620,7 @@ export default function TicketPreview({
                       | "bulk"
                       | "inventory"
                       | "packaging"
+                      | "warehouse"
                       | "customer-query"
                       | "marketing"
                       | "repair-maintenance",
@@ -1622,7 +1635,12 @@ export default function TicketPreview({
             }
           `}
               >
-                {filter === "Packaging" ? "Packaging/Assembling" : filter} Tickets
+                {filter === "Packaging"
+                  ? "Packaging/Assembling"
+                  : filter === "WareHouse"
+                  ? "WareHouse"
+                  : filter}{" "}
+                Tickets
               </button>
             ))}
           </div>
