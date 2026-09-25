@@ -19,6 +19,7 @@ from core.models.Project.Ticket_sku import TicketSku
 from core.models.product.product import Product
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.apis.project.Ticket import send_sent_sku_info_email
+from core.libs.production_lead_time_service import complete_mfg_ticket_link
 from flask_mail import Message
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -559,6 +560,7 @@ def receive_transfer(user_id, user_role, transfer_id):
                             for mfg_link in mfg_links:
                                 mfg_link.is_qc_complete = True
                                 mfg_link.is_vinculum_updated = True
+                                complete_mfg_ticket_link(mfg_link)
 
             # We DO NOT unlock/complete here anymore. It will be done via email action.
             is_final = payload.get("_is_final", False)

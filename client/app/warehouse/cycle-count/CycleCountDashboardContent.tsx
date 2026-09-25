@@ -28,6 +28,7 @@ export interface Batch {
   completed_at: string | null;
   total_items: number;
   completed_items: number;
+  total_skus?: number;
 }
 
 export interface BinItem {
@@ -64,6 +65,9 @@ export interface BatchDetails {
   completed_at: string | null;
   skus: SkuGroup[];
   tab_counts?: Record<string, number>;
+  total_skus?: number;
+  total_bins?: number;
+  counted_bins?: number;
 }
 
 interface DashboardContentProps {
@@ -79,7 +83,8 @@ interface DashboardContentProps {
     sales: File | null,
     movement: File | null,
     adjustment: File | null,
-    transaction?: File | null
+    transaction?: File | null,
+    confirmLargeBatch?: boolean
   ) => Promise<{ unmatched_skus: string[]; excluded_skus: string[] } | undefined>;
   onUpdateItemQty: (itemId: number, val: string) => Promise<void>;
   onCompleteSku: (sku: string) => Promise<void>;
@@ -141,6 +146,16 @@ export default function CycleCountDashboardContent({
   const [creatingBatch, setCreatingBatch] = useState(false);
   const [batchWarnings, setBatchWarnings] = useState<string[]>([]);
   const [excludedSkus, setExcludedSkus] = useState<string[]>([]);
+  const [createBatchError, setCreateBatchError] = useState<string | null>(null);
+  const [largeBatchWarning, setLargeBatchWarning] = useState<{
+    skuCount: number;
+    message: string;
+  } | null>(null);
+
+  const clearBatchAlerts = () => {
+    if (createBatchError) setCreateBatchError(null);
+    if (largeBatchWarning) setLargeBatchWarning(null);
+  };
 
   // Search filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -175,6 +190,7 @@ export default function CycleCountDashboardContent({
     if (creatingBatch) return;
 
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+      clearBatchAlerts();
       const file = e.dataTransfer.files[0];
       if (type === "transaction" && !salesFile && !movementFile && !adjustmentFile) {
         setTransactionFile(file);
@@ -392,12 +408,23 @@ export default function CycleCountDashboardContent({
     }
   };
 
-  const handleCreateBatchSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleCreateBatchSubmit = async (e?: React.FormEvent, forceConfirm: boolean = false) => {
+    if (e) e.preventDefault();
     if (!batchDate) return;
     setCreatingBatch(true);
+    setCreateBatchError(null);
+    if (!forceConfirm) {
+      setLargeBatchWarning(null);
+    }
     try {
-      const res = await onCreateBatch(batchDate, salesFile, movementFile, adjustmentFile, transactionFile);
+      const res = await onCreateBatch(
+        batchDate,
+        salesFile,
+        movementFile,
+        adjustmentFile,
+        transactionFile,
+        forceConfirm
+      );
       if (res && ((res.unmatched_skus && res.unmatched_skus.length > 0) || (res.excluded_skus && res.excluded_skus.length > 0))) {
         setBatchWarnings(res.unmatched_skus || []);
         setExcludedSkus(res.excluded_skus || []);
@@ -409,7 +436,19 @@ export default function CycleCountDashboardContent({
         setBatchDate("");
         setBatchWarnings([]);
         setExcludedSkus([]);
+        setCreateBatchError(null);
+        setLargeBatchWarning(null);
         setShowBatchModal(false);
+      }
+    } catch (err: any) {
+      console.error(err);
+      if (err.requires_confirmation) {
+        setLargeBatchWarning({
+          skuCount: err.sku_count || 0,
+          message: err.message || "Large batch detected. Please confirm to proceed.",
+        });
+      } else {
+        setCreateBatchError(err.message || "Failed to create batch");
       }
     } finally {
       setCreatingBatch(false);
@@ -500,6 +539,35 @@ export default function CycleCountDashboardContent({
     return batches.reduce((acc, b) => acc + b.completed_items, 0);
   }, [batches]);
 
+  const totalSelectedSkus = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.total_skus !== undefined) return selectedBatch.total_skus;
+    if (selectedBatch.tab_counts) {
+      return (
+        (selectedBatch.tab_counts.PENDING || 0) +
+        (selectedBatch.tab_counts.RECTIFICATION || 0) +
+        (selectedBatch.tab_counts.COMPLETED || 0) +
+        (selectedBatch.tab_counts.CLOSED || 0)
+      );
+    }
+    return selectedBatch.skus.length;
+  }, [selectedBatch]);
+
+  const totalSelectedBins = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.total_bins !== undefined) return selectedBatch.total_bins;
+    return selectedBatch.skus.reduce((acc, s) => acc + s.items.length, 0);
+  }, [selectedBatch]);
+
+  const countedSelectedBins = useMemo(() => {
+    if (!selectedBatch) return 0;
+    if (selectedBatch.counted_bins !== undefined) return selectedBatch.counted_bins;
+    return selectedBatch.skus.reduce(
+      (acc, s) => acc + s.items.filter((i) => i.status !== "Pending").length,
+      0
+    );
+  }, [selectedBatch]);
+
   return (
     <div className="space-y-8">
       {/* Top Header */}
@@ -524,6 +592,7 @@ export default function CycleCountDashboardContent({
           <button
             onClick={() => {
               setBatchWarnings([]);
+              setCreateBatchError(null);
               setShowBatchModal(true);
             }}
             className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 font-bold hover:bg-indigo-500 transition text-white shadow-lg shadow-indigo-950/20"
@@ -648,8 +717,15 @@ export default function CycleCountDashboardContent({
                     </div>
 
                     <div className="mt-4 space-y-1.5">
-                      <div className="flex justify-between text-xs font-bold text-slate-500 dark:text-slate-400">
-                        <span>Items Counted</span>
+                      <div className="flex justify-between items-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                        <span className="flex items-center gap-1.5">
+                          <span>Bins Counted</span>
+                          {b.total_skus ? (
+                            <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 px-1.5 py-0.5 rounded border border-indigo-200/60 dark:border-indigo-800/40">
+                              {b.total_skus} SKUs
+                            </span>
+                          ) : null}
+                        </span>
                         <span className="text-slate-850 dark:text-white font-black">
                           {b.completed_items} / {b.total_items} ({completionPercent}%)
                         </span>
@@ -686,9 +762,13 @@ export default function CycleCountDashboardContent({
                 >
                   🖨️ Print Count Sheet (Pending)
                 </button>
-                <span className="text-xs font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700">
-                  Active: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong>
-                </span>
+                <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700 text-xs font-bold">
+                  <span>Batch: <strong className="text-indigo-600 dark:text-indigo-400 uppercase">{selectedBatch.batch_name}</strong></span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-slate-900 dark:text-white font-extrabold">{totalSelectedSkus} SKUs</span>
+                  <span className="text-slate-300 dark:text-slate-600">•</span>
+                  <span className="text-slate-500 dark:text-slate-400">{totalSelectedBins} Bins</span>
+                </div>
               </div>
             )}
           </div>
@@ -724,21 +804,58 @@ export default function CycleCountDashboardContent({
                 </div>
 
                 <div className="flex bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800 w-full md:w-auto overflow-x-auto">
-                  {(["PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      onClick={() => onTabChange(tab)}
-                      className={`flex-1 md:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider ${
-                        activeTab === tab
-                          ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
-                          : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                      }`}
-                    >
-                      {tab} {selectedBatch?.tab_counts ? selectedBatch.tab_counts[tab] || 0 : 0}
-                    </button>
-                  ))}
+                  {(["PENDING", "RECTIFICATION", "COMPLETED", "CLOSED"] as const).map((tab) => {
+                    const count = selectedBatch?.tab_counts ? selectedBatch.tab_counts[tab] || 0 : 0;
+                    return (
+                      <button
+                        key={tab}
+                        onClick={() => onTabChange(tab)}
+                        className={`flex-1 md:flex-none px-3.5 py-1.5 rounded-lg text-xs font-bold transition uppercase tracking-wider flex items-center gap-1.5 whitespace-nowrap ${
+                          activeTab === tab
+                            ? "bg-white dark:bg-slate-800 text-slate-850 dark:text-white shadow-sm"
+                            : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                        }`}
+                      >
+                        <span>{tab}</span>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded font-black ${
+                            activeTab === tab
+                              ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400"
+                              : "bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
+                          }`}
+                        >
+                          {count} {count === 1 ? "SKU" : "SKUs"}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Batch Totals Overview Banner */}
+              {selectedBatch && (
+                <div className="flex flex-wrap items-center justify-between text-xs px-4 py-2.5 bg-indigo-50/50 dark:bg-indigo-950/20 border border-indigo-100 dark:border-indigo-900/40 rounded-xl text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-extrabold text-indigo-700 dark:text-indigo-400 uppercase tracking-wider text-[10px] bg-indigo-100/70 dark:bg-indigo-900/50 px-2 py-0.5 rounded">
+                      Batch Overview
+                    </span>
+                    <span className="font-bold text-slate-900 dark:text-white">
+                      {totalSelectedSkus} Unique SKUs
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span>
+                      <strong className="text-slate-900 dark:text-white">{totalSelectedBins}</strong> Total Bins
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">•</span>
+                    <span>
+                      <strong className="text-emerald-600 dark:text-emerald-400">{countedSelectedBins}</strong> / {totalSelectedBins} Bins Counted ({Math.round(totalSelectedBins > 0 ? (countedSelectedBins / totalSelectedBins) * 100 : 0)}%)
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                    Tabs categorize SKUs; multiple bins per SKU are grouped inside each card.
+                  </span>
+                </div>
+              )}
 
               {/* Items checklist */}
               <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
@@ -780,6 +897,9 @@ export default function CycleCountDashboardContent({
                                 {isGroupCompleted && (
                                   <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 p-0.5 rounded-full border border-emerald-500/20" />
                                 )}
+                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700">
+                                  {group.items.length} {group.items.length === 1 ? "Bin" : "Bins"}
+                                </span>
                               </h4>
                               <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{group.product_name}</p>
                             </div>
@@ -1390,7 +1510,10 @@ export default function CycleCountDashboardContent({
                       type="date"
                       required
                       value={batchDate}
-                      onChange={(e) => setBatchDate(e.target.value)}
+                      onChange={(e) => {
+                        clearBatchAlerts();
+                        setBatchDate(e.target.value);
+                      }}
                       className="w-full bg-slate-55 dark:bg-slate-900 border border-slate-205 dark:border-slate-750 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm text-slate-800 dark:text-slate-200 outline-none font-bold"
                     />
                   </div>
@@ -1423,7 +1546,10 @@ export default function CycleCountDashboardContent({
                           type="file"
                           accept=".xlsx,.xls,.csv"
                           disabled={creatingBatch || !!salesFile || !!movementFile || !!adjustmentFile}
-                          onChange={(e) => setTransactionFile(e.target.files?.[0] || null)}
+                          onChange={(e) => {
+                            clearBatchAlerts();
+                            setTransactionFile(e.target.files?.[0] || null);
+                          }}
                           className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${(salesFile || movementFile || adjustmentFile) ? 'opacity-50' : ''}`}>
@@ -1464,7 +1590,10 @@ export default function CycleCountDashboardContent({
                           type="file"
                           accept=".xlsx,.xls,.csv"
                           disabled={creatingBatch || !!transactionFile}
-                          onChange={(e) => setSalesFile(e.target.files?.[0] || null)}
+                          onChange={(e) => {
+                            clearBatchAlerts();
+                            setSalesFile(e.target.files?.[0] || null);
+                          }}
                           className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
@@ -1493,7 +1622,10 @@ export default function CycleCountDashboardContent({
                           type="file"
                           accept=".xlsx,.xls,.csv"
                           disabled={creatingBatch || !!transactionFile}
-                          onChange={(e) => setMovementFile(e.target.files?.[0] || null)}
+                          onChange={(e) => {
+                            clearBatchAlerts();
+                            setMovementFile(e.target.files?.[0] || null);
+                          }}
                           className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
@@ -1522,7 +1654,10 @@ export default function CycleCountDashboardContent({
                           type="file"
                           accept=".xlsx,.xls,.csv"
                           disabled={creatingBatch || !!transactionFile}
-                          onChange={(e) => setAdjustmentFile(e.target.files?.[0] || null)}
+                          onChange={(e) => {
+                            clearBatchAlerts();
+                            setAdjustmentFile(e.target.files?.[0] || null);
+                          }}
                           className="absolute inset-0 opacity-0 w-full h-full cursor-pointer disabled:cursor-not-allowed"
                         />
                         <span className={`text-xs font-black bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-700 dark:text-slate-300 block truncate max-w-[150px] ${transactionFile ? 'opacity-50' : ''}`}>
@@ -1532,32 +1667,100 @@ export default function CycleCountDashboardContent({
                     </div>
                   </div>
 
+                  {/* Large Batch Confirmation Prompt */}
+                  {largeBatchWarning && (
+                    <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 dark:border-amber-600 rounded-xl space-y-3 animate-fade-in shadow-sm">
+                      <div className="flex items-start gap-3">
+                        <AlertTriangle className="h-6 w-6 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+                        <div className="flex-1">
+                          <h4 className="text-xs font-black text-amber-900 dark:text-amber-200 uppercase tracking-wide">
+                            Large Batch Confirmation Required
+                          </h4>
+                          <p className="mt-1 text-xs font-semibold text-amber-800 dark:text-amber-300 leading-relaxed">
+                            {largeBatchWarning.message}
+                          </p>
+                          <div className="mt-2 text-[11px] text-amber-800 dark:text-amber-300 bg-amber-100/70 dark:bg-amber-900/30 p-2.5 rounded-lg border border-amber-300 dark:border-amber-700/50">
+                            ⚠️ <strong>Notice:</strong> Daily cycle count batches typically contain under 300 SKUs. If you accidentally uploaded a full stock master or monthly ledger, click <strong>Cancel</strong> and verify your file.
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Creation Error Alert */}
+                  {createBatchError && !largeBatchWarning && (
+                    <div className="flex items-start gap-2.5 p-3.5 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 rounded-xl text-rose-700 dark:text-rose-300 text-xs font-semibold animate-fade-in">
+                      <AlertCircle size={18} className="flex-shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                      <div>
+                        <p className="font-black uppercase tracking-wider text-rose-800 dark:text-rose-200">Batch Creation Blocked</p>
+                        <p className="mt-0.5 font-medium leading-relaxed">{createBatchError}</p>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Submit Buttons */}
-                  <div className="flex gap-3 justify-end pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowBatchModal(false);
-                        setSalesFile(null);
-                        setMovementFile(null);
-                        setAdjustmentFile(null);
-                        setTransactionFile(null);
-                        setBatchDate("");
-                        setBatchWarnings([]);
-                      }}
-                      className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-550 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg transition"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={creatingBatch || (!transactionFile && !salesFile && !movementFile && !adjustmentFile)}
-                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white disabled:opacity-50"
-                    >
-                      {creatingBatch && <Loader2 size={12} className="animate-spin" />}
-                      {creatingBatch ? "Creating Batch..." : "Create Day Batch"}
-                    </button>
-                  </div>
+                  {largeBatchWarning ? (
+                    <div className="flex gap-3 justify-end pt-2">
+                      <button
+                        type="button"
+                        disabled={creatingBatch}
+                        onClick={() => {
+                          setLargeBatchWarning(null);
+                          setCreateBatchError(null);
+                        }}
+                        className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-700 dark:text-slate-300 text-xs font-bold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        Cancel & Change File
+                      </button>
+                      <button
+                        type="button"
+                        disabled={creatingBatch}
+                        onClick={() => handleCreateBatchSubmit(undefined, true)}
+                        className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white shadow-md hover:shadow-lg transition disabled:opacity-50"
+                      >
+                        {creatingBatch ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" />
+                            Creating Large Batch...
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle size={14} />
+                            Yes, Proceed with {largeBatchWarning.skuCount} SKUs
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex gap-3 justify-end pt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowBatchModal(false);
+                          setSalesFile(null);
+                          setMovementFile(null);
+                          setAdjustmentFile(null);
+                          setTransactionFile(null);
+                          setBatchDate("");
+                          setBatchWarnings([]);
+                          setExcludedSkus([]);
+                          setCreateBatchError(null);
+                          setLargeBatchWarning(null);
+                        }}
+                        className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-slate-550 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white rounded-lg transition"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={creatingBatch || (!transactionFile && !salesFile && !movementFile && !adjustmentFile)}
+                        className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 transition font-bold text-xs uppercase tracking-wider flex items-center gap-2 text-white disabled:opacity-50"
+                      >
+                        {creatingBatch && <Loader2 size={12} className="animate-spin" />}
+                        {creatingBatch ? "Creating Batch..." : "Create Day Batch"}
+                      </button>
+                    </div>
+                  )}
                 </form>
               </>
             )}

@@ -35,7 +35,10 @@ class ManufacturingTicketLink(db.Model):
     has_variance = db.Column(db.Boolean, default=False)
     is_variance_resolved = db.Column(db.Boolean, default=False)
 
-    # --- METADATA ---
+    # --- METADATA & TIMING ---
+    batch_created_at = db.Column(db.DateTime, nullable=True)
+    completed_at = db.Column(db.DateTime, nullable=True)
+    lead_time_days = db.Column(db.Float, nullable=True)
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
 

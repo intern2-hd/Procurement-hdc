@@ -1926,37 +1926,3 @@ def get_cartons(user_id, user_role, ticket_id):
         return APIResponse.respond({"data": result}, 200)
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
-
-
-@Blinkit_file_processing_resources.route(
-    "/cartons/scan/<int:ticket_id>", methods=["POST"]
-)
-@check_jwt
-@role_required([1, 7, 12])
-def scan_carton(user_id, user_role, ticket_id):
-    try:
-        data = request.get_json()
-        barcode = data.get("barcode", "").strip()
-        if not barcode:
-            return APIResponse.respond({"message": "Barcode is required"}, 400)
-
-        carton = TicketCarton.query.filter_by(
-            ticket_id=ticket_id, barcode=barcode
-        ).first()
-        if not carton:
-            return APIResponse.respond(
-                {"message": "Invalid barcode or carton does not belong to this ticket"},
-                404,
-            )
-
-        if carton.is_scanned:
-            return APIResponse.respond({"message": "Carton is already scanned"}, 400)
-
-        carton.is_scanned = True
-        carton.scanned_at = get_ist_now()
-        carton.scanned_by = user_id
-
-        db.session.commit()
-        return APIResponse.respond({"message": "Carton scanned successfully"}, 200)
-    except Exception as e:
-        return HDCoError.server_error(rollback_db=True, error=e)

@@ -194,6 +194,7 @@ function MRViewPage() {
           tax: skuItem.tax,
           amount_after_tax: calculatedAmountAfterTax,
           comparative_statement: skuItem.comparative_statement,
+          remarks: skuItem.remarks ?? "",
         };
       });
 
