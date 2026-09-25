@@ -616,14 +616,29 @@ def scan_carton(user_id, user_role, ticket_id):
             )
 
         if carton.is_scanned:
-            return APIResponse.respond({"message": "Carton is already scanned"}, 400)
+            return APIResponse.respond(
+                {
+                    "message": f"Carton {carton.barcode} is already scanned",
+                    "barcode": carton.barcode,
+                    "carton_id": carton.id,
+                    "is_duplicate": True,
+                },
+                400,
+            )
 
         carton.is_scanned = True
         carton.scanned_at = get_ist_now()
         carton.scanned_by = user_id
 
         db.session.commit()
-        return APIResponse.respond({"message": "Carton scanned successfully"}, 200)
+        return APIResponse.respond(
+            {
+                "message": f"Carton {carton.barcode} scanned successfully",
+                "barcode": carton.barcode,
+                "carton_id": carton.id,
+            },
+            200,
+        )
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)

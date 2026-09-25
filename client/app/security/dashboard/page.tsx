@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
 import { BroadwayServices } from "@/middleware/services/project-house/BroadwayServices";
@@ -8,19 +8,48 @@ import { SwiggyServices } from "@/middleware/services/project-house/SwiggyServic
 import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonServices";
 import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 import { toast } from "sonner";
-import { ShieldCheck, Truck, Clock, ShieldAlert, KeyRound, Loader2, RefreshCw, Barcode } from "lucide-react";
+import {
+  ShieldCheck,
+  Truck,
+  Clock,
+  ShieldAlert,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Barcode,
+  AlertTriangle,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
+
+interface ScanStatus {
+  type: "success" | "duplicate" | "error";
+  message: string;
+  barcode: string;
+  timestamp: number;
+}
 
 export default function SecurityDashboard() {
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tickets, setTickets] = useState<any[]>([]);
-  const [otpInputs, setOtpInputs] = useState<{ [key: number]: string }>({});
-  const [verifying, setVerifying] = useState<{ [key: number]: boolean }>({});
-  
+  const [otpInputs, setOtpInputs] = useState<{ [key: string]: string }>({});
+  const [verifying, setVerifying] = useState<{ [key: string]: boolean }>({});
+
   const [scanInputs, setScanInputs] = useState<{ [key: number]: string }>({});
   const [scanning, setScanning] = useState<{ [key: number]: boolean }>({});
+  const [scanStatuses, setScanStatuses] = useState<{ [key: number]: ScanStatus }>({});
 
-  const loadTickets = async () => {
-    setLoading(true);
+  const inputRefs = useRef<{ [key: number]: HTMLInputElement | null }>({});
+  const scannedCartonsCache = useRef<{ [key: number]: Set<string> }>({});
+
+  const loadTickets = async (silent: boolean = false) => {
+    if (!silent) {
+      setLoading(true);
+    } else {
+      setRefreshing(true);
+    }
+
     try {
       const [blinkitRes, hamleysRes, broadwayRes, swiggyRes, amazonRes] = await Promise.all([
         BlinkitServices.getReadyForSecurity(),
@@ -29,23 +58,25 @@ export default function SecurityDashboard() {
         SwiggyServices.getReadyForSecurity().catch(() => ({ data: [] })),
         AmazonFbaServices.getReadyForSecurity().catch(() => ({ data: [] })),
       ]);
-      
+
       const combined = [
         ...(blinkitRes.data || []).map((t: any) => ({ ...t, source: "blinkit" })),
         ...(hamleysRes.data || []).map((t: any) => ({ ...t, source: "hamleys" })),
         ...(broadwayRes.data || []).map((t: any) => ({ ...t, source: "broadway" })),
         ...(swiggyRes.data || []).map((t: any) => ({ ...t, source: "swiggy" })),
-        // Amazon now returns { data: [] } like other channels
         ...(amazonRes?.data || []).map((t: any) => ({ ...t, source: "amazon" })),
       ];
-      
+
       combined.sort((a, b) => b.ticket_id - a.ticket_id);
-      
+
       setTickets(combined);
     } catch (err: any) {
-      toast.error("Failed to load security tickets");
+      if (!silent) {
+        toast.error("Failed to load security tickets");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -76,7 +107,7 @@ export default function SecurityDashboard() {
       }
       toast.success("Ticket Dispatched Successfully!");
       setOtpInputs((prev) => ({ ...prev, [key]: "" }));
-      loadTickets(); // Refresh list
+      loadTickets(true);
     } catch (err: any) {
       toast.error(err.body?.message || "Invalid OTP");
     } finally {
@@ -84,23 +115,113 @@ export default function SecurityDashboard() {
     }
   };
 
+  const refocusInput = (ticketId: number) => {
+    requestAnimationFrame(() => {
+      const el = inputRefs.current[ticketId];
+      if (el) {
+        el.focus();
+        el.select();
+      }
+    });
+  };
+
   const handleScan = async (ticketId: number, overrideBarcode?: string) => {
-    const barcode = (overrideBarcode || scanInputs[ticketId] || "").trim();
+    const barcode = (overrideBarcode !== undefined ? overrideBarcode : scanInputs[ticketId] || "").trim();
     if (!barcode) {
-      toast.error("Please enter a barcode");
+      refocusInput(ticketId);
+      return;
+    }
+
+    // Immediately clear input in state and directly on input DOM
+    setScanInputs((prev) => ({ ...prev, [ticketId]: "" }));
+    if (inputRefs.current[ticketId]) {
+      inputRefs.current[ticketId]!.value = "";
+    }
+
+    if (!scannedCartonsCache.current[ticketId]) {
+      scannedCartonsCache.current[ticketId] = new Set();
+    }
+
+    const upperCode = barcode.toUpperCase();
+
+    // Check local duplicate cache first
+    if (scannedCartonsCache.current[ticketId].has(upperCode)) {
+      setScanStatuses((prev) => ({
+        ...prev,
+        [ticketId]: {
+          type: "duplicate",
+          message: "Same QR Code Scanned Again",
+          barcode: barcode,
+          timestamp: Date.now(),
+        },
+      }));
+      toast.warning(`Same QR Code Skipped: ${barcode}`);
+      refocusInput(ticketId);
       return;
     }
 
     setScanning((prev) => ({ ...prev, [ticketId]: true }));
     try {
-      await CartonPackagingService.scanCarton(ticketId, barcode);
-      toast.success("Carton scanned successfully!");
-      setScanInputs((prev) => ({ ...prev, [ticketId]: "" }));
-      loadTickets(); // Refresh list
+      const res = await CartonPackagingService.scanCarton(ticketId, barcode);
+      const scannedBarcode = res?.barcode || barcode;
+
+      scannedCartonsCache.current[ticketId].add(upperCode);
+      if (res?.barcode) {
+        scannedCartonsCache.current[ticketId].add(res.barcode.toUpperCase());
+      }
+
+      setScanStatuses((prev) => ({
+        ...prev,
+        [ticketId]: {
+          type: "success",
+          message: "Carton Scanned Successfully",
+          barcode: scannedBarcode,
+          timestamp: Date.now(),
+        },
+      }));
+      toast.success(`Carton ${scannedBarcode} scanned successfully!`);
+
+      // Silently reload tickets to update counts without unmounting UI or losing focus
+      await loadTickets(true);
     } catch (err: any) {
-      toast.error(err.body?.message || "Invalid or already scanned barcode");
+      const isDuplicate =
+        err.status === 400 ||
+        err.body?.is_duplicate ||
+        (err.body?.message && /already/i.test(err.body.message));
+
+      const matchedBarcode = err.body?.barcode || barcode;
+
+      if (isDuplicate) {
+        scannedCartonsCache.current[ticketId].add(upperCode);
+        if (err.body?.barcode) {
+          scannedCartonsCache.current[ticketId].add(err.body.barcode.toUpperCase());
+        }
+
+        setScanStatuses((prev) => ({
+          ...prev,
+          [ticketId]: {
+            type: "duplicate",
+            message: "Same QR Code Scanned Again",
+            barcode: matchedBarcode,
+            timestamp: Date.now(),
+          },
+        }));
+        toast.warning(`Same QR Code Skipped: ${matchedBarcode}`);
+      } else {
+        setScanStatuses((prev) => ({
+          ...prev,
+          [ticketId]: {
+            type: "error",
+            message: err.body?.message || "Invalid barcode",
+            barcode: barcode,
+            timestamp: Date.now(),
+          },
+        }));
+        toast.error(err.body?.message || "Invalid or already scanned barcode");
+      }
     } finally {
       setScanning((prev) => ({ ...prev, [ticketId]: false }));
+      refocusInput(ticketId);
     }
   };
 
@@ -120,11 +241,11 @@ export default function SecurityDashboard() {
             </div>
           </div>
           <button 
-            onClick={loadTickets} 
-            disabled={loading}
+            onClick={() => loadTickets(false)} 
+            disabled={loading || refreshing}
             className="flex items-center gap-2 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 px-4 py-2 rounded-lg font-bold text-sm transition-all"
           >
-            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+            <RefreshCw size={16} className={loading || refreshing ? "animate-spin" : ""} />
             Refresh Queue
           </button>
         </div>
@@ -145,6 +266,8 @@ export default function SecurityDashboard() {
           <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
             {tickets.map((t) => {
               const itemKey = `${t.source}_${t.file_id}`;
+              const scanStatus = scanStatuses[t.ticket_id];
+
               return (
               <div key={itemKey} className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 shadow-sm overflow-hidden flex flex-col hover:shadow-md transition-shadow">
                 
@@ -195,17 +318,28 @@ export default function SecurityDashboard() {
                     {/* Scan Cartons Section */}
                     {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0 && (
                       <div className="p-5 bg-amber-50 dark:bg-amber-900/10 mt-auto border-t border-amber-100 dark:border-amber-900">
-                        <label className="text-xs font-bold uppercase text-amber-600 dark:text-amber-400 mb-2 block">Scan Cartons ({t.unscanned_cartons_count} remaining)</label>
+                        <label className="text-xs font-bold uppercase text-amber-600 dark:text-amber-400 mb-2 block">
+                          Scan Cartons ({t.unscanned_cartons_count} remaining)
+                        </label>
                         <div className="flex gap-2">
                           <div className="relative flex-1">
                             <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                             <input 
+                              ref={(el) => {
+                                inputRefs.current[t.ticket_id] = el;
+                              }}
                               type="text"
                               placeholder="Scan carton QR / barcode..."
                               value={scanInputs[t.ticket_id] || ""}
+                              autoComplete="off"
+                              autoCorrect="off"
+                              spellCheck="false"
                               onChange={(e) => setScanInputs(prev => ({ ...prev, [t.ticket_id]: e.target.value }))}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') handleScan(t.ticket_id, e.currentTarget.value);
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleScan(t.ticket_id, e.currentTarget.value);
+                                }
                               }}
                               className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white font-mono font-bold outline-none focus:ring-2 focus:ring-amber-500 transition-all"
                             />
@@ -218,6 +352,45 @@ export default function SecurityDashboard() {
                             {scanning[t.ticket_id] ? <Loader2 size={18} className="animate-spin" /> : "Scan"}
                           </button>
                         </div>
+
+                        {/* Live Scan Feedback / Duplicate Warning Banner at Bottom */}
+                        {scanStatus && (
+                          <div
+                            key={scanStatus.timestamp}
+                            className={`mt-3 p-2.5 px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold border transition-all animate-in fade-in slide-in-from-top-1 ${
+                              scanStatus.type === "duplicate"
+                                ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-200"
+                                : scanStatus.type === "success"
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-200"
+                                : "bg-red-50 border-red-300 text-red-800 dark:bg-red-950/50 dark:border-red-800 dark:text-red-200"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              {scanStatus.type === "duplicate" ? (
+                                <AlertTriangle size={16} className="shrink-0 text-rose-600 dark:text-rose-400" />
+                              ) : scanStatus.type === "success" ? (
+                                <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                              ) : (
+                                <AlertCircle size={16} className="shrink-0 text-red-600 dark:text-red-400" />
+                              )}
+                              <span className="truncate">
+                                {scanStatus.type === "duplicate" ? "Same QR Skipped: " : ""}
+                                {scanStatus.message}
+                              </span>
+                            </div>
+                            {scanStatus.barcode && (
+                              <span className={`font-mono text-[11px] px-2 py-0.5 rounded shrink-0 font-black shadow-sm ${
+                                scanStatus.type === "duplicate"
+                                  ? "bg-rose-200/90 dark:bg-rose-900 text-rose-900 dark:text-rose-100 border border-rose-300 dark:border-rose-700"
+                                  : scanStatus.type === "success"
+                                  ? "bg-emerald-200/90 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100 border border-emerald-300 dark:border-emerald-700"
+                                  : "bg-red-200/90 dark:bg-red-900 text-red-900 dark:text-red-100 border border-red-300 dark:border-red-700"
+                              }`}>
+                                {scanStatus.barcode}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                     
