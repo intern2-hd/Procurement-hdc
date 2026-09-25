@@ -134,8 +134,8 @@ def send_image_to_whatsapp(
         logger.error("[OpenWA] No image_url provided – skipping.")
         return False
 
-    # Force https for ngrok URLs
-    if "ngrok" in image_url and image_url.startswith("http://"):
+    # Force https for all non-localhost URLs (OpenWA's SSRF guard blocks HTTP -> HTTPS redirects)
+    if image_url.startswith("http://") and not ("localhost" in image_url or "127.0.0.1" in image_url):
         image_url = "https://" + image_url[len("http://"):]
 
     endpoint = f"{_base_url}/api/sessions/{_session_id}/messages/send-image"
