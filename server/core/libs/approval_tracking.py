@@ -73,7 +73,17 @@ def is_changed_in_session(obj, attrs):
         if hasattr(obj, attr):
             hist = get_history(obj, attr)
             if hist.has_changes():
-                return True
+                # Strictly check if added and deleted values are actually different
+                if hist.added and hist.deleted:
+                    val1 = hist.added[0]
+                    val2 = hist.deleted[0]
+                    # Treat empty strings and None as the same logically
+                    if (val1 == "" and val2 is None) or (val1 is None and val2 == ""):
+                        continue
+                    if str(val1) != str(val2):
+                        return True
+                else:
+                    return True
     return False
 
 
@@ -123,9 +133,13 @@ def track_field(product, field_name, stage, is_filled, user_id, attrs_to_check):
                 if user_id:
                     event.updated_by_id = user_id
     else:
-        # Field was cleared → remove the event so it can be re-timed later
-        if event:
-            db.session.delete(event)
+        # Field was cleared → do not remove the event to preserve action_by_id
+        # and completed tracking. We only update if it actually changed to cleared.
+        if event and is_changed_in_session(product, attrs_to_check):
+            now_str = helpers.get_ist_now()
+            event.updated_at = now_str
+            if user_id:
+                event.updated_by_id = user_id
 
 
 def track_product_approval_events(product, user_id=None):
