@@ -270,6 +270,11 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker-task-master/Prodcution_mfg_plan",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
+  {
+    name: "Job Work Plan",
+    url: "/worker-task-master/job-work-plan",
+    roles: [1, 2, 3, 4, 5, 7, 10],
+  },
 
   {
     name: "Raw Issue Allocator",

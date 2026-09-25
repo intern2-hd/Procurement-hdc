@@ -276,7 +276,7 @@ public static createCarton(ticket_id: number, items: any[]): CancelablePromise<{
 public static scanCarton(ticket_id: number, barcode: string): CancelablePromise<{ message: string }> {
     return __request(OpenAPI, {
         method: "POST",
-        url: `/project/blinkit/cartons/scan/${ticket_id}`,
+        url: `/project/carton/scan/${ticket_id}`,
         body: { barcode },
         errors: {
             400: "Already scanned",

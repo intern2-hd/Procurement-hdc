@@ -1,0 +1,1896 @@
+"use client";
+
+import React, { useState, useMemo, useCallback } from "react";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Briefcase,
+  Calendar,
+  Clock,
+  Package,
+  Building,
+  FileText,
+  Search,
+  Edit3,
+  Layers,
+  Boxes,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCcw,
+  ShieldCheck,
+  RotateCcw,
+  ChevronRight,
+  Save,
+  Zap,
+  IndianRupee,
+  Truck,
+  FileCheck,
+  ClipboardCheck,
+  Receipt,
+  PackageCheck,
+  AlertCircle,
+  ExternalLink,
+  ArrowRight,
+  ArrowUpRight,
+  CheckCircle,
+} from "lucide-react";
+import Link from "next/link";
+import { toast } from "sonner";
+import {
+  JobWorkPlanResponse,
+  JobWorkPlanItemResponse,
+  MaterialAllocationItem,
+  MaterialIssueRecord,
+  MaterialIssueUpsert,
+  InwardGateEntry,
+  JobWorkPlanService,
+} from "@/middleware/services/procurement/JobWorkPlanService";
+import CreateJobWorkForm, { JobWorkItem } from "./CreateJobWorkForm";
+import { cn } from "@/lib/utils";
+
+interface JobWorkPlanDetailViewProps {
+  plan: JobWorkPlanResponse;
+  materials?: MaterialAllocationItem[];
+  issueRecords?: MaterialIssueRecord[];
+  inwardGateEntries?: InwardGateEntry[];
+  products: any[];
+  vendors: any[];
+  isLoadingProducts?: boolean;
+  isLoadingVendors?: boolean;
+  isLoadingMaterials?: boolean;
+  isLoadingInward?: boolean;
+  onRefresh: () => void;
+  onIssuesSaved?: () => void;
+}
+
+// ── helpers ────────────────────────────────────────────────────
+function fmtQty(n: number) {
+  return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+// ── Material Issue Allocator ────────────────────────────────────
+interface IssueAllocatorProps {
+  plan: JobWorkPlanResponse;
+  materials: MaterialAllocationItem[];
+  issueRecords: MaterialIssueRecord[];
+  inwardGateEntries?: InwardGateEntry[];
+  isLoading: boolean;
+  onSaved: () => void;
+  onNavigateToInward?: () => void;
+}
+
+type LocalIssueMap = Record<
+  string, // `${plan_item_id}__${component_sku}`
+  {
+    plan_item_id: number;
+    component_sku: string;
+    bom_target_qty: number;
+    issued_qty: number;
+    extra_issued_qty: number;
+    tally_voucher_no: string;
+    tally_return_voucher_no: string;
+    returned_qty: number;
+    consumption_qty?: number;
+  }
+>;
+
+function MaterialIssueAllocator({
+  plan,
+  materials,
+  issueRecords,
+  inwardGateEntries = [],
+  isLoading,
+  onSaved,
+  onNavigateToInward,
+}: IssueAllocatorProps) {
+  const [selectedItemId, setSelectedItemId] = useState<number | null>(
+    plan.items[0]?.id ?? null
+  );
+  const [skuSearch, setSkuSearch] = useState("");
+  const [isSaving, setIsSaving] = useState(false);
+  const [showInwardModal, setShowInwardModal] = useState(false);
+
+  // Build a lookup: issue key → record
+  const issueMap = useMemo(() => {
+    const map: Record<string, MaterialIssueRecord> = {};
+    issueRecords.forEach((r) => {
+      map[`${r.plan_item_id}__${r.component_sku}`] = r;
+    });
+    return map;
+  }, [issueRecords]);
+
+  // Local edits state (mirrors persisted data + local changes)
+  const [localEdits, setLocalEdits] = useState<LocalIssueMap>({});
+
+  const getLocalOrServer = useCallback(
+    (planItemId: number, componentSku: string, bomTargetQty: number) => {
+      const key = `${planItemId}__${componentSku}`;
+      if (localEdits[key]) return localEdits[key];
+      const server = issueMap[key];
+      return {
+        plan_item_id: planItemId,
+        component_sku: componentSku,
+        bom_target_qty: bomTargetQty,
+        issued_qty: server?.issued_qty ?? 0,
+        extra_issued_qty: server?.extra_issued_qty ?? 0,
+        tally_voucher_no: server?.tally_voucher_no ?? "",
+        tally_return_voucher_no: server?.tally_return_voucher_no ?? "",
+        returned_qty: server?.returned_qty ?? 0,
+        consumption_qty: server?.consumption_qty ?? 0,
+      };
+    },
+    [localEdits, issueMap]
+  );
+
+  const updateLocal = (
+    planItemId: number,
+    componentSku: string,
+    bomTargetQty: number,
+    field:
+      | "issued_qty"
+      | "extra_issued_qty"
+      | "tally_voucher_no"
+      | "tally_return_voucher_no"
+      | "returned_qty",
+    value: any
+  ) => {
+    const key = `${planItemId}__${componentSku}`;
+    const existing = getLocalOrServer(planItemId, componentSku, bomTargetQty);
+    setLocalEdits((prev) => ({
+      ...prev,
+      [key]: { ...existing, [field]: value },
+    }));
+  };
+
+  // BOM components for the selected item
+  const selectedItem = plan.items.find((i) => i.id === selectedItemId);
+
+  // Get BOM materials relevant to the selected item's sku_id
+  const selectedItemMaterials = useMemo(() => {
+    if (!selectedItem) return [];
+    return materials.flatMap((mat) => {
+      const alloc = mat.allocations.find((a) => a.sku_id === selectedItem.sku_id);
+      if (!alloc) return [];
+      return [{ ...mat, required_qty_for_item: alloc.required_qty }];
+    });
+  }, [materials, selectedItem]);
+
+  const filteredItems = useMemo(() => {
+    if (!skuSearch.trim()) return plan.items;
+    const q = skuSearch.toLowerCase();
+    return plan.items.filter(
+      (i) =>
+        (i.sku_code || "").toLowerCase().includes(q) ||
+        (i.vendor_name || "").toLowerCase().includes(q)
+    );
+  }, [plan.items, skuSearch]);
+
+  const handleSave = async () => {
+    if (!selectedItemId) return;
+    setIsSaving(true);
+    try {
+      const toSave: MaterialIssueUpsert[] = selectedItemMaterials.map((mat) => {
+        const local = getLocalOrServer(
+          selectedItemId,
+          mat.component_sku,
+          mat.required_qty_for_item
+        );
+        return {
+          plan_item_id: selectedItemId,
+          component_sku: mat.component_sku,
+          bom_target_qty: mat.required_qty_for_item,
+          issued_qty: local.issued_qty,
+          extra_issued_qty: local.extra_issued_qty,
+          tally_voucher_no: local.tally_voucher_no || null,
+          tally_return_voucher_no: local.tally_return_voucher_no || null,
+          returned_qty: local.returned_qty,
+        };
+      });
+
+      await JobWorkPlanService.upsertMaterialIssues(plan.id, toSave);
+      toast.success("Material issue records saved ✓");
+      // Clear local edits for this item so next render shows server data
+      setLocalEdits((prev) => {
+        const next = { ...prev };
+        selectedItemMaterials.forEach((mat) => {
+          delete next[`${selectedItemId}__${mat.component_sku}`];
+        });
+        return next;
+      });
+      onSaved();
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to save material issue records");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  if (isLoading && materials.length === 0) {
+    return (
+      <div className="h-64 flex flex-col items-center justify-center text-slate-400 text-sm gap-2">
+        <RefreshCcw className="w-5 h-5 animate-spin text-indigo-500" />
+        <span>Calculating BOM material requirements...</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* ── POPUP / ALERT BANNER TO COLLECT INWARD ──────────────── */}
+      {inwardGateEntries.length > 0 && (
+        <div className="bg-gradient-to-r from-amber-500/15 via-indigo-500/10 to-emerald-500/15 border border-amber-300 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 animate-in fade-in slide-in-from-top-2 duration-300">
+          <div className="flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-md">
+              <Truck className="w-6 h-6 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-xs font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block animate-ping" />
+                  Inward Gate Entry Arrived!
+                </span>
+                <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black">
+                  PR #{plan.pr_id} MATCHED
+                </Badge>
+                <Badge className="bg-indigo-100 text-indigo-800 border-indigo-200 text-[10px] font-bold">
+                  {inwardGateEntries.length} Gate Entry Record(s)
+                </Badge>
+              </div>
+              <p className="text-xs text-slate-700 font-medium mt-1">
+                Gate Entry <strong>{inwardGateEntries[0]?.gate_entry_no}</strong> (
+                {inwardGateEntries[0]?.vendor_name || "Vendor"}) has arrived with finished goods. Click below to view the PR → Inward tracking flow or collect goods.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setShowInwardModal(true)}
+              className="bg-white hover:bg-slate-50 text-slate-800 border-slate-300 text-xs font-bold rounded-xl h-9 px-3.5 shadow-xs"
+            >
+              Quick Details
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => onNavigateToInward?.()}
+              className="bg-slate-900 hover:bg-slate-800 text-white font-black uppercase text-[11px] tracking-wider rounded-xl h-9 px-4 flex items-center gap-2 shadow-sm transition-all"
+            >
+              <Truck className="w-3.5 h-3.5 text-indigo-400" />
+              Inward Dashboard
+              <ChevronRight className="w-3.5 h-3.5" />
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* ── MAIN ALLOCATOR CONTAINER ────────────────────────── */}
+      <div className="flex h-[720px] rounded-2xl overflow-hidden border border-slate-200 bg-[#f3f4f8] shadow-sm">
+        {/* ── LEFT PANEL: SKU list ─────────────────────────────── */}
+        <div className="w-[320px] shrink-0 flex flex-col border-r border-slate-200 bg-white">
+          {/* Header */}
+          <div className="px-4 pt-4 pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-500 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                DISPATCH SKUs
+              </span>
+              <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-full">
+                {plan.items.length} found
+              </span>
+            </div>
+            {/* Search */}
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={skuSearch}
+                onChange={(e) => setSkuSearch(e.target.value)}
+                placeholder="Search SKU or Product name..."
+                className="w-full pl-8 pr-3 h-9 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium outline-none focus:ring-2 focus:ring-indigo-400/40 focus:border-indigo-400 transition-all"
+              />
+            </div>
+          </div>
+
+          {/* SKU cards */}
+          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+            {filteredItems.length === 0 ? (
+              <div className="text-center py-10 text-slate-400 text-xs">No SKUs found</div>
+            ) : (
+              filteredItems.map((item) => {
+                const isSelected = item.id === selectedItemId;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => setSelectedItemId(item.id)}
+                    className={cn(
+                      "w-full text-left rounded-2xl border transition-all p-3 flex items-center gap-3 group",
+                      isSelected
+                        ? "bg-[#1a1f36] border-[#1a1f36] text-white shadow-lg"
+                        : "bg-white border-slate-200 hover:border-slate-300 hover:shadow-sm text-slate-800"
+                    )}
+                  >
+                    {/* Thumbnail */}
+                    <div
+                      className={cn(
+                        "w-10 h-10 rounded-xl shrink-0 flex items-center justify-center text-[10px] font-black uppercase",
+                        isSelected
+                          ? "bg-white/10 text-white"
+                          : "bg-slate-100 text-slate-500"
+                      )}
+                    >
+                      {(item.sku_code || "?").slice(0, 2)}
+                    </div>
+
+                    {/* Info */}
+                    <div className="flex-1 min-w-0">
+                      <div
+                        className={cn(
+                          "text-[10px] font-black uppercase tracking-wider mb-0.5",
+                          isSelected ? "text-indigo-300" : "text-indigo-600"
+                        )}
+                      >
+                        {item.sku_code}
+                      </div>
+                      <div
+                        className={cn(
+                          "text-xs font-bold truncate",
+                          isSelected ? "text-white" : "text-slate-800"
+                        )}
+                      >
+                        {item.sku_code}
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span
+                          className={cn(
+                            "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full",
+                            isSelected
+                              ? "bg-white/15 text-white"
+                              : "bg-slate-100 text-slate-500"
+                          )}
+                        >
+                          {item.status || "Pending"}
+                        </span>
+                        <span
+                          className={cn(
+                            "text-[10px] font-bold flex items-center gap-0.5",
+                            isSelected ? "text-slate-300" : "text-slate-500"
+                          )}
+                        >
+                          ◎ {fmtQty(item.qty)} U
+                        </span>
+                      </div>
+                    </div>
+
+                    <ChevronRight
+                      className={cn(
+                        "w-3.5 h-3.5 shrink-0",
+                        isSelected ? "text-slate-400" : "text-slate-300"
+                      )}
+                    />
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* ── RIGHT PANEL: Components table ───────────────────── */}
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+          {!selectedItem ? (
+            <div className="flex-1 flex items-center justify-center text-slate-400 text-sm">
+              Select a SKU from the left panel
+            </div>
+          ) : (
+            <>
+              {/* SKU Header */}
+              <div className="p-5 border-b border-slate-200 bg-white flex items-start gap-4">
+                {/* Thumbnail */}
+                <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center text-sm font-black text-slate-400 shrink-0">
+                  {(selectedItem.sku_code || "?").slice(0, 2)}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-indigo-600 text-white tracking-wider">
+                      PLAN #{plan.pr_id || plan.id}
+                    </span>
+                    <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 tracking-wider">
+                      {selectedItem.status || "Pending"}
+                    </span>
+                  </div>
+                  <h2 className="text-xl font-black uppercase tracking-tight text-slate-900 truncate">
+                    {selectedItem.sku_code}
+                  </h2>
+                  <p className="text-xs text-slate-500 font-semibold mt-0.5">
+                    TARGET:{" "}
+                    <span className="font-black text-slate-800">
+                      {fmtQty(selectedItem.qty)} UNITS
+                    </span>
+                    {selectedItem.vendor_name && (
+                      <>
+                        {" · "}
+                        <span className="text-indigo-600 font-bold">
+                          {selectedItem.vendor_name}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+                {/* Save button */}
+                <Button
+                  size="sm"
+                  disabled={isSaving || selectedItemMaterials.length === 0}
+                  onClick={handleSave}
+                  className="shrink-0 h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-sm"
+                >
+                  {isSaving ? (
+                    <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  {isSaving ? "Saving..." : "Save Issues"}
+                </Button>
+              </div>
+
+              {/* Dark "scanning" hint bar */}
+              <div className="mx-5 mt-4 mb-1 bg-[#1a1f36] text-white rounded-2xl px-5 py-3 flex items-center gap-3">
+                <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center shrink-0">
+                  <Zap className="w-4 h-4 text-white" />
+                </div>
+                <div>
+                  <p className="text-[9px] font-black uppercase tracking-[0.18em] text-indigo-300">
+                    ✦ DIRECT MATERIAL ISSUE &amp; CONSUMPTION TRACKING ACTIVE
+                  </p>
+                  <p className="text-xs font-mono text-slate-400 tracking-wider">
+                    ENTER ISSUED, VOUCHERS, RETURNS — CONSUMPTION AUTO-CALCULATES
+                  </p>
+                </div>
+              </div>
+
+              {/* Component Table */}
+              <div className="flex-1 overflow-y-auto px-5 pb-5 pt-3">
+                {selectedItemMaterials.length === 0 ? (
+                  <div className="h-48 flex flex-col items-center justify-center text-slate-400 gap-2">
+                    <Boxes className="w-10 h-10 text-slate-200" />
+                    <p className="text-xs font-bold uppercase tracking-wider">
+                      No BOM components for this SKU
+                    </p>
+                    <p className="text-[11px]">
+                      Ensure BOM is configured for {selectedItem.sku_code}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-xs">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-100">
+                          <th className="text-left text-[10px] font-black uppercase text-slate-400 tracking-wider py-3 pl-5">
+                            Component Material
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-slate-400 tracking-wider py-3">
+                            <span>BOM</span>
+                            <br />
+                            <span>Target</span>
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-slate-400 tracking-wider py-3">
+                            Issued
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-amber-500 tracking-wider py-3">
+                            Tally Issue
+                            <br />
+                            Voucher
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-orange-500 tracking-wider py-3">
+                            Extra Issued
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-rose-500 tracking-wider py-3">
+                            Return
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-purple-600 tracking-wider py-3">
+                            Tally Return
+                            <br />
+                            Voucher
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-emerald-600 tracking-wider py-3 pr-5">
+                            Consumption
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-50">
+                        {selectedItemMaterials.map((mat) => {
+                          const local = getLocalOrServer(
+                            selectedItem.id,
+                            mat.component_sku,
+                            mat.required_qty_for_item
+                          );
+                          const isSufficient =
+                            mat.current_stock >= mat.required_qty_for_item;
+                          const calculatedConsumption =
+                            (local.issued_qty || 0) +
+                            (local.extra_issued_qty || 0) -
+                            (local.returned_qty || 0);
+
+                          return (
+                            <tr
+                              key={mat.component_sku}
+                              className="hover:bg-slate-50/60 transition-colors"
+                            >
+                              {/* Component */}
+                              <td className="pl-5 py-4">
+                                <div className="flex items-center gap-3">
+                                  {/* Mini thumb */}
+                                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-[9px] font-black text-slate-400 shrink-0">
+                                    {mat.component_sku.slice(0, 3)}
+                                  </div>
+                                  <div>
+                                    <div className="font-bold text-slate-800 text-sm truncate max-w-[130px]">
+                                      {mat.component_name || mat.component_sku}
+                                    </div>
+                                    <div className="text-[10px] text-indigo-500 font-bold uppercase">
+                                      {mat.component_sku}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+
+                              {/* BOM Target */}
+                              <td className="text-center py-4">
+                                <div className="font-black text-slate-800 text-base leading-none">
+                                  {fmtQty(mat.required_qty_for_item)}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                                  {mat.uom}
+                                </div>
+                                {!isSufficient && (
+                                  <div className="text-[9px] text-rose-500 font-bold mt-0.5">
+                                    ↓ Low stock
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* Issued Qty */}
+                              <td className="text-center py-4 px-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={local.issued_qty || ""}
+                                  onChange={(e) =>
+                                    updateLocal(
+                                      selectedItem.id,
+                                      mat.component_sku,
+                                      mat.required_qty_for_item,
+                                      "issued_qty",
+                                      parseFloat(e.target.value) || 0
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-slate-200 bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-400/50 focus:border-indigo-400 transition-all"
+                                />
+                              </td>
+
+                              {/* Tally Issue Voucher */}
+                              <td className="text-center py-4 px-2">
+                                <input
+                                  type="text"
+                                  value={local.tally_voucher_no}
+                                  onChange={(e) =>
+                                    updateLocal(
+                                      selectedItem.id,
+                                      mat.component_sku,
+                                      mat.required_qty_for_item,
+                                      "tally_voucher_no",
+                                      e.target.value
+                                    )
+                                  }
+                                  placeholder="—"
+                                  className="w-24 h-9 mx-auto block text-center text-xs font-bold rounded-xl border border-amber-200 bg-amber-50/40 outline-none focus:ring-2 focus:ring-amber-300 focus:border-amber-400 transition-all placeholder:text-slate-300"
+                                />
+                              </td>
+
+                              {/* Extra Issued */}
+                              <td className="text-center py-4 px-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={local.extra_issued_qty || ""}
+                                  onChange={(e) =>
+                                    updateLocal(
+                                      selectedItem.id,
+                                      mat.component_sku,
+                                      mat.required_qty_for_item,
+                                      "extra_issued_qty",
+                                      parseFloat(e.target.value) || 0
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-orange-200 bg-orange-50/40 outline-none focus:ring-2 focus:ring-orange-300 focus:border-orange-400 transition-all"
+                                />
+                              </td>
+
+                              {/* Return */}
+                              <td className="text-center py-4 px-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={local.returned_qty || ""}
+                                  onChange={(e) =>
+                                    updateLocal(
+                                      selectedItem.id,
+                                      mat.component_sku,
+                                      mat.required_qty_for_item,
+                                      "returned_qty",
+                                      parseFloat(e.target.value) || 0
+                                    )
+                                  }
+                                  placeholder="0"
+                                  className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-rose-200 bg-rose-50/40 outline-none focus:ring-2 focus:ring-rose-300 focus:border-rose-400 transition-all"
+                                />
+                              </td>
+
+                              {/* Tally Return Voucher */}
+                              <td className="text-center py-4 px-2">
+                                <input
+                                  type="text"
+                                  value={local.tally_return_voucher_no || ""}
+                                  onChange={(e) =>
+                                    updateLocal(
+                                      selectedItem.id,
+                                      mat.component_sku,
+                                      mat.required_qty_for_item,
+                                      "tally_return_voucher_no",
+                                      e.target.value
+                                    )
+                                  }
+                                  placeholder="—"
+                                  className="w-24 h-9 mx-auto block text-center text-xs font-bold rounded-xl border border-purple-200 bg-purple-50/40 outline-none focus:ring-2 focus:ring-purple-300 focus:border-purple-400 transition-all placeholder:text-slate-300"
+                                />
+                              </td>
+
+                              {/* Consumption */}
+                              <td className="text-center py-4 px-3 pr-5">
+                                <div
+                                  className={cn(
+                                    "font-black text-sm leading-none",
+                                    calculatedConsumption > 0
+                                      ? "text-emerald-700"
+                                      : "text-slate-600"
+                                  )}
+                                >
+                                  {fmtQty(calculatedConsumption)}
+                                </div>
+                                <div className="text-[10px] text-slate-400 font-semibold mt-0.5">
+                                  {mat.uom}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Inward Modal */}
+      {showInwardModal && (
+        <Dialog open={showInwardModal} onOpenChange={setShowInwardModal}>
+          <DialogContent className="max-w-2xl rounded-3xl p-6">
+            <DialogHeader className="border-b border-slate-100 pb-3">
+              <DialogTitle className="text-lg font-black uppercase text-slate-800 flex items-center gap-2">
+                <Truck className="w-5 h-5 text-indigo-600" />
+                Inward Gate Entries Linked to PR #{plan.pr_id}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-3 max-h-[60vh] overflow-y-auto">
+              {inwardGateEntries.map((ge) => (
+                <div
+                  key={ge.id}
+                  className="bg-slate-50 rounded-2xl p-4 border border-slate-200 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs font-black uppercase text-indigo-600">
+                        Gate Entry #{ge.gate_entry_no}
+                      </span>
+                      <p className="text-sm font-bold text-slate-800">
+                        {ge.vendor_name || "Vendor"}
+                      </p>
+                    </div>
+                    <Badge className="bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase">
+                      {ge.status || "Received"}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs text-slate-600">
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                        Packets
+                      </span>
+                      <span className="font-bold text-slate-800">{ge.no_of_packets ?? "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                        GRN Number
+                      </span>
+                      <span className="font-bold text-slate-800">{ge.grn_number || "—"}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 uppercase font-bold block">
+                        In Time
+                      </span>
+                      <span className="font-bold text-slate-800">
+                        {ge.in_time ? new Date(ge.in_time).toLocaleString() : "—"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                variant="outline"
+                onClick={() => setShowInwardModal(false)}
+                className="rounded-xl text-xs font-bold"
+              >
+                Close
+              </Button>
+              <Button
+                onClick={() => {
+                  setShowInwardModal(false);
+                  onNavigateToInward?.();
+                }}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold"
+              >
+                View Full Inward Flow →
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}
+
+// ── Inward Flow Dashboard Component ────────────────────────────
+interface InwardDashboardProps {
+  plan: JobWorkPlanResponse;
+  inwardGateEntries: InwardGateEntry[];
+  isLoading: boolean;
+  onRefresh: () => void;
+}
+
+function InwardFlowDashboard({
+  plan,
+  inwardGateEntries,
+  isLoading,
+  onRefresh,
+}: InwardDashboardProps) {
+  const [selectedGateEntryId, setSelectedGateEntryId] = useState<number | null>(
+    inwardGateEntries[0]?.id ?? null
+  );
+
+  // Keep selected gate entry updated if list changes
+  const activeGateEntry = useMemo(() => {
+    if (selectedGateEntryId) {
+      const found = inwardGateEntries.find((g) => g.id === selectedGateEntryId);
+      if (found) return found;
+    }
+    return inwardGateEntries[0] || null;
+  }, [inwardGateEntries, selectedGateEntryId]);
+
+  // Overall Plan Metrics
+  const totalUnits = useMemo(
+    () => plan.items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0),
+    [plan.items]
+  );
+  const vendorList = useMemo(
+    () => Array.from(new Set(plan.items.map((i) => i.vendor_name).filter(Boolean))),
+    [plan.items]
+  );
+
+  // Compute highest stage achieved across all gate entries (or active entry)
+  const ge = activeGateEntry;
+  const isPrCreated = true;
+  const isPrApproved = Boolean(plan.is_pr_approved);
+  const isMaterialIssued = true; // Material issue records exist
+  const isGateArrived = Boolean(ge && ge.gate_entry_no);
+  const isOwnerReceived = Boolean(ge && (ge.is_received_by_owner || ge.is_received_by_owner_at));
+  const isPhysicalInvoiceChecked = Boolean(ge && (ge.is_physical_invoice_checked || ge.physical_invoice_checked_at));
+  const isQcPassed = Boolean(ge && ge.qc_completed);
+  const isQcPending = Boolean(ge && ge.is_qc_required && !ge.qc_completed);
+  const isGrnCreated = Boolean(ge && (ge.grn_number || ge.grn_done_at));
+  const isPurchaseBooked = Boolean(ge && (ge.purchase_booking_number || ge.purchase_booking_done_at));
+  const isClosed = Boolean(ge && (ge.closed_at || ge.status === "closed"));
+
+  const allStages = [
+    {
+      id: 1,
+      phase: "Phase 1: Planning",
+      title: "Plan & PR Created",
+      description: `PR #${plan.pr_id || plan.id} generated with ${plan.items.length} SKUs (${totalUnits.toLocaleString()} units)`,
+      isDone: isPrCreated,
+      isActive: isPrCreated && !isPrApproved,
+      icon: FileText,
+      timestamp: plan.created_at,
+    },
+    {
+      id: 2,
+      phase: "Phase 1: Planning",
+      title: "PR Approved & Locked",
+      description: isPrApproved
+        ? "Management reviewed and approved subcontracting PR"
+        : "Pending approval / review",
+      isDone: isPrApproved,
+      isActive: !isPrApproved,
+      icon: ShieldCheck,
+      timestamp: isPrApproved ? "Approved" : undefined,
+    },
+    {
+      id: 3,
+      phase: "Phase 1: Planning",
+      title: "Raw Material Outward",
+      description: "BOM raw materials allocated and issued with outward Tally voucher",
+      isDone: isMaterialIssued,
+      isActive: isPrApproved && !isGateArrived,
+      icon: Boxes,
+    },
+    {
+      id: 4,
+      phase: "Phase 2: Subcontracting",
+      title: "Vendor Processing",
+      description: `Job work active at ${vendorList.join(", ") || "vendor workshop"}`,
+      isDone: isGateArrived,
+      isActive: isPrApproved && !isGateArrived,
+      icon: Building,
+    },
+    {
+      id: 5,
+      phase: "Phase 3: Gate Inward",
+      title: "Security Gate Entry",
+      description: ge
+        ? `Arrived at Gate: #${ge.gate_entry_no} (${ge.no_of_packets ?? 0} Packets, Bill: ${ge.bill_no || "—"})`
+        : "Awaiting physical arrival at warehouse gate",
+      isDone: isGateArrived,
+      isActive: isGateArrived && !isOwnerReceived,
+      icon: Truck,
+      timestamp: ge?.in_time,
+    },
+    {
+      id: 6,
+      phase: "Phase 3: Gate Inward",
+      title: "Department Parcel Receipt",
+      description: isOwnerReceived
+        ? "Department owner verified and claimed the parcel"
+        : "Pending parcel claim / identification",
+      isDone: isOwnerReceived,
+      isActive: isGateArrived && !isOwnerReceived,
+      icon: PackageCheck,
+      timestamp: ge?.is_received_by_owner_at,
+    },
+    {
+      id: 7,
+      phase: "Phase 3: Gate Inward",
+      title: "Physical Invoice & Challan Check",
+      description: isPhysicalInvoiceChecked
+        ? "Physical invoice verified against delivery challan"
+        : ge?.is_challan_flow
+        ? "Challan flow active"
+        : "Physical verification pending",
+      isDone: isPhysicalInvoiceChecked,
+      isActive: isOwnerReceived && !isPhysicalInvoiceChecked,
+      icon: ClipboardCheck,
+      timestamp: ge?.physical_invoice_checked_at || ge?.challan_uploaded_at,
+    },
+    {
+      id: 8,
+      phase: "Phase 4: Quality & GRN",
+      title: "QC Inspection",
+      description: isQcPassed
+        ? "Quality Control inspection passed ✓"
+        : isQcPending
+        ? "QC inspection in progress / pending batch review"
+        : ge?.is_qc_required === false
+        ? "QC Exempt for this item"
+        : "Awaiting QC check",
+      isDone: isQcPassed,
+      isActive: isPhysicalInvoiceChecked && !isQcPassed && isQcPending,
+      icon: CheckCircle2,
+    },
+    {
+      id: 9,
+      phase: "Phase 4: Quality & GRN",
+      title: "Goods Receipt Note (GRN)",
+      description: isGrnCreated
+        ? `GRN Created: #${ge?.grn_number || "Verified"} (Qty: ${ge?.total_grn_qty ? fmtQty(ge.total_grn_qty) : "Full"})`
+        : "Pending GRN generation at warehouse",
+      isDone: isGrnCreated,
+      isActive: isQcPassed && !isGrnCreated,
+      icon: FileCheck,
+      timestamp: ge?.grn_done_at,
+    },
+    {
+      id: 10,
+      phase: "Phase 5: Accounting & Closure",
+      title: "Tally Purchase Booking",
+      description: isPurchaseBooked
+        ? `Purchase voucher booked in Tally: #${ge?.purchase_booking_number || "Completed"}`
+        : "Pending commercial invoice booking in Tally",
+      isDone: isPurchaseBooked,
+      isActive: isGrnCreated && !isPurchaseBooked,
+      icon: Receipt,
+      timestamp: ge?.purchase_booking_done_at || ge?.invoice_received_at,
+    },
+    {
+      id: 11,
+      phase: "Phase 5: Accounting & Closure",
+      title: "Inward Completed & Closed",
+      description: isClosed
+        ? "Gate entry closed and inventory officially updated"
+        : "Inward pipeline in progress",
+      isDone: isClosed,
+      isActive: isPurchaseBooked && !isClosed,
+      icon: CheckCircle,
+      timestamp: ge?.closed_at,
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* ── Top Header Card ─────────────────────────────────── */}
+      <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap mb-1.5">
+              <span className="bg-indigo-600 text-white text-[10px] font-black uppercase px-3 py-0.5 rounded-full tracking-wider shadow-xs">
+                End-to-End Lifecycle Tracking
+              </span>
+              {plan.pr_id && (
+                <Link
+                  href={`/procurement/prs/${plan.pr_id}`}
+                  className="inline-flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full transition-all"
+                >
+                  <FileText className="w-3 h-3" />
+                  PR #{plan.pr_id}
+                  <ArrowUpRight className="w-2.5 h-2.5" />
+                </Link>
+              )}
+              {inwardGateEntries.length > 0 ? (
+                <span className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full">
+                  {inwardGateEntries.length} Inward Shipment(s) Matched
+                </span>
+              ) : (
+                <span className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full">
+                  Awaiting Vendor Delivery
+                </span>
+              )}
+            </div>
+            <h2 className="text-2xl font-black uppercase italic tracking-tight text-slate-900 flex items-center gap-2.5">
+              <Truck className="w-6 h-6 text-indigo-600" />
+              Job Work PR → Gate Inward Full Pipeline Tracker
+            </h2>
+            <p className="text-xs text-slate-500 font-medium mt-1">
+              Tracks the entire 11-stage subcontracting workflow: from PR generation and raw material dispatch to factory gate arrival, QC batch verification, GRN, and Tally purchase booking.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRefresh}
+              className="rounded-xl text-xs font-bold h-10 px-4 border-slate-200 hover:bg-slate-50 text-slate-700 shadow-xs"
+            >
+              <RefreshCcw className="w-3.5 h-3.5 mr-1.5" />
+              Refresh Inward Status
+            </Button>
+          </div>
+        </div>
+
+        {/* ── High-Level 5 Phase Progress Bar ───────────────── */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {/* Phase 1 */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isPrApproved
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 1
+              </span>
+              <CheckCircle2
+                className={cn(
+                  "w-3.5 h-3.5",
+                  isPrApproved ? "text-emerald-600" : "text-indigo-600"
+                )}
+              />
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">Planning &amp; PR</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isPrApproved ? "PR Approved ✓" : "PR Pending Approval"}
+            </p>
+          </div>
+
+          {/* Phase 2 */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isGateArrived
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 2
+              </span>
+              {isGateArrived ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
+              )}
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">Vendor Processing</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isGateArrived ? "Goods Dispatched ✓" : "In Production at Vendor"}
+            </p>
+          </div>
+
+          {/* Phase 3 */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isPhysicalInvoiceChecked
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : isGateArrived
+                ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 3
+              </span>
+              {isPhysicalInvoiceChecked ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : isGateArrived ? (
+                <Truck className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">Gate Entry Inward</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isPhysicalInvoiceChecked
+                ? "Inward Verified ✓"
+                : isGateArrived
+                ? `Gate #${ge?.gate_entry_no} Logged`
+                : "Awaiting Gate Arrival"}
+            </p>
+          </div>
+
+          {/* Phase 4 */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isGrnCreated
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : isQcPassed
+                ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 4
+              </span>
+              {isGrnCreated ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : isQcPassed ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-amber-600" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">QC &amp; GRN Intake</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isGrnCreated
+                ? "GRN Verified ✓"
+                : isQcPassed
+                ? "QC Passed (GRN Pending)"
+                : isGateArrived
+                ? "QC Inspection Pending"
+                : "Pending Inward"}
+            </p>
+          </div>
+
+          {/* Phase 5 */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isClosed
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : isPurchaseBooked
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 5
+              </span>
+              {isClosed ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : isPurchaseBooked ? (
+                <Receipt className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Clock className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">Booking &amp; Closed</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isClosed
+                ? "Fully Closed ✓"
+                : isPurchaseBooked
+                ? "Tally Booked ✓"
+                : "Pending Accounting"}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Multiple Gate Entry Selector Tabs (if > 1 shipment) ── */}
+      {inwardGateEntries.length > 1 && (
+        <div className="bg-slate-100 p-1.5 rounded-2xl border border-slate-200 flex items-center gap-2 overflow-x-auto">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-3 shrink-0">
+            Select Gate Inward Shipment:
+          </span>
+          {inwardGateEntries.map((entry, idx) => (
+            <button
+              key={entry.id}
+              onClick={() => setSelectedGateEntryId(entry.id)}
+              className={cn(
+                "px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2",
+                (selectedGateEntryId === entry.id || (!selectedGateEntryId && idx === 0))
+                  ? "bg-slate-900 text-white shadow-sm"
+                  : "bg-white text-slate-700 hover:bg-slate-200/70"
+              )}
+            >
+              <Truck className="w-3.5 h-3.5 text-indigo-400" />
+              Gate #{entry.gate_entry_no} ({entry.vendor_name || "Vendor"})
+              <Badge className="bg-white/20 text-white text-[9px] font-black py-0">
+                {entry.status || "Received"}
+              </Badge>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ── Detailed 11-Stage Pipeline Stepper & Metadata ───── */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left 2 Cols: Complete 11-Stage Vertical Stepper */}
+        <div className="lg:col-span-2 bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-base font-black uppercase tracking-tight text-slate-900 flex items-center gap-2">
+                <Layers className="w-4 h-4 text-indigo-600" />
+                11-Stage End-to-End Subcontracting Journey
+              </h3>
+              <p className="text-xs text-slate-400 font-medium">
+                Live step-by-step progress for PR #{plan.pr_id || plan.id}
+                {ge && ` ➔ Gate Entry #${ge.gate_entry_no}`}
+              </p>
+            </div>
+            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-full">
+              {allStages.filter((s) => s.isDone).length} of 11 Completed
+            </span>
+          </div>
+
+          <div className="space-y-4">
+            {allStages.map((stage, idx) => {
+              const StageIcon = stage.icon;
+              return (
+                <div
+                  key={stage.id}
+                  className={cn(
+                    "flex items-start gap-4 p-4 rounded-2xl border transition-all relative",
+                    stage.isDone
+                      ? "bg-emerald-50/40 border-emerald-200/80 shadow-xs"
+                      : stage.isActive
+                      ? "bg-amber-50/50 border-amber-300 ring-2 ring-amber-400/20 shadow-sm"
+                      : "bg-slate-50/60 border-slate-200/70 opacity-60"
+                  )}
+                >
+                  {/* Step Icon Badge */}
+                  <div
+                    className={cn(
+                      "w-10 h-10 rounded-xl flex items-center justify-center text-sm font-black shrink-0 transition-all shadow-xs",
+                      stage.isDone
+                        ? "bg-emerald-600 text-white"
+                        : stage.isActive
+                        ? "bg-amber-500 text-white animate-pulse"
+                        : "bg-slate-200 text-slate-500"
+                    )}
+                  >
+                    <StageIcon className="w-5 h-5" />
+                  </div>
+
+                  {/* Stage Info */}
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                          Step {stage.id} • {stage.phase}
+                        </span>
+                        {stage.isDone ? (
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[9px] font-black">
+                            Completed ✓
+                          </Badge>
+                        ) : stage.isActive ? (
+                          <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[9px] font-black">
+                            In Progress ✦
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-slate-100 text-slate-600 text-[9px] font-bold">
+                            Upcoming
+                          </Badge>
+                        )}
+                      </div>
+                      {stage.timestamp && (
+                        <span className="text-[10px] text-slate-500 font-semibold flex items-center gap-1">
+                          <Clock className="w-3 h-3 text-slate-400" />
+                          {typeof stage.timestamp === "string" && stage.timestamp.includes("T")
+                            ? new Date(stage.timestamp).toLocaleString()
+                            : stage.timestamp}
+                        </span>
+                      )}
+                    </div>
+
+                    <h4
+                      className={cn(
+                        "text-sm font-black uppercase tracking-tight mt-0.5",
+                        stage.isDone
+                          ? "text-emerald-950"
+                          : stage.isActive
+                          ? "text-amber-950"
+                          : "text-slate-700"
+                      )}
+                    >
+                      {stage.title}
+                    </h4>
+
+                    <p className="text-xs text-slate-600 font-medium mt-0.5">
+                      {stage.description}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right 1 Col: Active Gate Entry Detail Card & Actions */}
+        <div className="space-y-6">
+          {ge ? (
+            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 font-black shrink-0">
+                    <Truck className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-black uppercase text-slate-900">
+                      Gate #{ge.gate_entry_no} Details
+                    </h4>
+                    <span className="text-[10px] text-slate-400 font-bold uppercase">
+                      Physical Receipt Log
+                    </span>
+                  </div>
+                </div>
+                <Badge className="bg-indigo-600 text-white text-[10px] font-bold uppercase">
+                  {ge.status || "Received"}
+                </Badge>
+              </div>
+
+              {/* Data Rows */}
+              <div className="space-y-3 text-xs">
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Vendor Name
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.vendor_name || "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Carrier / Parcel Name
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.parcel_name || "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    No. of Packets
+                  </span>
+                  <span className="font-black text-indigo-600 text-right text-sm">
+                    {ge.no_of_packets ?? "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Challan / Bill No
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.bill_no || "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    GRN Number
+                  </span>
+                  <span className="font-black text-emerald-700 text-right">
+                    {ge.grn_number || "Pending"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Total GRN Qty
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.total_grn_qty ? fmtQty(ge.total_grn_qty) : "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    QC Status
+                  </span>
+                  <span
+                    className={cn(
+                      "font-black text-right",
+                      ge.qc_completed ? "text-emerald-600" : "text-amber-600"
+                    )}
+                  >
+                    {ge.qc_completed
+                      ? "QC Passed ✓"
+                      : ge.is_qc_required
+                      ? "QC Inspection Pending"
+                      : "QC Exempt"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Tally Purchase Booking #
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.purchase_booking_number || "Pending"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Gate Inward Time
+                  </span>
+                  <span className="font-medium text-slate-700 text-right">
+                    {ge.in_time ? new Date(ge.in_time).toLocaleString() : "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Warehouse Location
+                  </span>
+                  <span className="font-bold text-slate-800 text-right">
+                    {ge.location || plan.location}
+                  </span>
+                </div>
+
+                {ge.remarks && (
+                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-slate-600 mt-2">
+                    <span className="font-bold text-[10px] text-slate-400 uppercase block mb-0.5">
+                      Security &amp; Gate Notes
+                    </span>
+                    {ge.remarks}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center mx-auto text-amber-600">
+                <Clock className="w-6 h-6 animate-spin" />
+              </div>
+              <h4 className="text-sm font-black uppercase text-slate-800">
+                Awaiting Gate Inward
+              </h4>
+              <p className="text-xs text-slate-500">
+                No gate entry matching PR #{plan.pr_id} has arrived at the factory entrance yet. When received, the security gate log and QC details will populate here automatically.
+              </p>
+            </div>
+          )}
+
+          {/* Quick Action Box */}
+          <div className="bg-slate-900 text-white rounded-3xl p-6 shadow-md space-y-4">
+            <h4 className="text-xs font-black uppercase tracking-wider text-indigo-300 flex items-center gap-1.5">
+              <Zap className="w-4 h-4 text-amber-400" />
+              Quick Subcontracting Actions
+            </h4>
+            <div className="space-y-2">
+              {plan.pr_id && (
+                <Link href={`/procurement/prs/${plan.pr_id}`} className="block">
+                  <Button
+                    variant="outline"
+                    className="w-full justify-between bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs h-10 rounded-xl"
+                  >
+                    <span>View PR #{plan.pr_id}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </Button>
+                </Link>
+              )}
+              <Button
+                variant="outline"
+                onClick={onRefresh}
+                className="w-full justify-between bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs h-10 rounded-xl"
+              >
+                <span>Check Live Inward Status</span>
+                <RefreshCcw className="w-3.5 h-3.5" />
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Main DetailView component ──────────────────────────────────
+export default function JobWorkPlanDetailView({
+  plan,
+  materials = [],
+  issueRecords = [],
+  inwardGateEntries = [],
+  products,
+  vendors,
+  isLoadingProducts = false,
+  isLoadingVendors = false,
+  isLoadingMaterials = false,
+  isLoadingInward = false,
+  onRefresh,
+  onIssuesSaved,
+}: JobWorkPlanDetailViewProps) {
+  const [activeTab, setActiveTab] = useState("jw-plan");
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isCheckingEdit, setIsCheckingEdit] = useState(false);
+  const [skuSearch, setSkuSearch] = useState("");
+
+  const handleStartEdit = async () => {
+    setIsCheckingEdit(true);
+    try {
+      const res = await JobWorkPlanService.getPlanById(plan.id);
+      if (res.data?.is_pr_approved) {
+        toast.error(
+          "Cannot edit: Linked PR has already been reviewed or approved and is locked."
+        );
+        onRefresh();
+        return;
+      }
+      setIsEditOpen(true);
+    } catch {
+      toast.error("Failed to verify plan status. Please try again.");
+    } finally {
+      setIsCheckingEdit(false);
+    }
+  };
+
+  // ── KPI calculations
+  const totalQuantity = useMemo(
+    () => plan.items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0),
+    [plan.items]
+  );
+  const totalVendorRateValue = useMemo(
+    () =>
+      plan.items.reduce(
+        (acc, item) =>
+          acc + (Number(item.qty) || 0) * (Number(item.vendor_rate) || 0),
+        0
+      ),
+    [plan.items]
+  );
+  const distinctVendors = useMemo(
+    () => Array.from(new Set(plan.items.map((i) => i.vendor_name).filter(Boolean))),
+    [plan.items]
+  );
+
+  const isPrApproved = Boolean(plan.is_pr_approved);
+  const canEdit = !isPrApproved;
+
+  // ── Filtered line items for Tab 1
+  const filteredItems = useMemo(() => {
+    if (!skuSearch.trim()) return plan.items;
+    const q = skuSearch.toLowerCase().trim();
+    return plan.items.filter(
+      (item) =>
+        (item.sku_code || "").toLowerCase().includes(q) ||
+        (item.vendor_name || "").toLowerCase().includes(q) ||
+        (item.process_type || "").toLowerCase().includes(q)
+    );
+  }, [plan.items, skuSearch]);
+
+  // ── editInitialData
+  const editInitialData = useMemo(() => {
+    return {
+      id: plan.id,
+      pr_id: plan.pr_id || undefined,
+      planName: plan.plan_name,
+      location: plan.location,
+      items: plan.items.map((item) => ({
+        sku_id: item.sku_id,
+        sku_code: item.sku_code,
+        qty: item.qty,
+        vendor_id: item.vendor_id ? String(item.vendor_id) : "",
+        vendor_name: item.vendor_name || "",
+        vendor_rate: item.vendor_rate,
+        process_type: item.process_type || "Stitching",
+        deadline: item.deadline || undefined,
+        bom_components: [],
+        selected_bom_ids: [],
+        bom_expanded: false,
+      })),
+    };
+  }, [plan]);
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-300">
+      {/* ── HEADER CARD ─────────────────────────────────────── */}
+      <div className="bg-slate-900 text-white p-6 md:p-8 rounded-[2.5rem] shadow-xl border-b-4 border-indigo-500/40 relative overflow-hidden">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 relative z-10">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 flex-wrap">
+              <span className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-[10px] font-black uppercase px-3 py-0.5 rounded-full">
+                Job Work Subcontracting
+              </span>
+              {plan.pr_id && (
+                <Link
+                  href={`/procurement/prs/${plan.pr_id}`}
+                  className="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/40 text-[10px] font-black uppercase tracking-wider px-3 py-0.5 rounded-full shadow-sm transition-all"
+                >
+                  <FileText className="w-3 h-3" />
+                  PR #{plan.pr_id}
+                </Link>
+              )}
+              {isPrApproved ? (
+                <span className="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                  <ShieldCheck className="w-3 h-3" />
+                  PR Approved (Locked)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                  <Clock className="w-3 h-3" />
+                  PR Pending Approval (Editable)
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-3xl md:text-4xl font-black uppercase italic tracking-tight">
+              {plan.plan_name}
+            </h1>
+
+            <div className="flex items-center gap-4 text-xs font-medium text-slate-300 flex-wrap pt-1">
+              <span className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+                {new Date(plan.created_at).toLocaleDateString()}
+              </span>
+              <span>•</span>
+              <span className="text-white font-bold">{plan.location}</span>
+              <span>•</span>
+              <span>{plan.items.length} SKUs</span>
+              <span>•</span>
+              <span>{totalQuantity.toLocaleString()} Total Units</span>
+              {distinctVendors.length > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="text-indigo-300 font-bold flex items-center gap-1">
+                    <Building className="w-3.5 h-3.5" />
+                    {distinctVendors.join(", ")}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-3">
+            {canEdit && (
+              <Button
+                disabled={isCheckingEdit}
+                onClick={handleStartEdit}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[11px] tracking-wider px-6 h-12 rounded-2xl shadow-lg transition-all active:scale-95 flex items-center gap-2"
+              >
+                {isCheckingEdit ? (
+                  <RefreshCcw className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Edit3 className="w-4 h-4" />
+                )}
+                {isCheckingEdit ? "Checking..." : "Edit Plan"}
+              </Button>
+            )}
+            <Button
+              variant="outline"
+              onClick={onRefresh}
+              className="bg-white/10 hover:bg-white/20 text-white border-white/20 font-bold text-xs h-12 px-4 rounded-2xl transition-all"
+            >
+              <RefreshCcw className="w-4 h-4 mr-1.5" />
+              Refresh
+            </Button>
+          </div>
+        </div>
+        {/* Abstract Glow */}
+        <div className="absolute -right-16 -top-16 w-80 h-80 bg-indigo-500/20 rounded-full blur-3xl pointer-events-none" />
+      </div>
+
+      {/* ── KPI METRICS ──────────────────────────────────────── */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-100 shadow-xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            Allocated SKUs
+          </span>
+          <p className="text-2xl font-black text-slate-800 font-mono">{plan.items.length}</p>
+        </div>
+        <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-100 shadow-xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            Total Production Units
+          </span>
+          <p className="text-2xl font-black text-indigo-600 font-mono">
+            {totalQuantity.toLocaleString()}
+          </p>
+        </div>
+        <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-100 shadow-xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            Total Est. Vendor Rate
+          </span>
+          <p className="text-2xl font-black text-slate-800 font-mono">
+            ₹{totalVendorRateValue.toLocaleString(undefined, { minimumFractionDigits: 2 })}
+          </p>
+        </div>
+        <div className="bg-white p-4 md:p-5 rounded-2xl border border-slate-100 shadow-xs space-y-1">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+            Assigned Vendors
+          </span>
+          <p className="text-2xl font-black text-slate-800 font-mono">{distinctVendors.length}</p>
+        </div>
+      </div>
+
+      {/* ── TABS NAVIGATION ──────────────────────────────────── */}
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        <TabsList className="bg-slate-100 p-1.5 rounded-2xl h-14 border border-slate-200/60 max-w-2xl grid grid-cols-3">
+          <TabsTrigger
+            value="jw-plan"
+            className="rounded-xl font-black uppercase text-[11px] tracking-wider data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-lg transition-all h-full"
+          >
+            JW Plan
+          </TabsTrigger>
+          <TabsTrigger
+            value="material-issue"
+            className="rounded-xl font-black uppercase text-[11px] tracking-wider data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-lg transition-all h-full flex items-center gap-1.5"
+          >
+            Material Issue
+            {inwardGateEntries.length > 0 && (
+              <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+            )}
+          </TabsTrigger>
+          <TabsTrigger
+            value="inward-tracking"
+            className="rounded-xl font-black uppercase text-[11px] tracking-wider data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-lg transition-all h-full flex items-center gap-1.5"
+          >
+            PR → Inward Flow
+            {inwardGateEntries.length > 0 && (
+              <span className="bg-indigo-600 text-white text-[9px] font-bold px-1.5 py-0.2 rounded-full">
+                {inwardGateEntries.length}
+              </span>
+            )}
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ══ TAB 1: JW Plan ══════════════════════════════════ */}
+        <TabsContent value="jw-plan" className="space-y-4">
+          <div className="bg-white border border-slate-100 rounded-2xl overflow-hidden shadow-sm">
+            <div className="p-4 bg-slate-50/80 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="relative w-full max-w-sm">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <Input
+                  value={skuSearch}
+                  onChange={(e) => setSkuSearch(e.target.value)}
+                  placeholder="Filter by SKU, Vendor, or Process..."
+                  className="pl-10 h-10 bg-white border-slate-200 rounded-xl text-xs font-medium focus:ring-indigo-500"
+                />
+              </div>
+              <div className="text-xs text-slate-500 font-bold uppercase tracking-wider">
+                Showing {filteredItems.length} of {plan.items.length} SKUs
+              </div>
+            </div>
+
+            <Table>
+              <TableHeader className="bg-slate-50">
+                <TableRow className="border-slate-100">
+                  <TableHead className="text-[10px] font-black uppercase text-slate-400 py-3 pl-6">
+                    Product / SKU
+                  </TableHead>
+                  <TableHead className="text-center text-[10px] font-black uppercase text-slate-400">
+                    Qty
+                  </TableHead>
+                  <TableHead className="text-[10px] font-black uppercase text-slate-400">
+                    Vendor
+                  </TableHead>
+                  <TableHead className="text-[10px] font-black uppercase text-slate-400">
+                    Vendor Rate
+                  </TableHead>
+                  <TableHead className="text-[10px] font-black uppercase text-slate-400">
+                    Process
+                  </TableHead>
+                  <TableHead className="text-[10px] font-black uppercase text-slate-400">
+                    Deadline
+                  </TableHead>
+                  <TableHead className="text-right text-[10px] font-black uppercase text-slate-400 pr-6">
+                    Est. Total
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredItems.map((item, idx) => {
+                  const estTotal = (item.qty || 0) * (item.vendor_rate || 0);
+                  return (
+                    <TableRow key={idx} className="border-slate-100 hover:bg-slate-50/50">
+                      <TableCell className="font-bold text-slate-800 pl-6 text-sm">
+                        {item.sku_code}
+                      </TableCell>
+                      <TableCell className="text-center font-black text-indigo-600 text-sm">
+                        {item.qty?.toLocaleString()}
+                      </TableCell>
+                      <TableCell className="text-xs font-semibold text-slate-700">
+                        {item.vendor_name || (
+                          <span className="text-slate-400 italic">Not Assigned</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-bold text-slate-800">
+                        {item.vendor_rate !== undefined && item.vendor_rate > 0 ? (
+                          <span>₹{item.vendor_rate.toFixed(2)}</span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-slate-700">
+                        {item.process_type ? (
+                          <span className="bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-md text-[11px] font-semibold">
+                            {item.process_type}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs font-medium text-slate-600">
+                        {item.deadline ? (
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            {item.deadline}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 italic">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-bold text-slate-800 pr-6 text-xs">
+                        {estTotal > 0 ? `₹${estTotal.toFixed(2)}` : "—"}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+        </TabsContent>
+
+        {/* ══ TAB 2: MATERIAL ISSUE ALLOCATOR ════════════════ */}
+        <TabsContent value="material-issue">
+          <MaterialIssueAllocator
+            plan={plan}
+            materials={materials}
+            issueRecords={issueRecords}
+            inwardGateEntries={inwardGateEntries}
+            isLoading={isLoadingMaterials}
+            onSaved={onIssuesSaved || (() => {})}
+            onNavigateToInward={() => setActiveTab("inward-tracking")}
+          />
+        </TabsContent>
+
+        {/* ══ TAB 3: PR TO INWARD FLOW DASHBOARD ══════════════ */}
+        <TabsContent value="inward-tracking">
+          <InwardFlowDashboard
+            plan={plan}
+            inwardGateEntries={inwardGateEntries}
+            isLoading={isLoadingInward}
+            onRefresh={onRefresh}
+          />
+        </TabsContent>
+      </Tabs>
+
+      {/* ── EDIT DIALOG ─────────────────────────────────────── */}
+      {canEdit && (
+        <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
+          <DialogContent className="max-w-[85vw] w-[85vw] max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-[0_0_100px_rgba(0,0,0,0.4)]">
+            <DialogHeader className="pb-4 border-b border-slate-100">
+              <DialogTitle className="text-2xl font-black uppercase italic tracking-tight text-slate-800 flex items-center gap-2">
+                <Edit3 className="w-6 h-6 text-indigo-600" />
+                Edit Job Work Plan &amp; Synchronize PR
+              </DialogTitle>
+            </DialogHeader>
+            <div className="py-4">
+              <CreateJobWorkForm
+                products={products}
+                vendors={vendors}
+                isLoadingProducts={isLoadingProducts}
+                isLoadingVendors={isLoadingVendors}
+                isEdit={true}
+                initialData={editInitialData}
+                onSuccess={() => {}}
+                onEditSuccess={() => {
+                  setIsEditOpen(false);
+                  onRefresh();
+                }}
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

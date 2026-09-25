@@ -34,7 +34,7 @@ def create_job_work(user_id, user_role):
         # Corrected key from 'Vendor_rate' to 'vendor_rate'
         Vendor_rate = data.get("Vendor_rate")
         remarks = data.get("remarks")
-        bom_data_array = data.get("bomData", [])
+        bom_data_array = data.get("bom_data", [])
 
         # Create a new JobWork instance
         jobwork = JobWork(
