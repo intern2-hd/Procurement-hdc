@@ -64,7 +64,7 @@ class User(db.Model):
 
     @classmethod
     def get_all_vendors(cls):
-        return cls.query.filter(cls.role == 6).all()
+        return cls.query.filter(cls.role == 6).order_by(cls.name.asc()).all()
 
     @classmethod
     def get_all_users(cls):

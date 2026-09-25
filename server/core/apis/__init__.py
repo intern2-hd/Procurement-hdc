@@ -84,6 +84,7 @@ from core.apis.purchase_list.purchase_list import purchase_list_resources
 from core.apis.issue.issue_resources import issue_resources
 from core.apis.warehouse.raw_material_cycle_count import raw_material_cycle_count_resources
 from core.apis.Worker.Manufacturing_plan_api import Manufacturing_Plan_Routes
+from core.apis.Worker.job_work_plan_api import job_work_plan_routes
 from core.apis.planner.beauty_planner import planner_bp
 from core.apis.planner.hero_planner import hero_planner_bp
 from core.apis.project.Swiggy_file_processing import Swiggy_file_processing_resources
@@ -162,6 +163,7 @@ ALL_API_ROUTES = [
     (issue_resources, "/issues"),
     (procurement_dashboard_bp, "/procurement/dashboard"),
     (Manufacturing_Plan_Routes, "/worker/manufacturing-plan"),
+    (job_work_plan_routes, "/worker/job-work-plan"),
     (planner_bp, "/planner"),
     (hero_planner_bp, "/hero"),
     (Swiggy_file_processing_resources, "/project/swiggy"),

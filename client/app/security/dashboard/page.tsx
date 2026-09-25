@@ -201,7 +201,7 @@ export default function SecurityDashboard() {
                             <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                             <input 
                               type="text"
-                              placeholder="BOX-..."
+                              placeholder="Scan carton QR / barcode..."
                               value={scanInputs[t.ticket_id] || ""}
                               onChange={(e) => setScanInputs(prev => ({ ...prev, [t.ticket_id]: e.target.value }))}
                               onKeyDown={(e) => {
