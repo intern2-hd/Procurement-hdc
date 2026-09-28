@@ -2087,6 +2087,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                         f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
                     )
 
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
+
                 db.session.add(ticket_sku_item)
                 updated_count += 1
 
