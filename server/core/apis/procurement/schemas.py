@@ -731,6 +731,7 @@ class JobWorkSchema(ma.SQLAlchemyAutoSchema):
     Vendor_rate = ma.auto_field()
     remarks = ma.auto_field()
     bom_data = ma.auto_field()
+    process_type = ma.auto_field()
 
 
 job_work_schema = JobWorkSchema(many=False)

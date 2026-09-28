@@ -21,6 +21,19 @@ def _serialize_plan(plan: JobWorkPlan) -> dict:
     if plan.status and plan.status != JobWorkPlanStatusEnum.PR:
         is_locked = True
 
+    # Build a map of {sku_id -> bom_data} from the linked job_work records so
+    # the edit form can restore previously-selected BOM components.
+    jw_bom_map = {}
+    if plan.pr_id:
+        try:
+            from core.models.procurement.job_work import JobWork
+            jw_records = JobWork.query.filter_by(prid=plan.pr_id).all()
+            for jw in jw_records:
+                if jw.bom_data and isinstance(jw.bom_data, list):
+                    jw_bom_map[jw.skuid] = jw.bom_data
+        except Exception:
+            pass
+
     return {
         "id": plan.id,
         "plan_name": plan.plan_name,
@@ -31,12 +44,16 @@ def _serialize_plan(plan: JobWorkPlan) -> dict:
         "created_by": plan.created_by,
         "created_at": plan.created_at.isoformat() if plan.created_at else None,
         "updated_at": plan.updated_at.isoformat() if plan.updated_at else None,
-        "items": [_serialize_item(item) for item in plan.items],
+        "items": [_serialize_item(item, jw_bom_map.get(item.sku_id)) for item in plan.items],
     }
 
 
-def _serialize_item(item: JobWorkPlanItem) -> dict:
-    """Serialize a single JobWorkPlanItem."""
+def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
+    """Serialize a single JobWorkPlanItem.
+    
+    saved_bom: the bom_data list previously saved to job_work, so the
+               frontend can restore selected BOM component IDs on edit.
+    """
     return {
         "id": item.id,
         "plan_id": item.plan_id,
@@ -55,6 +72,9 @@ def _serialize_item(item: JobWorkPlanItem) -> dict:
         "completed_qty": item.completed_qty,
         "status": item.status,
         "created_at": item.created_at.isoformat() if item.created_at else None,
+        # Previously-saved BOM selection for this SKU — used by the edit form
+        # to restore selected_bom_ids without requiring the user to reselect.
+        "saved_bom": saved_bom or [],
     }
 
 
@@ -116,6 +136,29 @@ def create_job_work_plan(user_id, user_role):
             )
             db.session.add(item)
 
+        # If linked to a PR, ensure ExtraChargesBifurcation matches total (vendor_rate * qty)
+        if plan.pr_id:
+            try:
+                from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+                total_amount = sum(
+                    float(item_data.get("qty", 1)) * float(item_data.get("vendor_rate", 0))
+                    for item_data in items_data
+                )
+                extra = ExtraChargesBifurcation.query.filter_by(prid=plan.pr_id).first()
+                if extra:
+                    extra.amount = total_amount
+                    extra.remarks = "Raw Material Processing Charges"
+                else:
+                    extra = ExtraChargesBifurcation(
+                        prid=plan.pr_id,
+                        amount=total_amount,
+                        tax=0.0,
+                        remarks="Raw Material Processing Charges",
+                    )
+                    db.session.add(extra)
+            except Exception as ex:
+                print(f"Error updating extra charges in create_job_work_plan: {ex}")
+
         db.session.commit()
 
         # Re-fetch with relationships loaded
@@ -167,6 +210,116 @@ def list_job_work_plans(user_id, user_role):
                 "total": len(plans),
                 "message": "Job Work Plans fetched successfully",
             },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+# ─────────────────────────────────────────────────────────────
+#  GET /worker/job-work-plan/job-work-prs
+#  List all PRs of type "Job Work" with their job_work line items.
+#  Used by the create form to link a plan to an existing PR.
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route("/job-work-prs", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 10])
+def list_job_work_prs(user_id, user_role):
+    """
+    Return all PRs that have type = 'Job Work', together with their
+    linked job_work rows (SKU, qty, vendor, BOM).  The frontend uses
+    this list so the user can attach a new Job Work Plan to an
+    already-existing PR instead of auto-generating a brand-new one.
+    """
+    try:
+        from core.models.procurement.pr import PR
+        from core.models.procurement.mr_type import MRType
+        from core.models.procurement.job_work import JobWork
+        from core.models.product.product import Product
+        from core.models.user.user import User as UserModel
+
+        job_work_type = MRType.query.filter(
+            db.func.lower(MRType.name) == "job work"
+        ).first()
+        if not job_work_type:
+            return APIResponse.respond(
+                {"data": [], "total": 0, "message": "Job Work type not configured"},
+                200,
+            )
+
+        # Fetch Job Work PRs newest first
+        prs = (
+            PR.query.filter(PR.type == job_work_type.id)
+            .order_by(PR.id.desc())
+            .limit(200)
+            .all()
+        )
+
+        # Batch-load all job_work rows for these PR IDs in 1 query
+        pr_ids = [p.id for p in prs]
+        jw_rows = JobWork.query.filter(JobWork.prid.in_(pr_ids)).all() if pr_ids else []
+
+        # Build map: pr_id -> list of job_work rows
+        jw_map: dict = {}
+        for jw in jw_rows:
+            jw_map.setdefault(jw.prid, []).append(jw)
+
+        # Batch-load products referenced in job_work rows
+        all_sku_ids = list({jw.skuid for jw in jw_rows})
+        prod_map = {}
+        if all_sku_ids:
+            products = Product.query.filter(Product.id.in_(all_sku_ids)).all()
+            prod_map = {p.id: p for p in products}
+
+        # Batch-load vendors referenced in job_work rows
+        all_vendor_ids = list({jw.vendor_code for jw in jw_rows if jw.vendor_code})
+        vendor_map = {}
+        if all_vendor_ids:
+            vendors = UserModel.query.filter(UserModel.id.in_(all_vendor_ids)).all()
+            vendor_map = {v.id: v for v in vendors}
+
+        # Mark PRs that already have a linked plan
+        linked_pr_ids = {
+            row.pr_id for row in
+            JobWorkPlan.query.with_entities(JobWorkPlan.pr_id)
+            .filter(JobWorkPlan.pr_id.isnot(None)).all()
+        }
+
+        result = []
+        for pr in prs:
+            items = []
+            for jw in jw_map.get(pr.id, []):
+                prod = prod_map.get(jw.skuid)
+                vendor = vendor_map.get(jw.vendor_code)
+                items.append({
+                    "sku_id": jw.skuid,
+                    "sku_code": prod.sku if prod else None,
+                    "sku_name": prod.name if prod else None,
+                    "qty": jw.qty,
+                    "vendor_id": jw.vendor_code,
+                    "vendor_name": (
+                        (vendor.name.strip() if vendor and vendor.name and vendor.name.strip() else None)
+                        or (vendor.email.strip() if vendor and vendor.email else None)
+                        or (f"Vendor #{jw.vendor_code}" if jw.vendor_code else None)
+                    ),
+                    "vendor_rate": jw.Vendor_rate,
+                    "process_type": jw.process_type,
+                    "bom_data": jw.bom_data or [],
+                })
+
+            result.append({
+                "pr_id": pr.id,
+                "location": pr.location,
+                "date": pr.date.isoformat() if pr.date else None,
+                "is_approved": bool(pr.pr_approved_by or pr.pr_approved_date),
+                "is_reviewed": bool(pr.pr_reviewed_by or pr.pr_reviewed_date),
+                "already_linked": pr.id in linked_pr_ids,
+                "items": items,
+            })
+
+        return APIResponse.respond(
+            {"data": result, "total": len(result), "message": "Job Work PRs fetched"},
             200,
         )
 
@@ -304,6 +457,25 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                         )
                         db.session.add(jw)
 
+                    # Keep PR ExtraChargesBifurcation total amount in sync
+                    from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+                    total_amount = sum(
+                        float(item_data.get("qty", 1)) * float(item_data.get("vendor_rate", 0))
+                        for item_data in items_data
+                    )
+                    extra = ExtraChargesBifurcation.query.filter_by(prid=plan.pr_id).first()
+                    if extra:
+                        extra.amount = total_amount
+                        extra.remarks = "Raw Material Processing Charges"
+                    else:
+                        extra = ExtraChargesBifurcation(
+                            prid=plan.pr_id,
+                            amount=total_amount,
+                            tax=0.0,
+                            remarks="Raw Material Processing Charges",
+                        )
+                        db.session.add(extra)
+
         db.session.commit()
         plan = JobWorkPlan.query.get(plan.id)
 
@@ -335,7 +507,7 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
     try:
         from core.models.product.product import Product
         from core.models.procurement.job_work import JobWork
-        from core.models.inventory.inventory import Inventory
+        from core.models.procurement.inventory import Inventory
         from sqlalchemy.orm import joinedload
 
         plan = (
@@ -362,7 +534,78 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
             jw = jw_map.get(item.sku_id)
             bom_entries = []
             if jw and jw.bom_data and isinstance(jw.bom_data, list):
-                bom_entries = jw.bom_data
+                valid_entries = []
+                for b in jw.bom_data:
+                    if not isinstance(b, dict):
+                        continue
+                    sku = (b.get("sku") or b.get("component_sku") or b.get("sku_code") or "").strip()
+                    if sku:
+                        valid_entries.append({
+                            "component_id": b.get("component_id") or b.get("id"),
+                            "sku": sku,
+                            "quantity": float(b.get("quantity") or b.get("qty") or 1.0),
+                            "unit_of_measure": b.get("unit_of_measure") or b.get("uom") or "Nos",
+                        })
+                if valid_entries:
+                    bom_entries = valid_entries
+
+            # Primary DB Source: BOMMaterial (the approved BOM table)
+            if not bom_entries:
+                try:
+                    from core.models.product.BOMMaterial import BOMMaterial
+                    boms = BOMMaterial.query.filter_by(parent_id=item.sku_id).all()
+                    if boms:
+                        bom_entries = [
+                            {
+                                "component_id": b.component_id,
+                                "sku": b.component.sku if b.component else None,
+                                "quantity": b.qty_per_unit,
+                                "unit_of_measure": b.uom or (b.component.unit_of_measure if b.component else "Nos") or "Nos",
+                            }
+                            for b in boms
+                            if b.component and b.component.sku
+                        ]
+                except Exception as ex:
+                    print(f"Error querying BOMMaterial for product {item.sku_id}: {ex}")
+
+            # Fallback 1: ProductBombing table
+            if not bom_entries:
+                try:
+                    from core.models.product.bombing import ProductBombing
+                    pbs = ProductBombing.get_by_product(item.sku_id)
+                    if pbs:
+                        bom_entries = [
+                            {
+                                "component_id": pb.id,
+                                "sku": pb.sku,
+                                "quantity": pb.quantity,
+                                "unit_of_measure": getattr(pb, "unit_of_measure", "Nos") or "Nos",
+                            }
+                            for pb in pbs
+                            if pb.sku
+                        ]
+                except Exception:
+                    pass
+
+            # Fallback 2: ProductBOM table
+            if not bom_entries:
+                try:
+                    from core.models.product.bombing import ProductBOM
+                    pboms = ProductBOM.query.filter_by(parent_id=item.sku_id).all()
+                    if pboms:
+                        bom_entries = [
+                            {
+                                "component_id": b.component_id,
+                                "sku": b.component.sku if b.component else None,
+                                "quantity": b.qty_per_unit,
+                                "unit_of_measure": b.uom or "Nos",
+                            }
+                            for b in pboms
+                            if b.component and b.component.sku
+                        ]
+                except Exception:
+                    pass
+
             item_bom_map[item.id] = bom_entries
             for b in bom_entries:
                 sku = b.get("sku")
@@ -375,12 +618,11 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
             products = Product.query.filter(Product.sku.in_(list(all_comp_skus))).all()
             prod_map = {p.sku: p for p in products}
 
-        # 4. Batch load all Inventory records for these product IDs in 1 query
+        # 4. Batch load all Inventory records for these component SKUs in 1 query
         inv_map = {}
-        prod_ids = [p.id for p in prod_map.values() if p and p.id]
-        if prod_ids:
-            inventories = Inventory.query.filter(Inventory.product_id.in_(prod_ids)).all()
-            inv_map = {inv.product_id: inv for inv in inventories}
+        if all_comp_skus:
+            inventories = Inventory.get_by_skus(list(all_comp_skus))
+            inv_map = {inv.sku: inv for inv in inventories}
 
         # 5. Build materials aggregation map in memory
         materials_map = {}
@@ -399,8 +641,12 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                 comp_id = comp_prod.id if comp_prod else (b.get("component_id") or 0)
 
                 if comp_sku not in materials_map:
-                    inv = inv_map.get(comp_id)
-                    current_stock = float(inv.stock) if (inv and inv.stock) else 0.0
+                    inv = inv_map.get(comp_sku)
+                    current_stock = (
+                        float(inv.total_quantity)
+                        if (inv and inv.total_quantity is not None)
+                        else 0.0
+                    )
 
                     materials_map[comp_sku] = {
                         "component_id": comp_id,

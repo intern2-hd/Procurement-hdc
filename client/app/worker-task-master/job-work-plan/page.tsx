@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ProductsService, UsersService } from "@/middleware";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -62,19 +62,11 @@ export default function JobWorkPlanPage() {
 
   const plans: JobWorkPlanResponse[] = plansResponse?.data ?? [];
 
-  // ── 4. Save Plan Mutation ────────────────────────────────────
-  const savePlanMutation = useMutation({
-    mutationFn: JobWorkPlanService.createPlan,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["job-work-plans"] });
-    },
-    onError: (err: any) => {
-      toast.error(err?.message || "Failed to save Job Work Plan to database");
-    },
-  });
-
-  // ── 5. Handle form success ───────────────────────────────────
-  const handlePlanCreated = async (newPlanData: {
+  // ── 4. Handle form success ───────────────────────────────────
+  // NOTE: CreateJobWorkForm.handleSavePlan already calls JobWorkPlanService.createPlan
+  // internally (and also creates the PR + JobWork records). This callback is purely
+  // a "done" signal — we just refresh the list and close the dialog.
+  const handlePlanCreated = (_newPlanData: {
     planName: string;
     prId?: number;
     location?: string;
@@ -82,28 +74,9 @@ export default function JobWorkPlanPage() {
     items: JobWorkItem[];
     createdAt: string;
   }) => {
-    try {
-      await savePlanMutation.mutateAsync({
-        plan_name: newPlanData.planName,
-        pr_id: newPlanData.prId,
-        location: newPlanData.location || "Ahmedabad",
-        items: newPlanData.items.map((item) => ({
-          sku_id: item.sku_id,
-          qty: item.qty,
-          vendor_id: Number(item.vendor_id),
-          vendor_rate: item.vendor_rate ?? 0,
-          process_type: item.process_type,
-          deadline: item.deadline,
-        })),
-      });
-
-      toast.success("Job Work Plan saved to database ✓");
-      setIsCreateOpen(false);
-      setIsSubmitting(false);
-    } catch {
-      // error already shown by onError above
-      setIsSubmitting(false);
-    }
+    queryClient.invalidateQueries({ queryKey: ["job-work-plans"] });
+    setIsCreateOpen(false);
+    setIsSubmitting(false);
   };
 
   const totalSKUsCount = plans.reduce((acc, p) => acc + p.items.length, 0);
