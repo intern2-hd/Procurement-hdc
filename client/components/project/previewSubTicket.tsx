@@ -13,6 +13,7 @@ import {
   Clock,
   Calendar,
   MessageSquare,
+  Lock,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
@@ -667,6 +668,8 @@ export default function PreviewSubTicket({
         qty: s.completion_qty || 0,
         sent_qty: s.sent_qty || 0, // ✅ REQUIRED
         bin: s.bin ?? "",
+        product_tally_voucher_no: s.product_tally_voucher_no,
+        completion_history: s.completion_history,
       }));
 
       setSelectedCompletionTicketId(ticket.project_id);
@@ -841,9 +844,78 @@ export default function PreviewSubTicket({
     toast.success("Sent quantities saved");
   };
 
-  const handleUnlockCompletionTicket = async () => {
+  const handleUnlockCompletionTicket = async (payload?: {
+    sku_vouchers?: Array<{ sku_id: number; tally_voucher_no: string }>;
+    tally_voucher_no?: string;
+  }) => {
     if (!selectedCompletionTicketId) return;
     if (isUnlocking) return;
+
+    const assemblingTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+    if (assemblingTicket?.ticket_type === "Assembling") {
+      try {
+        setIsUnlocking(true);
+        const res = await TicketServices.unlockAssemblingBundleQty(
+          selectedCompletionTicketId,
+          payload,
+        );
+        const updatedSkus = res?.data?.skus || [];
+        const isCompleted = res?.data?.status === "Completed";
+
+        setStatusTickets((prev) =>
+          prev.map((t) => {
+            if (t.project_id !== selectedCompletionTicketId) return t;
+
+            return {
+              ...t,
+              is_locked: false,
+              status: isCompleted ? "Completed" : t.status,
+              completion_date: isCompleted
+                ? new Date().toISOString()
+                : t.completion_date,
+              skus: t.skus.map((sku) => {
+                const match = updatedSkus.find(
+                  (u: any) => u.sku_id === sku.sku_id,
+                );
+                if (match) {
+                  return {
+                    ...sku,
+                    sent_qty: 0,
+                    product_tally_voucher_no:
+                      match.product_tally_voucher_no ||
+                      sku.product_tally_voucher_no,
+                  };
+                }
+                return {
+                  ...sku,
+                  sent_qty: 0,
+                };
+              }),
+            };
+          }),
+        );
+
+        toast.success(
+          isCompleted
+            ? `🎉 Ticket #${selectedCompletionTicketId} marked as Completed!`
+            : `🔓 Ticket #${selectedCompletionTicketId} unlocked for next round`,
+        );
+        setCompletionDialogOpen(false);
+      } catch (error: any) {
+        console.error("Unlock failed:", error);
+        toast.error(
+          error?.body?.data?.message ||
+            error?.body?.message ||
+            error?.message ||
+            "Failed to unlock assembling ticket",
+        );
+      } finally {
+        setIsUnlocking(false);
+      }
+      return;
+    }
 
     try {
       setIsUnlocking(true);
@@ -1361,6 +1433,11 @@ export default function PreviewSubTicket({
                           className="flex items-center gap-1 text-purple-600 hover:text-purple-500 transition-all duration-150 text-xs font-medium self-start mt-1"
                         >
                           <Pencil size={14} /> Add Completion Qty
+                          {ticket.is_locked && (
+                            <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 font-semibold">
+                              <Lock size={10} /> Locked
+                            </span>
+                          )}
                         </button>
                       </div>
                     </td>
@@ -1781,6 +1858,13 @@ export default function PreviewSubTicket({
             onSaveSent={handleSaveSentSkus}
             ticketType={selectedTicket?.ticket_type}
             isLocked={isLocked}
+            isComponentSheetDownloaded={Boolean(
+              selectedTicket?.is_component_sheet_downloaded,
+            )}
+            isProductionIssueConfirmed={Boolean(
+              selectedTicket?.is_production_issue_confirmed,
+            )}
+            tallyVoucherNo={selectedTicket?.tally_voucher_no}
           />
         );
       })()}

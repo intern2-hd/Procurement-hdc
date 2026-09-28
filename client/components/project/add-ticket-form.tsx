@@ -460,6 +460,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
     try {
       const mappedTickets = data.tickets.map((t, index) => {
         const newT = { ...t };
+        newT.location = (newT.location && newT.location.trim()) ? newT.location.trim() : "Ahmedabad";
 
         // 1. Get Country Name instead of ISO Code
         const countryCode = newT.shipped_to_country || "IN";
@@ -885,7 +886,7 @@ export default function TicketForm({ allUsers, allProducts }: TicketFormProps) {
                           <Combobox
                             options={locationOptions}
                             value={field.value || "Ahmedabad"}
-                            onChange={field.onChange}
+                            onChange={(val) => field.onChange(val || "Ahmedabad")}
                             placeholder="Select Location"
                             className="w-full"
                           />

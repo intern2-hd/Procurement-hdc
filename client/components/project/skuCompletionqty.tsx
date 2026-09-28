@@ -11,7 +11,17 @@ import { Input } from "@/components/ui/input";
 import { Product } from "@/middleware";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
-import { Lock, AlertTriangle, CheckCircle2, Printer } from "lucide-react"; // Optional: to show a lock icon
+import {
+  Lock,
+  AlertTriangle,
+  CheckCircle2,
+  Printer,
+  Unlock,
+  Info,
+  Tag,
+  History,
+  FileText,
+} from "lucide-react"; // Optional: to show a lock icon
 import { is } from "date-fns/locale";
 import { toast } from "sonner";
 import { formatDateGlobal } from "../ui/GlobalDateFormat";
@@ -28,6 +38,14 @@ import {
   HoverCardTrigger,
 } from "@radix-ui/react-hover-card";
 
+interface CompletionHistoryEntry {
+  qty: number;
+  delta?: number;
+  updated_at?: string;
+  updated_by_email?: string;
+  tally_voucher_no?: string;
+}
+
 interface SkuCompletionQty {
   assigned_qty?: number;
   sku_id: number;
@@ -35,6 +53,8 @@ interface SkuCompletionQty {
   bin?: string;
   sent_qty?: number;
   received_qty?: number;
+  product_tally_voucher_no?: string | null;
+  completion_history?: CompletionHistoryEntry[];
   // is_final?: boolean;
 }
 
@@ -48,7 +68,10 @@ interface SkuCompletionQtyEditorProps {
     is_final: boolean;
     completion_skus: SkuCompletionQty[];
   }) => Promise<boolean> | void;
-  onUnlock: () => Promise<void>;
+  onUnlock: (payload?: {
+    sku_vouchers?: Array<{ sku_id: number; tally_voucher_no: string }>;
+    tally_voucher_no?: string;
+  }) => Promise<void>;
   onSaveSent: (payload: {
     is_final: boolean | null;
     sent_skus: { sku_id: number; sent_qty: number }[];
@@ -108,6 +131,8 @@ export default function SKUCompletionQtyEditor({
   const currentUserId = user?.id;
   const currentUserRole = user?.role;
   const [sentQtyMap, setSentQtyMap] = useState<Record<number, number>>({});
+  const [voucherMap, setVoucherMap] = useState<Record<number, string>>({});
+  const [commonVoucher, setCommonVoucher] = useState("");
 
   const isEligibleForSentStage = showBinField || showBulkBin;
   const [isSavingSent, setIsSavingSent] = useState(false);
@@ -165,9 +190,25 @@ export default function SKUCompletionQtyEditor({
     setReceivedQtyMap(initialMap);
     setReprintQtys(initialReprint);
 
-    setError(isLocked ? "This ticket is locked and cannot be modified." : null);
+    // Populate voucher map for assembling
+    const initialVouchers: Record<number, string> = {};
+    initialValues.forEach((i) => {
+      if (i.product_tally_voucher_no) {
+        initialVouchers[i.sku_id] = i.product_tally_voucher_no;
+      }
+    });
+    setVoucherMap(initialVouchers);
+    setCommonVoucher("");
+
+    setError(
+      isLocked
+        ? isAssemblingFlow
+          ? "This ticket is locked pending finished product Tally entry. Enter the voucher number(s) below to unlock."
+          : "This ticket is locked and cannot be modified."
+        : null,
+    );
     setShowConfirm(false);
-  }, [initialValues, open, isLocked]);
+  }, [initialValues, open, isLocked, isAssemblingFlow]);
 
   useEffect(() => {
     if (!open) return;
@@ -293,6 +334,8 @@ export default function SKUCompletionQtyEditor({
         ...item,
         received_qty: received,
         qty: item.qty + received, // 🔥 THIS is the actual update
+        product_tally_voucher_no:
+          voucherMap[item.sku_id]?.trim() || item.product_tally_voucher_no || null,
         // is_final: isFinalQty,
       };
     });
@@ -410,6 +453,31 @@ export default function SKUCompletionQtyEditor({
     return s ? s.sku : `SKU-${id}`;
   };
 
+  const getVoucherHistory = (item: SkuCompletionQty) => {
+    const history = item.completion_history || [];
+    const entriesWithVoucher = history.filter(
+      (h) => h.tally_voucher_no && h.tally_voucher_no.trim() !== "",
+    );
+
+    const uniqueVouchers = Array.from(
+      new Set(
+        [
+          ...entriesWithVoucher.map((h) => h.tally_voucher_no!.trim()),
+          ...(item.product_tally_voucher_no ? [item.product_tally_voucher_no.trim()] : []),
+        ].filter(Boolean),
+      ),
+    );
+
+    return {
+      historyEntries: entriesWithVoucher,
+      uniqueVouchers,
+      latestVoucher:
+        uniqueVouchers[uniqueVouchers.length - 1] ||
+        item.product_tally_voucher_no ||
+        null,
+    };
+  };
+
   const isTerminalStatus = ["Completed", "Cancelled"].includes(ticketStatus || "");
 
   const canUnlock = useMemo(() => {
@@ -437,6 +505,66 @@ export default function SKUCompletionQtyEditor({
     currentUserId,
     isAssemblingFlow,
   ]);
+
+  const handleApplyCommonVoucher = () => {
+    const trimmed = commonVoucher.trim();
+    if (!trimmed) {
+      toast.error("Please enter a voucher number to apply to all SKUs");
+      return;
+    }
+    const updated: Record<number, string> = {};
+    skuList.forEach((s) => {
+      updated[s.sku_id] = trimmed;
+    });
+    setVoucherMap(updated);
+    setError(null);
+    toast.success(`Applied "${trimmed}" to all SKUs`);
+  };
+
+  const handleUnlockWithVouchers = async () => {
+    if (!canUnlock) return;
+
+    if (isAssemblingFlow) {
+      const missing: string[] = [];
+      const vouchersPayload: Array<{ sku_id: number; tally_voucher_no: string }> = [];
+
+      for (const item of skuList) {
+        const sent = item.sent_qty || 0;
+        const v = (voucherMap[item.sku_id] || commonVoucher).trim();
+        if (sent > 0) {
+          if (!v) {
+            missing.push(getSkuLabelOnly(item.sku_id));
+          } else {
+            vouchersPayload.push({
+              sku_id: item.sku_id,
+              tally_voucher_no: v,
+            });
+          }
+        } else if (v) {
+          vouchersPayload.push({
+            sku_id: item.sku_id,
+            tally_voucher_no: v,
+          });
+        }
+      }
+
+      if (missing.length > 0) {
+        const msg = `Product Tally Voucher is required for: ${missing.join(", ")}`;
+        setError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      setError(null);
+      await onUnlock({
+        sku_vouchers: vouchersPayload,
+        tally_voucher_no: commonVoucher.trim() || undefined,
+      });
+      return;
+    }
+
+    await onUnlock();
+  };
 
   const canPrint = useMemo(() => {
     const printableTypes = [
@@ -589,10 +717,47 @@ export default function SKUCompletionQtyEditor({
           {!showConfirm ? (
             /* --- REGULAR EDITING VIEW --- */
             <>
-              <DialogTitle className="text-2xl font-semibold text-gray-900 dark:text-white mb-6 flex items-center gap-2">
-                {dialogTitle}
-                {isLocked && <Lock className="h-5 w-5 text-amber-500" />}
+              <DialogTitle className="text-xl font-bold text-gray-900 dark:text-white mb-4 flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  {isAssemblingFlow && isLocked ? (
+                    <>
+                      <span className="p-1.5 rounded-lg bg-purple-100 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400">
+                        <Unlock className="h-5 w-5" />
+                      </span>
+                      <span>Unlock Ticket & Record Product Voucher</span>
+                    </>
+                  ) : (
+                    <>
+                      {isLocked ? (
+                        <Lock className="h-5 w-5 text-amber-500" />
+                      ) : (
+                        <span className="p-1.5 rounded-lg bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400">
+                          <FileText className="h-5 w-5" />
+                        </span>
+                      )}
+                      <span>{dialogTitle}</span>
+                    </>
+                  )}
+                </span>
+                {isLocked && (
+                  <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-300 dark:border-amber-700 flex items-center gap-1">
+                    <Lock className="w-3 h-3" /> Locked Pending Tally Entry
+                  </span>
+                )}
               </DialogTitle>
+              {isAssemblingFlow && isLocked && (
+                <div className="mb-4 p-3 rounded-xl border border-purple-200 dark:border-purple-800 bg-purple-50/70 dark:bg-purple-950/30 text-xs text-purple-950 dark:text-purple-200 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-purple-900 dark:text-purple-200">
+                      Finished Goods Tally Entry Required
+                    </p>
+                    <p className="text-purple-700 dark:text-purple-300 mt-0.5 leading-relaxed">
+                      Enter the Tally voucher number for this round's completed SKUs below and click <span className="font-bold underline">Unlock & Save Voucher</span> to open the ticket for the next assembling round.
+                    </p>
+                  </div>
+                </div>
+              )}
               {showBulkBin && (
                 <div className="mb-5 px-4 py-3 rounded-xl border border-blue-200 bg-blue-50 dark:bg-blue-900/10 flex items-center justify-between">
                   <div className="flex items-center gap-5">
@@ -609,7 +774,7 @@ export default function SKUCompletionQtyEditor({
                   </span>
                 </div>
               )}
-              {isAssemblingFlow && !canAddReceivedQty && (
+              {isAssemblingFlow && !canAddReceivedQty && !isLocked && (
                 <div className="mb-4 px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/10 text-sm text-amber-800 dark:text-amber-300">
                   Complete these before adding received qty:
                   <ul className="list-disc list-inside mt-1">
@@ -669,18 +834,59 @@ export default function SKUCompletionQtyEditor({
                 </div>
               )}
 
+              {/* Common Voucher Toolbar for Assembling — Only shown when locked (in unlock mode) */}
+              {isAssemblingFlow && isLocked && (
+                <div className="mb-4 p-2.5 rounded-xl bg-purple-50/70 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
+                  <div className="flex items-center gap-2 flex-1">
+                    <span className="text-xs font-semibold text-purple-900 dark:text-purple-300 whitespace-nowrap flex items-center gap-1">
+                      <Tag className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+                      Common Tally Voucher:
+                    </span>
+                    <Input
+                      type="text"
+                      placeholder="e.g. PRD-2026-0012"
+                      value={commonVoucher}
+                      onChange={(e) => setCommonVoucher(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleApplyCommonVoucher();
+                        }
+                      }}
+                      className="h-8 text-xs font-mono uppercase bg-white dark:bg-gray-900 border-purple-300 dark:border-purple-700"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleApplyCommonVoucher}
+                    className="h-8 text-xs font-semibold text-purple-700 dark:text-purple-300 border-purple-300 dark:border-purple-700 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                  >
+                    Apply to All ({skuList.length})
+                  </Button>
+                </div>
+              )}
+
               <div className="grid grid-cols-12 gap-4 text-sm font-semibold text-gray-500 dark:text-gray-400 border-b pb-3 mb-4 dark:border-gray-700">
-                <div className={cn(skuColSpan)}>SKU / UOM</div>
+                <div className={cn(isAssemblingFlow ? "col-span-3" : skuColSpan)}>SKU / UOM</div>
                 <div className="col-span-2 text-center">Assigned</div>
                 <div className="col-span-2 text-center">Qty Completed</div>
                 {isEligibleForSentStage && (
                   <div className="col-span-2 text-center">Qty Sent</div>
                 )}
                 {!isSentStage && (
-                  <div className="col-span-2 text-center">Qty Received</div>
+                  <div className="col-span-2 text-center">
+                    {isAssemblingFlow ? "This Round" : "Qty Received"}
+                  </div>
                 )}
                 {!isSentStage && (showBinField || showBulkBin) && (
                   <div className="col-span-2 text-center">BIN</div>
+                )}
+                {isAssemblingFlow && (
+                  <div className="col-span-3 text-center">
+                    {isLocked ? "Product Tally Voucher *" : "Voucher History"}
+                  </div>
                 )}
               </div>
 
@@ -694,12 +900,12 @@ export default function SKUCompletionQtyEditor({
                       key={item.sku_id}
                       className={cn(
                         "grid grid-cols-12 gap-4 items-center mb-3 p-3 rounded-xl border transition-all bg-gray-50/80 border-gray-200 dark:bg-gray-800/40 dark:border-gray-700",
-                        isLocked && "opacity-75 bg-gray-100 dark:bg-gray-900",
+                        isLocked && "opacity-95 bg-gray-100/90 dark:bg-gray-900",
                       )}
                     >
                       {/* --- 2. UPDATED FIRST COLUMN ONLY --- */}
                       {/* --- UPDATED IMAGE COLUMN WITH PORTALED PREVIEW --- */}
-                      <div className={cn(skuColSpan, "flex items-center gap-3")}>
+                      <div className={cn(isAssemblingFlow ? "col-span-3" : skuColSpan, "flex items-center gap-3")}>
                         {product?.image_url && (
                           <HoverCard openDelay={100} closeDelay={0}>
                             <HoverCardTrigger asChild>
@@ -734,8 +940,6 @@ export default function SKUCompletionQtyEditor({
                         )}
 
                         <div className="min-w-0 flex-1">
-                          {" "}
-                          {/* Added min-w-0 flex-1 to fix truncation issues */}
                           <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 ">
                             {getSkuLabel(item.sku_id)}
                           </p>
@@ -777,24 +981,39 @@ export default function SKUCompletionQtyEditor({
                       )}
 
                       {!isSentStage && (
-                        <div className="col-span-2">
-                          <Input
-                            type="number"
-                            min={0}
-                            disabled={
-                              isLocked ||
-                              isSentStage ||
-                              (isAssemblingFlow && !canAddReceivedQty)
-                            }
-                            value={receivedQtyMap[item.sku_id] || 0}
-                            onChange={(e) =>
-                              setReceivedQtyMap((prev) => ({
-                                ...prev,
-                                [item.sku_id]: Number(e.target.value) || 0,
-                              }))
-                            }
-                            className="text-center font-semibold"
-                          />
+                        <div className="col-span-2 flex items-center justify-center">
+                          {isLocked && isAssemblingFlow ? (
+                            <div
+                              className={cn(
+                                "px-3 py-1 rounded-md text-xs font-bold font-mono border",
+                                (item.sent_qty || 0) > 0
+                                  ? "bg-purple-100 text-purple-900 border-purple-300 dark:bg-purple-950/60 dark:text-purple-200 dark:border-purple-700 shadow-sm"
+                                  : "bg-gray-100 text-gray-500 border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700",
+                              )}
+                            >
+                              {(item.sent_qty || 0) > 0
+                                ? `+${item.sent_qty} pcs`
+                                : "0 pcs"}
+                            </div>
+                          ) : (
+                            <Input
+                              type="number"
+                              min={0}
+                              disabled={
+                                isLocked ||
+                                isSentStage ||
+                                (isAssemblingFlow && !canAddReceivedQty)
+                              }
+                              value={receivedQtyMap[item.sku_id] || 0}
+                              onChange={(e) =>
+                                setReceivedQtyMap((prev) => ({
+                                  ...prev,
+                                  [item.sku_id]: Number(e.target.value) || 0,
+                                }))
+                              }
+                              className="text-center font-semibold"
+                            />
+                          )}
                         </div>
                       )}
                       {!isSentStage && (showBinField || showBulkBin) && (
@@ -815,7 +1034,7 @@ export default function SKUCompletionQtyEditor({
                               value={item.bin ?? ""}
                               placeholder={
                                 Number(getDisplayQty(item)) > 0
-                                  ? "BIN Required"
+                                    ? "BIN Required"
                                   : "BIN"
                               }
                               onChange={(e) => {
@@ -833,6 +1052,107 @@ export default function SKUCompletionQtyEditor({
                               )}
                             />
                           )}
+                        </div>
+                      )}
+
+                      {/* Product Tally Voucher Column for Assembling: Smart Dynamic Modes */}
+                      {isAssemblingFlow && !isLocked && (
+                        /* Mode A: Adding Completion Qty — Show Voucher History / Previous Vouchers (Read-only) */
+                        <div className="col-span-3 flex flex-col items-center justify-center">
+                          {(() => {
+                            const { historyEntries, latestVoucher } = getVoucherHistory(item);
+                            if (!latestVoucher) {
+                              return (
+                                <span className="text-xs text-gray-400 dark:text-gray-500 italic">
+                                  —
+                                </span>
+                              );
+                            }
+                            return (
+                              <div className="flex flex-col items-center gap-1">
+                                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shadow-sm">
+                                  <Tag className="w-3 h-3 text-purple-600 dark:text-purple-400" />
+                                  {latestVoucher}
+                                </span>
+                                {historyEntries.length > 1 && (
+                                  <HoverCard openDelay={150}>
+                                    <HoverCardTrigger asChild>
+                                      <button
+                                        type="button"
+                                        className="text-[10px] text-purple-600 dark:text-purple-400 hover:underline flex items-center gap-0.5 cursor-pointer font-medium"
+                                      >
+                                        <History className="w-2.5 h-2.5" />
+                                        {historyEntries.length} rounds
+                                      </button>
+                                    </HoverCardTrigger>
+                                    <HoverCardContent
+                                      side="left"
+                                      className="w-56 p-2.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-xl rounded-xl z-[9999]"
+                                    >
+                                      <div className="text-xs font-bold text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-1">
+                                        <History className="w-3.5 h-3.5 text-purple-600" />
+                                        Voucher History
+                                      </div>
+                                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                        {historyEntries.map((h, idx) => (
+                                          <div
+                                            key={idx}
+                                            className="text-[11px] p-1.5 rounded bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-between"
+                                          >
+                                            <span className="font-semibold text-gray-700 dark:text-gray-300">
+                                              +{h.delta ?? h.qty} pcs
+                                            </span>
+                                            <span className="font-mono text-purple-700 dark:text-purple-300 font-bold">
+                                              {h.tally_voucher_no}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </HoverCardContent>
+                                  </HoverCard>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      )}
+
+                      {isAssemblingFlow && isLocked && (
+                        /* Mode B: Locked / Unlocking — Show Product Tally Voucher Input */
+                        <div className="col-span-3 flex flex-col gap-1">
+                          <Input
+                            type="text"
+                            placeholder={
+                              (item.sent_qty || 0) > 0
+                                ? "Voucher No (Required) *"
+                                : "Voucher No"
+                            }
+                            value={voucherMap[item.sku_id] || ""}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setVoucherMap((prev) => ({
+                                ...prev,
+                                [item.sku_id]: val,
+                              }));
+                            }}
+                            className={cn(
+                              "text-center font-mono uppercase text-xs rounded-lg bg-white dark:bg-gray-950 border-gray-300 dark:border-gray-600 focus:ring-purple-500",
+                              (item.sent_qty || 0) > 0 &&
+                                !(voucherMap[item.sku_id] || commonVoucher).trim() &&
+                                "border-purple-400 ring-1 ring-purple-300 dark:ring-purple-800",
+                            )}
+                          />
+                          {(() => {
+                            const { latestVoucher } = getVoucherHistory(item);
+                            if (latestVoucher && (item.sent_qty || 0) > 0) {
+                              return (
+                                <span className="text-[10px] text-gray-500 dark:text-gray-400 text-center">
+                                  Prev: <span className="font-mono">{latestVoucher}</span>
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       )}
                     </div>
@@ -865,10 +1185,19 @@ export default function SKUCompletionQtyEditor({
                   <Button
                     variant="destructive"
                     disabled={isUnlocking}
-                    onClick={onUnlock}
-                    className="rounded-xl"
+                    onClick={handleUnlockWithVouchers}
+                    className="rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold flex items-center gap-1.5"
                   >
-                    {isUnlocking ? "Unlocking..." : "Unlock Ticket"}
+                    {isUnlocking ? (
+                      "Unlocking..."
+                    ) : isAssemblingFlow ? (
+                      <>
+                        <Unlock className="w-4 h-4" />
+                        Unlock & Save Voucher
+                      </>
+                    ) : (
+                      "Unlock Ticket"
+                    )}
                   </Button>
                 )}
                 {isSentStage && !isLocked && (

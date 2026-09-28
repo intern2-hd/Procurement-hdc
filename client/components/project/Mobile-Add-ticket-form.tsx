@@ -148,6 +148,26 @@ export default function MobileTicketCard({
             />
           </div>
 
+          {/* Location */}
+          <div className="flex flex-col">
+            <label className="text-sm font-medium mb-1">Location *</label>
+            <Controller
+              name={`tickets.${index}.location`}
+              control={form.control}
+              render={({ field }) => (
+                <Combobox
+                  options={[
+                    { label: "Ahmedabad", value: "Ahmedabad" },
+                    { label: "Delhi", value: "Delhi" },
+                  ]}
+                  value={field.value || "Ahmedabad"}
+                  onChange={(val) => field.onChange(val || "Ahmedabad")}
+                  placeholder="Select Location"
+                />
+              )}
+            />
+          </div>
+
           {/* Channel ONLY if Bulk, Customization */}
           {["Bulk", "Customization"].includes(form.watch(`tickets.${index}.ticket_type`)) && (
             <div className="flex flex-col">
