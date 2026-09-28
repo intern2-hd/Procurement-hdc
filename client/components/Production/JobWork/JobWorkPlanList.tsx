@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  Loader2,
   Package,
   Search,
   Building,
@@ -82,9 +83,11 @@ export default function JobWorkPlanList({
   const [searchTerm, setSearchTerm] = useState("");
   const [expandedPlanIds, setExpandedPlanIds] = useState<Record<number, boolean>>({});
   const [editingPlan, setEditingPlan] = useState<JobWorkPlanResponse | null>(null);
+  const [isLoadingEditId, setIsLoadingEditId] = useState<number | null>(null);
 
   const handleStartEdit = async (planItem: JobWorkPlanResponse, e: React.MouseEvent) => {
     e.stopPropagation();
+    setIsLoadingEditId(planItem.id);
     try {
       const res = await JobWorkPlanService.getPlanById(planItem.id);
       if (res.data?.is_pr_approved) {
@@ -95,6 +98,8 @@ export default function JobWorkPlanList({
       setEditingPlan(res.data || planItem);
     } catch {
       setEditingPlan(planItem);
+    } finally {
+      setIsLoadingEditId(null);
     }
   };
 
@@ -269,10 +274,15 @@ export default function JobWorkPlanList({
                         variant="ghost"
                         size="icon"
                         title="Edit Plan"
+                        disabled={isLoadingEditId === plan.id}
                         onClick={(e) => handleStartEdit(plan, e)}
                         className="h-8 w-8 rounded-full text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all shrink-0"
                       >
-                        <Pen className="w-4 h-4" />
+                        {isLoadingEditId === plan.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Pen className="w-4 h-4" />
+                        )}
                       </Button>
                     )}
                   </div>

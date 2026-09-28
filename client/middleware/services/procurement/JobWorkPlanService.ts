@@ -41,6 +41,8 @@ export interface JobWorkPlanItemResponse {
   completed_qty: number;
   status: string;
   created_at: string;
+  /** Previously saved BOM components (from job_work.bom_data) for restoring selections on edit */
+  saved_bom?: { component_id?: number; sku: string; quantity: number; unit_of_measure: string }[];
 }
 
 export interface JobWorkPlanResponse {
@@ -257,6 +259,25 @@ export class JobWorkPlanService {
       },
     });
   }
+
+  /**
+   * Fetch all PRs of type "Job Work" with their line items.
+   * Used by the create form to optionally link a plan to an existing PR.
+   * GET /worker/job-work-plan/job-work-prs
+   */
+  public static getJobWorkPRs(): CancelablePromise<{
+    data: JobWorkPR[];
+    total: number;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/worker/job-work-plan/job-work-prs",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
 
 export interface InwardGateEntry {
@@ -318,4 +339,28 @@ export interface MaterialIssueUpsert {
   tally_voucher_no?: string | null;
   tally_return_voucher_no?: string | null;
   returned_qty: number;
+}
+
+/** A single SKU line inside a Job Work PR */
+export interface JobWorkPRItem {
+  sku_id: number;
+  sku_code: string | null;
+  sku_name: string | null;
+  qty: number;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  vendor_rate: number | null;
+  process_type: string | null;
+  bom_data: { sku: string; quantity: number; unit_of_measure: string; component_id?: number }[];
+}
+
+/** A Job Work type PR returned by GET /worker/job-work-plan/job-work-prs */
+export interface JobWorkPR {
+  pr_id: number;
+  location: string | null;
+  date: string | null;
+  is_approved: boolean;
+  is_reviewed: boolean;
+  already_linked: boolean;
+  items: JobWorkPRItem[];
 }
