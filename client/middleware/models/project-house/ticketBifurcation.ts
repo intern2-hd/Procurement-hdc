@@ -33,6 +33,14 @@ export type TicketBifurcation = {
     sent_qty?: number;
     completion_qty?: number;
     bin?: string | null;
+    product_tally_voucher_no?: string | null;
+    completion_history?: Array<{
+      qty: number;
+      delta?: number;
+      updated_at?: string;
+      updated_by_email?: string;
+      tally_voucher_no?: string;
+    }>;
   }[];
   start_date: string;
   completion_date?: string;

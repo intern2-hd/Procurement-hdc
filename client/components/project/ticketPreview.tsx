@@ -17,6 +17,8 @@ import {
   Calendar,
   PlusCircle,
   X,
+  Lock,
+  Unlock,
 } from "lucide-react";
 import { formatDistanceToNow } from "date-fns";
 import {
@@ -63,6 +65,7 @@ interface SkuCompletionQty {
   bin?: string;
   sent_qty?: number;
   received_qty?: number; // NEW
+  product_tally_voucher_no?: string | null;
   // is_final?: boolean;
 }
 
@@ -663,6 +666,8 @@ export default function TicketPreview({
           qty: s.completion_qty || 0,
           sent_qty: s.sent_qty || 0,
           bin: s.bin ?? "",
+          product_tally_voucher_no: s.product_tally_voucher_no,
+          completion_history: s.completion_history,
         }),
       );
 
@@ -775,31 +780,6 @@ export default function TicketPreview({
       await saveBundleReceivedQty(pendingBundleQtyPayload, overrides);
     } finally {
       setBundleQtyMissingBinSubmitting(false);
-    }
-  };
-
-  const handleUnlockBundleQty = async () => {
-    if (!selectedCompletionTicketId || isUnlocking) return;
-    try {
-      setIsUnlocking(true);
-      await TicketServices.unlockAssemblingBundleQty(selectedCompletionTicketId);
-
-      setStatusTickets((prev) =>
-        prev.map((t) =>
-          t.project_id === selectedCompletionTicketId
-            ? { ...t, is_locked: false }
-            : t,
-        ),
-      );
-
-      toast.success(`🔓 Ticket #${selectedCompletionTicketId} unlocked`);
-      setCompletionDialogOpen(false);
-    } catch (error: any) {
-      const backendData = error?.response?.data || error?.body || null;
-      const inner = backendData?.data || backendData;
-      toast.error(inner?.message || "Failed to unlock ticket");
-    } finally {
-      setIsUnlocking(false);
     }
   };
 
@@ -960,7 +940,10 @@ export default function TicketPreview({
     }
   };
 
-  const handleUnlockCompletionTicket = async () => {
+  const handleUnlockCompletionTicket = async (payload?: {
+    sku_vouchers?: Array<{ sku_id: number; tally_voucher_no: string }>;
+    tally_voucher_no?: string;
+  }) => {
     if (!selectedCompletionTicketId) return;
     if (isUnlocking) return;
 
@@ -968,7 +951,62 @@ export default function TicketPreview({
       (t) => t.project_id === selectedCompletionTicketId,
     );
     if (assemblingTicket?.ticket_type === "Assembling") {
-      return handleUnlockBundleQty();
+      try {
+        setIsUnlocking(true);
+        const res = await TicketServices.unlockAssemblingBundleQty(
+          selectedCompletionTicketId,
+          payload,
+        );
+        const updatedSkus = res?.data?.skus || [];
+        const isCompleted = res?.data?.status === "Completed";
+
+        setStatusTickets((prev) =>
+          prev.map((t) => {
+            if (t.project_id !== selectedCompletionTicketId) return t;
+
+            return {
+              ...t,
+              is_locked: false,
+              status: isCompleted ? "Completed" : t.status,
+              completion_date: isCompleted
+                ? new Date().toISOString()
+                : t.completion_date,
+              skus: t.skus.map((sku) => {
+                const match = updatedSkus.find(
+                  (u: any) => u.sku_id === sku.sku_id,
+                );
+                if (match) {
+                  return {
+                    ...sku,
+                    sent_qty: 0,
+                    product_tally_voucher_no:
+                      match.product_tally_voucher_no ||
+                      sku.product_tally_voucher_no,
+                  };
+                }
+                return {
+                  ...sku,
+                  sent_qty: 0,
+                };
+              }),
+            };
+          }),
+        );
+
+        toast.success(
+          isCompleted
+            ? `🎉 Ticket #${selectedCompletionTicketId} unlocked & marked Completed!`
+            : `🔓 Ticket #${selectedCompletionTicketId} unlocked & vouchers saved! Ready for next round.`,
+        );
+        setCompletionDialogOpen(false);
+      } catch (error: any) {
+        const backendData = error?.response?.data || error?.body || null;
+        const inner = backendData?.data || backendData;
+        toast.error(inner?.message || "Failed to unlock ticket");
+      } finally {
+        setIsUnlocking(false);
+      }
+      return;
     }
 
     try {
@@ -2069,9 +2107,19 @@ export default function TicketPreview({
                               <span className="text-gray-700 dark:text-gray-200 truncate">
                                 {skuLookup(s.sku_id)}
                               </span>
-                              <span className="text-purple-700 dark:text-purple-300 font-bold">
-                                {s.completion_qty}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-shrink-0">
+                                <span className="text-purple-700 dark:text-purple-300 font-bold">
+                                  {s.completion_qty}
+                                </span>
+                                {s.product_tally_voucher_no && (
+                                  <span
+                                    className="text-[10px] font-mono px-1 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-semibold"
+                                    title={`Product Voucher: ${s.product_tally_voucher_no}`}
+                                  >
+                                    {s.product_tally_voucher_no}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           ))}
 
@@ -2093,6 +2141,7 @@ export default function TicketPreview({
                                   sku_id: s.sku_id,
                                   qty: s.completion_qty || 0,
                                   assigned_qty: s.assigned_qty || 0,
+                                  product_tally_voucher_no: s.product_tally_voucher_no,
                                 }));
 
                               setViewCompletionSkus(completed);
@@ -2118,6 +2167,11 @@ export default function TicketPreview({
                           className="flex items-center gap-1 text-purple-600 hover:text-purple-500 transition-all duration-150 text-xs font-medium self-start mt-1"
                         >
                           <Pencil size={14} /> Add Completion Qty
+                          {ticket.is_locked && (
+                            <span className="ml-1 inline-flex items-center gap-0.5 text-[10px] text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800 font-semibold">
+                              <Lock size={10} /> Locked
+                            </span>
+                          )}
                         </button>
                       </div>
                     </td>
@@ -2798,9 +2852,16 @@ export default function TicketPreview({
                       </span>
                     </div>
 
-                    <span className="text-purple-700 dark:text-purple-300 font-semibold">
-                      Qty: {s.qty}
-                    </span>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      {s.product_tally_voucher_no && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 dark:bg-purple-900/50 dark:text-purple-200 border border-purple-200 dark:border-purple-800 font-semibold">
+                          Voucher: {s.product_tally_voucher_no}
+                        </span>
+                      )}
+                      <span className="text-purple-700 dark:text-purple-300 font-semibold">
+                        Qty: {s.qty}
+                      </span>
+                    </div>
                   </div>
                 );
               })}

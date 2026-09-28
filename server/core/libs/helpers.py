@@ -828,20 +828,13 @@ def send_packaging_stock_journal_email(
 # Recipients are placeholders; update to real distribution lists.
 # ---------------------------------------------------------------------------
 
-# ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
-# ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-# ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
-# ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
-# ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
-# ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
-
-
-ASSEMBLING_VINCULUM_TO = ["utsav@hairdramacompany.com"]
-ASSEMBLING_VINCULUM_CC = ["utsav@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_TO = ["utsav@hairdramacompany.com"]
-ASSEMBLING_PACKAGING_CC = ["utsav@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_TO = ["utsav@hairdramacompany.com"]
-ASSEMBLING_PRODUCTION_CC = ["utsav@hairdramacompany.com"]
+# Production distribution lists for Assembling flow:
+ASSEMBLING_VINCULUM_TO = ["nagji@hairdramacompany.com"]
+ASSEMBLING_VINCULUM_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
+ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
+ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
 
 
 def send_assembling_vinculum_email(
@@ -5964,8 +5957,12 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
         if not recipients or not tickets_data:
             return False
 
-        from datetime import datetime as _dt
-        today_str = _dt.now().strftime("%d %b %Y")
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        IST = _tz(_td(hours=5, minutes=30))
+        now_ist = _dt.now(IST)
+        today_str = now_ist.strftime("%d %b %Y")
+        today_iso = now_ist.strftime("%Y-%m-%d")
+        today_date = now_ist.date()
 
         # ── Build one "ticket card" per ticket ──────────────────────────────
         ticket_cards_html = ""
@@ -5977,15 +5974,56 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
             status       = t.get("status", "—")
             dept         = t.get("assigned_department", "—")
             owner_email  = t.get("owner_email") or "—"
+            raw_deadline = t.get("deadline_date")
             skus         = t.get("skus", [])
 
-            # Status badge colour
-            status_color = {
-                "Raised":      "#f59e0b",
-                "Accepted":    "#3b82f6",
-                "In Progress": "#8b5cf6",
-                "On Hold":     "#ef4444",
-            }.get(status, "#6b7280")
+            # Deadline evaluation
+            deadline_display = "—"
+            is_overdue = False
+            days_overdue = 0
+            is_due_today = False
+
+            if raw_deadline:
+                try:
+                    if isinstance(raw_deadline, str):
+                        dl_obj = _dt.strptime(raw_deadline[:10], "%Y-%m-%d").date()
+                    elif hasattr(raw_deadline, "date"):
+                        dl_obj = raw_deadline.date()
+                    else:
+                        dl_obj = raw_deadline
+
+                    deadline_display = dl_obj.strftime("%d %b %Y")
+                    if dl_obj < today_date:
+                        is_overdue = True
+                        days_overdue = (today_date - dl_obj).days
+                    elif dl_obj == today_date:
+                        is_due_today = True
+                except Exception:
+                    deadline_display = str(raw_deadline)
+
+            # Deadline badges and text styling
+            if is_overdue:
+                deadline_badge = f'''<span style="display:inline-block; padding:4px 10px; background-color:#fee2e2; color:#b91c1c; border:1px solid #f87171; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:0.3px; margin-right:6px;">&#9889; Overdue: {deadline_display} ({days_overdue}d ago)</span>'''
+                deadline_row_html = f'''<span style="color:#b91c1c; font-weight:700;">&#9889; Deadline: {deadline_display} ({days_overdue} day{"s" if days_overdue > 1 else ""} overdue)</span>'''
+            elif is_due_today:
+                deadline_badge = f'''<span style="display:inline-block; padding:4px 10px; background-color:#fef3c7; color:#b45309; border:1px solid #fde68a; border-radius:20px; font-size:11px; font-weight:700; letter-spacing:0.3px; margin-right:6px;">&#9200; Due Today: {deadline_display}</span>'''
+                deadline_row_html = f'''<span style="color:#b45309; font-weight:700;">&#9200; Deadline: Today ({deadline_display})</span>'''
+            elif raw_deadline:
+                deadline_badge = f'''<span style="display:inline-block; padding:4px 10px; background-color:#f1f5f9; color:#475569; border:1px solid #cbd5e1; border-radius:20px; font-size:11px; font-weight:600; margin-right:6px;">&#128197; Due: {deadline_display}</span>'''
+                deadline_row_html = f'''<span style="color:#334155; font-weight:600;">&#128197; Deadline: {deadline_display}</span>'''
+            else:
+                deadline_badge = ""
+                deadline_row_html = '<span style="color:#94a3b8;">&#128197; Deadline: —</span>'
+
+            # Status badge styles (high contrast pill)
+            status_styles = {
+                "Raised":      "background-color:#fef3c7; color:#b45309; border:1px solid #fde68a;",
+                "Accepted":    "background-color:#dbeafe; color:#1d4ed8; border:1px solid #bfdbfe;",
+                "In Progress": "background-color:#ede9fe; color:#6d28d9; border:1px solid #ddd6fe;",
+                "On Hold":     "background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca;",
+                "Completed":   "background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0;",
+            }
+            st_style = status_styles.get(status, "background-color:#f1f5f9; color:#475569; border:1px solid #cbd5e1;")
 
             # ── Build SKU rows ────────────────────────────────────────────
             sku_rows_html = ""
@@ -5994,10 +6032,19 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                 assigned_qty   = sku.get("assigned_qty", 0)
                 completion_qty = sku.get("completion_qty", 0)
                 daily          = sku.get("daily_breakdown", {})
+                today_qty      = daily.get(today_iso, 0)
 
                 # Progress percentage (cap at 100%)
                 pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
-                bar_color = "#22c55e" if pct >= 100 else ("#f59e0b" if pct >= 50 else "#3b82f6")
+                bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
+
+                # Today's completed qty badge
+                if today_qty > 0:
+                    today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
+                elif today_qty < 0:
+                    today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
+                else:
+                    today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
 
                 # Daily breakdown sub-rows sorted by date
                 daily_rows_html = ""
@@ -6008,121 +6055,181 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                         display_date = _dt.strptime(day_str, "%Y-%m-%d").strftime("%d %b %Y")
                     except Exception:
                         display_date = day_str
-                    delta_color = "#16a34a" if delta >= 0 else "#dc2626"
+
+                    is_entry_today = (day_str == today_iso)
+                    row_bg = "#f0fdf4" if is_entry_today else "#f8fafc"
+
+                    if delta > 0:
+                        badge_style = "background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0;"
+                    elif delta < 0:
+                        badge_style = "background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca;"
+                    else:
+                        badge_style = "background-color:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;"
+
+                    today_tag = ' <span style="color:#15803d; font-weight:700; font-size:10px; background:#dcfce7; padding:1px 5px; border-radius:3px; margin-left:4px;">TODAY</span>' if is_entry_today else ""
+
                     daily_rows_html += f"""
-                    <tr style="background:#f8fafc;">
-                        <td style="padding:5px 12px 5px 28px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
-                            &#128197; {display_date}
+                    <tr bgcolor="{row_bg}" style="background-color:{row_bg};">
+                        <td style="padding:7px 14px 7px 32px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
+                            <span style="color:#94a3b8; margin-right:4px;">&#128197;</span> {display_date}{today_tag}
                         </td>
-                        <td colspan="3" style="padding:5px 12px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
-                            Added: <strong style="color:{delta_color};">{sign}{delta}</strong>
+                        <td colspan="3" align="left" style="padding:7px 14px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
+                            <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.4px; color:#64748b; font-weight:600;">Added:</span>
+                            <span style="display:inline-block; margin-left:6px; padding:2px 8px; border-radius:4px; font-size:12px; font-weight:700; {badge_style}">
+                                {sign}{delta} pcs
+                            </span>
                         </td>
                     </tr>"""
 
                 sku_rows_html += f"""
-                <tr>
-                    <td style="padding:10px 12px; font-weight:600; color:#1e293b; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                <tr bgcolor="#ffffff" style="background-color:#ffffff;">
+                    <td style="padding:12px 14px; font-weight:700; color:#0f172a; border-bottom:1px solid #e2e8f0; font-size:13px; font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;">
                         {sku_code}
                     </td>
-                    <td style="padding:10px 12px; text-align:center; color:#475569; border-bottom:1px solid #e2e8f0; font-size:13px;">
-                        {assigned_qty}
+                    <td align="center" style="padding:12px 14px; text-align:center; color:#334155; font-weight:600; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                        {assigned_qty:,}
                     </td>
-                    <td style="padding:10px 12px; text-align:center; border-bottom:1px solid #e2e8f0;">
-                        <strong style="font-size:14px; color:{bar_color};">{completion_qty}</strong>
-                        <div style="margin-top:5px; background:#e2e8f0; border-radius:4px; height:6px; max-width:120px;">
-                            <div style="height:6px; width:{pct}%; background:{bar_color}; border-radius:4px;"></div>
+                    <td align="center" style="padding:12px 14px; text-align:center; border-bottom:1px solid #e2e8f0; font-size:13px;">
+                        <div>
+                            <strong style="font-size:15px; color:{bar_color};">{completion_qty:,}</strong>
+                            <span style="color:#94a3b8; font-size:11px; font-weight:500;"> / {assigned_qty:,}</span>
+                        </div>
+                        <div style="margin-top:4px;">
+                            {today_badge}
                         </div>
                     </td>
-                    <td style="padding:10px 12px; text-align:center; color:#64748b; border-bottom:1px solid #e2e8f0; font-size:12px; font-weight:700;">
-                        {pct}%
+                    <td align="center" style="padding:12px 14px; text-align:center; border-bottom:1px solid #e2e8f0;">
+                        <div style="display:inline-block; vertical-align:middle;">
+                            <div style="background-color:#e2e8f0; border-radius:6px; height:8px; width:75px; display:inline-block; vertical-align:middle; overflow:hidden;">
+                                <div style="height:8px; width:{pct}%; background-color:{bar_color}; border-radius:6px;"></div>
+                            </div>
+                            <span style="display:inline-block; vertical-align:middle; margin-left:6px; font-size:12px; font-weight:700; color:{bar_color}; min-width:32px; text-align:right;">
+                                {pct}%
+                            </span>
+                        </div>
                     </td>
                 </tr>
                 {daily_rows_html}"""
 
             ticket_cards_html += f"""
-            <div style="margin-bottom:28px; border:1px solid #e2e8f0; border-radius:12px; overflow:hidden; box-shadow:0 1px 4px rgba(0,0,0,0.06);">
-
-                <!-- Ticket Header -->
-                <div style="background:linear-gradient(135deg,#1e293b 0%,#334155 100%); padding:14px 18px;">
-                    <table style="width:100%; border-collapse:collapse;">
-                        <tr>
-                            <td>
-                                <span style="font-size:11px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.5px;">Ticket</span>
-                                <div style="margin-top:2px; font-size:15px; color:#f8fafc; font-weight:700;">
-                                    #{ticket_id} &mdash; {ticket_name}
-                                </div>
-                            </td>
-                            <td style="text-align:right; vertical-align:top;">
-                                <span style="display:inline-block; padding:3px 10px; background:{status_color}; color:#fff; border-radius:20px; font-size:11px; font-weight:600;">
-                                    {status}
-                                </span>
-                            </td>
-                        </tr>
-                    </table>
-                    <div style="margin-top:8px; font-size:12px; color:#94a3b8;">
-                        &#127991; {ticket_type} &nbsp;|&nbsp; &#127970; {dept} &nbsp;|&nbsp; &#128100; {owner_email}
-                    </div>
-                </div>
-
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; background-color:#ffffff; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; margin-bottom:24px;">
+                <!-- Ticket Card Header -->
+                <tr>
+                    <td bgcolor="#f8fafc" style="background-color:#f8fafc; border-bottom:1px solid #e2e8f0; padding:14px 18px;">
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse;">
+                            <tr>
+                                <td style="vertical-align:middle;">
+                                    <span style="display:inline-block; background-color:#e0e7ff; color:#4338ca; font-weight:800; font-size:13px; padding:3px 8px; border-radius:6px; letter-spacing:0.5px; border:1px solid #c7d2fe;">#{ticket_id}</span>
+                                    <span style="color:#0f172a; font-size:15px; font-weight:800; margin-left:8px; vertical-align:middle;">{ticket_name}</span>
+                                </td>
+                                <td align="right" style="vertical-align:middle; text-align:right; white-space:nowrap;">
+                                    {deadline_badge}
+                                    <span style="display:inline-block; padding:4px 12px; {st_style} border-radius:20px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">
+                                        {status}
+                                    </span>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td colspan="2" style="padding-top:8px;">
+                                    <span style="font-size:12px; color:#64748b; font-weight:500;">
+                                        &#127991; <span style="color:#334155; font-weight:600;">{ticket_type}</span>
+                                        &nbsp;&nbsp;&bull;&nbsp;&nbsp;
+                                        &#127970; <span style="color:#334155; font-weight:600;">{dept}</span>
+                                        &nbsp;&nbsp;&bull;&nbsp;&nbsp;
+                                        &#128100; <span style="color:#334155;">{owner_email}</span>
+                                        &nbsp;&nbsp;&bull;&nbsp;&nbsp;
+                                        {deadline_row_html}
+                                    </span>
+                                </td>
+                            </tr>
+                        </table>
+                    </td>
+                </tr>
                 <!-- SKU Table -->
-                <table style="width:100%; border-collapse:collapse; font-family:sans-serif; font-size:13px;">
-                    <thead>
-                        <tr style="background:#f1f5f9;">
-                            <th style="padding:9px 12px; text-align:left; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">SKU</th>
-                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Assigned Qty</th>
-                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Completed (Cumulative)</th>
-                            <th style="padding:9px 12px; text-align:center; color:#475569; font-weight:600; border-bottom:2px solid #e2e8f0;">Progress</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {sku_rows_html}
-                    </tbody>
-                </table>
-            </div>"""
+                <tr>
+                    <td style="padding:0;">
+                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; font-size:13px;">
+                            <thead>
+                                <tr bgcolor="#f1f5f9" style="background-color:#f1f5f9;">
+                                    <th align="left" style="padding:10px 14px; text-align:left; color:#475569; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #e2e8f0;">SKU</th>
+                                    <th align="center" style="padding:10px 14px; text-align:center; color:#475569; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #e2e8f0;">Target Qty</th>
+                                    <th align="center" style="padding:10px 14px; text-align:center; color:#475569; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #e2e8f0;">Completed (Total & Today)</th>
+                                    <th align="center" style="padding:10px 14px; text-align:center; color:#475569; font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:0.5px; border-bottom:2px solid #e2e8f0; width:130px;">Progress</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {sku_rows_html}
+                            </tbody>
+                        </table>
+                    </td>
+                </tr>
+            </table>"""
 
         # ── Full email HTML ────────────────────────────────────────────────
-        html_body = f"""<!DOCTYPE html>
-<html lang="en">
+        html_body = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
 <head>
-<meta charset="UTF-8"/>
+<meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>Daily Completion Progress Report</title>
 </head>
-<body style="margin:0; padding:0; background:#f0f4f8; font-family:'Segoe UI',Arial,sans-serif;">
+<body style="margin:0; padding:0; background-color:#f1f5f9; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
 
-<div style="max-width:720px; margin:32px auto; background:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 4px 24px rgba(0,0,0,0.10);">
+<table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" bgcolor="#f1f5f9" style="background-color:#f1f5f9; table-layout:fixed; width:100%;">
+  <tr>
+    <td align="center" style="padding:28px 12px;">
 
-    <!-- Top Banner -->
-    <div style="background:linear-gradient(135deg,#0f172a 0%,#1e3a5f 50%,#0f172a 100%); padding:28px 32px; text-align:center;">
-        <p style="margin:0 0 4px; font-size:12px; color:#94a3b8; text-transform:uppercase; letter-spacing:2px;">Hair Drama Company</p>
-        <h1 style="margin:0; font-size:22px; color:#f8fafc; font-weight:800; letter-spacing:-0.3px;">
-            &#128202; Daily Completion Progress Report
-        </h1>
-        <p style="margin:8px 0 0; font-size:13px; color:#94a3b8;">{today_str}</p>
-    </div>
+      <!-- Main Container Card -->
+      <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width:680px; width:100%; background-color:#ffffff; border-radius:12px; overflow:hidden; box-shadow:0 4px 16px rgba(15,23,42,0.08); border:1px solid #e2e8f0;">
 
-    <!-- Body -->
-    <div style="padding:28px 28px 8px;">
-        <p style="margin:0 0 20px; font-size:14px; color:#475569; line-height:1.6;">
-            Below is the <strong>cumulative SKU completion progress</strong> for all active tickets
-            that have at least one completion entry recorded. Each SKU shows a
-            day-by-day breakdown of how much qty was added.
-        </p>
+        <!-- Top Hero Header (Solid Dark Navy with explicit bgcolor) -->
+        <tr>
+          <td bgcolor="#0f172a" style="background-color:#0f172a; color:#ffffff; padding:28px 24px; text-align:center;">
+            <div style="font-size:11px; font-weight:700; color:#93c5fd; text-transform:uppercase; letter-spacing:2px; margin-bottom:6px;">
+              HAIR DRAMA COMPANY
+            </div>
+            <h1 style="margin:0; font-size:22px; font-weight:800; color:#ffffff !important; line-height:1.3; letter-spacing:-0.3px;">
+              &#128202; Daily Completion Progress Report
+            </h1>
+            <div style="margin-top:10px;">
+              <span style="display:inline-block; background-color:#1e293b; color:#cbd5e1; border:1px solid #334155; padding:4px 14px; border-radius:20px; font-size:12px; font-weight:600;">
+                &#128197; {today_str}
+              </span>
+            </div>
+          </td>
+        </tr>
 
-        {ticket_cards_html}
-    </div>
+        <!-- Intro Content -->
+        <tr>
+          <td style="padding:24px 24px 8px; background-color:#ffffff;">
+            <p style="margin:0 0 20px; font-size:14px; color:#475569; line-height:1.6;">
+              Below is the <strong>cumulative SKU completion progress</strong> for all active tickets that have at least one completion entry recorded. Each SKU provides a day-by-day breakdown of quantity added.
+            </p>
 
-    <!-- Footer -->
-    <div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:18px 28px; text-align:center;">
-        <p style="margin:0; font-size:12px; color:#94a3b8;">
-            This is an automated daily report from the
-            <strong style="color:#64748b;">HDC Procurement System</strong>.<br/>
-            To manage tickets, visit
-            <a href="https://procure.hairdrama.in/project-house/Tickets"
-               style="color:#3b82f6; text-decoration:none;">procure.hairdrama.in</a>
-        </p>
-    </div>
-</div>
+            {ticket_cards_html}
+
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td bgcolor="#f8fafc" style="background-color:#f8fafc; border-top:1px solid #e2e8f0; padding:22px 24px; text-align:center;">
+            <p style="margin:0; font-size:12px; color:#64748b; line-height:1.5;">
+              This is an automated daily report from the <strong style="color:#0f172a;">HDC Procurement System</strong>.
+            </p>
+            <div style="margin-top:12px;">
+              <a href="https://procure.hairdrama.in/project-house/Tickets"
+                 style="display:inline-block; background-color:#2563eb; color:#ffffff !important; font-size:12px; font-weight:600; padding:8px 18px; border-radius:6px; text-decoration:none;">
+                View All Tickets &rarr;
+              </a>
+            </div>
+          </td>
+        </tr>
+
+      </table>
+    </td>
+  </tr>
+</table>
 
 </body>
 </html>"""
