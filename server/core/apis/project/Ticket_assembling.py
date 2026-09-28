@@ -70,7 +70,7 @@ ASSEMBLING_UNLOCK_USER_IDS = (6, 12)
 # Set to False -> PRODUCTION MODE. Sends to official team lists and adds
 #                 ticket owner, requester, and actor to CC.
 # ==============================================================================
-ASSEMBLING_TEST_EMAIL_MODE = True
+ASSEMBLING_TEST_EMAIL_MODE = False
 ASSEMBLING_TEST_EMAIL = "utsav@hairdramacompany.com"
 
 
