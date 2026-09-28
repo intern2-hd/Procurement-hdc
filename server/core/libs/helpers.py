@@ -6253,3 +6253,398 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
     except Exception as e:
         print(f"Completion progress summary email FAILED: {e}")
         return False
+
+
+# ---------------------------------------------------------------------------
+# Warehouse Ticket – SKU Stock-Shortage Email
+# ---------------------------------------------------------------------------
+
+WAREHOUSE_TICKET_SKU_RECIPIENT = "bhavin.solanki@hairdramacompany.com"
+
+
+def _build_warehouse_ticket_sku_email_html(
+    ticket_id: int,
+    ticket_name: str,
+    deadline,
+    short_stock_items: list,
+) -> str:
+    """
+    Builds an HTML email body for the Warehouse Ticket SKU stock-shortage
+    notification.
+
+    short_stock_items: list of dicts with keys:
+        - sku_code     : str        – product SKU / code
+        - sku_name     : str        – product name
+        - is_bundle    : bool       – whether the parent product is a bundle
+        - component    : str | None – component SKU code (bundles only)
+        - required_qty : int/float  – shortfall deficit (requested − available)
+    """
+
+    deadline_str = str(deadline) if deadline else "N/A"
+
+    if not short_stock_items:
+        shortage_rows = """
+            <tr>
+              <td colspan="5"
+                  style="text-align:center; padding:16px; color:#6b7280; font-style:italic;">
+                All SKUs have sufficient stock.
+              </td>
+            </tr>"""
+    else:
+        rows = []
+        for item in short_stock_items:
+            sku_code = item.get("sku_code", "—")
+            sku_name = item.get("sku_name", "—")
+            required_qty = item.get("required_qty", 0)
+            is_bundle = item.get("is_bundle", False)
+            component = item.get("component", None)
+
+            badge = (
+                '<span style="background:#fef3c7;color:#92400e;font-size:11px;'
+                'padding:2px 6px;border-radius:4px;font-weight:600;">Bundle</span>'
+                if is_bundle
+                else '<span style="background:#e0f2fe;color:#0369a1;font-size:11px;'
+                'padding:2px 6px;border-radius:4px;font-weight:600;">Single</span>'
+            )
+
+            component_cell = (
+                f'<td style="padding:10px 12px; border-bottom:1px solid #e5e7eb; '
+                f'font-size:13px; color:#374151;">{component or "—"}</td>'
+            )
+
+            rows.append(
+                f"""<tr>
+              <td style="padding:10px 12px; border-bottom:1px solid #e5e7eb; font-size:13px; color:#374151;">{sku_code}</td>
+              <td style="padding:10px 12px; border-bottom:1px solid #e5e7eb; font-size:13px; color:#374151;">{sku_name}</td>
+              <td style="padding:10px 12px; border-bottom:1px solid #e5e7eb; font-size:13px; text-align:center;">{badge}</td>
+              {component_cell}
+              <td style="padding:10px 12px; border-bottom:1px solid #e5e7eb; font-size:13px; font-weight:700; color:#dc2626; text-align:center;">{required_qty}</td>
+            </tr>"""
+            )
+        shortage_rows = "\n".join(rows)
+
+    alert_block = (
+        ""
+        if not short_stock_items
+        else f"""
+        <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:6px;
+                    padding:12px 16px; margin-bottom:20px;">
+          <p style="margin:0; color:#b91c1c; font-size:14px; font-weight:600;">
+            ⚠️ {len(short_stock_items)} SKU(s) have insufficient stock for this ticket.
+          </p>
+        </div>"""
+    )
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Warehouse Ticket – SKU Stock Alert</title>
+</head>
+<body style="margin:0; padding:0; font-family:Arial, sans-serif; background:#f3f4f6;">
+<table width="100%" cellpadding="0" cellspacing="0"
+       style="background:#f3f4f6; padding:30px 0;">
+  <tr>
+    <td align="center">
+      <table width="620" cellpadding="0" cellspacing="0"
+             style="background:#ffffff; border-radius:10px;
+                    box-shadow:0 2px 8px rgba(0,0,0,0.08); overflow:hidden;">
+
+        <!-- Header -->
+        <tr>
+          <td style="background:linear-gradient(135deg,#1d4ed8,#2563eb);
+                     padding:24px 28px;">
+            <h1 style="margin:0; color:#ffffff; font-size:20px; font-weight:700;">
+              📦 Warehouse Ticket – SKU Stock Alert
+            </h1>
+            <p style="margin:6px 0 0; color:#bfdbfe; font-size:13px;">
+              SKUs were saved on ticket #{ticket_id}. Stock shortage details below.
+            </p>
+          </td>
+        </tr>
+
+        <!-- Ticket Details -->
+        <tr>
+          <td style="padding:24px 28px 8px;">
+            {alert_block}
+            <table cellpadding="0" cellspacing="0"
+                   style="width:100%; border:1px solid #e5e7eb; border-radius:6px;
+                          background:#f9fafb; margin-bottom:20px;">
+              <tr>
+                <td style="padding:12px 16px; font-size:13px; color:#6b7280;
+                           border-bottom:1px solid #e5e7eb; width:35%;">
+                  <strong>Ticket ID</strong>
+                </td>
+                <td style="padding:12px 16px; font-size:14px; color:#111827;
+                           border-bottom:1px solid #e5e7eb; font-weight:600;">
+                  #{ticket_id}
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:12px 16px; font-size:13px; color:#6b7280;
+                           border-bottom:1px solid #e5e7eb;">
+                  <strong>Ticket Name</strong>
+                </td>
+                <td style="padding:12px 16px; font-size:14px; color:#111827;
+                           border-bottom:1px solid #e5e7eb;">
+                  {ticket_name or "N/A"}
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:12px 16px; font-size:13px; color:#6b7280;">
+                  <strong>Deadline</strong>
+                </td>
+                <td style="padding:12px 16px; font-size:14px; color:#111827;">
+                  {deadline_str}
+                </td>
+              </tr>
+            </table>
+
+            <!-- SKU Table -->
+            <h3 style="color:#1e3a8a; font-size:15px; margin:0 0 10px;">
+              SKU Stock Status
+            </h3>
+            <table cellpadding="0" cellspacing="0"
+                   style="width:100%; border:1px solid #e5e7eb; border-radius:6px;
+                          border-collapse:collapse; font-size:13px;">
+              <thead>
+                <tr style="background:#eff6ff;">
+                  <th style="padding:10px 12px; text-align:left; font-size:12px;
+                             font-weight:700; color:#1d4ed8;
+                             border-bottom:2px solid #bfdbfe;">SKU Code</th>
+                  <th style="padding:10px 12px; text-align:left; font-size:12px;
+                             font-weight:700; color:#1d4ed8;
+                             border-bottom:2px solid #bfdbfe;">SKU Name</th>
+                  <th style="padding:10px 12px; text-align:center; font-size:12px;
+                             font-weight:700; color:#1d4ed8;
+                             border-bottom:2px solid #bfdbfe;">Type</th>
+                  <th style="padding:10px 12px; text-align:left; font-size:12px;
+                             font-weight:700; color:#1d4ed8;
+                             border-bottom:2px solid #bfdbfe;">Component SKU</th>
+                  <th style="padding:10px 12px; text-align:center; font-size:12px;
+                             font-weight:700; color:#dc2626;
+                             border-bottom:2px solid #bfdbfe;">Required Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shortage_rows}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="padding:20px 28px; border-top:1px solid #e5e7eb;
+                     background:#f9fafb; text-align:center;">
+            <p style="margin:0; font-size:11px; color:#9ca3af;">
+              This is an automated notification from the HairDrama Internal System.
+              &nbsp;|&nbsp; Tech Team – HDC
+            </p>
+          </td>
+        </tr>
+
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>"""
+
+
+def send_warehouse_ticket_sku_email(
+    ticket_id: int,
+    ticket_name: str,
+    deadline,
+    short_stock_items: list,
+) -> None:
+    """
+    Sends an HTML stock-shortage notification email asynchronously when SKUs
+    are saved on a Warehouse Ticket.  Only fires when short_stock_items is
+    non-empty.
+
+    After the email is sent, renders the same HTML to a JPEG (saved in
+    server/upload/) and sends it to WhatsApp via OpenWA:
+        - Phone : +919106581212
+        - Chat ID: 40145143247025@lid
+
+    short_stock_items: list of dicts (see _build_warehouse_ticket_sku_email_html).
+    """
+    # WhatsApp target (fixed per project spec)
+    _WA_CHAT_ID = "40145143247025@lid"
+    _WA_PHONE   = "+919106581212"
+    # ── WhatsApp target (fixed per project spec) ───────────────────────────
+
+    app = current_app._get_current_object()
+
+    def _html_to_jpeg(html_body: str) -> dict | None:
+        """
+        Renders *html_body* to a JPEG using the same imgkit/Pillow pipeline
+        as save_procurement_report_screenshot().
+
+        Returns {"path": str, "public_url": str} on success, None on failure.
+        """
+        import uuid
+        import shutil
+        import logging
+        import imgkit
+        from PIL import Image
+
+        # ── wkhtmltoimage binary ─────────────────────────────────────────────
+        wkhtmltoimage_bin = (
+            os.getenv("WKHTMLTOIMAGE_PATH")
+            or shutil.which("wkhtmltoimage")
+            or "/usr/bin/wkhtmltoimage"
+        )
+        config = (
+            imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+            if wkhtmltoimage_bin
+            and (
+                os.path.exists(wkhtmltoimage_bin)
+                or shutil.which(wkhtmltoimage_bin)
+            )
+            else None
+        )
+
+        options = {
+            "format": "png",
+            "width": 750,
+            "quiet": "",
+            "enable-local-file-access": "",
+        }
+
+        # ── Save into server/upload/ ─────────────────────────────────────────
+        upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+        os.makedirs(upload_dir, exist_ok=True)
+
+        token        = uuid.uuid4().hex
+        png_filename = f"wh_ticket_sku_{token}.png"
+        jpeg_filename = f"wh_ticket_sku_{token}.jpeg"
+        png_path     = os.path.abspath(os.path.join(upload_dir, png_filename))
+        jpeg_path    = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
+
+        try:
+            imgkit.from_string(html_body, png_path, options=options, config=config)
+
+            with Image.open(png_path) as img:
+                rgb_img = img.convert("RGB")
+                rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+
+            try:
+                if os.path.exists(png_path):
+                    os.remove(png_path)
+            except OSError:
+                pass
+
+            file_size = os.path.getsize(jpeg_path)
+            if file_size < 1000:
+                logging.warning(
+                    f"[WH-Ticket-SKU] Screenshot suspiciously small "
+                    f"({file_size} bytes) — wkhtmltoimage may have failed silently."
+                )
+
+        except Exception as exc:
+            for p in (png_path, jpeg_path):
+                try:
+                    if os.path.exists(p):
+                        os.remove(p)
+                except OSError:
+                    pass
+            logging.error(f"[WH-Ticket-SKU] imgkit/Pillow failed: {exc}")
+            return None
+
+        # ── Build public URL ─────────────────────────────────────────────────
+        base_url = "https://hairdrama-internal-pbdh.onrender.com"
+        public_url = f"{base_url}/upload/{jpeg_filename}"
+
+        logging.info(f"[WH-Ticket-SKU] Screenshot saved → {public_url}")
+
+        # Auto-delete after 300 s (gives OpenWA enough time to download)
+        delete_file_later(jpeg_path, delay=300)
+
+        return {"path": jpeg_path, "public_url": public_url}
+
+    def _task():
+        with app.app_context():
+            # ── 1. Build HTML body ───────────────────────────────────────────
+            html_body = _build_warehouse_ticket_sku_email_html(
+                ticket_id=ticket_id,
+                ticket_name=ticket_name,
+                deadline=deadline,
+                short_stock_items=short_stock_items,
+            )
+
+            # ── 2. Send email ────────────────────────────────────────────────
+            try:
+                mail = setup_mail()
+                subject = (
+                    f"⚠️ Stock Alert – Ticket #{ticket_id} SKUs Updated"
+                    if short_stock_items
+                    else f"✅ Ticket #{ticket_id} SKUs Updated"
+                )
+                msg = Message(
+                    subject=subject,
+                    recipients=[WAREHOUSE_TICKET_SKU_RECIPIENT],
+                    html=html_body,
+                    sender=os.getenv("MAIL_DEFAULT_SENDER"),
+                )
+                with mail.connect() as conn:
+                    conn.send(msg)
+                print(
+                    f"✅ Warehouse ticket SKU email sent for ticket #{ticket_id} "
+                    f"to {WAREHOUSE_TICKET_SKU_RECIPIENT}"
+                )
+            except Exception as exc:
+                print(
+                    f"❌ Warehouse ticket SKU email FAILED for ticket #{ticket_id}: {exc}"
+                )
+
+            # ── 3. Render HTML → JPEG ────────────────────────────────────────
+            try:
+                result = _html_to_jpeg(html_body)
+                if not result:
+                    print(
+                        f"[WH-Ticket-SKU] Screenshot generation failed for ticket #{ticket_id} — skipping WhatsApp send."
+                    )
+                    return
+
+                # ── 4. Send screenshot via OpenWA ────────────────────────────
+                from core.libs.openwa import send_image_to_whatsapp
+
+                shortage_note = (
+                    f"⚠️ *{len(short_stock_items)} SKU(s)* have insufficient stock."
+                    if short_stock_items
+                    else "✅ All SKUs have sufficient stock."
+                )
+                caption = (
+                    f"📦 *Warehouse Ticket #{ticket_id}* – SKU Stock Alert\n"
+                    f"*Name:* {ticket_name or 'N/A'}\n"
+                    f"*Deadline:* {deadline or 'N/A'}\n"
+                    f"{shortage_note}"
+                )
+
+                success = send_image_to_whatsapp(
+                    image_url=result["public_url"],
+                    caption=caption,
+                    targets=[_WA_CHAT_ID],
+                )
+
+                if success:
+                    print(
+                        f"✅ WhatsApp screenshot sent for ticket #{ticket_id} "
+                        f"to {_WA_PHONE} ({_WA_CHAT_ID})"
+                    )
+                else:
+                    print(
+                        f"❌ WhatsApp screenshot send FAILED for ticket #{ticket_id} "
+                        f"to {_WA_PHONE} ({_WA_CHAT_ID})"
+                    )
+
+            except Exception as exc:
+                print(
+                    f"❌ WhatsApp screenshot step FAILED for ticket #{ticket_id}: {exc}"
+                )
+
+    thread = threading.Thread(target=_task, daemon=True)
+    thread.start()
