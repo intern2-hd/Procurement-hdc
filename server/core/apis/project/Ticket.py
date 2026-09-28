@@ -45,6 +45,7 @@ from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
 from core.libs.production_lead_time_service import complete_mfg_ticket_link
 from sqlalchemy.orm import selectinload, contains_eager, aliased
+from sqlalchemy.orm.attributes import flag_modified
 from core.models.product.bombing import ProductBombing
 
 
@@ -325,7 +326,7 @@ def ticket_creation(user_id, user_role):
                 parent_id=parent_id,
                 remarks=remarks,
                 assigned_department=assigned_department,
-                location=data.get("location"),
+                location=clean_val("location", default="Ahmedabad") or "Ahmedabad",
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
@@ -468,7 +469,7 @@ def ticket_creation(user_id, user_role):
             )
             db.session.add(notification)
             ticket.add_log(
-                f"Ticket created — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}",
+                f"Ticket created — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}, Location: {ticket.location or 'Ahmedabad'}",
                 creator_email,
             )
 
@@ -698,6 +699,7 @@ def list_all(user_id, user_role):
                         "sent_qty": s.sent_qty or 0,
                         "completion_qty": s.completion_qty or 0,
                         "bin": s.sku.bin if s.sku else None,
+                        "product_tally_voucher_no": s.product_tally_voucher_no,
                     }
                     for s in t.skus
                 ],
@@ -1180,6 +1182,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
                 "sent_qty": ts.sent_qty or 0,
                 "sent_history": ts.sent_history,
                 "completion_history": ts.completion_history,
+                "product_tally_voucher_no": ts.product_tally_voucher_no,
                 "bin": ts.sku.bin if ts.sku else None,
             }
             skus_list.append(sku_data)
@@ -1222,6 +1225,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "start_date": ticket.start_date,
             "completion_date": ticket.completion_date,
             "activity_log": ticket.activity_log,
+            "location": ticket.location or "Ahmedabad",
             "skus": skus_list,
             "completion_skus": completion_list,
         }
@@ -1314,6 +1318,7 @@ def get_all_sub_tickets(user_id, user_role):
                         "uom": s.uom,
                         "completion_qty": s.completion_qty or 0,
                         "sent_qty": s.sent_qty or 0,
+                        "product_tally_voucher_no": s.product_tally_voucher_no,
                     }
                     for s in t.skus
                 ],
@@ -2062,6 +2067,25 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     )
                     # Force SQLALchemy to detect the change on mutable types (JSON)
                     ticket_sku_item.completion_history = list(history)
+                    flag_modified(ticket_sku_item, "completion_history")
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
 
                     # Track for activity log
                     sku_product = db.session.get(Product, sku_id)
@@ -2686,6 +2710,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                         "uom": ts.uom,
                         "completion_qty": ts.completion_qty or 0,
                         "sent_qty": ts.sent_qty or 0,
+                        "product_tally_voucher_no": ts.product_tally_voucher_no,
                     }
                     for ts in t.skus
                 ],
@@ -2760,6 +2785,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "uom": ts.uom,
                     "completion_qty": ts.completion_qty or 0,
                     "sent_qty": ts.sent_qty or 0,
+                    "product_tally_voucher_no": ts.product_tally_voucher_no,
                 }
             )
 
@@ -4497,6 +4523,21 @@ def cron_completion_progress_summary():
 
                     daily_map[day_str] = daily_map.get(day_str, 0) + delta
 
+                # Reconcile if ts.completion_qty is greater than sum of deltas
+                actual_comp = ts.completion_qty or 0
+                history_sum = sum(daily_map.values())
+                if actual_comp > history_sum:
+                    unaccounted = actual_comp - history_sum
+                    if ts.completion_qty_added_at:
+                        c_date = (
+                            ts.completion_qty_added_at.strftime("%Y-%m-%d")
+                            if hasattr(ts.completion_qty_added_at, "strftime")
+                            else str(ts.completion_qty_added_at)[:10]
+                        )
+                    else:
+                        c_date = helpers.get_today_date()
+                    daily_map[c_date] = daily_map.get(c_date, 0) + unaccounted
+
                 product = db.session.get(Product, ts.sku_id)
                 sku_code = product.sku if product else f"SKU#{ts.sku_id}"
 
@@ -4516,6 +4557,14 @@ def cron_completion_progress_summary():
             owner     = db.session.get(User, ticket.owner_id)     if ticket.owner_id     else None
             requester = db.session.get(User, ticket.requester_id) if ticket.requester_id else None
 
+            # Effective deadline: revised_deadline takes priority over deadline_date
+            effective_deadline = ticket.revised_deadline or ticket.deadline_date
+            deadline_str = (
+                effective_deadline.strftime("%Y-%m-%d")
+                if hasattr(effective_deadline, "strftime")
+                else (str(effective_deadline)[:10] if effective_deadline else None)
+            )
+
             tickets_with_progress.append(
                 {
                     "ticket_id": ticket.project_id,
@@ -4523,6 +4572,7 @@ def cron_completion_progress_summary():
                     "ticket_type": ticket.ticket_type,
                     "status": ticket.status,
                     "assigned_department": ticket.assigned_department,
+                    "deadline_date": deadline_str,
                     "owner_email": owner.email if owner else None,
                     "requester_email": requester.email if requester else None,
                     "skus": sku_progress,
@@ -4545,7 +4595,7 @@ def cron_completion_progress_summary():
             for t in tickets_with_progress
             if t.get("requester_email")
         })
-        cc_recipients = list({"vivek.pawar@hairdramacompany.com", *requester_emails})
+        cc_recipients = list({ *requester_emails,})
 
         helpers.send_ticket_completion_summary_email(
             recipients=recipients,
