@@ -192,7 +192,13 @@ export default function TicketPreview({
     useState(false);
   const [pendingBundleQtyPayload, setPendingBundleQtyPayload] = useState<{
     is_final: boolean;
-    completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+    tally_voucher_no?: string;
+    completion_skus: {
+      sku_id: number;
+      qty: number;
+      received_qty: number;
+      product_tally_voucher_no?: string | null;
+    }[];
   } | null>(null);
 
   const [statusUpdating, setStatusUpdating] = useState<number | null>(null);
@@ -692,7 +698,13 @@ export default function TicketPreview({
   const saveBundleReceivedQty = async (
     payload: {
       is_final: boolean;
-      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      tally_voucher_no?: string;
+      completion_skus: {
+        sku_id: number;
+        qty: number;
+        received_qty: number;
+        product_tally_voucher_no?: string | null;
+      }[];
     },
     binOverrides?: Record<number, string>,
   ) => {
@@ -706,7 +718,12 @@ export default function TicketPreview({
       const data = res;
 
       triggerBase64Download(data.file_base64, data.filename);
-      toast.success("Bundle inventory-increase sheet sent and ticket locked.");
+      toast.success(
+        data.message ||
+          (data.is_final
+            ? "Bundle inventory-increase sheet generated. Ticket Completed."
+            : "Bundle inventory-increase sheet generated. Ticket ready for next round."),
+      );
 
       setStatusTickets((prev) =>
         prev.map((t) =>
@@ -714,6 +731,11 @@ export default function TicketPreview({
             ? {
                 ...t,
                 is_locked: data.is_locked,
+                status: data.status || (data.is_final ? "Completed" : t.status),
+                completion_date:
+                  data.status === "Completed"
+                    ? new Date().toISOString()
+                    : t.completion_date,
                 skus: t.skus.map((sku) => {
                   const updated = (data.skus || []).find(
                     (s: any) => s.sku_id === sku.sku_id,
@@ -723,6 +745,11 @@ export default function TicketPreview({
                         ...sku,
                         completion_qty: updated.completion_qty,
                         sent_qty: updated.sent_qty,
+                        product_tally_voucher_no:
+                          updated.product_tally_voucher_no ||
+                          sku.product_tally_voucher_no,
+                        completion_history:
+                          updated.completion_history || sku.completion_history,
                       }
                     : sku;
                 }),
@@ -785,6 +812,7 @@ export default function TicketPreview({
 
   const handleSaveCompletionSkus = async (payload: {
     is_final: boolean;
+    tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
   }) => {
     const assemblingTicket = statusTickets.find(
@@ -794,10 +822,12 @@ export default function TicketPreview({
     if (assemblingTicket?.ticket_type === "Assembling") {
       return saveBundleReceivedQty({
         is_final: Boolean(payload.is_final),
+        tally_voucher_no: payload.tally_voucher_no,
         completion_skus: payload.completion_skus.map((s) => ({
           sku_id: s.sku_id,
           qty: s.qty,
           received_qty: s.received_qty ?? 0,
+          product_tally_voucher_no: s.product_tally_voucher_no ?? null,
         })),
       });
     }

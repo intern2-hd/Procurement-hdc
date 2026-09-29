@@ -491,7 +491,13 @@ export class TicketServices {
     ticketId: number,
     payload: {
       is_final: boolean;
-      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      completion_skus: {
+        sku_id: number;
+        qty: number;
+        received_qty: number;
+        product_tally_voucher_no?: string | null;
+      }[];
+      tally_voucher_no?: string;
       bin_overrides?: Record<number, string>;
     },
   ): CancelablePromise<any> {

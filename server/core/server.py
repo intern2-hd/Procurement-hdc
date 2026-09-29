@@ -89,6 +89,17 @@ from core.models.product.BOMMaterial import BOMMaterial
 # new production Qc part added/
 from core.models.Worker.ProductionQc import ProductionQc, ProductionQcLine
 
+# Daily Worker Task Allocation Models
+from core.models.Project.DailyWorkerTask import (
+    WorkerWorkType,
+    DailyTask,
+    DailyTaskSku,
+    TaskWorkerGroup,
+    TaskGroupWorker,
+    TaskGroupSku,
+    DailyTaskActivityLog,
+)
+
 
 # ==============================================================================
 # 2. API ROUTES & BLUEPRINTS (Imported SECOND so they find registered models)

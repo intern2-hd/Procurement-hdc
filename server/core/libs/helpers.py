@@ -835,6 +835,13 @@ ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
 ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
+ASSEMBLING_TRANSFER_TO = ["nagji@hairdramacompany.com"]
+ASSEMBLING_TRANSFER_CC = [
+    "tulsiram.prajapat@hairdramacompany.com",
+    "bhaskar@hairdramacompany.com",
+    "inv.ahmd@hairdramacompany.com",
+    "preksha@hairdramacompany.com",
+]
 
 
 def send_assembling_vinculum_email(
@@ -1040,6 +1047,86 @@ def send_assembling_production_issue_email(
     except Exception as e:
         print(f"❌ Assembling Production issue mail failed: {e}")
         return False
+
+
+def send_assembling_material_transfer_email(
+    main_recipients, cc_recipients, ticket_id, transfer_items
+):
+    """
+    Notifies Nagji bhai to make the transfer entry in Tally from Production/Packaging Godown
+    to Production Assembling for the required components, and enter the Transfer Voucher Number in Procure.
+    transfer_items is a list of {"sku": str, "qty": int, "type": "Production Material" | "Packaging Material"}
+    """
+    try:
+        mail = setup_mail()
+
+        if not main_recipients or not transfer_items:
+            return False
+
+        subject = (
+            f"Assembling Ticket #{ticket_id} — Material Transfer to Production Assembling Required"
+        )
+
+        table_rows = "".join(
+            f"""
+            <tr>
+                <td style="padding:10px 12px;border:1px solid #cbd5e1;font-weight:600;font-family:monospace;">{item['sku']}</td>
+                <td style="padding:10px 12px;border:1px solid #cbd5e1;text-align:center;">
+                    <span style="display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;{'background-color:#e0e7ff;color:#3730a3;' if 'Packaging' in item.get('type', '') else 'background-color:#fef3c7;color:#92400e;'}">
+                        {item.get('type', 'Material')}
+                    </span>
+                </td>
+                <td style="padding:10px 12px;border:1px solid #cbd5e1;text-align:center;font-weight:bold;font-size:13px;color:#0f172a;">{item['qty']}</td>
+            </tr>
+            """
+            for item in transfer_items
+        )
+
+        html_body = f"""
+        <p>Hello Nagji bhai,</p>
+
+        <p>
+            Please make the transfer entry in <strong>Tally</strong> from <strong>Production / Packaging Godown</strong>
+            to <strong>Production Assembling</strong> for the materials listed below for <strong>Ticket #{ticket_id}</strong>,
+            and enter the corresponding <strong>Transfer Voucher Number in Procure</strong>.
+        </p>
+
+        <table style="width:100%;border-collapse:collapse;margin-top:12px;border:1px solid #cbd5e1;">
+            <tr style="background:#f1f5f9;">
+                <th style="padding:10px 12px;border:1px solid #cbd5e1;text-align:left;font-size:12px;color:#475569;">Component SKU</th>
+                <th style="padding:10px 12px;border:1px solid #cbd5e1;text-align:center;font-size:12px;color:#475569;">Material Type</th>
+                <th style="padding:10px 12px;border:1px solid #cbd5e1;text-align:center;font-size:12px;color:#475569;">Required Qty</th>
+            </tr>
+            {table_rows}
+        </table>
+
+        <p style="margin-top:16px;color:#475569;font-size:13px;">
+            After entering the transfer voucher in Tally, please record the voucher number under <strong>Ticket #{ticket_id}</strong> in Procure.
+        </p>
+
+        <p style="margin-top:20px;">
+            Regards,<br>
+            <strong>Tech Team – HDC</strong>
+        </p>
+        """
+
+        msg = Message(
+            subject=subject,
+            recipients=main_recipients,
+            cc=cc_recipients,
+            html=html_body,
+            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+        )
+
+        with mail.connect() as conn:
+            conn.send(msg)
+
+        return True
+
+    except Exception as e:
+        print(f"❌ Assembling material transfer mail to Nagji bhai failed: {e}")
+        return False
+
 
 
 def send_assembling_bundle_inventory_increase_email(
