@@ -408,7 +408,7 @@ export default function EditPRForm({
       other_job_work: jobWork?.length
         ? jobWork.map((j) => {
             const matchedSku = allSkus.find(
-              (s) => s.id === j.skuid || s.sku === j.skuid
+              (s) => String(s.id) === String(j.skuid) || s.sku === j.skuid
             );
             return {
               id: j.id,
@@ -823,7 +823,7 @@ export default function EditPRForm({
       .filter((sku: any) => sku.sku) // Ensure sku.sku is present
       .map((sku: any) => ({
         label: sku.sku, // Display label
-        value: String(sku.id || sku.skuid), // Set value as the SKU id
+        value: sku.sku, // Value as the SKU code
       }));
   }, [allSkus]);
 
@@ -836,11 +836,12 @@ export default function EditPRForm({
     [allSkus],
   );
 
-  // Sku Lookup for fast access
+  // Sku Lookup for fast access (by sku code and id)
   const skuLookup = useMemo(
     () =>
       allSkus.reduce((acc: Record<string, any>, sku: any) => {
         acc[sku.sku] = sku;
+        if (sku.id) acc[String(sku.id)] = sku;
         return acc;
       }, {}),
     [allSkus],
@@ -2158,7 +2159,7 @@ export default function EditPRForm({
                                                 },
                                               ]
                                         }
-                                        value={field.value}
+                                        value={skuLookup[field.value]?.sku || field.value}
                                         disabled={!isEditable}
                                         onChange={async (selectedValue: string) => {
                                           field.onChange(selectedValue);

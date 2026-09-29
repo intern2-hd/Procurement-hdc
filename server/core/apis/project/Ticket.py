@@ -34,13 +34,16 @@ def safe_image_url(url):
     return get_sas_url(url, is_image=True) if url else None
 
 
-from flask import Blueprint, request, send_file
+from flask import Blueprint, request, send_file, current_app
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
-from core.libs.user_helper import role_required
+from core.libs.user_helper import role_required, api_key_required
 import json
+import logging
+import threading
 from core.libs import helpers
+from core.libs.openwa import send_image_to_whatsapp
 from core.models.Project.Notification_ticket import TicketNotification
 from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
@@ -4571,22 +4574,20 @@ def export_vinculum_adj(user_id, user_role, ticket_id):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @ticket_resources.route("/cron/completion-progress-summary", methods=["POST"], strict_slashes=False)
+@api_key_required
 def cron_completion_progress_summary():
     """
     Cron endpoint — sends a daily email showing cumulative SKU completion progress
-    for all active tickets that have at least one SKU with completion_history.
+    for all active tickets that have at least one SKU with completion_history,
+    and sends a screenshot summary to WhatsApp group via OpenWA.
 
     Each SKU row shows:
       • Assigned qty (target)
       • Cumulative completion qty so far
       • Per-day breakdown from completion_history (date → delta added)
 
-    Secured with the same HAIRDRAMA_CRON_SECRET_123 Bearer token.
+    Secured with @api_key_required (X-API-KEY header).
     """
-    auth_token = request.headers.get("Authorization")
-    if auth_token != "Bearer HAIRDRAMA_CRON_SECRET_123":
-        return {"message": "Unauthorized"}, 403
-
     try:
         # Fetch active Bulk-Ond tickets only (not Completed / Cancelled)
         active_tickets = (
@@ -4689,6 +4690,8 @@ def cron_completion_progress_summary():
             "utsav@hairdramacompany.com",
             "nagji@hairdramacompany.com",
             "tulsiram.prajapat@hairdramacompany.com",
+            "vivek.pawar@hairdramacompany.com",
+            "priyanka@hairdramacompany.com",
         ]
 
         # Collect every unique requester email across all tickets → CC
@@ -4705,8 +4708,43 @@ def cron_completion_progress_summary():
             tickets_data=tickets_with_progress,
         )
 
+        # ── OpenWA: Send email screenshot to WhatsApp group ──
+        _app = current_app._get_current_object()
+        _url_root = request.url_root
+
+        def _send_openwa_screenshot_bg():
+            with _app.app_context():
+                try:
+                    screenshot_info = helpers.save_ticket_completion_summary_screenshot(
+                        tickets_data=tickets_with_progress,
+                        url_root=_url_root,
+                    )
+                    image_url = (
+                        screenshot_info.get("public_url")
+                        if isinstance(screenshot_info, dict)
+                        else None
+                    )
+                    if image_url:
+                        caption = (
+                            "@all Here is the Daily SKU Completion Progress Summary Report.\n\n"
+                            "Thank you,\n"
+                            "The Hair Drama Company"
+                        )
+                        send_image_to_whatsapp(
+                            image_url=image_url,
+                            caption=caption,
+                            targets=["120363428680333033@g.us", "120363427026141578@g.us"],
+                        )
+                    else:
+                        print(f"[OpenWA] Screenshot generated no image_url: {screenshot_info}")
+                except Exception as img_err:
+                    print(f"[OpenWA] Error sending completion progress report WhatsApp: {img_err}")
+                    logging.error(f"Error sending completion progress report WhatsApp: {img_err}")
+
+        threading.Thread(target=_send_openwa_screenshot_bg, daemon=False).start()
+
         return {
-            "message": "Completion progress summary email triggered.",
+            "message": "Completion progress summary email and WhatsApp triggered.",
             "tickets_included": len(tickets_with_progress),
         }, 200
 
