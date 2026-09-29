@@ -645,11 +645,12 @@ export default function AddPRForm({
     [allSkus],
   );
 
-  // Sku Lookup for fast access
+  // Sku Lookup for fast access (by sku code and id)
   const skuLookup = useMemo(
     () =>
       allSkus.reduce((acc: Record<string, any>, sku: any) => {
         acc[sku.sku] = sku;
+        if (sku.id) acc[String(sku.id)] = sku;
         return acc;
       }, {}),
     [allSkus],
