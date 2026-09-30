@@ -1980,11 +1980,13 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
 
         ticket_id = file_record.ticket_id
         ticket = Ticket.query.get(ticket_id)
-        is_exports_exclusive = (
-            ticket.channel.lower() == "exports-exclusive"
+        channel_lower = (
+            ticket.channel.lower().strip()
             if (ticket and ticket.channel)
-            else False
+            else ""
         )
+        is_exports_exclusive = channel_lower == "exports-exclusive"
+        is_export_orders = channel_lower == "export-orders"
 
         items = ExportOrderFileItem.query.filter_by(export_file_id=file_id).all()
         if not items:
@@ -2172,14 +2174,23 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
             ]
         else:
-            recipient_name = file_record.ship_name or ""
-            recipient_namee = file_record.buyer_name or ""
+            # Build list of recipient names, strictly excluding "HAIR DRAMA FASHION FZCO"
+            recipient_names = []
+            for name in [file_record.ship_name, file_record.buyer_name]:
+                if name and name.strip():
+                    cleaned_name = name.strip()
+                    if (
+                        cleaned_name.upper() != "HAIR DRAMA FASHION FZCO"
+                        and cleaned_name not in recipient_names
+                    ):
+                        recipient_names.append(cleaned_name)
+
             recipient_content = [
                 Paragraph("<b>RECIPIENT / CONSIGNEE</b>", header_label),
-                Paragraph(f"<b>{recipient_name}</b>", bold),
             ]
-            if recipient_namee:
-                recipient_content.append(Paragraph(f"<b>{recipient_namee}</b>", bold))
+            for r_name in recipient_names:
+                recipient_content.append(Paragraph(f"<b>{r_name}</b>", bold))
+
             recipient_content.extend(
                 [
                     Paragraph(
@@ -2231,17 +2242,29 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 Paragraph(f"Email: {file_record.bill_email or ''}", normal),
                 Paragraph(f"Tel: {file_record.bill_phone or ''}", normal),
             ]
-        else:
-            importer_name = file_record.buyer_name or ""
-            importer_company = file_record.ship_name or ""
+        elif is_export_orders:
             importer_content = [
                 Paragraph(
                     "<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label
                 ),
-                Paragraph(f"<b>{importer_name}</b>", bold),
+                Paragraph("<b>HAIR DRAMA FASHION FZCO</b>", bold),
+                Paragraph(
+                    "DSO-IFZA IFZA PROPERTY FZCO DUBAI SILICON OASIS DUBAI",
+                    normal,
+                ),
+                Paragraph("Dubai Dubai 00000 United Arab Emirates", normal),
+                Paragraph("Email: Zainul.abid@resolutecorp.in", normal),
+                Paragraph("Tel: +971 52176 9647", normal),
             ]
-            if importer_company:
-                importer_content.append(Paragraph(f"<b>{importer_company}</b>", bold))
+        else:
+            importer_name = file_record.buyer_name or ""
+            importer_content = [
+                Paragraph(
+                    "<b>IMPORTER OTHER THAN C/NEE OR BILL TO PARTY</b>", header_label
+                ),
+            ]
+            if importer_name:
+                importer_content.append(Paragraph(f"<b>{importer_name}</b>", bold))
             importer_content.extend(
                 [
                     Paragraph(file_record.bill_address or "", normal),

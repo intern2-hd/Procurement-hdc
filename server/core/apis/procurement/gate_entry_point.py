@@ -1407,6 +1407,55 @@ def generate_gate_status_html(entry, updated_by_name):
 
 
 @gate_entry_resource.route(
+    "/check-duplicate-bill", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def check_duplicate_bill(user_id, user_role):
+    try:
+        vendor_name = (request.args.get("vendor_name") or "").strip()
+        bill_no = (request.args.get("bill_no") or "").strip()
+        exclude_id = request.args.get("exclude_id")
+
+        if not vendor_name or not bill_no:
+            return {"is_duplicate": False}, 200
+
+        query = GateEntry.query.filter(
+            func.lower(func.trim(GateEntry.vendor_name)) == func.lower(vendor_name),
+            func.lower(func.trim(GateEntry.bill_no)) == func.lower(bill_no),
+        )
+        if exclude_id:
+            try:
+                query = query.filter(GateEntry.id != int(exclude_id))
+            except (ValueError, TypeError):
+                pass
+
+        duplicate = query.first()
+        if duplicate:
+            return {
+                "is_duplicate": True,
+                "message": (
+                    f"Duplicate bill no detected! Bill No '{duplicate.bill_no}' "
+                    f"for vendor '{duplicate.vendor_name}' already exists in "
+                    f"Gate Entry #{duplicate.gate_entry_no} (ID: {duplicate.id})."
+                ),
+                "duplicate_gate_entry": {
+                    "id": duplicate.id,
+                    "gate_entry_no": duplicate.gate_entry_no,
+                    "bill_no": duplicate.bill_no,
+                    "vendor_name": duplicate.vendor_name,
+                    "status": duplicate.status,
+                    "po_number": duplicate.po_number,
+                },
+            }, 200
+
+        return {"is_duplicate": False}, 200
+    except Exception as e:
+        print(f"Error checking duplicate bill: {e}")
+        return {"is_duplicate": False, "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
     "/update-status/<int:id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
@@ -1527,6 +1576,43 @@ def update_gate_entry_status(user_id, user_role, id):
                 incoming_identified = gate_data.get("identified_items")
                 if incoming_identified is not None:
                     entry.identified_items = incoming_identified
+
+            # -------------------------------------------------------
+            # 🔍 DUPLICATE BILL NO CHECK (per vendor)
+            # If this gate entry has a bill_no and a vendor_name is
+            # being assigned, ensure no other gate entry for the same
+            # vendor already carries the same bill_no.
+            # -------------------------------------------------------
+            incoming_vendor = (vendor_name or "").strip()
+            current_bill_no = (gate_data.get("bill_no") or entry.bill_no or "").strip()
+            if current_bill_no and incoming_vendor:
+                duplicate = (
+                    GateEntry.query.filter(
+                        GateEntry.id != entry.id,
+                        func.lower(func.trim(GateEntry.vendor_name))
+                        == func.lower(incoming_vendor),
+                        func.lower(func.trim(GateEntry.bill_no))
+                        == func.lower(current_bill_no),
+                    ).first()
+                )
+                if duplicate:
+                    return {
+                        "message": (
+                            f"Duplicate bill no detected! Bill No '{current_bill_no}' "
+                            f"for vendor '{incoming_vendor}' already exists in "
+                            f"Gate Entry #{duplicate.gate_entry_no} (ID: {duplicate.id}). "
+                            "Please verify before proceeding."
+                        ),
+                        "duplicate_gate_entry": {
+                            "id": duplicate.id,
+                            "gate_entry_no": duplicate.gate_entry_no,
+                            "bill_no": duplicate.bill_no,
+                            "vendor_name": duplicate.vendor_name,
+                            "status": duplicate.status,
+                            "po_number": duplicate.po_number,
+                        },
+                        "is_duplicate_bill": True,
+                    }, 409
 
             entry.process_type = process_type
             entry.vendor_name = vendor_name or ""
