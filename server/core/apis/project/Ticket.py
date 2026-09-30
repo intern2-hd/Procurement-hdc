@@ -899,95 +899,100 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
         # ---------------------------------------------------------------
         # 6. Stock availability check & email notification
+        #    Only runs for Bulk-Ond tickets — skip entirely otherwise.
         # ---------------------------------------------------------------
-        short_stock_items = []
-
-        for ts in updated_skus_list:
-            product = db.session.get(Product, ts.sku_id)
-            if not product:
-                continue
-
-            requested_qty = ts.qty or 0
-            sku_code = product.sku or str(product.id)
-            sku_name = product.name or sku_code
-
-            if product.is_bundle:
-                # Step 1: Check if requested > the bundle SKU's own available stock
-                bundle_available = product.available_stock or 0
-                extra_qty = requested_qty - bundle_available
-
-                if extra_qty > 0:
-                    # Step 2: For the extra qty only, check each BOM component
-                    bom_components = ProductBombing.get_by_product(product.id)
-                    for bom in bom_components:
-                        # bom.quantity = how many of this component per 1 bundle unit
-                        component_required = (bom.quantity or 0) * extra_qty
-
-                        component_product = (
-                            db.session.query(Product)
-                            .filter(Product.sku == bom.sku)
-                            .first()
-                        )
-                        component_available = (
-                            component_product.available_stock or 0
-                            if component_product
-                            else 0
-                        )
-
-                        if component_required > component_available:
-                            short_stock_items.append(
-                                {
-                                    "sku_code": sku_code,
-                                    "sku_name": sku_name,
-                                    "is_bundle": True,
-                                    "component": bom.sku,
-                                    # deficit = how much more is needed beyond what's available
-                                    "required_qty": component_required - component_available,
-                                }
-                            )
-            else:
-                # Non-bundle: check SKU's own available_stock
-                available_qty = product.available_stock or 0
-                if requested_qty > available_qty:
-                    short_stock_items.append(
-                        {
-                            "sku_code": sku_code,
-                            "sku_name": sku_name,
-                            "is_bundle": False,
-                            "component": None,
-                            # deficit = how much more is needed beyond what's available
-                            "required_qty": requested_qty - available_qty,
-                        }
-                    )
-
-        # Activity log – record stock shortage info + email dispatch
-        if short_stock_items:
-            shortage_summary = ", ".join(
-                f"{item['sku_code']}"
-                + (f" (component: {item['component']})" if item.get('component') else "")
-                + f" needs {item['required_qty']}"
-                for item in short_stock_items
-            )
-            ticket.add_log(
-                f"Stock shortage email sent to bhavin.solanki@hairdramacompany.com — "
-                f"{len(short_stock_items)} SKU(s) below required qty: {shortage_summary}",
-                updater_email,
-            )
-            db.session.commit()
-
-            # Fire async email only when shortages exist
-            send_warehouse_ticket_sku_email(
-                ticket_id=ticket.project_id,
-                ticket_name=ticket.project_name,
-                deadline=ticket.deadline_date,
-                short_stock_items=short_stock_items,
-            )
+        if ticket.ticket_type != "Bulk-Ond":
+            # Not a Bulk-Ond ticket — no stock check or email needed
+            pass
         else:
-            ticket.add_log(
-                "Stock check passed — all SKUs have sufficient stock. No shortage email sent.",
-                updater_email,
-            )
-            db.session.commit()
+            short_stock_items = []
+
+            for ts in updated_skus_list:
+                product = db.session.get(Product, ts.sku_id)
+                if not product:
+                    continue
+
+                requested_qty = ts.qty or 0
+                sku_code = product.sku or str(product.id)
+                sku_name = product.name or sku_code
+
+                if product.is_bundle:
+                    # Step 1: Check if requested > the bundle SKU's own available stock
+                    bundle_available = product.available_stock or 0
+                    extra_qty = requested_qty - bundle_available
+
+                    if extra_qty > 0:
+                        # Step 2: For the extra qty only, check each BOM component
+                        bom_components = ProductBombing.get_by_product(product.id)
+                        for bom in bom_components:
+                            # bom.quantity = how many of this component per 1 bundle unit
+                            component_required = (bom.quantity or 0) * extra_qty
+
+                            component_product = (
+                                db.session.query(Product)
+                                .filter(Product.sku == bom.sku)
+                                .first()
+                            )
+                            component_available = (
+                                component_product.available_stock or 0
+                                if component_product
+                                else 0
+                            )
+
+                            if component_required > component_available:
+                                short_stock_items.append(
+                                    {
+                                        "sku_code": sku_code,
+                                        "sku_name": sku_name,
+                                        "is_bundle": True,
+                                        "component": bom.sku,
+                                        # deficit = how much more is needed beyond what's available
+                                        "required_qty": component_required - component_available,
+                                    }
+                                )
+                else:
+                    # Non-bundle: check SKU's own available_stock
+                    available_qty = product.available_stock or 0
+                    if requested_qty > available_qty:
+                        short_stock_items.append(
+                            {
+                                "sku_code": sku_code,
+                                "sku_name": sku_name,
+                                "is_bundle": False,
+                                "component": None,
+                                # deficit = how much more is needed beyond what's available
+                                "required_qty": requested_qty - available_qty,
+                            }
+                        )
+
+            # Activity log + email dispatch
+            if short_stock_items:
+                shortage_summary = ", ".join(
+                    f"{item['sku_code']}"
+                    + (f" (component: {item['component']})" if item.get('component') else "")
+                    + f" needs {item['required_qty']}"
+                    for item in short_stock_items
+                )
+                ticket.add_log(
+                    f"Stock shortage email sent to bhavin.solanki@hairdramacompany.com — "
+                    f"{len(short_stock_items)} SKU(s) below required qty: {shortage_summary}",
+                    updater_email,
+                )
+                db.session.commit()
+
+                # Fire async email only when shortages exist
+                send_warehouse_ticket_sku_email(
+                    ticket_id=ticket.project_id,
+                    ticket_name=ticket.project_name,
+                    deadline=ticket.deadline_date,
+                    short_stock_items=short_stock_items,
+                )
+            else:
+                ticket.add_log(
+                    "Stock check passed — all SKUs have sufficient stock. No shortage email sent.",
+                    updater_email,
+                )
+                db.session.commit()
 
         return APIResponse.respond(
             {
