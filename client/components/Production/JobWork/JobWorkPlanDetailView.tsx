@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import {
   Table,
   TableBody,
@@ -49,6 +49,9 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle,
+  ScanBarcode,
+  History,
+  Loader2,
 } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -126,6 +129,16 @@ function MaterialIssueAllocator({
   const [isSaving, setIsSaving] = useState(false);
   const [showInwardModal, setShowInwardModal] = useState(false);
 
+  // 🚀 Barcode scanner state
+  const [barcode, setBarcode] = useState("");
+  const [isScanning, setIsScanning] = useState(false);
+  const scannerRef = useRef<HTMLInputElement>(null);
+
+  // Auto-focus scanner on mount and when selected SKU changes
+  useEffect(() => {
+    scannerRef.current?.focus();
+  }, [selectedItemId]);
+
   // Build a lookup: issue key → record
   const issueMap = useMemo(() => {
     const map: Record<string, MaterialIssueRecord> = {};
@@ -190,6 +203,105 @@ function MaterialIssueAllocator({
       return [{ ...mat, required_qty_for_item: alloc.required_qty }];
     });
   }, [materials, selectedItem]);
+
+  // Handle barcode scanning to issue material
+  const handleScanSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const rawVal = barcode.trim();
+    if (!rawVal) return;
+
+    const scannedUpper = rawVal.toUpperCase();
+    setIsScanning(true);
+
+    try {
+      if (!selectedItemId) {
+        toast.error("Please select a SKU first");
+        return;
+      }
+
+      // Check if scanned value matches a component material in the active SKU
+      const matched = selectedItemMaterials.find(
+        (m) =>
+          m.component_sku.toUpperCase() === scannedUpper ||
+          (m.component_name && m.component_name.toUpperCase() === scannedUpper) ||
+          String(m.component_id) === rawVal
+      );
+
+      if (matched) {
+        const currentLocal = getLocalOrServer(
+          selectedItemId,
+          matched.component_sku,
+          matched.required_qty_for_item
+        );
+        const nextIssued = (currentLocal.issued_qty || 0) + (matched.unit_bom_qty || 1);
+        updateLocal(
+          selectedItemId,
+          matched.component_sku,
+          matched.required_qty_for_item,
+          "issued_qty",
+          nextIssued
+        );
+        toast.success(`Scanned ${matched.component_sku} ✓`, {
+          description: `Issued qty increased to ${fmtQty(nextIssued)} ${matched.uom}`,
+        });
+        setBarcode("");
+      } else {
+        // Search across other plan items
+        let foundInOtherSku: { planItem: any; mat: any } | null = null;
+        for (const item of plan.items) {
+          if (item.id === selectedItemId) continue;
+          const otherMats = materials.flatMap((mat) => {
+            const alloc = mat.allocations.find((a) => a.sku_id === item.sku_id);
+            if (!alloc) return [];
+            return [{ ...mat, required_qty_for_item: alloc.required_qty }];
+          });
+          const matchInOther = otherMats.find(
+            (m) =>
+              m.component_sku.toUpperCase() === scannedUpper ||
+              (m.component_name && m.component_name.toUpperCase() === scannedUpper) ||
+              String(m.component_id) === rawVal
+          );
+          if (matchInOther) {
+            foundInOtherSku = { planItem: item, mat: matchInOther };
+            break;
+          }
+        }
+
+        if (foundInOtherSku) {
+          setSelectedItemId(foundInOtherSku.planItem.id);
+          const currentLocal = getLocalOrServer(
+            foundInOtherSku.planItem.id,
+            foundInOtherSku.mat.component_sku,
+            foundInOtherSku.mat.required_qty_for_item
+          );
+          const nextIssued =
+            (currentLocal.issued_qty || 0) + (foundInOtherSku.mat.unit_bom_qty || 1);
+          updateLocal(
+            foundInOtherSku.planItem.id,
+            foundInOtherSku.mat.component_sku,
+            foundInOtherSku.mat.required_qty_for_item,
+            "issued_qty",
+            nextIssued
+          );
+          toast.success(
+            `Switched to SKU ${foundInOtherSku.planItem.sku_code} & scanned ${foundInOtherSku.mat.component_sku} ✓`,
+            {
+              description: `Issued qty updated to ${fmtQty(nextIssued)}`,
+            }
+          );
+          setBarcode("");
+        } else {
+          toast.error(`Material "${rawVal}" not found in BOM components for this plan.`);
+          setBarcode("");
+        }
+      }
+    } finally {
+      setIsScanning(false);
+      setTimeout(() => {
+        scannerRef.current?.focus();
+      }, 50);
+    }
+  };
 
   const filteredItems = useMemo(() => {
     if (!skuSearch.trim()) return plan.items;
@@ -467,18 +579,35 @@ function MaterialIssueAllocator({
                 </Button>
               </div>
 
-              {/* Dark "scanning" hint bar */}
-              <div className="mx-5 mt-4 mb-1 bg-[#1a1f36] text-white rounded-2xl px-5 py-3 flex items-center gap-3">
-                <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center shrink-0">
-                  <Zap className="w-4 h-4 text-white" />
+              {/* 🚀 BARCODE SCANNER INTERFACE (RAW ISSUE ALLOCATOR STYLE) */}
+              <div className="mx-5 mt-4 mb-2 p-1 bg-slate-900 rounded-[2.5rem] border-[5px] border-slate-800 shadow-xl flex items-center transition-all focus-within:border-indigo-500/50">
+                <div
+                  className={`h-12 w-12 rounded-full m-1 flex items-center justify-center transition-all shrink-0 ${
+                    isScanning
+                      ? "bg-amber-500 animate-spin"
+                      : "bg-indigo-600 shadow-md shadow-indigo-500/30"
+                  }`}
+                >
+                  {isScanning ? (
+                    <Loader2 className="w-5 h-5 text-white animate-spin" />
+                  ) : (
+                    <ScanBarcode className="w-5 h-5 text-white" />
+                  )}
                 </div>
-                <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.18em] text-indigo-300">
-                    ✦ DIRECT MATERIAL ISSUE &amp; CONSUMPTION TRACKING ACTIVE
+                <form onSubmit={handleScanSubmit} className="flex-1 px-3">
+                  <p className="text-[8.5px] font-black text-indigo-400 uppercase tracking-[0.4em] mb-0.5 opacity-90 flex items-center gap-1.5">
+                    <Zap size={10} fill="currentColor" /> Direct Material Scanning Active
                   </p>
-                  <p className="text-xs font-mono text-slate-400 tracking-wider">
-                    ENTER ISSUED, VOUCHERS, RETURNS — CONSUMPTION AUTO-CALCULATES
-                  </p>
+                  <input
+                    ref={scannerRef}
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value)}
+                    placeholder="Prahlad, scan raw material barcode here..."
+                    className="w-full bg-transparent border-none p-0 text-base md:text-lg font-mono text-white placeholder:text-slate-600 focus:outline-hidden focus:ring-0 uppercase tracking-widest"
+                  />
+                </form>
+                <div className="pr-4 text-slate-600 opacity-40">
+                  <History size={18} />
                 </div>
               </div>
 
@@ -1586,6 +1715,11 @@ export default function JobWorkPlanDetailView({
         bom_components: [],
         selected_bom_ids: [],
         bom_expanded: false,
+        // Pass the saved BOM data returned by the API so that
+        // CreateJobWorkForm can restore previous selections on edit.
+        ...(item.saved_bom && item.saved_bom.length > 0
+          ? { saved_bom: item.saved_bom }
+          : {}),
       })),
     };
   }, [plan]);
