@@ -835,7 +835,6 @@ ASSEMBLING_PACKAGING_TO = ["bhaskar@hairdramacompany.com"]
 ASSEMBLING_PACKAGING_CC = ["tulsiram.prajapat@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_TO = ["inv.ahmd@hairdramacompany.com"]
 ASSEMBLING_PRODUCTION_CC = ["preksha@hairdramacompany.com"]
-<<<<<<< HEAD
 ASSEMBLING_TRANSFER_TO = ["nagji@hairdramacompany.com"]
 ASSEMBLING_TRANSFER_CC = [
     "tulsiram.prajapat@hairdramacompany.com",
@@ -843,8 +842,6 @@ ASSEMBLING_TRANSFER_CC = [
     "inv.ahmd@hairdramacompany.com",
     "preksha@hairdramacompany.com",
 ]
-=======
->>>>>>> main
 
 
 def send_assembling_vinculum_email(
@@ -6127,7 +6124,6 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                 # Progress percentage (cap at 100%)
                 pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
                 bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
-<<<<<<< HEAD
 
                 # Today's completed qty badge
                 if today_qty > 0:
@@ -6136,51 +6132,6 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                     today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
                 else:
                     today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
-
-                # Daily breakdown sub-rows sorted by date
-                daily_rows_html = ""
-                for day_str in sorted(daily.keys()):
-                    delta = daily[day_str]
-                    sign  = "+" if delta >= 0 else ""
-                    try:
-                        display_date = _dt.strptime(day_str, "%Y-%m-%d").strftime("%d %b %Y")
-                    except Exception:
-                        display_date = day_str
-
-                    is_entry_today = (day_str == today_iso)
-                    row_bg = "#f0fdf4" if is_entry_today else "#f8fafc"
-
-                    if delta > 0:
-                        badge_style = "background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0;"
-                    elif delta < 0:
-                        badge_style = "background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca;"
-                    else:
-                        badge_style = "background-color:#f1f5f9; color:#64748b; border:1px solid #e2e8f0;"
-
-                    today_tag = ' <span style="color:#15803d; font-weight:700; font-size:10px; background:#dcfce7; padding:1px 5px; border-radius:3px; margin-left:4px;">TODAY</span>' if is_entry_today else ""
-
-                    daily_rows_html += f"""
-                    <tr bgcolor="{row_bg}" style="background-color:{row_bg};">
-                        <td style="padding:7px 14px 7px 32px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
-                            <span style="color:#94a3b8; margin-right:4px;">&#128197;</span> {display_date}{today_tag}
-                        </td>
-                        <td colspan="3" align="left" style="padding:7px 14px; color:#64748b; font-size:12px; border-bottom:1px solid #f1f5f9;">
-                            <span style="font-size:11px; text-transform:uppercase; letter-spacing:0.4px; color:#64748b; font-weight:600;">Added:</span>
-                            <span style="display:inline-block; margin-left:6px; padding:2px 8px; border-radius:4px; font-size:12px; font-weight:700; {badge_style}">
-                                {sign}{delta} pcs
-                            </span>
-                        </td>
-                    </tr>"""
-=======
-
-                # Today's completed qty badge
-                if today_qty > 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
-                elif today_qty < 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
-                else:
-                    today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
->>>>>>> main
 
                 sku_rows_html += f"""
                 <tr bgcolor="#ffffff" style="background-color:#ffffff;">

@@ -869,6 +869,7 @@ def handle_daily_task_detail(user_id, user_role, task_id):
                     "message": f"Cannot cancel/delete task in '{daily_task.status}' status.",
                 }), 400
 
+            old_status = daily_task.status
             daily_task.status = TaskStatus.CANCELLED.value
             actor_name = _get_actor_name(user_id)
             log = DailyTaskActivityLog(
@@ -876,7 +877,7 @@ def handle_daily_task_detail(user_id, user_role, task_id):
                 user_id=user_id,
                 actor_name=actor_name,
                 event_type="TASK_CANCELLED",
-                old_status=daily_task.status,
+                old_status=old_status,
                 new_status=TaskStatus.CANCELLED.value,
                 remarks="Task cancelled by administrator.",
             )
@@ -886,6 +887,212 @@ def handle_daily_task_detail(user_id, user_role, task_id):
         except Exception as e:
             db.session.rollback()
             return jsonify({"success": False, "message": str(e)}), 500
+
+
+@task_management_api.route("/daily-tasks/<int:task_id>/edit-full", methods=["PUT"])
+def edit_daily_task_full(task_id):
+    """
+    Full task edit by Nagji Bhai (Administrator):
+    Allows changing: task_name, work_type, skus (add/remove/update qty),
+    groups (change leader, add/remove workers, update SKU allocations).
+    Only allowed when task status is ASSIGNED or IN_PROGRESS.
+    """
+    # Optionally extract user_id from JWT — no hard requirement (admin page)
+    user_id = None
+    try:
+        import jwt as _jwt, os as _os
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1]
+            payload = _jwt.decode(token, _os.getenv("FLASK_SECRET_KEY"), algorithms=["HS256"])
+            user_id = payload.get("user_id") or payload.get("id")
+    except Exception:
+        pass
+
+    try:
+        daily_task = DailyTask.query.get(task_id)
+        if not daily_task:
+            return jsonify({"success": False, "message": "Daily task not found."}), 404
+
+        # Allow edit in ASSIGNED or IN_PROGRESS (not COMPLETED, APPROVED, CANCELLED)
+        if daily_task.status in ["COMPLETED", "PENDING_APPROVAL", "APPROVED", "CANCELLED"]:
+            return jsonify({
+                "success": False,
+                "message": f"Cannot edit task in '{daily_task.status}' status. Task must be ASSIGNED or IN_PROGRESS.",
+            }), 400
+
+        data = request.json or {}
+
+        # --- Basic fields ---
+        if "task_name" in data and data["task_name"]:
+            daily_task.task_name = data["task_name"].strip()
+        if "remarks" in data:
+            daily_task.remarks = data["remarks"]
+
+        # --- SKU Updates ---
+        skus_input = data.get("skus")  # List of {sku_id, planned_qty, remarks}
+        if skus_input is not None:
+            existing_skus = {dts.sku_id: dts for dts in daily_task.skus}
+            incoming_sku_ids = set()
+
+            for s in skus_input:
+                sku_id = s.get("sku_id")
+                qty = int(s.get("planned_qty") or 0)
+                if not sku_id or qty <= 0:
+                    continue
+                incoming_sku_ids.add(sku_id)
+                if sku_id in existing_skus:
+                    # Update existing
+                    existing_skus[sku_id].planned_qty = qty
+                    if "remarks" in s:
+                        existing_skus[sku_id].remarks = s.get("remarks")
+                else:
+                    # Add new SKU
+                    new_dts = DailyTaskSku(
+                        daily_task_id=daily_task.id,
+                        sku_id=sku_id,
+                        planned_qty=qty,
+                        completed_qty=0,
+                        status="ASSIGNED",
+                        remarks=s.get("remarks"),
+                    )
+                    db.session.add(new_dts)
+                    db.session.flush()
+
+            # Remove SKUs not in incoming list (only if not started)
+            for sku_id, dts in existing_skus.items():
+                if sku_id not in incoming_sku_ids:
+                    if dts.started_at is None:
+                        db.session.delete(dts)
+                    # If already started, keep it but zero out — or just skip removal
+
+            db.session.flush()
+
+        # --- Group Updates ---
+        groups_input = data.get("groups")  # List of {group_id (optional), group_name, leader_worker_id, worker_ids, sku_allocations}
+        if groups_input is not None:
+            # Refresh task sku map
+            db.session.refresh(daily_task)
+            task_sku_map = {dts.sku_id: dts.id for dts in daily_task.skus}
+
+            existing_groups = {g.id: g for g in daily_task.groups}
+            incoming_group_ids = set()
+
+            for grp_data in groups_input:
+                grp_id = grp_data.get("group_id") or grp_data.get("id")
+                grp_name = (grp_data.get("group_name") or "Group").strip()
+                leader_id = grp_data.get("leader_worker_id")
+                worker_ids = grp_data.get("worker_ids", [])
+                sku_allocations = grp_data.get("sku_allocations", [])
+
+                if not leader_id:
+                    continue
+
+                if leader_id not in worker_ids:
+                    worker_ids = list(worker_ids) + [leader_id]
+
+                if grp_id and grp_id in existing_groups:
+                    # Update existing group
+                    grp = existing_groups[grp_id]
+                    incoming_group_ids.add(grp_id)
+                    grp.group_name = grp_name
+                    grp.leader_worker_id = leader_id
+
+                    # Update workers: remove old, add new
+                    existing_worker_ids = {gw.worker_id: gw for gw in grp.workers}
+                    for wid in worker_ids:
+                        if wid not in existing_worker_ids:
+                            new_gw = TaskGroupWorker(
+                                task_worker_group_id=grp.id,
+                                worker_id=wid,
+                                is_leader=(wid == leader_id),
+                                joined_at=_ist_now(),
+                            )
+                            db.session.add(new_gw)
+                        else:
+                            # Update leader flag
+                            existing_worker_ids[wid].is_leader = (wid == leader_id)
+
+                    for wid, gw in existing_worker_ids.items():
+                        if wid not in worker_ids:
+                            db.session.delete(gw)
+
+                    # Update SKU allocations
+                    existing_group_skus = {gs.daily_task_sku_id: gs for gs in grp.group_skus}
+                    for alloc in sku_allocations:
+                        sku_id = alloc.get("sku_id")
+                        qty = int(alloc.get("planned_qty") or 0)
+                        dts_id = task_sku_map.get(sku_id)
+                        if not dts_id:
+                            continue
+                        if dts_id in existing_group_skus:
+                            existing_group_skus[dts_id].planned_qty = qty
+                        else:
+                            new_tgs = TaskGroupSku(
+                                task_worker_group_id=grp.id,
+                                daily_task_sku_id=dts_id,
+                                planned_qty=qty,
+                                completed_qty=0,
+                            )
+                            db.session.add(new_tgs)
+
+                else:
+                    # Create new group
+                    new_grp = TaskWorkerGroup(
+                        daily_task_id=daily_task.id,
+                        group_name=grp_name,
+                        leader_worker_id=leader_id,
+                        status="ASSIGNED",
+                    )
+                    db.session.add(new_grp)
+                    db.session.flush()
+                    incoming_group_ids.add(new_grp.id)
+
+                    for wid in worker_ids:
+                        gw = TaskGroupWorker(
+                            task_worker_group_id=new_grp.id,
+                            worker_id=wid,
+                            is_leader=(wid == leader_id),
+                            joined_at=_ist_now(),
+                        )
+                        db.session.add(gw)
+
+                    for alloc in sku_allocations:
+                        sku_id = alloc.get("sku_id")
+                        qty = int(alloc.get("planned_qty") or 0)
+                        dts_id = task_sku_map.get(sku_id)
+                        if dts_id:
+                            tgs = TaskGroupSku(
+                                task_worker_group_id=new_grp.id,
+                                daily_task_sku_id=dts_id,
+                                planned_qty=qty,
+                                completed_qty=0,
+                            )
+                            db.session.add(tgs)
+
+        # Audit log
+        actor_name = _get_actor_name(user_id)
+        log = DailyTaskActivityLog(
+            task_id=daily_task.id,
+            user_id=user_id,
+            actor_name=actor_name,
+            event_type="TASK_EDITED",
+            old_status=daily_task.status,
+            new_status=daily_task.status,
+            remarks=f"Task edited by {actor_name}.",
+        )
+        db.session.add(log)
+        db.session.commit()
+
+        return jsonify({
+            "success": True,
+            "message": "Task updated successfully.",
+            "data": daily_task.to_dict(include_logs=True),
+        }), 200
+
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "message": str(e)}), 500
 
 
 # ==============================================================================
@@ -932,20 +1139,57 @@ def get_leader_groups():
 
         groups = query.order_by(DailyTask.id.desc(), TaskWorkerGroup.id.asc()).all()
 
+        # Pre-fetch attendance for today to handle clock-out time stopping
+        today = _ist_today()
+        leader_ids = [grp.leader_worker_id for grp, _, _, _ in groups]
+        attendance_map = {}
+        if leader_ids:
+            try:
+                attendances = WorkerAttendance.query.filter(
+                    WorkerAttendance.worker_id.in_(leader_ids),
+                    WorkerAttendance.date == today,
+                ).all()
+                attendance_map = {att.worker_id: att for att in attendances}
+            except Exception:
+                db.session.rollback()
+
         result = []
         for grp, task, wt, tkt in groups:
             duration = grp.duration_seconds or 0
+
             if grp.status == "IN_PROGRESS" and grp.started_at:
-                end_time = grp.completed_at or _ist_now()
-                duration += int((end_time - grp.started_at).total_seconds())
-            elif grp.status != "PAUSED" and grp.started_at and grp.completed_at:
-                duration = int((grp.completed_at - grp.started_at).total_seconds())
+                # Check if leader has clocked out — if so, stop time at clock_out
+                leader_att = attendance_map.get(grp.leader_worker_id)
+                if leader_att and leader_att.clock_out:
+                    # Leader has clocked out; cap the end time at clock_out
+                    # Only cap if clock_out is after started_at
+                    if leader_att.clock_out > grp.started_at:
+                        end_time = leader_att.clock_out
+                    else:
+                        end_time = grp.started_at  # Avoid negative duration
+                else:
+                    end_time = _ist_now()
+                elapsed = int((end_time - grp.started_at).total_seconds())
+                duration += max(elapsed, 0)
+            elif grp.status == "PAUSED":
+                # duration_seconds already accumulated up to pause time — don't add more
+                pass
+            elif grp.started_at and grp.completed_at:
+                # Completed: use accumulated duration_seconds (most accurate)
+                if grp.duration_seconds is not None:
+                    duration = grp.duration_seconds
+                else:
+                    duration = int((grp.completed_at - grp.started_at).total_seconds())
 
             # Group SKUs with details
             skus_data = [gs.to_dict() for gs in grp.group_skus]
             workers_data = [w.to_dict() for w in grp.workers]
             total_planned = sum(s.get("planned_qty", 0) for s in skus_data)
             total_completed = sum(s.get("completed_qty", 0) for s in skus_data)
+
+            # Clock-out status for the leader
+            leader_att = attendance_map.get(grp.leader_worker_id)
+            leader_clocked_out = bool(leader_att and leader_att.clock_out)
 
             result.append({
                 "id": grp.id,
@@ -964,6 +1208,8 @@ def get_leader_groups():
                 "leader_worker_id": grp.leader_worker_id,
                 "leader_name": grp.leader.name if grp.leader else None,
                 "leader_mobile": grp.leader.mobile_number if grp.leader else None,
+                "leader_clocked_out": leader_clocked_out,
+                "leader_clock_out_time": leader_att.clock_out.strftime("%I:%M %p") if (leader_att and leader_att.clock_out) else None,
                 "worker_count": len(workers_data),
                 "workers": workers_data,
                 "started_at": grp.started_at.isoformat() if grp.started_at else None,

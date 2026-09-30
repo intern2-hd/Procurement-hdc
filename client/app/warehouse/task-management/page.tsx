@@ -38,6 +38,14 @@ import {
   Timer,
   Factory,
   QrCode,
+  Pencil,
+  X,
+  Pause,
+  LogOut,
+  Copy,
+  Printer,
+  ExternalLink,
+  Globe,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,11 +160,176 @@ export default function DailyWorkerTaskAllocationPage() {
   const [taskStatusFilter, setTaskStatusFilter] = useState<string>("ALL");
   const [taskSearch, setTaskSearch] = useState<string>("");
 
-  // QR code dialog
+  // Edit Task modal state
+  const [editTaskModalOpen, setEditTaskModalOpen] = useState<boolean>(false);
+  const [editingTask, setEditingTask] = useState<DailyTaskDetail | null>(null);
+  const [editTaskName, setEditTaskName] = useState<string>("");
+  const [editTaskRemarks, setEditTaskRemarks] = useState<string>("");
+  const [editTaskSkus, setEditTaskSkus] = useState<Array<{ sku_id: number; planned_qty: number; remarks: string; sku_code?: string; sku_name?: string }>>([]);
+  const [editTaskGroups, setEditTaskGroups] = useState<Array<{
+    group_id?: number;
+    group_name: string;
+    leader_worker_id: number | null;
+    worker_ids: number[];
+    sku_allocations: { [sku_id: number]: number };
+  }>>([]);
+  const [submittingEdit, setSubmittingEdit] = useState<boolean>(false);
+
+  // QR code dialog & live URL
   const [qrDialogOpen, setQrDialogOpen] = useState<boolean>(false);
-  const leaderPortalUrl = typeof window !== "undefined"
-    ? `${window.location.protocol}//${window.location.hostname}${window.location.port ? `:${window.location.port}` : ""}/leader`
-    : "/leader";
+  const [customLeaderUrl, setCustomLeaderUrl] = useState<string>("https://procure.hairdrama.in/leader");
+  const [copiedLink, setCopiedLink] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const hostname = window.location.hostname;
+      if (hostname.includes("hairdrama.in")) {
+        setCustomLeaderUrl(`${window.location.origin}/leader`);
+      } else {
+        setCustomLeaderUrl("https://procure.hairdrama.in/leader");
+      }
+    }
+  }, []);
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(customLeaderUrl);
+      setCopiedLink(true);
+      toast.success("Portal URL copied to clipboard!");
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      toast.error("Failed to copy URL to clipboard");
+    }
+  };
+
+  const handlePrintQr = () => {
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      toast.error("Please allow popups to print QR Code");
+      return;
+    }
+    printWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Leader Portal QR Code - Hair Drama</title>
+          <style>
+            body {
+              font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+              margin: 0;
+              padding: 40px;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+              justify-content: center;
+              text-align: center;
+              background: #fff;
+              color: #1e293b;
+            }
+            .card {
+              border: 2px dashed #94a3b8;
+              border-radius: 24px;
+              padding: 36px 40px;
+              max-width: 440px;
+              box-shadow: 0 4px 20px rgba(0,0,0,0.06);
+            }
+            .badge {
+              display: inline-block;
+              background: #ede9fe;
+              color: #6d28d9;
+              font-size: 12px;
+              font-weight: 700;
+              padding: 4px 14px;
+              border-radius: 9999px;
+              text-transform: uppercase;
+              letter-spacing: 1px;
+              margin-bottom: 12px;
+            }
+            h1 {
+              font-size: 24px;
+              font-weight: 800;
+              margin: 0 0 6px 0;
+              color: #0f172a;
+            }
+            p.subtitle {
+              font-size: 13px;
+              color: #64748b;
+              margin: 0 0 20px 0;
+            }
+            .qr-box {
+              background: #f8fafc;
+              border: 1px solid #e2e8f0;
+              border-radius: 20px;
+              padding: 20px;
+              display: inline-block;
+              margin-bottom: 16px;
+            }
+            img {
+              display: block;
+              width: 240px;
+              height: 240px;
+              border-radius: 12px;
+            }
+            .url-box {
+              background: #f1f5f9;
+              border-radius: 10px;
+              padding: 8px 12px;
+              font-family: monospace;
+              font-size: 12px;
+              color: #334155;
+              word-break: break-all;
+              margin-bottom: 16px;
+            }
+            .instructions {
+              text-align: left;
+              background: #faf5ff;
+              border: 1px solid #f3e8ff;
+              border-radius: 14px;
+              padding: 14px 18px;
+              font-size: 12px;
+              color: #581c87;
+            }
+            .instructions ol {
+              margin: 6px 0 0 0;
+              padding-left: 18px;
+              line-height: 1.6;
+            }
+            @media print {
+              body { padding: 0; }
+              .card { border: 2px solid #000; box-shadow: none; max-width: 100%; width: 100%; border-radius: 0; }
+            }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="badge">Hair Drama Company</div>
+            <h1>Leader Task Portal</h1>
+            <p class="subtitle">Scan with mobile camera to open work portal</p>
+            <div class="qr-box">
+              <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(customLeaderUrl)}" alt="Leader QR Code" />
+            </div>
+            <div class="url-box">${customLeaderUrl}</div>
+            <div class="instructions">
+              <strong>How to use:</strong>
+              <ol>
+                <li>Open your smartphone camera or QR scanner.</li>
+                <li>Scan the QR code above to open the portal.</li>
+                <li>Select your name to view and manage your assigned tasks.</li>
+              </ol>
+            </div>
+          </div>
+          <script>
+            window.onload = function() {
+              setTimeout(function() {
+                window.print();
+              }, 300);
+            };
+          </script>
+        </body>
+      </html>
+    `);
+    printWindow.document.close();
+  };
 
   // ============================================================================
   // DATA FETCHING
@@ -615,6 +788,95 @@ export default function DailyWorkerTaskAllocationPage() {
     }
   };
 
+  // ============================================================================
+  // EDIT TASK MODAL LOGIC
+  // ============================================================================
+  const openEditTaskModal = (task: DailyTaskDetail) => {
+    setEditingTask(task);
+    setEditTaskName(task.task_name);
+    setEditTaskRemarks(task.remarks || "");
+    setEditTaskSkus(
+      task.skus.map((s) => ({
+        sku_id: s.sku_id,
+        planned_qty: s.planned_qty,
+        remarks: "",
+        sku_code: s.sku_code,
+        sku_name: s.sku_name,
+      }))
+    );
+    setEditTaskGroups(
+      task.groups.map((g) => ({
+        group_id: g.id,
+        group_name: g.group_name,
+        leader_worker_id: g.leader_worker_id,
+        worker_ids: g.workers.map((w) => w.worker_id),
+        sku_allocations: Object.fromEntries(
+          g.group_skus.map((gs) => [gs.sku_id, gs.planned_qty])
+        ),
+      }))
+    );
+    setEditTaskModalOpen(true);
+  };
+
+  const handleEditTaskSubmit = async () => {
+    if (!editingTask) return;
+    if (!editTaskName.trim()) {
+      toast.error("Task name is required.");
+      return;
+    }
+    if (editTaskSkus.length === 0) {
+      toast.error("At least one SKU is required.");
+      return;
+    }
+    for (const s of editTaskSkus) {
+      if (s.planned_qty <= 0) {
+        toast.error("All SKUs must have planned qty > 0.");
+        return;
+      }
+    }
+    for (const g of editTaskGroups) {
+      if (!g.leader_worker_id) {
+        toast.error(`Group "${g.group_name}" needs a leader.`);
+        return;
+      }
+    }
+    setSubmittingEdit(true);
+    try {
+      const payload = {
+        task_name: editTaskName.trim(),
+        remarks: editTaskRemarks,
+        skus: editTaskSkus.map((s) => ({
+          sku_id: s.sku_id,
+          planned_qty: s.planned_qty,
+          remarks: s.remarks,
+        })),
+        groups: editTaskGroups.map((g) => ({
+          group_id: g.group_id,
+          group_name: g.group_name,
+          leader_worker_id: g.leader_worker_id!,
+          worker_ids: g.worker_ids,
+          sku_allocations: Object.entries(g.sku_allocations).map(([sId, qty]) => ({
+            sku_id: parseInt(sId),
+            planned_qty: qty,
+          })),
+        })),
+      };
+      const res: any = await TaskService.editDailyTaskFull(editingTask.id, payload);
+      if (res && res.success !== false) {
+        toast.success("Task updated successfully!");
+        setEditTaskModalOpen(false);
+        setEditingTask(null);
+        fetchAllData();
+      } else {
+        toast.error(res?.message || "Failed to update task.");
+      }
+    } catch (e: any) {
+      toast.error(e.message || "Failed to update task.");
+    } finally {
+      setSubmittingEdit(false);
+    }
+  };
+
   // Filtered tasks for task list
   const filteredTasks = useMemo(() => {
     return dailyTasks.filter((t) => {
@@ -742,33 +1004,123 @@ export default function DailyWorkerTaskAllocationPage() {
 
       {/* QR Code Dialog */}
       <Dialog open={qrDialogOpen} onOpenChange={setQrDialogOpen}>
-        <DialogContent className="max-w-sm">
+        <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <QrCode className="w-5 h-5 text-violet-600" />
               Leader Portal QR Code
             </DialogTitle>
             <DialogDescription>
-              Share this QR code with group leaders. They scan it to open their task portal directly on their mobile.
+              Share this QR code with group leaders. They scan it with their phone camera to open the portal.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col items-center gap-4 py-2">
-            <div className="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm">
+
+          <div className="flex flex-col items-center gap-4 py-1">
+            {/* QR Code Image */}
+            <div className="p-3 bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col items-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(leaderPortalUrl)}`}
+                src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(customLeaderUrl)}`}
                 alt="Leader Portal QR Code"
-                width={200}
-                height={200}
+                width={220}
+                height={220}
                 className="rounded-xl"
               />
             </div>
-            <div className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-center">
-              <p className="text-xs text-slate-500 mb-0.5">Portal URL</p>
-              <p className="text-sm font-mono text-slate-800 break-all">{leaderPortalUrl}</p>
+
+            {/* Quick URL Presets */}
+            <div className="w-full flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Presets:</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCustomLeaderUrl("https://procure.hairdrama.in/leader")}
+                  className={`text-[11px] px-2.5 py-1 rounded-full border transition-all flex items-center gap-1 ${
+                    customLeaderUrl.includes("procure.hairdrama.in")
+                      ? "bg-violet-100 border-violet-300 text-violet-800 font-semibold"
+                      : "bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  <Globe className="w-3 h-3 text-violet-600" />
+                  Live (procure)
+                </button>
+                {typeof window !== "undefined" && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomLeaderUrl(`${window.location.origin}/leader`)}
+                    className={`text-[11px] px-2.5 py-1 rounded-full border transition-all ${
+                      customLeaderUrl.startsWith(window.location.origin) && !customLeaderUrl.includes("procure.hairdrama.in")
+                        ? "bg-violet-100 border-violet-300 text-violet-800 font-semibold"
+                        : "bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200"
+                    }`}
+                  >
+                    Current Host
+                  </button>
+                )}
+              </div>
             </div>
-            <p className="text-xs text-slate-400 text-center">
-              Leaders select their name → view assigned groups → start & complete tasks
+
+            {/* Editable URL Input */}
+            <div className="w-full space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-slate-700">Target Portal URL</label>
+                <span className="text-[10px] text-slate-400">Updates QR code live</span>
+              </div>
+              <Input
+                type="text"
+                value={customLeaderUrl}
+                onChange={(e) => setCustomLeaderUrl(e.target.value)}
+                placeholder="https://procure.hairdrama.in/leader"
+                className="font-mono text-xs h-9 bg-slate-50 border-slate-200 text-slate-800"
+              />
+            </div>
+
+            {/* Action Buttons: Copy, Open, Print */}
+            <div className="w-full grid grid-cols-3 gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCopyLink}
+                className="gap-1.5 text-xs h-9 border-slate-300 text-slate-700 hover:bg-slate-100"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-emerald-600 font-medium">Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    Copy Link
+                  </>
+                )}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => window.open(customLeaderUrl, "_blank")}
+                className="gap-1.5 text-xs h-9 border-slate-300 text-slate-700 hover:bg-slate-100"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                onClick={handlePrintQr}
+                className="gap-1.5 text-xs h-9 bg-violet-600 hover:bg-violet-700 text-white shadow-sm"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Print Poster
+              </Button>
+            </div>
+
+            <p className="text-[11px] text-slate-400 text-center pt-1">
+              Leaders scan → select their name → start & complete assigned tasks
             </p>
           </div>
         </DialogContent>
@@ -1191,10 +1543,23 @@ export default function DailyWorkerTaskAllocationPage() {
                             className="text-xs text-slate-600 gap-1"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            View Logs & Details
+                            View Logs
                           </Button>
 
                           <div className="flex items-center gap-2">
+                            {/* Edit button: available for ASSIGNED or IN_PROGRESS tasks */}
+                            {(task.status === "ASSIGNED" || task.status === "IN_PROGRESS") && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openEditTaskModal(task)}
+                                className="text-xs text-violet-700 border-violet-200 hover:bg-violet-50 gap-1"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Edit Task
+                              </Button>
+                            )}
+
                             {task.status === "REJECTED" && (
                               <Button
                                 size="sm"
@@ -1464,12 +1829,12 @@ export default function DailyWorkerTaskAllocationPage() {
                           <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
                             {selectedTicketSkus.map((s, idx) => (
                               <div key={s.sku_id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white hover:bg-slate-50/50">
-                                <div>
+                                <div className="flex-1">
                                   <div className="flex items-center gap-2">
                                     <span className="font-mono font-bold text-slate-900">{s.sku_code}</span>
                                     {s.max_available !== undefined && (
                                       <Badge variant="outline" className="text-[10px] text-slate-500">
-                                        Remaining on Ticket: {s.max_available}
+                                        Remaining: {s.max_available}
                                       </Badge>
                                     )}
                                   </div>
@@ -1479,7 +1844,7 @@ export default function DailyWorkerTaskAllocationPage() {
                                 <div className="flex items-center gap-3">
                                   <div>
                                     <Label className="text-[11px] text-slate-500 block mb-1">
-                                      Task Planned Qty *
+                                      Planned Qty *
                                     </Label>
                                     <Input
                                       type="number"
@@ -1493,13 +1858,29 @@ export default function DailyWorkerTaskAllocationPage() {
                                           )
                                         );
                                       }}
-                                      className="w-32 h-9 text-sm font-bold text-right"
+                                      className="w-28 h-9 text-sm font-bold text-right"
                                     />
                                   </div>
+                                  {/* Remove SKU button */}
+                                  <button
+                                    type="button"
+                                    title="Remove this SKU from task"
+                                    onClick={() =>
+                                      setSelectedTicketSkus((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="mt-4 p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 transition-colors border border-rose-200"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
                                 </div>
                               </div>
                             ))}
                           </div>
+                        )}
+                        {selectedTicketSkus.length > 0 && (
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            Click <X className="w-3 h-3 inline text-rose-400" /> to remove any SKU you don&apos;t want in this task.
+                          </p>
                         )}
 
                         <div className="flex justify-between pt-4">
@@ -2572,6 +2953,256 @@ export default function DailyWorkerTaskAllocationPage() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================================= */}
+      {/* DIALOG 4: EDIT TASK (FULL EDIT BY NAGJI BHAI)                            */}
+      {/* ========================================================================= */}
+      <Dialog open={editTaskModalOpen} onOpenChange={(open) => { if (!open) { setEditTaskModalOpen(false); setEditingTask(null); } }}>
+        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Pencil className="w-4 h-4 text-violet-600" />
+              Edit Task: {editingTask?.task_no}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              Change the task name, modify SKUs (add/remove/qty), update worker groups, leaders, and allocations.
+            </DialogDescription>
+          </DialogHeader>
+
+          {editingTask && (
+            <div className="space-y-6 py-2">
+              {/* Basic Info */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Task Name *</Label>
+                  <Input
+                    value={editTaskName}
+                    onChange={(e) => setEditTaskName(e.target.value)}
+                    className="mt-1 h-10 text-sm"
+                    placeholder="Task name..."
+                  />
+                </div>
+                <div>
+                  <Label className="text-xs font-semibold text-slate-700">Remarks</Label>
+                  <Input
+                    value={editTaskRemarks}
+                    onChange={(e) => setEditTaskRemarks(e.target.value)}
+                    className="mt-1 h-10 text-sm"
+                    placeholder="Optional remarks..."
+                  />
+                </div>
+              </div>
+
+              {/* SKUs */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">SKUs & Planned Quantities</Label>
+                  <span className="text-xs text-slate-400">{editTaskSkus.length} SKU(s)</span>
+                </div>
+                <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">
+                  {editTaskSkus.map((s, idx) => (
+                    <div key={s.sku_id} className="p-3 flex items-center justify-between gap-3 bg-white hover:bg-slate-50/50">
+                      <div className="flex-1">
+                        <span className="font-mono font-bold text-slate-900 text-xs">{s.sku_code || `SKU #${s.sku_id}`}</span>
+                        <p className="text-[11px] text-slate-400 mt-0.5">{s.sku_name}</p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div>
+                          <Label className="text-[10px] text-slate-400 block mb-0.5">Planned Qty</Label>
+                          <Input
+                            type="number"
+                            min={1}
+                            value={s.planned_qty}
+                            onChange={(e) => {
+                              const val = parseInt(e.target.value) || 0;
+                              setEditTaskSkus((prev) => prev.map((item, i) => i === idx ? { ...item, planned_qty: val } : item));
+                            }}
+                            className="w-24 h-8 text-sm font-bold text-right"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          title="Remove SKU"
+                          onClick={() => setEditTaskSkus((prev) => prev.filter((_, i) => i !== idx))}
+                          className="mt-4 p-1.5 rounded text-rose-500 hover:bg-rose-50 border border-rose-200 transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                  {editTaskSkus.length === 0 && (
+                    <div className="p-6 text-center text-xs text-rose-500">
+                      All SKUs removed — keep at least one SKU.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Groups Editor */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <Label className="text-xs font-bold text-slate-700 uppercase tracking-wider">Worker Groups</Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditTaskGroups((prev) => [
+                      ...prev,
+                      { group_name: `Group ${String.fromCharCode(65 + prev.length)}`, leader_worker_id: null, worker_ids: [], sku_allocations: {} }
+                    ])}
+                    className="text-xs gap-1 text-violet-700 border-violet-200 hover:bg-violet-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Group
+                  </Button>
+                </div>
+
+                <div className="space-y-4">
+                  {editTaskGroups.map((grp, gIdx) => (
+                    <div key={gIdx} className="p-4 border border-slate-200 rounded-xl bg-slate-50/50 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-6 h-6 rounded-full bg-violet-600 text-white text-xs font-bold flex items-center justify-center">{gIdx + 1}</span>
+                          <Input
+                            value={grp.group_name}
+                            onChange={(e) => setEditTaskGroups((prev) => prev.map((g, i) => i === gIdx ? { ...g, group_name: e.target.value } : g))}
+                            className="h-8 font-bold text-sm w-40 bg-white"
+                          />
+                        </div>
+                        {editTaskGroups.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setEditTaskGroups((prev) => prev.filter((_, i) => i !== gIdx))}
+                            className="p-1.5 text-rose-500 hover:bg-rose-50 rounded"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Worker Picker */}
+                      <div>
+                        <Label className="text-xs font-semibold text-slate-600 mb-1.5 block">Select Workers & Set Leader</Label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-200 rounded-lg bg-white">
+                          {workersAttendance.map((w) => {
+                            const isSelected = grp.worker_ids.includes(w.id);
+                            const isLeader = grp.leader_worker_id === w.id;
+                            return (
+                              <div
+                                key={w.id}
+                                onClick={() => {
+                                  setEditTaskGroups((prev) => prev.map((g, i) => {
+                                    if (i !== gIdx) return g;
+                                    const exists = g.worker_ids.includes(w.id);
+                                    const newIds = exists ? g.worker_ids.filter((id) => id !== w.id) : [...g.worker_ids, w.id];
+                                    const newLeader = g.leader_worker_id === w.id && exists ? null : g.leader_worker_id;
+                                    return { ...g, worker_ids: newIds, leader_worker_id: newLeader };
+                                  }));
+                                }}
+                                className={`p-2 rounded-lg border text-xs cursor-pointer transition-all flex items-center justify-between ${
+                                  isSelected
+                                    ? isLeader
+                                      ? "bg-amber-50 border-amber-300 text-amber-900"
+                                      : "bg-violet-50 border-violet-300 text-violet-900"
+                                    : "bg-white border-slate-200 hover:bg-slate-50 text-slate-700"
+                                }`}
+                              >
+                                <div>
+                                  <p className="font-semibold">{w.name}</p>
+                                  <div className="flex items-center gap-1 mt-0.5">
+                                    <span className={`w-1.5 h-1.5 rounded-full ${w.is_present ? "bg-emerald-500" : "bg-slate-300"}`} />
+                                    <span className="text-[10px] text-slate-400">{w.is_present ? "Present" : "Absent"}</span>
+                                  </div>
+                                </div>
+                                {isSelected && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditTaskGroups((prev) => prev.map((g, i) =>
+                                        i === gIdx ? { ...g, leader_worker_id: w.id } : g
+                                      ));
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                      isLeader ? "bg-amber-500 text-white" : "bg-slate-100 text-slate-600 hover:bg-amber-100 hover:text-amber-800"
+                                    }`}
+                                  >
+                                    {isLeader ? "★ Leader" : "Leader?"}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                        <div className="flex justify-between text-xs text-slate-500 mt-1">
+                          <span>Workers: <strong>{grp.worker_ids.length}</strong></span>
+                          <span>Leader: <strong className="text-amber-700">{workersAttendance.find((w) => w.id === grp.leader_worker_id)?.name || "None"}</strong></span>
+                        </div>
+                      </div>
+
+                      {/* SKU Allocation for this group */}
+                      {editTaskSkus.length > 0 && (
+                        <div>
+                          <Label className="text-xs font-semibold text-slate-600 mb-1.5 block">SKU Allocations for {grp.group_name}</Label>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {editTaskSkus.map((s) => (
+                              <div key={s.sku_id} className="p-2 bg-white border border-slate-100 rounded-lg">
+                                <Label className="text-[10px] font-mono text-slate-500 block mb-1">{s.sku_code || `SKU #${s.sku_id}`}</Label>
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  value={grp.sku_allocations[s.sku_id] ?? ""}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value) || 0;
+                                    setEditTaskGroups((prev) => prev.map((g, i) =>
+                                      i === gIdx ? { ...g, sku_allocations: { ...g.sku_allocations, [s.sku_id]: val } } : g
+                                    ));
+                                  }}
+                                  className="h-7 text-sm font-bold text-right"
+                                />
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {editingTask.status === "IN_PROGRESS" && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                  This task is IN PROGRESS. Changes take effect immediately. Completed quantities are preserved.
+                </div>
+              )}
+            </div>
+          )}
+
+          <DialogFooter className="flex flex-col sm:flex-row gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => { setEditTaskModalOpen(false); setEditingTask(null); }}
+              className="text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={submittingEdit || editTaskSkus.length === 0}
+              onClick={handleEditTaskSubmit}
+              className="bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold gap-1.5"
+            >
+              {submittingEdit ? (
+                <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Saving...</>
+              ) : (
+                <><Check className="w-3.5 h-3.5" /> Save Changes</>
+              )}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

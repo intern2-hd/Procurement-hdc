@@ -916,7 +916,7 @@ function LeaderSelectionScreen({
             leadersMap.set(lid, {
               id: lid,
               name: g.leader_name || worker?.name || `Leader #${lid}`,
-              phone: g.leader_mobile || worker?.phone || "",
+              phone: g.leader_mobile || worker?.mobile_number || "",
               is_present: worker ? Boolean(worker.is_present || worker.attendance_status === "PRESENT") : true,
               attendance_status: worker?.attendance_status || "PRESENT",
               active_tasks_count: 0,
@@ -939,7 +939,7 @@ function LeaderSelectionScreen({
           leadersMap.set(wid, {
             id: wid,
             name: w.name,
-            phone: w.phone || "",
+            phone: w.mobile_number || "",
             is_present: Boolean(w.is_present || w.attendance_status === "PRESENT"),
             attendance_status: w.attendance_status || "PRESENT",
             active_tasks_count: leaderTasks.length,

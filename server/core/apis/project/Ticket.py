@@ -4715,7 +4715,7 @@ def cron_completion_progress_summary():
                         send_image_to_whatsapp(
                             image_url=image_url,
                             caption=caption,
-                            targets=["120363428680333033@g.us", "120363427026141578@g.us"],
+                            targets=["120363428680333033@g.us"],
                         )
                     else:
                         print(f"[OpenWA] Screenshot generated no image_url: {screenshot_info}")

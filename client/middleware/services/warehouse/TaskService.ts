@@ -312,6 +312,25 @@ export class TaskService {
     });
   }
 
+  public static editDailyTaskFull(id: number, payload: {
+    task_name?: string;
+    remarks?: string;
+    skus?: Array<{ sku_id: number; planned_qty: number; remarks?: string }>;
+    groups?: Array<{
+      group_id?: number;
+      group_name: string;
+      leader_worker_id: number;
+      worker_ids: number[];
+      sku_allocations: Array<{ sku_id: number; planned_qty: number }>;
+    }>;
+  }): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/task-management/daily-tasks/${id}/edit-full`,
+      body: payload,
+    });
+  }
+
   public static cancelDailyTask(id: number): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "DELETE",
