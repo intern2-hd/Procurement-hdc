@@ -31,12 +31,15 @@ from core.libs.helpers import (
     send_assembling_bundle_inventory_increase_email,
     send_assembling_bundle_production_entry_email,
     send_assembling_unlock_notification_email,
+    send_assembling_material_transfer_email,
     ASSEMBLING_VINCULUM_TO,
     ASSEMBLING_VINCULUM_CC,
     ASSEMBLING_PACKAGING_TO,
     ASSEMBLING_PACKAGING_CC,
     ASSEMBLING_PRODUCTION_TO,
     ASSEMBLING_PRODUCTION_CC,
+    ASSEMBLING_TRANSFER_TO,
+    ASSEMBLING_TRANSFER_CC,
 )
 
 from core.models.Project.Ticket import Ticket
@@ -70,7 +73,7 @@ ASSEMBLING_UNLOCK_USER_IDS = (6, 12)
 # Set to False -> PRODUCTION MODE. Sends to official team lists and adds
 #                 ticket owner, requester, and actor to CC.
 # ==============================================================================
-ASSEMBLING_TEST_EMAIL_MODE = False
+ASSEMBLING_TEST_EMAIL_MODE = True
 ASSEMBLING_TEST_EMAIL = "utsav@hairdramacompany.com"
 
 
@@ -438,11 +441,8 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
         vinculum_to, vinculum_cc = _resolve_recipients(
             ASSEMBLING_VINCULUM_TO, ASSEMBLING_VINCULUM_CC, dynamic_cc
         )
-        packaging_to, packaging_cc = _resolve_recipients(
-            ASSEMBLING_PACKAGING_TO, ASSEMBLING_PACKAGING_CC, dynamic_cc
-        )
-        production_to, production_cc = _resolve_recipients(
-            ASSEMBLING_PRODUCTION_TO, ASSEMBLING_PRODUCTION_CC, dynamic_cc
+        transfer_to, transfer_cc = _resolve_recipients(
+            ASSEMBLING_TRANSFER_TO, ASSEMBLING_TRANSFER_CC, dynamic_cc
         )
 
         # --- Send all required mails. All-or-nothing: if any required mail
@@ -465,38 +465,37 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
                 500,
             )
 
-        if packaging_list:
-            packaging_sent = send_assembling_packaging_email(
-                main_recipients=packaging_to,
-                cc_recipients=packaging_cc,
-                ticket_id=ticket_id,
-                packaging_list=[
-                    {"sku": i["product"].sku, "qty": i["qty"]} for i in packaging_list
-                ],
+        # Combined transfer list for Nagji bhai (both production components and packaging components)
+        transfer_items = []
+        for i in production_list:
+            transfer_items.append(
+                {
+                    "sku": i["product"].sku,
+                    "qty": i["qty"],
+                    "type": "Production Material",
+                }
             )
-            if not packaging_sent:
-                db.session.rollback()
-                return APIResponse.respond(
-                    {
-                        "message": "Failed to send the Packaging notification email. No changes were saved."
-                    },
-                    500,
-                )
+        for i in packaging_list:
+            transfer_items.append(
+                {
+                    "sku": i["product"].sku,
+                    "qty": i["qty"],
+                    "type": "Packaging Material",
+                }
+            )
 
-        if production_list:
-            production_sent = send_assembling_production_issue_email(
-                main_recipients=production_to,
-                cc_recipients=production_cc,
+        if transfer_items:
+            transfer_sent = send_assembling_material_transfer_email(
+                main_recipients=transfer_to,
+                cc_recipients=transfer_cc,
                 ticket_id=ticket_id,
-                production_list=[
-                    {"sku": i["product"].sku, "qty": i["qty"]} for i in production_list
-                ],
+                transfer_items=transfer_items,
             )
-            if not production_sent:
+            if not transfer_sent:
                 db.session.rollback()
                 return APIResponse.respond(
                     {
-                        "message": "Failed to send the Production notification email. No changes were saved."
+                        "message": "Failed to send the Material Transfer email to Nagji bhai. No changes were saved."
                     },
                     500,
                 )
@@ -505,14 +504,13 @@ def download_assembling_deduction_sheet(user_id, user_role, ticket_id):
         ticket.is_component_sheet_downloaded = True
         ticket.component_sheet_downloaded_at = helpers.get_ist_now()
 
-        if not production_list:
-            # Nothing to issue — auto-confirm.
-            ticket.is_production_issue_confirmed = True
-            ticket.production_issue_confirmed_at = helpers.get_ist_now()
+        # Auto-confirm production issue since transfer request is sent directly to Nagji bhai
+        ticket.is_production_issue_confirmed = True
+        ticket.production_issue_confirmed_at = helpers.get_ist_now()
 
         updater_email = get_user_email_by_id(user_id)
         ticket.add_log(
-            "Component deduction sheet downloaded — Vinculum/Packaging/Production notifications sent",
+            "Component deduction sheet downloaded — Vinculum stock deduction & material transfer notification sent to Nagji bhai",
             updater_email,
         )
 
@@ -782,6 +780,7 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
                     "ticket_sku": ticket_sku_map[sku_id],
                     "qty": new_qty,
                     "received_qty": received_qty,
+                    "product_tally_voucher_no": item.get("product_tally_voucher_no"),
                 }
             )
 
@@ -901,9 +900,18 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
             )
 
         # --- All mails sent — now commit everything together ---
+        common_voucher = (data.get("tally_voucher_no") or "").strip()
         updater_email = get_user_email_by_id(user_id)
+        recorded_vouchers = []
+
         for row in rows:
             ts = row["ticket_sku"]
+            received_qty = row["received_qty"]
+            vno = (row.get("product_tally_voucher_no") or common_voucher or "").strip()
+
+            if vno:
+                ts.product_tally_voucher_no = vno
+
             if row["qty"] is not None:
                 old_comp_qty = ts.completion_qty or 0
                 new_comp_qty = int(row["qty"])
@@ -913,61 +921,81 @@ def save_bundle_received_qty(user_id, user_role, ticket_id):
                     history = ts.completion_history or []
                     if not isinstance(history, list):
                         history = []
-                    history.append(
-                        {
-                            "qty": new_comp_qty,
-                            "delta": new_comp_qty - old_comp_qty,
-                            "updated_at": helpers.get_ist_now(),
-                            "updated_by_email": updater_email,
-                        }
-                    )
+                    hist_entry = {
+                        "qty": new_comp_qty,
+                        "delta": new_comp_qty - old_comp_qty,
+                        "updated_at": helpers.get_ist_now(),
+                        "updated_by_email": updater_email,
+                    }
+                    if vno:
+                        hist_entry["tally_voucher_no"] = vno
+                    history.append(hist_entry)
                     ts.completion_history = list(history)
                     flag_modified(ts, "completion_history")
 
-            ts.sent_qty = row["received_qty"]
+            # Since voucher is entered with completion qty, no need to lock/stage in sent_qty
+            ts.sent_qty = 0
             ts.sent_qty_added_at = helpers.get_ist_now()
             db.session.add(ts)
 
+            if received_qty > 0 and vno:
+                pcode = ts.sku.sku if ts.sku else f"SKU#{ts.sku_id}"
+                recorded_vouchers.append(f"{pcode}: {vno} (+{received_qty} pcs)")
+
             # Push the assembled bundle quantity to the hero allocation bucket
             product = ts.sku
-            if product and ts.sent_qty > 0:
+            if product and received_qty > 0:
                 try:
                     from core.apis.planner.hero_planner import (
                         push_to_hero_allocation_bucket,
                     )
 
                     push_to_hero_allocation_bucket(
-                        product.sku, ts.sent_qty, "TICKET_ASSEMBLING", ticket_id
+                        product.sku, received_qty, "TICKET_ASSEMBLING", ticket_id
                     )
                 except Exception as e:
                     print(
                         f"Failed to push assembling ticket allocation to hero bucket: {e}"
                     )
 
-        ticket.is_locked = True
+        # Automatically leave ticket UNLOCKED!
+        ticket.is_locked = False
         ticket.is_final = is_final
 
-        total_received = sum(r["received_qty"] for r in rows)
-        log_msg = f"Bundle received qty saved ({total_received} total) — Vinculum/Tally notifications sent, ticket locked"
         if is_final:
-            log_msg += " (marked final)"
+            ticket.status = "Completed"
+            ticket.completion_date = helpers.get_ist_now()
+
+        total_received = sum(r["received_qty"] for r in rows)
+        voucher_info = f" with vouchers [{', '.join(recorded_vouchers)}]" if recorded_vouchers else ""
+        if is_final:
+            log_msg = f"Final bundle received qty saved ({total_received} pcs){voucher_info} — ticket Completed"
+        else:
+            log_msg = f"Bundle received qty saved ({total_received} pcs){voucher_info} — ticket ready for next round"
         ticket.add_log(log_msg, updater_email)
 
         db.session.commit()
 
         return APIResponse.respond(
             {
-                "message": "Bundle inventory-increase sheet generated and notifications sent. Ticket locked.",
+                "message": (
+                    "Bundle inventory-increase sheet generated and notifications sent. Ticket Completed."
+                    if is_final
+                    else "Bundle inventory-increase sheet generated and notifications sent. Ticket ready for next round."
+                ),
                 "ticket_id": ticket_id,
                 "filename": filename,
                 "file_base64": base64.b64encode(file_bytes).decode("utf-8"),
                 "is_locked": ticket.is_locked,
                 "is_final": ticket.is_final,
+                "status": ticket.status,
                 "skus": [
                     {
                         "sku_id": r["ticket_sku"].sku_id,
                         "completion_qty": r["ticket_sku"].completion_qty,
                         "sent_qty": r["ticket_sku"].sent_qty,
+                        "product_tally_voucher_no": r["ticket_sku"].product_tally_voucher_no,
+                        "completion_history": r["ticket_sku"].completion_history,
                     }
                     for r in rows
                 ],

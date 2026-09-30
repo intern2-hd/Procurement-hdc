@@ -2197,15 +2197,6 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                         f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
                     )
 
-                    # Track for activity log
-                    sku_product = db.session.get(Product, sku_id)
-                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
-                    delta = new_qty - old_qty
-                    sign = "+" if delta >= 0 else ""
-                    sku_log_entries.append(
-                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
-                    )
-
                 db.session.add(ticket_sku_item)
                 updated_count += 1
 
@@ -4738,7 +4729,7 @@ def cron_completion_progress_summary():
                         send_image_to_whatsapp(
                             image_url=image_url,
                             caption=caption,
-                            targets=["120363428680333033@g.us", "120363427026141578@g.us"],
+                            targets=["120363428680333033@g.us"],
                         )
                     else:
                         print(f"[OpenWA] Screenshot generated no image_url: {screenshot_info}")
