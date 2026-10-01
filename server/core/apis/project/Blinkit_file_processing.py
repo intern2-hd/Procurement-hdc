@@ -1485,6 +1485,16 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
             if e_comp.get("net_amount", {}).get("match") is False:
                 errors.append(f"E-Way Amount Mismatch")
 
+        # --- 2.5 CARTON SCAN VALIDATION ---
+        from core.models.Project.Ticket_carton import TicketCarton
+        cartons = TicketCarton.query.filter_by(ticket_id=blinkit_file.ticket_id).all()
+        if cartons:
+            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
+            if unscanned_count > 0 and not force_approve:
+                errors.append(
+                    f"{unscanned_count} of {len(cartons)} carton(s) have not been scanned by security yet."
+                )
+
         # --- 3. LOGIC DECISION ---
         if errors and not force_approve:
             return APIResponse.respond(
@@ -1582,22 +1592,27 @@ def add_courier_charges(user_id, user_role, file_id):
 @role_required([1, 7, 12])
 def get_ready_for_security(user_id, user_role):
     try:
-        # Fetch all Blinkit files with Excel generated but ticket not dispatched
+        from core.models.Project.Ticket_carton import TicketCarton
+
+        # Fetch all Blinkit files with Excel generated or cartons created, but ticket not dispatched
         files = (
             BlinkitFile.query.join(Ticket)
             .filter(
-                BlinkitFile.generated_excel_url.isnot(None),
                 Ticket.is_dispatched == False,
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
+                ),
+                db.or_(
+                    BlinkitFile.generated_excel_url.isnot(None),
+                    BlinkitFile.ticket_id.in_(
+                        db.session.query(TicketCarton.ticket_id).distinct()
+                    ),
                 ),
             )
             .all()
         )
 
         results = []
-        from core.models.Project.Ticket_carton import TicketCarton
-
         for f in files:
             cartons = TicketCarton.query.filter_by(ticket_id=f.ticket_id).all()
             total_cartons_count = len(cartons)
@@ -1606,8 +1621,9 @@ def get_ready_for_security(user_id, user_role):
                 {
                     "file_id": f.id,
                     "ticket_id": f.ticket_id,
-                    "project_name": f.ticket.project_name,
+                    "project_name": f.ticket.project_name if f.ticket else "",
                     "courier_charges": f.courier_charges,
+                    "is_dispatched_approved": bool(f.is_dispatched_approved),
                     "otp_generated_at": (
                         f.otp_generated_at.strftime("%Y-%m-%dT%H:%M:%S+05:30")
                         if f.otp_generated_at
@@ -1790,7 +1806,7 @@ from core.libs.azure_blob import get_sas_url
 
 @Blinkit_file_processing_resources.route("/cartons/<int:ticket_id>", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def create_carton(user_id, user_role, ticket_id):
     try:
         data = request.get_json()
@@ -1802,15 +1818,38 @@ def create_carton(user_id, user_role, ticket_id):
                 {"message": "Items are required to create a carton"}, 400
             )
 
-        existing_count = TicketCarton.query.filter_by(ticket_id=ticket_id).count()
-        next_num = existing_count + 1
-        barcode_str = f"BOX-{ticket_id}-{next_num:04d}"
+        new_carton = None
+        barcode_str = None
+        for attempt in range(5):
+            existing_cartons = TicketCarton.query.filter_by(ticket_id=ticket_id).all()
+            existing_barcodes = {c.barcode for c in existing_cartons}
+            for obj in db.session.new:
+                if isinstance(obj, TicketCarton):
+                    existing_barcodes.add(obj.barcode)
 
-        new_carton = TicketCarton(
-            ticket_id=ticket_id, barcode=barcode_str, created_by=user_id
-        )
-        db.session.add(new_carton)
-        db.session.flush()
+            prefix = "BLK" if any(b.startswith(f"BLK-{ticket_id}-") for b in existing_barcodes) else "BLK"
+
+            next_num = 1
+            while True:
+                candidate_barcode = f"{prefix}-{ticket_id}-{next_num:04d}"
+                if candidate_barcode not in existing_barcodes:
+                    if not TicketCarton.query.filter_by(barcode=candidate_barcode).first():
+                        barcode_str = candidate_barcode
+                        break
+                next_num += 1
+
+            new_carton = TicketCarton(
+                ticket_id=ticket_id, barcode=barcode_str, created_by=user_id
+            )
+            db.session.add(new_carton)
+            try:
+                db.session.flush()
+                break
+            except Exception:
+                db.session.rollback()
+                new_carton = None
+                if attempt == 4:
+                    raise
 
         for item in items:
             ticket_sku_id = item.get("ticket_sku_id")
@@ -1849,6 +1888,7 @@ def create_carton(user_id, user_role, ticket_id):
             201,
         )
     except Exception as e:
+        current_app.logger.exception(e)
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
