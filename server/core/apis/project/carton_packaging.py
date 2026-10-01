@@ -15,8 +15,9 @@ DELETE /cartons/<carton_id>                 — Delete a carton
 
 from flask import Blueprint, request
 from sqlalchemy.orm import joinedload
+from sqlalchemy.exc import IntegrityError
 
-from core import db
+from core import app, db
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
@@ -487,7 +488,7 @@ def get_cartons(user_id, user_role, ticket_id):
 
 @carton_packaging_resources.route("/cartons/<int:ticket_id>", methods=["POST"])
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
 def create_carton(user_id, user_role, ticket_id):
     """
     Create a new carton for a ticket.
@@ -516,15 +517,36 @@ def create_carton(user_id, user_role, ticket_id):
         }
         prefix = channel_prefix_map.get(channel, "BOX")
 
-        existing_count = TicketCarton.query.filter_by(ticket_id=ticket_id).count()
-        next_num = existing_count + 1
-        barcode_str = f"{prefix}-{ticket_id}-{next_num:04d}"
+        new_carton = None
+        barcode_str = None
+        for attempt in range(5):
+            existing_cartons = TicketCarton.query.filter_by(ticket_id=ticket_id).all()
+            existing_barcodes = {c.barcode for c in existing_cartons}
+            for obj in db.session.new:
+                if isinstance(obj, TicketCarton):
+                    existing_barcodes.add(obj.barcode)
 
-        new_carton = TicketCarton(
-            ticket_id=ticket_id, barcode=barcode_str, created_by=user_id
-        )
-        db.session.add(new_carton)
-        db.session.flush()
+            next_num = 1
+            while True:
+                candidate_barcode = f"{prefix}-{ticket_id}-{next_num:04d}"
+                if candidate_barcode not in existing_barcodes:
+                    if not TicketCarton.query.filter_by(barcode=candidate_barcode).first():
+                        barcode_str = candidate_barcode
+                        break
+                next_num += 1
+
+            new_carton = TicketCarton(
+                ticket_id=ticket_id, barcode=barcode_str, created_by=user_id
+            )
+            db.session.add(new_carton)
+            try:
+                db.session.flush()
+                break
+            except IntegrityError:
+                db.session.rollback()
+                new_carton = None
+                if attempt == 4:
+                    raise
 
         for item in items:
             ticket_sku_id = item.get("ticket_sku_id")
@@ -562,7 +584,15 @@ def create_carton(user_id, user_role, ticket_id):
             201,
         )
 
+    except IntegrityError as ie:
+        db.session.rollback()
+        app.logger.warning(f"[create_carton] Integrity collision: {ie}")
+        return APIResponse.respond(
+            {"message": "Carton barcode conflict detected. Please retry generating the carton."},
+            409,
+        )
     except Exception as e:
+        app.logger.exception(e)
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
@@ -658,10 +688,11 @@ def delete_carton(user_id, user_role, carton_id):
         if not carton:
             return APIResponse.respond({"message": "Carton not found"}, 404)
 
-        TicketCartonItem.query.filter_by(carton_id=carton_id).delete()
+        TicketCartonItem.query.filter_by(carton_id=carton_id).delete(synchronize_session=False)
         db.session.delete(carton)
         db.session.commit()
         return APIResponse.respond({"message": "Carton deleted"}, 200)
 
     except Exception as e:
+        app.logger.exception(e)
         return HDCoError.server_error(rollback_db=True, error=e)
