@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { toast } from "sonner";
-import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2, Pencil } from "lucide-react";
+import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2, Pencil, Barcode, CheckCircle2, AlertTriangle } from "lucide-react";
 import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 
 const TICKET_REMARKS = [
@@ -55,6 +55,12 @@ export default function BlinkitCheckList({
   const [isEditingRemark, setIsEditingRemark] = useState(false);
 
   const [hasRemainingQty, setHasRemainingQty] = useState<boolean>(false);
+  const [cartonsList, setCartonsList] = useState<any[]>([]);
+
+  const totalCartons = cartonsList.length;
+  const scannedCartons = cartonsList.filter((c: any) => c.is_scanned).length;
+  const unscannedCartons = totalCartons - scannedCartons;
+  const allCartonsScanned = totalCartons > 0 && unscannedCartons === 0;
 
   useEffect(() => {
     if (ticketId) {
@@ -66,6 +72,8 @@ export default function BlinkitCheckList({
           ]);
           const cartons: any[] = (cartonsRes as any).data ?? [];
           const itms: any[] = (itemsRes as any).items ?? [];
+
+          setCartonsList(cartons);
 
           const packedMap: Record<number, number> = {};
           cartons.forEach((c: any) => {
@@ -175,6 +183,10 @@ export default function BlinkitCheckList({
       toast.error("Please select a reason for the delay");
       return;
     }
+    if (totalCartons > 0 && unscannedCartons > 0 && !force) {
+      toast.error(`${unscannedCartons} carton(s) have not been scanned by security at the gate yet.`);
+      return;
+    }
     setApproving(true);
     setHardErrors([]);
     try {
@@ -191,6 +203,8 @@ export default function BlinkitCheckList({
       const errorData = err.body?.data || err.response?.data?.data || err;
       if (errorData?.details) {
         setHardErrors(errorData.details);
+      } else if (err.body?.message) {
+        toast.error(err.body.message);
       } else {
         toast.error("Approval failed");
       }
@@ -313,6 +327,77 @@ export default function BlinkitCheckList({
               )}
             </div>
           )}
+
+          {/* Security Gate Carton Scan Status Card */}
+          <div className={`p-5 rounded-2xl border transition-all ${
+            totalCartons === 0 
+              ? "bg-gray-100/60 dark:bg-gray-800/40 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300"
+              : allCartonsScanned 
+              ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 shadow-sm" 
+              : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 shadow-sm"
+          }`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className={`p-2 rounded-xl mt-0.5 ${
+                  totalCartons > 0 && allCartonsScanned 
+                    ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400"
+                    : totalCartons > 0 
+                    ? "bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500"
+                }`}>
+                  <Barcode size={22} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="font-black text-sm">
+                      Security Gate Carton Scan Status
+                    </h4>
+                    {totalCartons > 0 && (
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${
+                        allCartonsScanned
+                          ? "bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100"
+                          : "bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100"
+                      }`}>
+                        {scannedCartons} / {totalCartons} Scanned
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs opacity-85 mt-1 font-medium">
+                    {totalCartons === 0
+                      ? "No cartons packed for this ticket."
+                      : allCartonsScanned
+                      ? `All ${totalCartons} box(es) have been scanned perfectly by the security guard at the gate.`
+                      : `${scannedCartons} of ${totalCartons} box(es) scanned. Security guard must scan the remaining ${unscannedCartons} box(es) before dispatch approval.`}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* List of Cartons Status */}
+            {totalCartons > 0 && (
+              <div className="mt-4 pt-3 border-t border-current/10 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {cartonsList.map((carton: any) => (
+                  <div 
+                    key={carton.id} 
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono font-bold shadow-xs ${
+                      carton.is_scanned 
+                        ? "bg-white/90 dark:bg-black/30 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300"
+                        : "bg-white/90 dark:bg-black/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300"
+                    }`}
+                  >
+                    <span className="truncate">{carton.barcode}</span>
+                    <span className={`text-[10px] font-sans px-2 py-0.5 rounded font-black shrink-0 ml-1 ${
+                      carton.is_scanned 
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" 
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                    }`}>
+                      {carton.is_scanned ? "Scanned" : "Pending"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Final Approval States */}
           {approvalData === "Approved" ? (
@@ -498,11 +583,26 @@ export default function BlinkitCheckList({
 
                <button 
                  onClick={() => handleApprove(false)} 
-                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark)}
-                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
+                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark) || (totalCartons > 0 && !allCartonsScanned)}
+                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95 disabled:active:scale-100 disabled:shadow-none"
                >
-                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+                 {approving 
+                   ? "Finalizing Authorization..." 
+                   : totalCartons > 0 && !allCartonsScanned 
+                   ? `Awaiting Security Scan (${scannedCartons}/${totalCartons} Scanned)`
+                   : "Finalize Dispatch Approval"}
                </button>
+               {totalCartons > 0 && !allCartonsScanned && (
+                 <div className="text-center pt-2">
+                   <button
+                     type="button"
+                     onClick={() => setShowWarning(true)}
+                     className="text-xs text-amber-600 dark:text-amber-400 underline font-semibold hover:text-amber-700"
+                   >
+                     Override & Force Approve (Requires Reason)
+                   </button>
+                 </div>
+               )}
              </>
           )}
         </section>

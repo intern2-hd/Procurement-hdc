@@ -277,50 +277,75 @@ export default function SecurityDashboard() {
                     <div className="flex items-center gap-2">
                       <span className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400 text-[10px] font-black uppercase px-2 py-1 rounded">Pending Dispatch</span>
                       <span className="bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400 text-[10px] font-black uppercase px-2 py-1 rounded">{t.source}</span>
+                      {t.is_dispatched_approved ? (
+                        <span className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 text-[10px] font-black uppercase px-2 py-1 rounded">Approved</span>
+                      ) : (
+                        <span className="bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-[10px] font-black uppercase px-2 py-1 rounded">Awaiting Approval</span>
+                      )}
                     </div>
                     <span className="text-xs font-mono font-bold text-gray-400">TKT #{t.ticket_id}</span>
                   </div>
                   <h3 className="font-bold text-lg text-gray-900 dark:text-white line-clamp-1">{t.project_name || "Unknown Project"}</h3>
                 </div>
 
-                {/* Card Body & Input Area conditionally rendered */}
-                {t.otp_generated_at ? (
-                  <>
-                    <div className="p-5 flex-1 space-y-4">
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
-                          <Truck size={16} />
-                          <span>Dispatch Status</span>
-                        </div>
-                        <span className="font-black text-emerald-600 dark:text-emerald-400">Ready</span>
+                {/* 1. Status Information */}
+                <div className="p-5 flex-1 space-y-3">
+                  <div className="flex items-center justify-between text-sm">
+                    <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <Truck size={16} />
+                      <span>Dispatch Status</span>
+                    </div>
+                    <span className={`font-black ${t.otp_generated_at ? "text-emerald-600 dark:text-emerald-400" : t.is_dispatched_approved ? "text-blue-600 dark:text-blue-400" : "text-amber-600 dark:text-amber-400"}`}>
+                      {t.otp_generated_at ? "Ready for Dispatch" : t.is_dispatched_approved ? "Approved — Awaiting OTP" : "Awaiting Approval"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between text-sm">
+                    <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                      <Clock size={16} />
+                      <span>OTP Status</span>
+                    </div>
+                    {t.otp_generated_at ? (
+                      <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 font-bold">
+                        Generated {new Date(t.otp_generated_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-amber-600 dark:text-amber-400 font-bold">
+                        Pending Transport Charges
+                      </span>
+                    )}
+                  </div>
+                  
+                  {t.total_cartons_count > 0 && (
+                    <div className="flex items-center justify-between text-sm pt-2 border-t border-gray-100 dark:border-gray-800">
+                      <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
+                        <Barcode size={16} />
+                        <span>Carton Scan Progress</span>
                       </div>
-                      <div className="flex items-center justify-between text-sm">
-                        <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
-                          <Clock size={16} />
-                          <span>OTP Generated</span>
-                        </div>
-                        <span className="font-mono text-xs">{new Date(t.otp_generated_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
-                      </div>
-                      
-                      {t.total_cartons_count > 0 && (
-                        <div className="flex items-center justify-between text-sm pt-2 border-t border-gray-100 dark:border-gray-800">
-                          <div className="flex items-center gap-2 text-gray-500 dark:text-gray-400">
-                            <Barcode size={16} />
-                            <span>Cartons to Scan</span>
-                          </div>
-                          <span className={`font-black ${t.unscanned_cartons_count > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
-                            {t.total_cartons_count - t.unscanned_cartons_count} / {t.total_cartons_count} scanned
+                      <span className={`font-black ${t.unscanned_cartons_count > 0 ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"}`}>
+                        {t.total_cartons_count - t.unscanned_cartons_count} / {t.total_cartons_count} scanned
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Carton Scanning Section (Always shown when total_cartons_count > 0) */}
+                {t.total_cartons_count > 0 && (
+                  <div className={`p-5 mt-auto border-t ${
+                    t.unscanned_cartons_count > 0 
+                      ? "bg-amber-50 dark:bg-amber-900/10 border-amber-100 dark:border-amber-900" 
+                      : "bg-emerald-50/50 dark:bg-emerald-950/20 border-emerald-100 dark:border-emerald-900"
+                  }`}>
+                    {t.unscanned_cartons_count > 0 ? (
+                      <>
+                        <div className="flex justify-between items-center mb-2">
+                          <label className="text-xs font-bold uppercase text-amber-600 dark:text-amber-400 block">
+                            Scan Cartons ({t.unscanned_cartons_count} remaining)
+                          </label>
+                          <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                            {t.total_cartons_count - t.unscanned_cartons_count} of {t.total_cartons_count} done
                           </span>
                         </div>
-                      )}
-                    </div>
-
-                    {/* Scan Cartons Section */}
-                    {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0 && (
-                      <div className="p-5 bg-amber-50 dark:bg-amber-900/10 mt-auto border-t border-amber-100 dark:border-amber-900">
-                        <label className="text-xs font-bold uppercase text-amber-600 dark:text-amber-400 mb-2 block">
-                          Scan Cartons ({t.unscanned_cartons_count} remaining)
-                        </label>
                         <div className="flex gap-2">
                           <div className="relative flex-1">
                             <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
@@ -352,51 +377,69 @@ export default function SecurityDashboard() {
                             {scanning[t.ticket_id] ? <Loader2 size={18} className="animate-spin" /> : "Scan"}
                           </button>
                         </div>
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 size={18} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-xs font-black">All {t.total_cartons_count} Cartons Scanned Perfectly</span>
+                      </div>
+                    )}
 
-                        {/* Live Scan Feedback / Duplicate Warning Banner at Bottom */}
-                        {scanStatus && (
-                          <div
-                            key={scanStatus.timestamp}
-                            className={`mt-3 p-2.5 px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold border transition-all animate-in fade-in slide-in-from-top-1 ${
-                              scanStatus.type === "duplicate"
-                                ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-200"
-                                : scanStatus.type === "success"
-                                ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-200"
-                                : "bg-red-50 border-red-300 text-red-800 dark:bg-red-950/50 dark:border-red-800 dark:text-red-200"
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              {scanStatus.type === "duplicate" ? (
-                                <AlertTriangle size={16} className="shrink-0 text-rose-600 dark:text-rose-400" />
-                              ) : scanStatus.type === "success" ? (
-                                <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
-                              ) : (
-                                <AlertCircle size={16} className="shrink-0 text-red-600 dark:text-red-400" />
-                              )}
-                              <span className="truncate">
-                                {scanStatus.type === "duplicate" ? "Same QR Skipped: " : ""}
-                                {scanStatus.message}
-                              </span>
-                            </div>
-                            {scanStatus.barcode && (
-                              <span className={`font-mono text-[11px] px-2 py-0.5 rounded shrink-0 font-black shadow-sm ${
-                                scanStatus.type === "duplicate"
-                                  ? "bg-rose-200/90 dark:bg-rose-900 text-rose-900 dark:text-rose-100 border border-rose-300 dark:border-rose-700"
-                                  : scanStatus.type === "success"
-                                  ? "bg-emerald-200/90 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100 border border-emerald-300 dark:border-emerald-700"
-                                  : "bg-red-200/90 dark:bg-red-900 text-red-900 dark:text-red-100 border border-red-300 dark:border-red-700"
-                              }`}>
-                                {scanStatus.barcode}
-                              </span>
-                            )}
-                          </div>
+                    {/* Live Scan Feedback / Duplicate Warning Banner at Bottom */}
+                    {scanStatus && (
+                      <div
+                        key={scanStatus.timestamp}
+                        className={`mt-3 p-2.5 px-3 rounded-xl flex items-center justify-between gap-2 text-xs font-bold border transition-all animate-in fade-in slide-in-from-top-1 ${
+                          scanStatus.type === "duplicate"
+                            ? "bg-rose-50 border-rose-300 text-rose-800 dark:bg-rose-950/50 dark:border-rose-800 dark:text-rose-200"
+                            : scanStatus.type === "success"
+                            ? "bg-emerald-50 border-emerald-300 text-emerald-800 dark:bg-emerald-950/50 dark:border-emerald-800 dark:text-emerald-200"
+                            : "bg-red-50 border-red-300 text-red-800 dark:bg-red-950/50 dark:border-red-800 dark:text-red-200"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {scanStatus.type === "duplicate" ? (
+                            <AlertTriangle size={16} className="shrink-0 text-rose-600 dark:text-rose-400" />
+                          ) : scanStatus.type === "success" ? (
+                            <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" />
+                          ) : (
+                            <AlertCircle size={16} className="shrink-0 text-red-600 dark:text-red-400" />
+                          )}
+                          <span className="truncate">
+                            {scanStatus.type === "duplicate" ? "Same QR Skipped: " : ""}
+                            {scanStatus.message}
+                          </span>
+                        </div>
+                        {scanStatus.barcode && (
+                          <span className={`font-mono text-[11px] px-2 py-0.5 rounded shrink-0 font-black shadow-sm ${
+                            scanStatus.type === "duplicate"
+                              ? "bg-rose-200/90 dark:bg-rose-900 text-rose-900 dark:text-rose-100 border border-rose-300 dark:border-rose-700"
+                              : scanStatus.type === "success"
+                              ? "bg-emerald-200/90 dark:bg-emerald-900 text-emerald-900 dark:text-emerald-100 border border-emerald-300 dark:border-emerald-700"
+                              : "bg-red-200/90 dark:bg-red-900 text-red-900 dark:text-red-100 border border-red-300 dark:border-red-700"
+                          }`}>
+                            {scanStatus.barcode}
+                          </span>
                         )}
                       </div>
                     )}
-                    
-                    {/* OTP Input Section */}
-                    <div className="p-5 bg-gray-50 dark:bg-gray-800/50 mt-auto border-t border-gray-100 dark:border-gray-800">
-                      <label className="text-xs font-bold uppercase text-gray-500 dark:text-gray-400 mb-2 block">Enter Security OTP</label>
+                  </div>
+                )}
+
+                {/* 3. OTP Section */}
+                <div className="p-5 bg-gray-50 dark:bg-gray-800/50 mt-auto border-t border-gray-100 dark:border-gray-800">
+                  {t.otp_generated_at ? (
+                    <>
+                      <div className="flex justify-between items-center mb-2">
+                        <label className="text-xs font-bold uppercase text-gray-500 dark:text-gray-400 block">
+                          Enter Security OTP
+                        </label>
+                        {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0 && (
+                          <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                            Scan all cartons first
+                          </span>
+                        )}
+                      </div>
                       <div className="flex gap-2">
                         <div className="relative flex-1">
                           <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
@@ -418,19 +461,27 @@ export default function SecurityDashboard() {
                           {verifying[itemKey] ? <Loader2 size={18} className="animate-spin" /> : "Verify"}
                         </button>
                       </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center gap-3 text-left py-1">
+                      <div className="bg-amber-100 dark:bg-amber-900/30 p-2.5 rounded-xl text-amber-600 dark:text-amber-400 shrink-0">
+                        <Clock size={18} />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-gray-800 dark:text-gray-200">
+                          {t.total_cartons_count > 0 && t.unscanned_cartons_count > 0
+                            ? `Scan ${t.unscanned_cartons_count} box(es) above first`
+                            : "Boxes ready for verification"}
+                        </p>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                          {t.is_dispatched_approved
+                            ? "Approved! Awaiting transport amount to generate OTP."
+                            : "Awaiting approval and transport amount for OTP."}
+                        </p>
+                      </div>
                     </div>
-                  </>
-                ) : (
-                  <div className="p-5 flex-1 flex flex-col items-center justify-center text-center space-y-3 bg-gray-50 dark:bg-gray-800/20">
-                    <div className="bg-amber-100 dark:bg-amber-900/30 p-3 rounded-full text-amber-600 dark:text-amber-400">
-                      <Clock size={24} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-gray-900 dark:text-white">Waiting for OTP</p>
-                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">Excel generated. Awaiting Executive approval and courier charges.</p>
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
 
               </div>
               );
