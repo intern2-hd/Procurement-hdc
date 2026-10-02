@@ -78,8 +78,32 @@ def get_last_sync_time(user_id, user_role):
     try:
         ts_key = "last_tally_db_sync_time"
         setting = AppSettings.query.filter_by(setting_key=ts_key).first()
+
+        connector_time_key = "Tally connector Sync Time"
+        connector_time_setting = AppSettings.query.filter_by(
+            setting_key=connector_time_key
+        ).first()
+
+        connector_status_key = "Tally connector Sync Status"
+        connector_status_setting = AppSettings.query.filter_by(
+            setting_key=connector_status_key
+        ).first()
+
         return APIResponse.respond(
-            {"last_sync_time": setting.setting_value if setting else None}, 200
+            {
+                "last_sync_time": setting.setting_value if setting else None,
+                "tally_connector_sync_time": (
+                    connector_time_setting.setting_value
+                    if connector_time_setting
+                    else None
+                ),
+                "tally_connector_sync_status": (
+                    connector_status_setting.setting_value
+                    if connector_status_setting
+                    else None
+                ),
+            },
+            200,
         )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

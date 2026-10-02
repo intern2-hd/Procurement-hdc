@@ -289,6 +289,8 @@ export class OrderSkuService {
 
   public static getLastTallySyncTime(): CancelablePromise<{
     last_sync_time: string | null;
+    tally_connector_sync_time: string | null;
+    tally_connector_sync_status: string | null;
   }> {
     return __request(OpenAPI, {
       method: "GET",

@@ -21,13 +21,20 @@ export function StaleDataWarning() {
   >([]);
   const [hasFetched, setHasFetched] = useState(false);
 
-  const { inventoryTime, poTime, vinculumTime, pendencyTime, fetchTimestamps } =
-    useTimestampStore();
+  const {
+    inventoryTime,
+    poTime,
+    vinculumTime,
+    pendencyTime,
+    tallyConnectorSyncStatus,
+    tallyConnectorSyncTime,
+    fetchTimestamps,
+  } = useTimestampStore();
 
   useEffect(() => {
-    // Force-fetch fresh timestamps on mount.
+    // Force-fetch fresh timestamps on mount (bypass 5 min cache).
     // Only mark hasFetched=true if the fetch actually succeeded (returned true).
-    fetchTimestamps().then((success) => {
+    fetchTimestamps(true).then((success) => {
       if (success) setHasFetched(true);
     });
   }, [fetchTimestamps]);
@@ -38,7 +45,7 @@ export function StaleDataWarning() {
     if (!hasFetched) return;
 
     const items = [
-      { name: "Tally Sync", time: inventoryTime, owner: "Bhaskar" },
+      { name: "Ageing analysis", time: inventoryTime, owner: "Bhaskar" },
       { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
       { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
       { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
@@ -49,6 +56,14 @@ export function StaleDataWarning() {
       const diff = differenceInHours(new Date(), new Date(item.time));
       return diff > 24;
     });
+
+    if (tallyConnectorSyncStatus === "failed") {
+      stale.push({
+        name: "Tally Connector Sync Failed",
+        time: tallyConnectorSyncTime,
+        owner: "Shiva",
+      });
+    }
 
     if (stale.length > 0) {
       setStaleItems(stale);

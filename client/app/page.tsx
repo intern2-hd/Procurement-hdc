@@ -51,6 +51,10 @@ export default function HomePage() {
     null,
   );
   const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
+  const [tallyConnectorTime, setTallyConnectorTime] = useState<string | null>(null);
+  const [tallyConnectorStatus, setTallyConnectorStatus] = useState<string | null>(
+    null,
+  );
   const [cooldownRemainingMs, setCooldownRemainingMs] = useState<number | null>(
     null,
   );
@@ -69,6 +73,8 @@ export default function HomePage() {
     try {
       const res = await OrderSkuService.getLastTallySyncTime();
       setLastTallySyncTime(res.last_sync_time);
+      setTallyConnectorTime(res.tally_connector_sync_time);
+      setTallyConnectorStatus(res.tally_connector_sync_status);
     } catch (err) {
       console.error("Failed to load tally timestamp:", err);
     }
@@ -184,6 +190,45 @@ export default function HomePage() {
     }
   };
 
+  const parseTallyDate = (dateStr: string | null) => {
+    if (!dateStr) return 0;
+    try {
+      const parts = dateStr.split(", ");
+      if (parts.length === 2) {
+        const [day, month, year] = parts[0].split("/");
+        return new Date(`${month}/${day}/${year} ${parts[1]}`).getTime();
+      }
+    } catch (e) {
+      // ignore
+    }
+    return new Date(dateStr).getTime();
+  };
+
+  const connectorTimeMs = parseTallyDate(tallyConnectorTime);
+  const dbTimeMs = lastTallySyncTime ? new Date(lastTallySyncTime).getTime() : 0;
+  const isTallySyncEnabled = connectorTimeMs > dbTimeMs;
+
+  let tallyButtonText = "Sync from Tally";
+  if (isSyncingTally) {
+    tallyButtonText = "Syncing...";
+  } else if (isTallySyncEnabled) {
+    tallyButtonText = "Sync from Tally";
+  } else {
+    if (tallyConnectorStatus === "failed") {
+      tallyButtonText = "Tally connector sync failed";
+    } else {
+      tallyButtonText = "Waiting for new Tally data";
+    }
+  }
+
+  const displayDate = isTallySyncEnabled
+    ? lastTallySyncTime
+      ? new Date(lastTallySyncTime)
+      : null
+    : tallyConnectorTime
+      ? new Date(connectorTimeMs)
+      : null;
+
   return (
     <div className="min-h-screen bg-background p-6">
       <StaleDataWarning />
@@ -208,7 +253,7 @@ export default function HomePage() {
                   {/* Tally Sync Button */}
                   <Button
                     onClick={handleSyncTally}
-                    disabled={isSyncingTally}
+                    disabled={isSyncingTally || !isTallySyncEnabled}
                     className="space-x-2"
                     variant="outline"
                   >
@@ -217,12 +262,12 @@ export default function HomePage() {
                     ) : (
                       <Database className="mr-2 h-4 w-4" />
                     )}
-                    <span>{isSyncingTally ? "Syncing..." : "Sync from Tally"}</span>
+                    <span>{tallyButtonText}</span>
                   </Button>
-                  {lastTallySyncTime && (
+                  {displayDate && (
                     <div className="text-xs italic text-center text-gray-600 mt-1">
                       Updated:{" "}
-                      {formatDistanceToNow(new Date(lastTallySyncTime), {
+                      {formatDistanceToNow(displayDate, {
                         addSuffix: true,
                       })}
                     </div>
