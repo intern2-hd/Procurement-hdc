@@ -82,7 +82,9 @@ from core.apis.Worker.production_sla_api import Production_SLA_Routes
 
 from core.apis.purchase_list.purchase_list import purchase_list_resources
 from core.apis.issue.issue_resources import issue_resources
-from core.apis.warehouse.raw_material_cycle_count import raw_material_cycle_count_resources
+from core.apis.warehouse.raw_material_cycle_count import (
+    raw_material_cycle_count_resources,
+)
 from core.apis.Worker.Manufacturing_plan_api import Manufacturing_Plan_Routes
 from core.apis.Worker.job_work_plan_api import job_work_plan_routes
 from core.apis.planner.beauty_planner import planner_bp
@@ -93,11 +95,17 @@ from core.apis.project.NPD_project import npd_project_resources
 from core.apis.project.deadline_dashboard import deadline_dashboard_bp
 from core.apis.project.transfer_module import project_transfer_bp
 from core.apis.project.carton_packaging import carton_packaging_resources
-from core.apis.project.Broadway_file_processing import Broadway_file_processing_resources
+from core.apis.project.Broadway_file_processing import (
+    Broadway_file_processing_resources,
+)
 from core.apis.security.daily_wager_api import daily_wager_resources
-from core.apis.project.AzaFashion_file_processing import AzaFashion_file_processing_resources
+from core.apis.project.AzaFashion_file_processing import (
+    AzaFashion_file_processing_resources,
+)
 from core.apis.project.Task_management import task_management_api
 from core.apis.reports import reports_bp
+
+from core.apis.tally_sync import tally_sync_bp
 
 ALL_API_ROUTES = [
     (task_management_api, "/task-management"),
@@ -176,4 +184,5 @@ ALL_API_ROUTES = [
     (AzaFashion_file_processing_resources, "/project/aza-fashion"),
     (daily_wager_resources, "/security/daily-wager"),
     (reports_bp, "/api/reports"),
+    (tally_sync_bp, "/api/tally"),
 ]

@@ -38,7 +38,7 @@ export function StaleDataWarning() {
     if (!hasFetched) return;
 
     const items = [
-      { name: "Tally Inventory", time: inventoryTime, owner: "Bhaskar" },
+      { name: "Tally Sync", time: inventoryTime, owner: "Bhaskar" },
       { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
       { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
       { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
