@@ -34,16 +34,80 @@ def _serialize_plan(plan: JobWorkPlan) -> dict:
         except Exception:
             pass
 
+    all_final_issued = (
+        all(
+            (
+                getattr(item, "material_issue_status", None).value
+                if hasattr(getattr(item, "material_issue_status", None), "value")
+                else str(getattr(item, "material_issue_status", "Pending"))
+            )
+            in ["Final Issued", "Final_Issued"]
+            for item in plan.items
+        )
+        if plan.items
+        else False
+    )
+
+    # Check linked MRs for PO release status & download links
+    mr_id = None
+    po_drive_id = None
+    is_po_released = False
+    po_download_link = None
+    po_number = None
+    released_pos = []
+
+    if plan.pr_id:
+        try:
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.procurement.mr import MR
+            from core.libs.azure_blob import get_sas_url
+
+            sku_prs = SkuPRBifurcation.query.filter_by(prid=plan.pr_id).all()
+            linked_mr_ids = list({sp.mrid for sp in sku_prs if sp.mrid})
+            if linked_mr_ids:
+                mrs = MR.query.filter(MR.id.in_(linked_mr_ids)).all()
+                for m in mrs:
+                    if m.po_drive_id:
+                        sas_url = None
+                        try:
+                            sas_url = get_sas_url(m.po_drive_id)
+                        except Exception:
+                            pass
+                        released_pos.append({
+                            "mr_id": m.id,
+                            "po_number": m.po_number,
+                            "po_drive_id": m.po_drive_id,
+                            "po_download_link": sas_url,
+                        })
+                if released_pos:
+                    is_po_released = True
+                    po_drive_id = released_pos[0]["po_drive_id"]
+                    po_download_link = released_pos[0]["po_download_link"]
+                    mr_id = released_pos[0]["mr_id"]
+                    po_number = released_pos[0]["po_number"]
+                elif mrs:
+                    mr_id = mrs[0].id
+                    po_number = mrs[0].po_number
+        except Exception as ex:
+            print(f"Error checking PO release status for plan #{plan.id}: {ex}")
+
     return {
         "id": plan.id,
         "plan_name": plan.plan_name,
         "pr_id": plan.pr_id,
         "is_pr_approved": is_locked,
         "status": plan.status.value if plan.status else None,
+        "all_items_final_issued": all_final_issued,
         "location": plan.location,
         "created_by": plan.created_by,
         "created_at": plan.created_at.isoformat() if plan.created_at else None,
         "updated_at": plan.updated_at.isoformat() if plan.updated_at else None,
+        "is_po_released": is_po_released,
+        "po_drive_id": po_drive_id,
+        "po_download_link": po_download_link,
+        "mr_id": mr_id,
+        "po_number": po_number,
+        "released_pos": released_pos,
         "items": [_serialize_item(item, jw_bom_map.get(item.sku_id)) for item in plan.items],
     }
 
@@ -54,6 +118,14 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
     saved_bom: the bom_data list previously saved to job_work, so the
                frontend can restore selected BOM component IDs on edit.
     """
+    raw_status = getattr(item, "material_issue_status", None)
+    if hasattr(raw_status, "value"):
+        issue_status_str = raw_status.value
+    elif raw_status:
+        issue_status_str = str(raw_status)
+    else:
+        issue_status_str = "Pending"
+
     return {
         "id": item.id,
         "plan_id": item.plan_id,
@@ -71,6 +143,7 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
         "deadline": item.deadline.isoformat() if item.deadline else None,
         "completed_qty": item.completed_qty,
         "status": item.status,
+        "material_issue_status": issue_status_str,
         "created_at": item.created_at.isoformat() if item.created_at else None,
         # Previously-saved BOM selection for this SKU — used by the edit form
         # to restore selected_bom_ids without requiring the user to reselect.
@@ -136,8 +209,50 @@ def create_job_work_plan(user_id, user_role):
             )
             db.session.add(item)
 
-        # If linked to a PR, ensure ExtraChargesBifurcation matches total (vendor_rate * qty)
+        # If linked to a PR, ensure SkuPRBifurcation, JobWork remarks, and ExtraChargesBifurcation match plan details
         if plan.pr_id:
+            try:
+                from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+                from core.models.user.user import User as UserModel
+                from core.models.procurement.job_work import JobWork
+
+                sku_prs = SkuPRBifurcation.query.filter_by(prid=plan.pr_id).all()
+                all_remarks = []
+                for item_data in items_data:
+                    v_id = int(item_data.get("vendor_id", 0)) if item_data.get("vendor_id") else 0
+                    v_rate = item_data.get("vendor_rate", 0)
+                    v_name = "Vendor"
+                    if v_id:
+                        u = UserModel.query.get(v_id)
+                        if u and u.name:
+                            v_name = u.name
+                    rem = f"Vendor - {v_name}, Price - {v_rate}"
+                    if rem not in all_remarks:
+                        all_remarks.append(rem)
+
+                vendor_part = "; ".join(all_remarks)
+                full_remark = f"Plan - {plan_name}, {vendor_part}" if plan_name and vendor_part else (vendor_part or f"Plan - {plan_name}")
+
+                if full_remark and sku_prs:
+                    for sp in sku_prs:
+                        sp.remarks = full_remark
+
+                for item_data in items_data:
+                    s_id = int(item_data.get("sku_id", 0)) if item_data.get("sku_id") else 0
+                    v_id = int(item_data.get("vendor_id", 0)) if item_data.get("vendor_id") else 0
+                    v_rate = item_data.get("vendor_rate", 0)
+                    v_name = "Vendor"
+                    if v_id:
+                        u = UserModel.query.get(v_id)
+                        if u and u.name:
+                            v_name = u.name
+                    item_rem = f"Plan - {plan_name}, Vendor - {v_name}, Price - {v_rate}" if plan_name else f"Vendor - {v_name}, Price - {v_rate}"
+                    jw_row = JobWork.query.filter_by(prid=plan.pr_id, skuid=s_id).first()
+                    if jw_row:
+                        jw_row.remarks = item_rem
+            except Exception as ex:
+                print(f"Error updating SkuPRBifurcation remarks in create_job_work_plan: {ex}")
+
             try:
                 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
                 total_amount = sum(
@@ -148,6 +263,8 @@ def create_job_work_plan(user_id, user_role):
                 if extra:
                     extra.amount = total_amount
                     extra.remarks = "Raw Material Processing Charges"
+                    if extra.tax is None or extra.tax < 0:
+                        extra.tax = 0.0
                 else:
                     extra = ExtraChargesBifurcation(
                         prid=plan.pr_id,
@@ -438,6 +555,16 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                         rate = float(item_data.get("vendor_rate", 0))
                         process_type = item_data.get("process_type", "Stitching")
 
+                        # Determine vendor name for remark
+                        vendor_name = "Vendor"
+                        if vendor_id:
+                            from core.models.user.user import User as UserModel
+                            u_rec = UserModel.query.get(vendor_id)
+                            if u_rec and u_rec.name:
+                                vendor_name = u_rec.name
+
+                        jw_remark = f"Plan - {plan_name}, Vendor - {vendor_name}, Price - {rate}" if plan_name else f"Vendor - {vendor_name}, Price - {rate}"
+
                         # Use only the BOM components the user selected in the form.
                         # The client sends `selected_bom` as a list of
                         # {component_id, sku, quantity, unit_of_measure} objects.
@@ -452,10 +579,35 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                             cop_in_job=0.0,
                             Vendor_rate=rate,
                             process_type=process_type,
-                            remarks="Job Work",
+                            remarks=jw_remark,
                             bom_data=bom_list,
                         )
                         db.session.add(jw)
+
+                    # Keep linked PR's SkuPRBifurcation remarks in sync
+                    try:
+                        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+                        from core.models.user.user import User as UserModel
+                        sku_prs = SkuPRBifurcation.query.filter_by(prid=plan.pr_id).all()
+                        all_remarks = []
+                        for item_data in items_data:
+                            v_id = int(item_data.get("vendor_id", 0)) if item_data.get("vendor_id") else 0
+                            v_rate = item_data.get("vendor_rate", 0)
+                            v_name = "Vendor"
+                            if v_id:
+                                u_rec = UserModel.query.get(v_id)
+                                if u_rec and u_rec.name:
+                                    v_name = u_rec.name
+                            rem = f"Vendor - {v_name}, Price - {v_rate}"
+                            if rem not in all_remarks:
+                                all_remarks.append(rem)
+                        vendor_part = "; ".join(all_remarks)
+                        full_rem = f"Plan - {plan_name}, {vendor_part}" if plan_name and vendor_part else (vendor_part or f"Plan - {plan_name}")
+                        if full_rem and sku_prs:
+                            for sp in sku_prs:
+                                sp.remarks = full_rem
+                    except Exception as ex:
+                        print(f"Error updating SkuPRBifurcation remarks: {ex}")
 
                     # Keep PR ExtraChargesBifurcation total amount in sync
                     from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
@@ -467,6 +619,8 @@ def edit_job_work_plan(user_id, user_role, plan_id):
                     if extra:
                         extra.amount = total_amount
                         extra.remarks = "Raw Material Processing Charges"
+                        if extra.tax is None or extra.tax < 0:
+                            extra.tax = 0.0
                     else:
                         extra = ExtraChargesBifurcation(
                             prid=plan.pr_id,
@@ -824,8 +978,19 @@ def upsert_material_issues(user_id, user_role, plan_id):
                 )
                 db.session.add(issue)
 
+            from core.models.Worker.JobWorkPlan import MaterialIssueStatusEnum
+            item = JobWorkPlanItem.query.get(plan_item_id)
+            is_item_final_issued = (
+                getattr(item, "material_issue_status", None) in [MaterialIssueStatusEnum.Final_Issued, "Final Issued"]
+                if item else False
+            )
+
             issue.bom_target_qty = float(rec.get("bom_target_qty") or 0)
-            issue.issued_qty = float(rec.get("issued_qty") or 0)
+            if not is_item_final_issued:
+                issue.issued_qty = float(rec.get("issued_qty") or 0)
+                if item and getattr(item, "material_issue_status", None) in [MaterialIssueStatusEnum.Pending, "Pending", None]:
+                    item.material_issue_status = MaterialIssueStatusEnum.Draft
+
             issue.extra_issued_qty = float(rec.get("extra_issued_qty") or 0)
             issue.tally_voucher_no = rec.get("tally_voucher_no") or None
             issue.tally_return_voucher_no = rec.get("tally_return_voucher_no") or None
@@ -860,6 +1025,60 @@ def upsert_material_issues(user_id, user_role, plan_id):
                 "data": [_ser(i) for i in saved],
                 "total": len(saved),
                 "message": "Material issues saved successfully",
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e, rollback_db=False)
+
+
+# ─────────────────────────────────────────────────────────────
+#  PATCH /worker/job-work-plan/<int:plan_id>/items/<int:item_id>/material-issue-status
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route(
+    "/<int:plan_id>/items/<int:item_id>/material-issue-status",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 10])
+def update_item_material_issue_status(user_id, user_role, plan_id, item_id):
+    """Update material issue status for a plan item (e.g. 'Final Issued', 'Draft', 'Pending')."""
+    try:
+        from core.models.Worker.JobWorkPlan import MaterialIssueStatusEnum
+
+        plan = JobWorkPlan.query.get(plan_id)
+        if not plan:
+            return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        item = JobWorkPlanItem.query.filter_by(id=item_id, plan_id=plan_id).first()
+        if not item:
+            return HDCoError.not_found(
+                message=f"Plan item #{item_id} not found in plan #{plan_id}"
+            )
+
+        data = request.get_json(force=True) or {}
+        status_str = (data.get("status") or "").strip()
+
+        matched_enum = None
+        for e in MaterialIssueStatusEnum:
+            if e.value.lower() == status_str.lower() or e.name.lower() == status_str.lower():
+                matched_enum = e
+                break
+
+        if not matched_enum:
+            return HDCoError.bad_request(
+                message=f"Invalid status '{status_str}'. Allowed: {[e.value for e in MaterialIssueStatusEnum]}"
+            )
+
+        item.material_issue_status = matched_enum
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "data": _serialize_item(item),
+                "message": f"Item material issue status updated to {matched_enum.value}",
             },
             200,
         )
@@ -944,3 +1163,4 @@ def get_inward_flow(user_id, user_role, plan_id):
         )
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
+

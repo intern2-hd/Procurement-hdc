@@ -79,4 +79,7 @@ export type MR = {
   is_open?: boolean;
   balance_quantity?: number;
   due_date?: string;
+
+  // Job Work Material Issue Status
+  is_jobwork_material_final_issued?: boolean;
 };

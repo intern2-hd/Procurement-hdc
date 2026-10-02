@@ -127,7 +127,45 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
         if not getattr(obj, "material_out_challan_drive_id", None):
             return None
-        return get_sas_url(obj.material_out_challan_drive_id, is_image=False)
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                return False
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                return False
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
@@ -215,6 +253,46 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
 
     def get_vendor_informed_date_formatted(self, obj):
         return get_view_timestamp(obj.vendor_informed_date)
+
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                return False
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                return False
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
 
 mr_light_schema = MRLightSchema(many=True)

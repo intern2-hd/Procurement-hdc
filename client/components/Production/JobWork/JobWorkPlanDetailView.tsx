@@ -52,7 +52,15 @@ import {
   ScanBarcode,
   History,
   Loader2,
+  Download,
+  ChevronDown,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -127,6 +135,7 @@ function MaterialIssueAllocator({
   );
   const [skuSearch, setSkuSearch] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [isFinalIssuing, setIsFinalIssuing] = useState(false);
   const [showInwardModal, setShowInwardModal] = useState(false);
 
   // 🚀 Barcode scanner state
@@ -193,6 +202,7 @@ function MaterialIssueAllocator({
 
   // BOM components for the selected item
   const selectedItem = plan.items.find((i) => i.id === selectedItemId);
+  const isItemFinalIssued = selectedItem?.material_issue_status === "Final Issued";
 
   // Get BOM materials relevant to the selected item's sku_id
   const selectedItemMaterials = useMemo(() => {
@@ -216,6 +226,12 @@ function MaterialIssueAllocator({
     try {
       if (!selectedItemId) {
         toast.error("Please select a SKU first");
+        return;
+      }
+
+      if (isItemFinalIssued) {
+        toast.error(`SKU ${selectedItem?.sku_code} is already Final Issued. Cannot scan more materials.`);
+        setBarcode("");
         return;
       }
 
@@ -268,6 +284,11 @@ function MaterialIssueAllocator({
         }
 
         if (foundInOtherSku) {
+          if (foundInOtherSku.planItem.material_issue_status === "Final Issued") {
+            toast.error(`SKU ${foundInOtherSku.planItem.sku_code} is already Final Issued.`);
+            setBarcode("");
+            return;
+          }
           setSelectedItemId(foundInOtherSku.planItem.id);
           const currentLocal = getLocalOrServer(
             foundInOtherSku.planItem.id,
@@ -350,6 +371,46 @@ function MaterialIssueAllocator({
       toast.error(e?.message || "Failed to save material issue records");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleFinalIssued = async () => {
+    if (!selectedItemId || !selectedItem) return;
+    setIsFinalIssuing(true);
+    try {
+      if (selectedItemMaterials.length > 0) {
+        const toSave: MaterialIssueUpsert[] = selectedItemMaterials.map((mat) => {
+          const local = getLocalOrServer(
+            selectedItemId,
+            mat.component_sku,
+            mat.required_qty_for_item
+          );
+          return {
+            plan_item_id: selectedItemId,
+            component_sku: mat.component_sku,
+            bom_target_qty: mat.required_qty_for_item,
+            issued_qty: local.issued_qty,
+            extra_issued_qty: local.extra_issued_qty,
+            tally_voucher_no: local.tally_voucher_no || null,
+            tally_return_voucher_no: local.tally_return_voucher_no || null,
+            returned_qty: local.returned_qty,
+          };
+        });
+        await JobWorkPlanService.upsertMaterialIssues(plan.id, toSave);
+      }
+
+      await JobWorkPlanService.updateItemMaterialIssueStatus(
+        plan.id,
+        selectedItemId,
+        "Final Issued"
+      );
+      toast.success(`SKU ${selectedItem.sku_code} marked as Final Issued ✓`);
+      selectedItem.material_issue_status = "Final Issued";
+      onSaved();
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to mark as Final Issued");
+    } finally {
+      setIsFinalIssuing(false);
     }
   };
 
@@ -500,6 +561,24 @@ function MaterialIssueAllocator({
                         </span>
                         <span
                           className={cn(
+                            "text-[9px] font-black uppercase px-1.5 py-0.5 rounded-full border",
+                            item.material_issue_status === "Final Issued"
+                              ? isSelected
+                                ? "bg-emerald-500 text-white border-emerald-400"
+                                : "bg-emerald-100 text-emerald-800 border-emerald-300"
+                              : item.material_issue_status === "Draft"
+                              ? isSelected
+                                ? "bg-blue-500 text-white border-blue-400"
+                                : "bg-blue-100 text-blue-800 border-blue-300"
+                              : isSelected
+                              ? "bg-white/10 text-white/70 border-white/20"
+                              : "bg-slate-100 text-slate-500 border-slate-200"
+                          )}
+                        >
+                          {item.material_issue_status || "Pending"}
+                        </span>
+                        <span
+                          className={cn(
                             "text-[10px] font-bold flex items-center gap-0.5",
                             isSelected ? "text-slate-300" : "text-slate-500"
                           )}
@@ -544,6 +623,18 @@ function MaterialIssueAllocator({
                     <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 tracking-wider">
                       {selectedItem.status || "Pending"}
                     </span>
+                    <span
+                      className={cn(
+                        "text-[10px] font-black uppercase px-2 py-0.5 rounded-full tracking-wider border",
+                        isItemFinalIssued
+                          ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                          : selectedItem.material_issue_status === "Draft"
+                          ? "bg-blue-100 text-blue-800 border-blue-300"
+                          : "bg-slate-100 text-slate-700 border-slate-200"
+                      )}
+                    >
+                      Material: {selectedItem.material_issue_status || "Pending"}
+                    </span>
                   </div>
                   <h2 className="text-xl font-black uppercase tracking-tight text-slate-900 truncate">
                     {selectedItem.sku_code}
@@ -563,20 +654,44 @@ function MaterialIssueAllocator({
                     )}
                   </p>
                 </div>
-                {/* Save button */}
-                <Button
-                  size="sm"
-                  disabled={isSaving || selectedItemMaterials.length === 0}
-                  onClick={handleSave}
-                  className="shrink-0 h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-sm"
-                >
-                  {isSaving ? (
-                    <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Save className="w-3.5 h-3.5" />
-                  )}
-                  {isSaving ? "Saving..." : "Save Issues"}
-                </Button>
+                <div className="flex items-center gap-2">
+                  {/* Save button */}
+                  <Button
+                    size="sm"
+                    disabled={isSaving || isFinalIssuing || selectedItemMaterials.length === 0 || isItemFinalIssued}
+                    onClick={handleSave}
+                    className="shrink-0 h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-sm"
+                  >
+                    {isSaving ? (
+                      <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    {isSaving ? "Saving..." : "Save Issues"}
+                  </Button>
+
+                  {/* Final Issued button */}
+                  <Button
+                    size="sm"
+                    disabled={isFinalIssuing || isSaving || selectedItemMaterials.length === 0 || isItemFinalIssued}
+                    onClick={handleFinalIssued}
+                    className={cn(
+                      "shrink-0 h-9 px-4 font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-sm",
+                      isItemFinalIssued
+                        ? "bg-emerald-600 hover:bg-emerald-600 text-white opacity-90 cursor-default"
+                        : "bg-emerald-600 hover:bg-emerald-500 text-white"
+                    )}
+                  >
+                    {isFinalIssuing ? (
+                      <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                    ) : isItemFinalIssued ? (
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    )}
+                    {isItemFinalIssued ? "Final Issued ✓" : isFinalIssuing ? "Issuing..." : "Final Issued"}
+                  </Button>
+                </div>
               </div>
 
               {/* 🚀 BARCODE SCANNER INTERFACE (RAW ISSUE ALLOCATOR STYLE) */}
@@ -718,6 +833,7 @@ function MaterialIssueAllocator({
                                   type="number"
                                   min="0"
                                   step="0.01"
+                                  disabled={isItemFinalIssued}
                                   value={local.issued_qty || ""}
                                   onChange={(e) =>
                                     updateLocal(
@@ -729,7 +845,12 @@ function MaterialIssueAllocator({
                                     )
                                   }
                                   placeholder="0"
-                                  className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-slate-200 bg-slate-50 outline-none focus:ring-2 focus:ring-indigo-400/50 focus:border-indigo-400 transition-all"
+                                  className={cn(
+                                    "w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border outline-none transition-all",
+                                    isItemFinalIssued
+                                      ? "bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed"
+                                      : "bg-slate-50 border-slate-200 focus:ring-2 focus:ring-indigo-400/50 focus:border-indigo-400"
+                                  )}
                                 />
                               </td>
 
@@ -1684,6 +1805,33 @@ export default function JobWorkPlanDetailView({
   const isPrApproved = Boolean(plan.is_pr_approved);
   const canEdit = !isPrApproved;
 
+  const isPoReleased = Boolean(plan.po_drive_id);
+
+  const handleDownloadPO = (
+    downloadUrl?: string | null,
+    targetPoNumber?: string | null
+  ) => {
+    const url = downloadUrl || plan.po_download_link;
+    if (!url) {
+      toast.error("Purchase Order document link is not available yet.");
+      return;
+    }
+    const cleanPoNumber = (
+      targetPoNumber ||
+      plan.po_number ||
+      `PO_Plan_${plan.id}`
+    ).replace(/[/\\?%*:|"<>]/g, "_");
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.download = cleanPoNumber.endsWith(".pdf") ? cleanPoNumber : `${cleanPoNumber}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    toast.success("Purchase Order download initiated");
+  };
+
   // ── Filtered line items for Tab 1
   const filteredItems = useMemo(() => {
     if (!skuSearch.trim()) return plan.items;
@@ -1799,6 +1947,57 @@ export default function JobWorkPlanDetailView({
                 {isCheckingEdit ? "Checking..." : "Edit Plan"}
               </Button>
             )}
+            {isPoReleased &&
+              (plan.released_pos && plan.released_pos.length > 1 ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40 hover:border-emerald-500/60 font-bold text-xs h-12 px-4 rounded-2xl transition-all shadow-sm active:scale-95 flex items-center gap-1.5"
+                    >
+                      <Download className="w-4 h-4 text-emerald-300" />
+                      <span>Download PO</span>
+                      <ChevronDown className="w-3.5 h-3.5 opacity-70 ml-0.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="bg-slate-900 border-slate-700 text-white min-w-[200px]"
+                  >
+                    {plan.released_pos.map((po) => (
+                      <DropdownMenuItem
+                        key={po.mr_id}
+                        onClick={() =>
+                          handleDownloadPO(
+                            po.po_download_link,
+                            po.po_number
+                          )
+                        }
+                        className="flex items-center justify-between text-xs py-2 px-3 hover:bg-slate-800 cursor-pointer text-slate-200 hover:text-white"
+                      >
+                        <span className="font-semibold">
+                          {po.po_number || `PO (MR #${po.mr_id})`}
+                        </span>
+                        <Download className="w-3.5 h-3.5 ml-2 text-emerald-400" />
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    handleDownloadPO(
+                      plan.po_download_link,
+                      plan.po_number
+                    )
+                  }
+                  className="bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40 hover:border-emerald-500/60 font-bold text-xs h-12 px-4 rounded-2xl transition-all shadow-sm active:scale-95 flex items-center gap-2"
+                >
+                  <Download className="w-4 h-4 text-emerald-300" />
+                  <span>Download PO</span>
+                </Button>
+              ))}
             <Button
               variant="outline"
               onClick={onRefresh}
@@ -1858,7 +2057,7 @@ export default function JobWorkPlanDetailView({
             value="material-issue"
             className="rounded-xl font-black uppercase text-[11px] tracking-wider data-[state=active]:bg-slate-900 data-[state=active]:text-white data-[state=active]:shadow-lg transition-all h-full flex items-center gap-1.5"
           >
-            Material Issue
+            Material Issued
             {inwardGateEntries.length > 0 && (
               <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
             )}
