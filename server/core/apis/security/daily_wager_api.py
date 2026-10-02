@@ -138,6 +138,87 @@ def clock_in(user_id, user_role):
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
 
+def _handle_worker_clock_out_tasks(worker_id, clock_out_time):
+    """
+    Auto-close worker task session and auto-pause group if leader clocks out.
+    """
+    try:
+        from core.models.Project.DailyWorkerTask import (
+            TaskGroupWorker,
+            TaskWorkerGroup,
+            DailyTaskActivityLog,
+        )
+
+        active_assignments = (
+            TaskGroupWorker.query
+            .join(TaskWorkerGroup, TaskGroupWorker.task_worker_group_id == TaskWorkerGroup.id)
+            .filter(
+                TaskGroupWorker.worker_id == worker_id,
+                TaskGroupWorker.left_at.is_(None),
+                TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
+            )
+            .all()
+        )
+
+        for gw in active_assignments:
+            grp = gw.group
+            gw.left_at = clock_out_time
+            worker_name = gw.worker.name if gw.worker else f"Worker #{worker_id}"
+            is_leader = gw.is_leader or (grp.leader_worker_id == worker_id)
+
+            if is_leader:
+                if grp.status == "IN_PROGRESS":
+                    if grp.started_at:
+                        elapsed = int((clock_out_time - grp.started_at).total_seconds())
+                        grp.duration_seconds = (grp.duration_seconds or 0) + max(elapsed, 0)
+                    grp.started_at = None
+                    grp.status = "PAUSED"
+                    grp.remarks = f"{grp.remarks or ''} [Auto-paused: Leader {worker_name} clocked out at {clock_out_time.strftime('%I:%M %p')}]".strip()
+
+                    log = DailyTaskActivityLog(
+                        task_id=grp.daily_task_id,
+                        worker_id=worker_id,
+                        actor_name=worker_name,
+                        event_type="TASK_PAUSED",
+                        old_status="IN_PROGRESS",
+                        new_status="PAUSED",
+                        remarks=f"Auto-paused: Leader {worker_name} clocked out at {clock_out_time.strftime('%I:%M %p')}.",
+                    )
+                    db.session.add(log)
+            else:
+                worked_mins = 0
+                if gw.joined_at:
+                    worked_mins = max(int((clock_out_time - gw.joined_at).total_seconds()), 0) // 60
+
+                log = DailyTaskActivityLog(
+                    task_id=grp.daily_task_id,
+                    worker_id=worker_id,
+                    actor_name=worker_name,
+                    event_type="MEMBER_LEFT",
+                    remarks=f"Member {worker_name} left group '{grp.group_name}' (Clocked out at {clock_out_time.strftime('%I:%M %p')}). Session: {worked_mins} mins.",
+                )
+                db.session.add(log)
+
+                active_remaining = (
+                    TaskGroupWorker.query
+                    .filter(
+                        TaskGroupWorker.task_worker_group_id == grp.id,
+                        TaskGroupWorker.left_at.is_(None),
+                        TaskGroupWorker.id != gw.id,
+                    )
+                    .count()
+                )
+                if active_remaining == 0 and grp.status == "IN_PROGRESS":
+                    if grp.started_at:
+                        elapsed = int((clock_out_time - grp.started_at).total_seconds())
+                        grp.duration_seconds = (grp.duration_seconds or 0) + max(elapsed, 0)
+                    grp.started_at = None
+                    grp.status = "PAUSED"
+                    grp.remarks = f"{grp.remarks or ''} [Auto-paused: All members clocked out]".strip()
+    except Exception as exc:
+        print(f"[DailyWager] Error handling clock-out task sessions: {exc}")
+
+
 @daily_wager_resources.route("/clock-out/<int:attendance_id>", methods=["POST", "PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 7, 10, 12])
@@ -147,7 +228,9 @@ def clock_out(user_id, user_role, attendance_id):
         if not attendance:
             return APIResponse.respond({"message": "Attendance record not found"}, 404)
             
-        attendance.clock_out = helpers.get_ist_now_datetime()
+        now = helpers.get_ist_now_datetime()
+        attendance.clock_out = now
+        _handle_worker_clock_out_tasks(attendance.worker_id, now)
         db.session.commit()
         
         return APIResponse.respond({"message": "Clocked out successfully"}, 200)
@@ -279,6 +362,7 @@ def edit_history(user_id, user_role, attendance_id):
             base_date = attendance.date or (attendance.clock_in.date() if attendance.clock_in else datetime.today().date())
             h, m = map(int, data["clock_out_time"].split(":"))
             attendance.clock_out = datetime.combine(base_date, datetime.min.time().replace(hour=h, minute=m))
+            _handle_worker_clock_out_tasks(attendance.worker_id, attendance.clock_out)
             
         db.session.commit()
         return APIResponse.respond({"message": "Attendance record updated successfully"}, 200)

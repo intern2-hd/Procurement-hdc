@@ -227,8 +227,11 @@ def get_workers_attendance():
                 .join(DailyTask, TaskWorkerGroup.daily_task_id == DailyTask.id)
                 .outerjoin(WorkerWorkType, DailyTask.work_type_id == WorkerWorkType.id)
                 .filter(
-                    DailyTask.date == target_date,
-                    TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS"]),
+                    or_(
+                        DailyTask.date == target_date,
+                        TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
+                    ),
+                    TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
                     TaskGroupWorker.left_at.is_(None),
                 )
                 .all()
@@ -335,8 +338,7 @@ def get_available_workers():
                 .join(TaskWorkerGroup, TaskGroupWorker.task_worker_group_id == TaskWorkerGroup.id)
                 .join(DailyTask, TaskWorkerGroup.daily_task_id == DailyTask.id)
                 .filter(
-                    DailyTask.date == target_date,
-                    TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS"]),
+                    TaskWorkerGroup.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
                     TaskGroupWorker.left_at.is_(None),
                 )
                 .all()
@@ -575,7 +577,21 @@ def handle_daily_tasks():
             if date_str and date_str.lower() not in ("undefined", "null", "none"):
                 try:
                     task_date = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
-                    query = query.filter(DailyTask.date == task_date)
+                    today = _ist_today()
+                    if task_date >= today:
+                        # Today or future: include today's tasks + active rolled-over tasks from previous days
+                        query = query.filter(
+                            or_(
+                                DailyTask.date == task_date,
+                                and_(
+                                    DailyTask.date < task_date,
+                                    DailyTask.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
+                                ),
+                            )
+                        )
+                    else:
+                        # Historical past dates: strict filter to that date
+                        query = query.filter(DailyTask.date == task_date)
                 except ValueError:
                     pass
             if status and status.lower() not in ("all", "undefined", "null", "none"):
@@ -1010,12 +1026,19 @@ def edit_daily_task_full(task_id):
                             )
                             db.session.add(new_gw)
                         else:
-                            # Update leader flag
-                            existing_worker_ids[wid].is_leader = (wid == leader_id)
+                            # Update leader flag and re-activate if previously left
+                            existing_gw = existing_worker_ids[wid]
+                            existing_gw.is_leader = (wid == leader_id)
+                            if existing_gw.left_at:
+                                existing_gw.left_at = None
 
                     for wid, gw in existing_worker_ids.items():
                         if wid not in worker_ids:
-                            db.session.delete(gw)
+                            if grp.started_at or grp.status in ["IN_PROGRESS", "PAUSED", "COMPLETED"]:
+                                if not gw.left_at:
+                                    gw.left_at = _ist_now()
+                            else:
+                                db.session.delete(gw)
 
                     # Update SKU allocations
                     existing_group_skus = {gs.daily_task_sku_id: gs for gs in grp.group_skus}
@@ -1169,6 +1192,13 @@ def get_leader_groups():
                         end_time = grp.started_at  # Avoid negative duration
                 else:
                     end_time = _ist_now()
+
+                # Guard against overnight runaway timers if task started on a previous date
+                if grp.started_at.date() < today:
+                    shift_cutoff = datetime.datetime.combine(grp.started_at.date(), datetime.time(20, 0))
+                    if end_time > shift_cutoff:
+                        end_time = shift_cutoff
+
                 elapsed = int((end_time - grp.started_at).total_seconds())
                 duration += max(elapsed, 0)
             elif grp.status == "PAUSED":
@@ -1191,12 +1221,18 @@ def get_leader_groups():
             leader_att = attendance_map.get(grp.leader_worker_id)
             leader_clocked_out = bool(leader_att and leader_att.clock_out)
 
+            is_rolled_over = bool(task and task.date and task.date < today and grp.status in ["ASSIGNED", "IN_PROGRESS", "PAUSED"])
+            rolled_over_days = (today - task.date).days if (task and task.date and task.date < today) else 0
+
             result.append({
                 "id": grp.id,
                 "group_id": grp.id,
                 "group_name": grp.group_name,
                 "status": grp.status,
                 "group_status": grp.status,
+                "is_rolled_over": is_rolled_over,
+                "rolled_over_days": rolled_over_days,
+                "task_date": task.date.isoformat() if (task and task.date) else None,
                 "task_id": task.id if task else None,
                 "task_no": task.task_no if task else None,
                 "task_name": task.task_name if task else None,
@@ -1210,7 +1246,8 @@ def get_leader_groups():
                 "leader_mobile": grp.leader.mobile_number if grp.leader else None,
                 "leader_clocked_out": leader_clocked_out,
                 "leader_clock_out_time": leader_att.clock_out.strftime("%I:%M %p") if (leader_att and leader_att.clock_out) else None,
-                "worker_count": len(workers_data),
+                "worker_count": len([w for w in workers_data if not w.get("has_left")]),
+                "total_worker_count": len(workers_data),
                 "workers": workers_data,
                 "started_at": grp.started_at.isoformat() if grp.started_at else None,
                 "completed_at": grp.completed_at.isoformat() if grp.completed_at else None,
@@ -1447,6 +1484,86 @@ def leader_resume_task():
             "success": True,
             "message": f"Task resumed at {now.strftime('%I:%M %p')}.",
             "data": group.to_dict(),
+        }), 200
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({"success": False, "message": str(e)}), 500
+
+
+@task_management_api.route("/leader/member-left", methods=["POST"])
+def leader_member_left():
+    """
+    Leader or Admin marks a worker as having left the group:
+    1. Validates group and worker.
+    2. Sets TaskGroupWorker.left_at = IST now().
+    3. Calculates their session duration.
+    4. Logs activity audit trail.
+    5. If all members left, auto-pauses group.
+    """
+    try:
+        data = request.json or {}
+        group_id = data.get("task_worker_group_id") or data.get("group_id")
+        worker_id = data.get("worker_id")
+        remarks = (data.get("remarks") or "Member left group early").strip()
+
+        if not group_id or not worker_id:
+            return jsonify({"success": False, "message": "Group ID and Worker ID are required."}), 400
+
+        gw = TaskGroupWorker.query.filter_by(
+            task_worker_group_id=int(group_id),
+            worker_id=int(worker_id),
+            left_at=None,
+        ).first()
+
+        if not gw:
+            return jsonify({"success": False, "message": "Worker is not currently active in this group."}), 404
+
+        now = _ist_now()
+        gw.left_at = now
+        grp = gw.group
+        worker_name = gw.worker.name if gw.worker else f"Worker #{worker_id}"
+        worked_mins = max(int((now - gw.joined_at).total_seconds()), 0) // 60 if gw.joined_at else 0
+
+        # Audit Log
+        log = DailyTaskActivityLog(
+            task_id=grp.daily_task_id,
+            worker_id=int(worker_id),
+            actor_name=worker_name,
+            event_type="MEMBER_LEFT",
+            remarks=f"{worker_name} left group '{grp.group_name}': {remarks}. Active session: {worked_mins} mins.",
+        )
+        db.session.add(log)
+
+        # If leader left, pause group
+        if gw.is_leader or (grp.leader_worker_id == int(worker_id)):
+            if grp.status == "IN_PROGRESS":
+                if grp.started_at:
+                    elapsed = int((now - grp.started_at).total_seconds())
+                    grp.duration_seconds = (grp.duration_seconds or 0) + max(elapsed, 0)
+                grp.started_at = None
+                grp.status = "PAUSED"
+                grp.remarks = f"{grp.remarks or ''} [Leader {worker_name} left at {now.strftime('%I:%M %p')}: {remarks}]".strip()
+
+        # If all members left
+        remaining = TaskGroupWorker.query.filter(
+            TaskGroupWorker.task_worker_group_id == int(group_id),
+            TaskGroupWorker.left_at.is_(None),
+            TaskGroupWorker.id != gw.id,
+        ).count()
+
+        if remaining == 0 and grp.status == "IN_PROGRESS":
+            if grp.started_at:
+                elapsed = int((now - grp.started_at).total_seconds())
+                grp.duration_seconds = (grp.duration_seconds or 0) + max(elapsed, 0)
+            grp.started_at = None
+            grp.status = "PAUSED"
+            grp.remarks = f"{grp.remarks or ''} [Auto-paused: All members left]".strip()
+
+        db.session.commit()
+        return jsonify({
+            "success": True,
+            "message": f"{worker_name} marked as left group. Worked session: {worked_mins} mins.",
+            "data": grp.to_dict(),
         }), 200
     except Exception as e:
         db.session.rollback()
@@ -1826,7 +1943,7 @@ def get_dashboard_summary():
         ).count()
         absent_workers = max(total_workers - present_attendances, 0)
 
-        # Workers currently working in an IN_PROGRESS group today
+        # Workers currently working in an IN_PROGRESS group
         currently_working = 0
         try:
             currently_working = (
@@ -1834,8 +1951,8 @@ def get_dashboard_summary():
                 .join(TaskWorkerGroup, TaskGroupWorker.task_worker_group_id == TaskWorkerGroup.id)
                 .join(DailyTask, TaskWorkerGroup.daily_task_id == DailyTask.id)
                 .filter(
-                    DailyTask.date == target_date,
                     TaskWorkerGroup.status == "IN_PROGRESS",
+                    TaskGroupWorker.left_at.is_(None),
                 )
                 .scalar()
                 or 0
@@ -1843,10 +1960,18 @@ def get_dashboard_summary():
         except Exception:
             db.session.rollback()
 
-        # Tasks today by status
+        # Tasks today by status (including active rolled-over tasks from previous days)
         tasks_today = []
         try:
-            tasks_today = DailyTask.query.filter(DailyTask.date == target_date).all()
+            tasks_today = DailyTask.query.filter(
+                or_(
+                    DailyTask.date == target_date,
+                    and_(
+                        DailyTask.date < target_date,
+                        DailyTask.status.in_(["ASSIGNED", "IN_PROGRESS", "PAUSED"]),
+                    ),
+                )
+            ).all()
         except Exception:
             db.session.rollback()
 
@@ -1862,9 +1987,12 @@ def get_dashboard_summary():
         }
         total_planned = 0
         total_completed = 0
+        rolled_over_count = 0
 
         for t in tasks_today:
             status_counts[t.status] = status_counts.get(t.status, 0) + 1
+            if t.date and t.date < target_date:
+                rolled_over_count += 1
             for s in t.skus:
                 total_planned += s.planned_qty or 0
                 total_completed += s.completed_qty or 0
@@ -1911,6 +2039,7 @@ def get_dashboard_summary():
                 "currently_working": currently_working,
             },
             "tasks": status_counts,
+            "rolled_over_tasks_count": rolled_over_count,
             "production": {
                 "total_planned_qty": total_planned,
                 "total_completed_qty": total_completed,

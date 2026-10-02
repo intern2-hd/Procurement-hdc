@@ -6853,7 +6853,6 @@ def _build_warehouse_ticket_sku_email_html(
     </td>
   </tr>
 </table>
-
 </body>
 </html>"""
 

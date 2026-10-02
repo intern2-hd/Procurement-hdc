@@ -1485,15 +1485,6 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
             if e_comp.get("net_amount", {}).get("match") is False:
                 errors.append(f"E-Way Amount Mismatch")
 
-        # --- 2.5 CARTON SCAN VALIDATION ---
-        from core.models.Project.Ticket_carton import TicketCarton
-        cartons = TicketCarton.query.filter_by(ticket_id=blinkit_file.ticket_id).all()
-        if cartons:
-            unscanned_count = sum(1 for c in cartons if not c.is_scanned)
-            if unscanned_count > 0 and not force_approve:
-                errors.append(
-                    f"{unscanned_count} of {len(cartons)} carton(s) have not been scanned by security yet."
-                )
 
         # --- 3. LOGIC DECISION ---
         if errors and not force_approve:
@@ -1594,10 +1585,11 @@ def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket_carton import TicketCarton
 
-        # Fetch all Blinkit files with Excel generated or cartons created, but ticket not dispatched
+        # Fetch all approved Blinkit files ready for security gate dispatch
         files = (
             BlinkitFile.query.join(Ticket)
             .filter(
+                BlinkitFile.is_dispatched_approved == True,
                 Ticket.is_dispatched == False,
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]

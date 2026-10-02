@@ -1448,11 +1448,16 @@ export default function DailyWorkerTaskAllocationPage() {
                         <CardHeader className="pb-3 border-b border-slate-100">
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <div className="flex items-center gap-2">
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <span className="font-mono text-xs font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">
                                   {task.task_no}
                                 </span>
                                 {getStatusBadge(task.status)}
+                                {task.is_rolled_over && (
+                                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                    ⚠️ Rolled over from {task.date}
+                                  </span>
+                                )}
                               </div>
                               <h3 className="font-bold text-base text-slate-900 mt-1.5">
                                 {task.task_name}
@@ -2913,7 +2918,7 @@ export default function DailyWorkerTaskAllocationPage() {
                         Leader: <strong>{g.leader_name}</strong> {g.leader_mobile && `(${g.leader_mobile})`}
                       </p>
                       <p className="text-slate-500">
-                        Members: {g.workers.map((w) => w.worker_name).join(", ")}
+                        Members: {g.workers.map((w: any) => `${w.worker_name}${w.has_left ? " (Left)" : ""}`).join(", ")}
                       </p>
                       {g.duration_seconds && (
                         <p className="text-indigo-600 font-mono text-[11px]">

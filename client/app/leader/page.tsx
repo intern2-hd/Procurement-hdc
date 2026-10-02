@@ -51,6 +51,9 @@ interface NormalizedGroup {
   completed_at?: string;
   duration_seconds?: number;
   remarks?: string;
+  is_rolled_over?: boolean;
+  rolled_over_days?: number;
+  task_date?: string;
 }
 
 interface LeaderSummary {
@@ -109,6 +112,9 @@ function normalizeGroup(g: any): NormalizedGroup {
     completed_at: g.completed_at,
     duration_seconds: g.duration_seconds,
     remarks: g.remarks || "",
+    is_rolled_over: Boolean(g.is_rolled_over),
+    rolled_over_days: Number(g.rolled_over_days || 0),
+    task_date: g.task_date,
   };
 }
 
@@ -292,6 +298,112 @@ function PauseModal({
   );
 }
 
+function MemberLeftModal({
+  group,
+  worker,
+  onClose,
+  onDone,
+}: {
+  group: NormalizedGroup;
+  worker: any;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [remarks, setRemarks] = useState("Shift ended / Clocked out");
+  const [submitting, setSubmitting] = useState(false);
+
+  const QUICK_REASONS = [
+    "Shift ended / Clocked out",
+    "Left shift early (Permission)",
+    "Reassigned to other work",
+    "Emergency / Sick",
+  ];
+
+  const handleConfirm = async () => {
+    setSubmitting(true);
+    try {
+      const wid = Number(worker.worker_id || worker.id);
+      await TaskService.leaderMemberLeft({
+        task_worker_group_id: group.id,
+        worker_id: wid,
+        remarks: remarks.trim(),
+      });
+      toast.success(`${worker.worker_name || "Worker"} marked as left. Session saved.`);
+      onDone();
+    } catch (err: any) {
+      toast.error(err?.body?.message || err?.message || "Failed to mark member as left");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-sm z-50 flex flex-col justify-end">
+      <div className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl p-5 max-h-[90vh] overflow-y-auto text-slate-900 dark:text-white shadow-2xl">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 border border-rose-300 dark:border-rose-500/40 flex items-center justify-center">
+            <Users className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+          </div>
+          <div>
+            <h2 className="font-bold text-lg leading-tight">Member Leaving Session</h2>
+            <p className="text-slate-500 dark:text-slate-400 text-sm">
+              {worker.worker_name || `Worker #${worker.worker_id || worker.id}`} • {group.group_name}
+            </p>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+          This will complete and lock this member&apos;s working timing on this task. Choose a reason:
+        </p>
+
+        <div className="grid grid-cols-2 gap-2 mb-4">
+          {QUICK_REASONS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setRemarks(r)}
+              className={`py-2 px-3 rounded-xl text-xs font-semibold text-left transition-all border ${
+                remarks === r
+                  ? "bg-rose-500/15 border-rose-500 text-rose-800 dark:text-rose-200 ring-2 ring-rose-400/40"
+                  : "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60"
+              }`}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+
+        <div className="mb-5">
+          <input
+            type="text"
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder="Type reason or notes..."
+            className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2.5 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-rose-500/50"
+          />
+        </div>
+
+        <div className="flex gap-3">
+          <button
+            onClick={onClose}
+            disabled={submitting}
+            className="flex-1 py-3.5 rounded-2xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-sm active:scale-95 transition-all"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={handleConfirm}
+            disabled={submitting}
+            className="flex-1 py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-50 shadow-md"
+          >
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Complete Member Session"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CompletionModal({
   group,
   leaderWorkerId,
@@ -436,6 +548,7 @@ function GroupCard({
   onPause,
   onResume,
   onComplete,
+  onMemberLeft,
 }: {
   group: NormalizedGroup;
   canStart: boolean;
@@ -447,6 +560,7 @@ function GroupCard({
   onPause: () => void;
   onResume: () => void;
   onComplete: () => void;
+  onMemberLeft?: (group: NormalizedGroup, worker: any) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -457,6 +571,11 @@ function GroupCard({
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <StatusBadge status={group.status} />
+              {group.is_rolled_over && (
+                <span className="text-[10px] font-bold text-amber-900 bg-amber-200 border border-amber-400 dark:bg-amber-900/60 dark:text-amber-200 px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs">
+                  ⚠️ Rolled Over {group.task_date ? `(${group.task_date})` : ""}
+                </span>
+              )}
               {group.work_type_name && (
                 <span className="text-xs text-slate-700 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 rounded-full font-medium">
                   {group.work_type_name}
@@ -486,7 +605,7 @@ function GroupCard({
 
         <div className="grid grid-cols-3 gap-2 mt-3">
           {[
-            { label: "Workers", value: group.worker_count, color: "text-slate-900 dark:text-white" },
+            { label: "Active Workers", value: group.worker_count, color: "text-slate-900 dark:text-white" },
             { label: "Planned", value: group.planned_qty, color: "text-amber-600 dark:text-amber-300" },
             { label: "Done", value: group.completed_qty, color: "text-emerald-600 dark:text-emerald-400" },
           ].map((s) => (
@@ -514,17 +633,42 @@ function GroupCard({
                   const isLeader = Boolean(
                     w.is_leader || Number(w.worker_id) === Number(group.leader_worker_id)
                   );
+                  const hasLeft = Boolean(w.has_left || w.left_at);
+                  const canLeave = !isLeader && !hasLeft && ["IN_PROGRESS", "PAUSED", "ASSIGNED"].includes(group.status);
+
                   return (
                     <span
                       key={`member-${wid}-${idx}`}
-                      className={`text-xs px-2.5 py-1 rounded-full border ${
-                        isLeader
+                      className={`text-xs px-2.5 py-1 rounded-full border inline-flex items-center gap-1.5 ${
+                        hasLeft
+                          ? "bg-slate-100 text-slate-400 border-slate-200 dark:bg-slate-800 dark:text-slate-500"
+                          : isLeader
                           ? "bg-violet-100 text-violet-800 border-violet-300 dark:bg-violet-500/20 dark:text-violet-300 dark:border-violet-500/40 font-semibold"
                           : "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700"
                       }`}
                     >
                       {isLeader ? "👑 " : ""}
-                      {w.worker_name || `Worker #${w.worker_id || wid}`}
+                      <span className={hasLeft ? "line-through opacity-75" : ""}>
+                        {w.worker_name || `Worker #${w.worker_id || wid}`}
+                      </span>
+                      {hasLeft && (
+                        <span className="text-[10px] text-rose-500 font-semibold no-underline">
+                          (Left)
+                        </span>
+                      )}
+                      {canLeave && onMemberLeft && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onMemberLeft(group, w);
+                          }}
+                          className="w-4 h-4 rounded-full bg-slate-200 dark:bg-slate-700 hover:bg-rose-500 hover:text-white flex items-center justify-center text-[11px] font-bold text-slate-600 dark:text-slate-300 transition-colors ml-0.5"
+                          title="Complete member session / Mark as left"
+                        >
+                          ×
+                        </button>
+                      )}
                     </span>
                   );
                 })}
@@ -655,6 +799,7 @@ function LeaderTasksScreen({
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
   const [completionGroup, setCompletionGroup] = useState<NormalizedGroup | null>(null);
   const [pausingGroup, setPausingGroup] = useState<NormalizedGroup | null>(null);
+  const [memberLeaving, setMemberLeaving] = useState<{ group: NormalizedGroup; worker: any } | null>(null);
   const today = new Date().toISOString().split("T")[0];
 
   const loadGroups = useCallback(async () => {
@@ -809,6 +954,7 @@ function LeaderTasksScreen({
                         onPause={() => setPausingGroup(group)}
                         onResume={() => handleResume(group)}
                         onComplete={() => setCompletionGroup(group)}
+                        onMemberLeft={(grp, w) => setMemberLeaving({ group: grp, worker: w })}
                       />
                     ))}
                   </div>
@@ -863,6 +1009,18 @@ function LeaderTasksScreen({
           onClose={() => setCompletionGroup(null)}
           onDone={async () => {
             setCompletionGroup(null);
+            await loadGroups();
+          }}
+        />
+      )}
+
+      {memberLeaving && (
+        <MemberLeftModal
+          group={memberLeaving.group}
+          worker={memberLeaving.worker}
+          onClose={() => setMemberLeaving(null)}
+          onDone={async () => {
+            setMemberLeaving(null);
             await loadGroups();
           }}
         />
