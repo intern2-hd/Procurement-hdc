@@ -96,6 +96,11 @@ export interface TaskWorkerGroupItem {
     worker_name?: string;
     mobile_number?: string;
     is_leader: boolean;
+    joined_at?: string;
+    left_at?: string;
+    has_left?: boolean;
+    worked_seconds?: number;
+    worked_minutes?: number;
   }>;
   group_skus: TaskGroupSkuItem[];
   worker_count: number;
@@ -105,6 +110,8 @@ export interface DailyTaskDetail {
   id: number;
   task_no: string;
   date: string;
+  is_rolled_over?: boolean;
+  rolled_over_days?: number;
   task_name: string;
   ticket_id: number;
   ticket_name: string;
@@ -187,6 +194,7 @@ export interface DashboardSummaryData {
     REJECTED: number;
     CANCELLED: number;
   };
+  rolled_over_tasks_count?: number;
   production: {
     total_planned_qty: number;
     total_completed_qty: number;
@@ -400,6 +408,18 @@ export class TaskService {
     return __request(OpenAPI, {
       method: "POST",
       url: "/task-management/leader/complete-task",
+      body: payload,
+    });
+  }
+
+  public static leaderMemberLeft(payload: {
+    task_worker_group_id: number;
+    worker_id: number;
+    remarks?: string;
+  }): CancelablePromise<{ success: boolean; message: string; data: any }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/task-management/leader/member-left",
       body: payload,
     });
   }

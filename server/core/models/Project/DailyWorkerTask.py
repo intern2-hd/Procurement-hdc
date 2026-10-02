@@ -93,11 +93,16 @@ class DailyTask(db.Model):
 
         total_planned = sum(s.get("planned_qty", 0) for s in skus_data)
         total_completed = sum(s.get("completed_qty", 0) for s in skus_data)
+        today = helpers.get_ist_now_datetime().date()
+        is_rolled_over = bool(self.date and self.date < today and self.status in ["ASSIGNED", "IN_PROGRESS", "PAUSED"])
+        rolled_over_days = (today - self.date).days if (self.date and self.date < today) else 0
 
         res = {
             "id": self.id,
             "task_no": self.task_no,
             "date": self.date.isoformat() if self.date else None,
+            "is_rolled_over": is_rolled_over,
+            "rolled_over_days": rolled_over_days,
             "task_name": self.task_name,
             "ticket_id": self.ticket_id,
             "ticket_name": self.ticket.project_name if self.ticket else f"Ticket #{self.ticket_id}",
@@ -213,7 +218,8 @@ class TaskWorkerGroup(db.Model):
             "remarks": self.remarks,
             "workers": [w.to_dict() for w in self.workers],
             "group_skus": [gs.to_dict() for gs in self.group_skus],
-            "worker_count": len(self.workers),
+            "worker_count": len([w for w in self.workers if not w.left_at]),
+            "total_worker_count": len(self.workers),
         }
 
 
@@ -232,6 +238,12 @@ class TaskGroupWorker(db.Model):
     worker = db.relationship("Worker", foreign_keys=[worker_id])
 
     def to_dict(self):
+        now = helpers.get_ist_now_datetime()
+        worked_seconds = None
+        if self.joined_at:
+            end_t = self.left_at or now
+            worked_seconds = max(int((end_t - self.joined_at).total_seconds()), 0)
+
         return {
             "id": self.id,
             "task_worker_group_id": self.task_worker_group_id,
@@ -241,6 +253,9 @@ class TaskGroupWorker(db.Model):
             "is_leader": self.is_leader,
             "joined_at": self.joined_at.isoformat() if self.joined_at else None,
             "left_at": self.left_at.isoformat() if self.left_at else None,
+            "has_left": self.left_at is not None,
+            "worked_seconds": worked_seconds,
+            "worked_minutes": (worked_seconds // 60) if worked_seconds is not None else 0,
         }
 
 
