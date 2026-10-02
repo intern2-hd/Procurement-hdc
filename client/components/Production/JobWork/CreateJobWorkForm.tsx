@@ -525,9 +525,9 @@ export default function CreateJobWorkForm({
     return map;
   }, [vendors]);
 
-  // Filter products to ONLY those with a BOM (has_bom === true)
+  // Filter products to ONLY those with an approved BOM (is_bom_approved === true)
   const bomProducts = useMemo(() => {
-    return products.filter((p) => Boolean(p.has_bom));
+    return products.filter((p) => Boolean(p.is_bom_approved));
   }, [products]);
 
   // Pre-index BOM products for O(1) lookup
@@ -806,8 +806,8 @@ export default function CreateJobWorkForm({
                 const rawProduct = products.find(
                   (p) => p.sku?.toUpperCase() === skuCode
                 );
-                if (rawProduct && !rawProduct.has_bom) {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have BOM`);
+                if (rawProduct && !rawProduct.is_bom_approved) {
+                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have an approved BOM`);
                 } else {
                   errors.push(`Row ${index + 1}: SKU "${skuCode}" not found`);
                 }
@@ -816,7 +816,7 @@ export default function CreateJobWorkForm({
 
             if (errors.length > 0) {
               toast.warning(`Imported ${addedCount} SKUs`, {
-                description: `${errors.length} rows skipped (SKUs without BOM or not found).`,
+                description: `${errors.length} rows skipped (SKUs without approved BOM or not found).`,
               });
             } else {
               toast.success(`Bulk imported ${addedCount} SKUs successfully`);
@@ -929,6 +929,15 @@ export default function CreateJobWorkForm({
         toast.info(`Updating ${items.length} Job Work item(s) on PR #${existingPrId}...`);
         for (const item of items) {
           const bomData = buildSelectedBom(item);
+          const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+          const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+          const vendorName =
+            opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+          const vendorRate = item.vendor_rate ?? 0;
+          const cleanName = planName.trim();
+          const itemRemark = cleanName
+            ? `Plan - ${cleanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
+            : `Vendor - ${vendorName}, Price - ${vendorRate}`;
 
           await JobWorkService.postJobWork({
             id: 0,
@@ -941,7 +950,7 @@ export default function CreateJobWorkForm({
             cop_in_job: 0,
             Vendor_rate: Number(item.vendor_rate) || 0,
             vendor_rate: Number(item.vendor_rate) || 0,
-            remarks: "Job Work",
+            remarks: itemRemark,
             bom_data: bomData,
             bomData: bomData,
           });
@@ -1007,6 +1016,25 @@ export default function CreateJobWorkForm({
         0
       );
 
+      const cleanPlanName = planName.trim();
+      // Format vendor remark as "Plan - {Plan Name}, Vendor - {Vendor Name}, Price - {Vendor Rate}"
+      const vendorParts = Array.from(
+        new Set(
+          items.map((item) => {
+            const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+            const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+            const vendorName =
+              opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+            const vendorRate = item.vendor_rate ?? 0;
+            return `Vendor - ${vendorName}, Price - ${vendorRate}`;
+          })
+        )
+      ).join("; ");
+
+      const fullRemark = cleanPlanName
+        ? `Plan - ${cleanPlanName}, ${vendorParts}`
+        : vendorParts;
+
       // 2. Automatically generate PR payload
       const prPayload: any = {
         location: selectedLocation || "Ahmedabad",
@@ -1020,7 +1048,7 @@ export default function CreateJobWorkForm({
             uom: "Nos",
             qty: 1,
             delivery_date: lastDeadline,
-            remarks: "Job Work",
+            remarks: fullRemark,
           },
         ],
         extra_charges_bifurcation: [
@@ -1048,6 +1076,14 @@ export default function CreateJobWorkForm({
       toast.info(`Linking ${items.length} Job Work items to PR #${prId}...`);
       for (const item of items) {
         const bomData = buildSelectedBom(item);
+        const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+        const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+        const vendorName =
+          opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+        const vendorRate = item.vendor_rate ?? 0;
+        const itemRemark = cleanPlanName
+          ? `Plan - ${cleanPlanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
+          : `Vendor - ${vendorName}, Price - ${vendorRate}`;
 
         await JobWorkService.postJobWork({
           id: 0,
@@ -1060,7 +1096,7 @@ export default function CreateJobWorkForm({
           cop_in_job: 0,
           Vendor_rate: Number(item.vendor_rate) || 0,
           vendor_rate: Number(item.vendor_rate) || 0,
-          remarks: "Job Work",
+          remarks: itemRemark,
           bom_data: bomData,
           bomData: bomData,
         });

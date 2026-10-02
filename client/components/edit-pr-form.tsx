@@ -386,12 +386,17 @@ export default function EditPRForm({
             const chargesAmount =
               isJwCategory && jwTotal > 0 ? jwTotal : c.amount || 0;
 
+            const safeTax =
+              c.tax !== undefined && c.tax !== null && Number(c.tax) >= 0
+                ? Number(c.tax)
+                : 0;
+
             return {
               extra_charges: chargesAmount,
-              tax: c.tax,
+              tax: safeTax,
               extra_charges_remarks: remarksVal,
               extra_charges_amount:
-                chargesAmount + (chargesAmount * (c.tax || 0)) / 100,
+                chargesAmount + (chargesAmount * safeTax) / 100,
             };
           });
         }
@@ -600,6 +605,12 @@ export default function EditPRForm({
         `extra_charges_bifurcation.${targetIndex}.extra_charges`,
         totalJobWorkCharges
       );
+      const currentTax = Number(
+        form.getValues(`extra_charges_bifurcation.${targetIndex}.tax`)
+      );
+      if (currentTax < 0 || isNaN(currentTax)) {
+        form.setValue(`extra_charges_bifurcation.${targetIndex}.tax`, 0);
+      }
       calculateExtraChargesAmount(targetIndex);
     }
   };
@@ -1652,6 +1663,7 @@ export default function EditPRForm({
                               <Textarea
                                 placeholder="Enter Remarks"
                                 {...field}
+                                value={field.value ?? ""}
                                 disabled={!isEditable || !!prData.pr_approved_date}
                               />
                             </FormControl>
@@ -2372,6 +2384,7 @@ export default function EditPRForm({
                                         className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
                                   overflow-x-auto"
                                         {...field}
+                                        value={field.value ?? ""}
                                       />
                                     </FormControl>
                                     <FormMessage />

@@ -6853,6 +6853,7 @@ def _build_warehouse_ticket_sku_email_html(
     </td>
   </tr>
 </table>
+
 </body>
 </html>"""
 
@@ -7052,3 +7053,329 @@ def send_warehouse_ticket_sku_email(
 
     thread = threading.Thread(target=_task, daemon=True)
     thread.start()
+
+
+# ---------------------------------------------------------------------------
+# Job Work PO – Material Issue Page Generator
+# ---------------------------------------------------------------------------
+
+def generate_jobwork_material_html(
+    plan_name: str,
+    sku_sections: list,
+) -> str:
+    """
+    Build a self-contained HTML page that shows the Job Work material issue
+    details to be appended to the vendor PO PDF.
+
+    Args:
+        plan_name    : The job work plan name (e.g. "JWP-2024-001").
+        sku_sections : list of dicts, one per master SKU:
+                       {
+                         "master_sku": str,
+                         "master_sku_name": str,
+                         "issue_rows": list of {component_sku, component_name, issued_qty, uom}
+                       }
+
+    Returns:
+        HTML string (UTF-8 encoded, ready for imgkit).
+    """
+
+    def _build_rows(issue_rows: list) -> str:
+        if not issue_rows:
+            return """
+        <tr>
+            <td colspan="4" style="padding:12px;text-align:center;color:#888;">
+                No material issued records found.
+            </td>
+        </tr>"""
+        row_html = ""
+        for i, row in enumerate(issue_rows):
+            bg = "#f9f9f9" if i % 2 == 0 else "#ffffff"
+            component_sku = row.get("component_sku") or "—"
+            component_name = row.get("component_name") or "—"
+            qty_raw = row.get("issued_qty")
+            try:
+                qty_str = f"{float(qty_raw):g}" if qty_raw is not None else "—"
+            except (TypeError, ValueError):
+                qty_str = str(qty_raw) if qty_raw else "—"
+            uom = row.get("uom") or "—"
+            row_html += f"""
+        <tr style="background:{bg};">
+            <td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;">{component_sku}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;">{component_name}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;text-align:center;">{qty_str}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e0e0e0;text-align:center;">{uom}</td>
+        </tr>"""
+        return row_html
+
+    sections_html = ""
+    for sec in sku_sections:
+        master_sku = sec.get("master_sku") or "—"
+        master_sku_name = sec.get("master_sku_name") or ""
+        desc_html = (
+            f'<span style="font-size:12px;color:#666;font-style:italic;margin-left:6px;">{master_sku_name}</span>'
+            if master_sku_name
+            else ""
+        )
+        rows_html = _build_rows(sec.get("issue_rows", []))
+        sections_html += f"""
+  <div class="sku-section">
+    <div class="sku-section-header">
+      <span class="sku-label">Master SKU:</span>
+      <span class="sku-badge">{master_sku}</span>
+      {desc_html}
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Component SKU</th>
+          <th>Name</th>
+          <th>Qty Issued</th>
+          <th>UOM</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows_html}
+      </tbody>
+    </table>
+  </div>"""
+
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<style>
+  body {{
+    font-family: 'Segoe UI', Arial, sans-serif;
+    margin: 0;
+    padding: 24px 32px;
+    color: #1a1a1a;
+    background: #ffffff;
+  }}
+  .page-header {{
+    border-bottom: 3px solid #1a1a1a;
+    margin-bottom: 22px;
+    padding-bottom: 10px;
+  }}
+  .page-header h2 {{
+    margin: 0 0 2px 0;
+    font-size: 18px;
+    color: #111;
+  }}
+  .page-header .plan-name {{
+    font-size: 13px;
+    color: #555;
+    margin: 0;
+  }}
+  .sku-section {{
+    margin-bottom: 28px;
+  }}
+  .sku-section-header {{
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+  }}
+  .sku-label {{
+    font-size: 13px;
+    font-weight: 600;
+    color: #333;
+  }}
+  .sku-badge {{
+    display: inline-block;
+    background: #1a1a1a;
+    color: #ffffff;
+    padding: 3px 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }}
+  table {{
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }}
+  thead tr {{
+    background: #1a1a1a;
+    color: #ffffff;
+  }}
+  thead th {{
+    padding: 10px 12px;
+    text-align: left;
+    font-weight: 600;
+  }}
+  thead th:nth-child(3),
+  thead th:nth-child(4) {{
+    text-align: center;
+  }}
+  .footer {{
+    margin-top: 20px;
+    font-size: 11px;
+    color: #666;
+    text-align: right;
+  }}
+</style>
+</head>
+<body>
+  <div class="page-header">
+    <h2>Job Work – Material Issued</h2>
+    <p class="plan-name">{plan_name}</p>
+  </div>
+  {sections_html}
+  <div class="footer">
+    Hair Drama Company Procurement System
+  </div>
+</body>
+</html>"""
+    return html
+
+
+def append_jobwork_html_to_po_pdf(
+    po_filepath: str,
+    html_body: str,
+    output_filepath: str | None = None,
+) -> str:
+    """
+    Renders *html_body* to a PNG image via imgkit/wkhtmltoimage, converts the
+    PNG to a single-page PDF (via Pillow + reportlab or img2pdf), and appends
+    it as the last page of the PO PDF.
+
+    Args:
+        po_filepath    : Absolute path to the existing PO PDF.
+        html_body      : HTML string (from generate_jobwork_material_html).
+        output_filepath: Where to write the combined PDF.
+                         Defaults to po_filepath (in-place replacement).
+
+    Returns:
+        Path to the combined PDF (same as output_filepath or po_filepath).
+
+    Raises:
+        Exception on any failure — caller should catch and log.
+    """
+    import uuid
+    import shutil
+    import logging
+    import imgkit
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+    from io import BytesIO
+
+    if output_filepath is None:
+        output_filepath = po_filepath
+
+    # ── Step 1: render HTML → PNG ────────────────────────────────────────────
+    wkhtmltoimage_bin = (
+        os.getenv("WKHTMLTOIMAGE_PATH")
+        or shutil.which("wkhtmltoimage")
+        or "/usr/bin/wkhtmltoimage"
+    )
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin
+        and (
+            os.path.exists(wkhtmltoimage_bin)
+            or shutil.which(wkhtmltoimage_bin)
+        )
+        else None
+    )
+
+    options = {
+        "format": "png",
+        "width": 794,          # A4 width at 96 dpi
+        "quiet": "",
+        "enable-local-file-access": "",
+    }
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+    token = uuid.uuid4().hex
+    png_path = os.path.abspath(os.path.join(upload_dir, f"jw_annex_{token}.png"))
+    annex_pdf_path = os.path.abspath(os.path.join(upload_dir, f"jw_annex_{token}.pdf"))
+
+    try:
+        imgkit.from_string(html_body, png_path, options=options, config=config)
+
+        # ── Step 2: PNG → single-page PDF via Pillow + BytesIO ───────────────
+        # We use reportlab if available; otherwise fall back to img2pdf.
+        annex_pdf_bytes = None
+        try:
+            from reportlab.lib.pagesizes import A4
+            from reportlab.pdfgen import canvas as rl_canvas
+
+            with Image.open(png_path) as img:
+                img_rgb = img.convert("RGB")
+                img_w, img_h = img_rgb.size
+
+                # Scale to A4 width while preserving aspect ratio
+                a4_w, a4_h = A4
+                scale = a4_w / img_w
+                scaled_h = img_h * scale
+
+                buf = BytesIO()
+                c = rl_canvas.Canvas(buf, pagesize=(a4_w, scaled_h))
+                # Save PIL image to a temp buffer for reportlab
+                img_buf = BytesIO()
+                img_rgb.save(img_buf, format="PNG")
+                img_buf.seek(0)
+                from reportlab.lib.utils import ImageReader
+                c.drawImage(ImageReader(img_buf), 0, 0, width=a4_w, height=scaled_h)
+                c.save()
+                annex_pdf_bytes = buf.getvalue()
+
+        except ImportError:
+            # Fallback: img2pdf
+            try:
+                import img2pdf
+                with Image.open(png_path) as img:
+                    img_rgb = img.convert("RGB")
+                    img_buf = BytesIO()
+                    img_rgb.save(img_buf, format="PNG")
+                    img_buf.seek(0)
+                annex_pdf_bytes = img2pdf.convert(img_buf.getvalue())
+            except ImportError:
+                # Last resort: save Pillow PDF directly (one page, no scaling)
+                with Image.open(png_path) as img:
+                    img_rgb = img.convert("RGB")
+                    buf = BytesIO()
+                    img_rgb.save(buf, format="PDF", resolution=96)
+                    annex_pdf_bytes = buf.getvalue()
+
+        # Write annex PDF
+        with open(annex_pdf_path, "wb") as f:
+            f.write(annex_pdf_bytes)
+
+        # ── Step 3: Merge PO PDF + annex PDF ────────────────────────────────
+        writer = PdfWriter()
+
+        with open(po_filepath, "rb") as f_po:
+            po_reader = PdfReader(f_po)
+            for page in po_reader.pages:
+                writer.add_page(page)
+
+        with open(annex_pdf_path, "rb") as f_annex:
+            annex_reader = PdfReader(f_annex)
+            for page in annex_reader.pages:
+                writer.add_page(page)
+
+        combined_buf = BytesIO()
+        writer.write(combined_buf)
+        combined_bytes = combined_buf.getvalue()
+
+        with open(output_filepath, "wb") as f_out:
+            f_out.write(combined_bytes)
+
+        logging.info(
+            f"[JobWork Annex] Combined PO PDF written → {output_filepath} "
+            f"({len(combined_bytes)} bytes)"
+        )
+        return output_filepath
+
+    finally:
+        # Clean up temporary PNG and annex PDF
+        for p in (png_path, annex_pdf_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass

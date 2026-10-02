@@ -421,8 +421,14 @@ export default function AddPRForm({
     try {
       const { other_job_work, is_priority, ...mainPrData } = values;
 
+      const cleanedExtraCharges = (mainPrData.extra_charges_bifurcation || []).map((c: any) => ({
+        ...c,
+        tax: (c.tax !== undefined && c.tax !== null && Number(c.tax) >= 0) ? Number(c.tax) : 0,
+      }));
+
       const prPayload = {
         ...mainPrData,
+        extra_charges_bifurcation: cleanedExtraCharges,
         is_priority: is_priority || false,
         sku_bifurcation: mainPrData.sku_bifurcation.map((sku) => ({
           ...sku,
