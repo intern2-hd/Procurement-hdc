@@ -3372,183 +3372,63 @@ export default function TicketPreview({
 
             return (
               <div className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
-                {/* ── Executive Dark Header ── */}
-                <div className="bg-slate-950 text-white px-7 py-4.5 relative border-b border-slate-800 flex-shrink-0">
-                  <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400" />
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-500/25 to-blue-500/10 border border-indigo-400/30 flex items-center justify-center text-indigo-400 shadow-inner flex-shrink-0">
-                        <BarChart3 className="w-5 h-5 text-indigo-400" />
+                {/* ── Compact Header ── */}
+                <div className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
+                  <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400" />
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center flex-shrink-0">
+                        <BarChart3 className="w-4 h-4 text-indigo-400" />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2.5 flex-wrap">
-                          <DialogTitle className="text-lg sm:text-xl font-bold tracking-tight text-white">
-                            Warehouse SKU Dispatch &amp; Planning Matrix
+                        <div className="flex items-center gap-2">
+                          <DialogTitle className="text-sm font-bold tracking-tight text-white">
+                            Warehouse SKU Planning Matrix
                           </DialogTitle>
-                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                            Executive View
-                          </span>
+                          <span className="text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Executive</span>
                         </div>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          Multi-Ticket Consolidated Demand by Effective Deadline · Packing &amp; Assembly Schedule
-                        </p>
+                        <p className="text-[10px] text-slate-400">Effective Deadline · Packing &amp; Assembly Schedule</p>
                       </div>
                     </div>
-
-                    <div className="flex items-center gap-2.5 mr-10 sm:mr-12">
-                      <div className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-300">
-                        <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                        <span className="text-slate-400 font-medium">Facility:</span>
-                        <span className="font-semibold text-white">
-                          {selectedLocation === "All" ? "All Locations" : selectedLocation}
-                        </span>
+                    <div className="flex items-center gap-2 mr-8">
+                      {/* Inline KPI strip */}
+                      <div className="hidden md:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
+                        <span className="text-slate-400">Total:</span>
+                        <span className="font-black text-white">{grandTotal.toLocaleString()}</span>
+                        <span className="w-px h-3 bg-slate-700" />
+                        {overdueQty > 0 && <><span className="font-black text-red-400">{overdueQty.toLocaleString()}</span><span className="text-red-400/70">overdue</span><span className="w-px h-3 bg-slate-700" /></>}
+                        {todayQty > 0 && <><span className="font-black text-amber-400">{todayQty.toLocaleString()}</span><span className="text-amber-400/70">today</span><span className="w-px h-3 bg-slate-700" /></>}
+                        <span className="font-black text-emerald-400">{upcomingQty.toLocaleString()}</span><span className="text-emerald-400/70">upcoming</span>
+                        <span className="w-px h-3 bg-slate-700" />
+                        <span className="text-slate-400">{allSkuIds.length} SKUs · {whTickets.length} tickets</span>
                       </div>
                       <button
                         onClick={handleExportCSV}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-sm transition-all cursor-pointer"
-                        title="Export full matrix to Excel / CSV"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition-all cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Export CSV</span>
+                        <Download className="w-3 h-3" />
+                        Export
                       </button>
                     </div>
                   </div>
                 </div>
 
-                {/* ── KPI Stat Cards ── */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-6 py-3.5 bg-slate-50 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
-                  {/* Total Units */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-xs">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        Total Planned Units
-                      </span>
-                      <span className="p-1 rounded-md bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400">
-                        <Package className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <p className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                        {grandTotal.toLocaleString()}
-                      </p>
-                      <span className="text-xs text-slate-500 font-medium">units</span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      {whTickets.length} active tickets · {allSkuIds.length} SKUs
-                    </p>
-                  </div>
 
-                  {/* Overdue */}
-                  <div
-                    className={`rounded-xl border p-3 shadow-xs transition-colors ${
-                      overdueQty > 0
-                        ? "border-red-200 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/20"
-                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
-                        Critical Overdue
-                      </span>
-                      <span
-                        className={`p-1 rounded-md ${
-                          overdueQty > 0
-                            ? "bg-red-100 dark:bg-red-900/50 text-red-600"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        <AlertTriangle className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <p className="text-2xl font-black tracking-tight text-red-600 dark:text-red-400">
-                        {overdueQty.toLocaleString()}
-                      </p>
-                      <span className="text-xs text-red-600/70 font-medium">units</span>
-                    </div>
-                    <p className="text-[10px] text-red-600/80 dark:text-red-400/80 mt-0.5">
-                      {overdueQty > 0 ? `${overdueSkuCount} SKUs past deadline` : "Zero overdue backlog"}
-                    </p>
-                  </div>
 
-                  {/* Due Today */}
-                  <div
-                    className={`rounded-xl border p-3 shadow-xs transition-colors ${
-                      todayQty > 0
-                        ? "border-amber-200 dark:border-amber-900/60 bg-amber-50/50 dark:bg-amber-950/20"
-                        : "border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                        Dispatch Due Today
-                      </span>
-                      <span
-                        className={`p-1 rounded-md ${
-                          todayQty > 0
-                            ? "bg-amber-100 dark:bg-amber-900/50 text-amber-600"
-                            : "bg-slate-100 dark:bg-slate-800 text-slate-400"
-                        }`}
-                      >
-                        <Clock className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <p className="text-2xl font-black tracking-tight text-amber-600 dark:text-amber-400">
-                        {todayQty.toLocaleString()}
-                      </p>
-                      <span className="text-xs text-amber-600/70 font-medium">units</span>
-                    </div>
-                    <p className="text-[10px] text-amber-600/80 dark:text-amber-400/80 mt-0.5">
-                      {todayQty > 0 ? `${todaySkuCount} SKUs due today` : "No orders due today"}
-                    </p>
-                  </div>
-
-                  {/* Upcoming Pipeline */}
-                  <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-xs">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                        Upcoming Pipeline
-                      </span>
-                      <span className="p-1 rounded-md bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600">
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      </span>
-                    </div>
-                    <div className="flex items-baseline gap-1.5">
-                      <p className="text-2xl font-black tracking-tight text-emerald-600 dark:text-emerald-400">
-                        {upcomingQty.toLocaleString()}
-                      </p>
-                      <span className="text-xs text-emerald-600/70 font-medium">units</span>
-                    </div>
-                    <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/80 mt-0.5">
-                      {upcomingSkuCount} SKUs across future dates
-                    </p>
-                  </div>
-                </div>
-
-                {/* ── Operational Priority Banner ── */}
-                {overdueQty > 0 && (
-                  <div className="mx-6 mt-3 px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-700 dark:text-red-300 text-xs flex items-center justify-between gap-3 flex-shrink-0">
-                    <div className="flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0" />
-                      <span>
-                        <strong>Operational Alert:</strong> {overdueQty.toLocaleString()} units (
-                        {((overdueQty / (grandTotal || 1)) * 100).toFixed(1)}% of total queue) across{" "}
-                        {overdueSkuCount} SKUs have passed their deadline. Expedite packaging and assembly immediately.
-                      </span>
-                    </div>
-                    <button
-                      onClick={() => setWhFilterView(whFilterView === "overdue" ? "all" : "overdue")}
-                      className="px-2.5 py-1 rounded-md bg-red-600 hover:bg-red-700 text-white font-bold text-[10px] uppercase tracking-wider transition-all flex-shrink-0 cursor-pointer"
-                    >
-                      {whFilterView === "overdue" ? "View All SKUs" : "Filter Overdue"}
-                    </button>
-                  </div>
-                )}
-
-                {/* ── Interactive Toolbar ── */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-6 py-3 border-b border-slate-200 dark:border-slate-800 text-xs flex-shrink-0">
+                {/* ── Compact Toolbar ── */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 text-xs flex-shrink-0 bg-white dark:bg-slate-950">
                   <div className="flex items-center gap-2 flex-wrap">
+                    {/* Overdue alert inline pill */}
+                    {overdueQty > 0 && (
+                      <button
+                        onClick={() => setWhFilterView(whFilterView === "overdue" ? "all" : "overdue")}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[10px] font-bold hover:bg-red-100 transition-all"
+                      >
+                        <AlertTriangle className="w-3 h-3" />
+                        {overdueQty.toLocaleString()} overdue · {overdueSkuCount} SKUs
+                        <span className="ml-0.5 underline">{whFilterView === "overdue" ? "Show all" : "Filter"}</span>
+                      </button>
+                    )}
                     {/* Search */}
                     <div className="relative min-w-[220px]">
                       <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
@@ -3774,7 +3654,7 @@ export default function TicketPreview({
                                       </div>
                                       {/* Product name */}
                                       <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[190px] mt-0.5">
-                                        {product?.product_name || product?.category_name || "—"}
+                                        {product?.name || "—"}
                                       </p>
                                       {/* Completion progress: 3800 / 9168 (34%) */}
                                       {compPlanned > 0 && (
@@ -3940,38 +3820,76 @@ export default function TicketPreview({
                             );
                           })}
 
-                          {/* ── Summary Totals Row ── */}
-                          <tr className="sticky bottom-0 z-20 bg-slate-900 text-white font-black shadow-lg">
-                            <td className="sticky left-0 z-30 bg-slate-900 px-4 py-3 text-xs uppercase tracking-wider text-slate-300 border-r border-slate-800">
-                              <div className="flex items-center justify-between">
-                                <span>Total Demand</span>
-                                <span className="text-[10px] text-slate-400 font-normal">
-                                  {filteredSkuIds.length} SKUs
-                                </span>
-                              </div>
-                            </td>
-                            {sortedDeadlines.map((dl) => {
-                              const total = deadlineTotals[dl];
-                              const meta = getDeadlineMeta(dl);
-                              return (
-                                <td
-                                  key={dl}
-                                  className={`px-3 py-3 text-center border-r border-slate-800 text-sm ${
-                                    meta.status === "overdue" && total > 0
-                                      ? "text-red-400 bg-red-950/40"
-                                      : meta.status === "today" && total > 0
-                                      ? "text-amber-400 bg-amber-950/40"
-                                      : "text-slate-100"
-                                  }`}
-                                >
-                                  {total > 0 ? total.toLocaleString() : "—"}
-                                </td>
+                          {/* ── Summary Totals Row (Demand + Completion merged) ── */}
+                          {(() => {
+                            const deadlineCompTotals: Record<string, number> = {};
+                            for (const dl of sortedDeadlines) {
+                              deadlineCompTotals[dl] = filteredSkuIds.reduce(
+                                (sum, sid) => sum + (pivot[sid]?.[dl]?.completionQty || 0), 0,
                               );
-                            })}
-                            <td className="px-4 py-3 text-center text-base font-black bg-indigo-600 text-white">
-                              {grandTotal.toLocaleString()}
-                            </td>
-                          </tr>
+                            }
+                            const grandComp = Object.values(deadlineCompTotals).reduce((a, b) => a + b, 0);
+                            const oPct = grandTotal > 0 ? Math.min(100, Math.round((grandComp / grandTotal) * 100)) : 0;
+                            const oBadge = oPct >= 100 ? "bg-emerald-500/30 text-emerald-300" : oPct >= 60 ? "bg-blue-500/30 text-blue-300" : oPct >= 30 ? "bg-amber-500/30 text-amber-300" : "bg-red-500/30 text-red-300";
+                            const oBar   = oPct >= 100 ? "bg-emerald-400" : oPct >= 60 ? "bg-blue-400" : oPct >= 30 ? "bg-amber-400" : "bg-red-400";
+                            return (
+                              <tr className="sticky bottom-0 z-20 bg-slate-900 text-white font-black shadow-[0_-2px_10px_rgba(0,0,0,0.4)]">
+                                {/* Label cell */}
+                                <td className="sticky left-0 z-30 bg-slate-900 px-4 py-3 border-r border-slate-700">
+                                  <div className="flex flex-col gap-1">
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[11px] font-black uppercase tracking-wider text-slate-200">Total Demand</span>
+                                      <span className="text-[10px] text-slate-400 font-normal">{filteredSkuIds.length} SKUs</span>
+                                    </div>
+                                    <div className="flex items-center justify-between">
+                                      <span className="text-[10px] font-bold text-emerald-400">✓ {grandComp.toLocaleString()} packed</span>
+                                      <span className={`text-[9px] font-black px-1.5 py-0.5 rounded-full ${oBadge}`}>{oPct}%</span>
+                                    </div>
+                                    <div className="w-full h-[3px] rounded-full bg-slate-700 overflow-hidden">
+                                      <div className={`h-full rounded-full ${oBar}`} style={{ width: `${oPct}%` }} />
+                                    </div>
+                                  </div>
+                                </td>
+                                {/* Per-deadline cells */}
+                                {sortedDeadlines.map((dl) => {
+                                  const planned = deadlineTotals[dl] || 0;
+                                  const comp    = deadlineCompTotals[dl] || 0;
+                                  const pct     = planned > 0 ? Math.min(100, Math.round((comp / planned) * 100)) : 0;
+                                  const meta    = getDeadlineMeta(dl);
+                                  const textCl  = meta.status === "overdue" && planned > 0 ? "text-red-400" : meta.status === "today" && planned > 0 ? "text-amber-400" : "text-slate-100";
+                                  const bgCl    = meta.status === "overdue" && planned > 0 ? "bg-red-950/40" : meta.status === "today" && planned > 0 ? "bg-amber-950/40" : "";
+                                  const compCl  = pct >= 100 ? "text-emerald-400" : pct >= 60 ? "text-blue-400" : pct >= 30 ? "text-amber-400" : comp > 0 ? "text-red-400" : "text-slate-600";
+                                  const barCl   = pct >= 100 ? "bg-emerald-400" : pct >= 60 ? "bg-blue-400" : pct >= 30 ? "bg-amber-400" : "bg-red-400";
+                                  return (
+                                    <td key={dl} className={`px-3 py-2.5 text-center border-r border-slate-800 ${bgCl}`}>
+                                      <div className="flex flex-col items-center gap-0.5">
+                                        <span className={`text-sm font-black ${textCl}`}>{planned > 0 ? planned.toLocaleString() : "—"}</span>
+                                        {planned > 0 && (
+                                          <>
+                                            <div className="w-full h-[3px] rounded-full bg-slate-700 overflow-hidden">
+                                              <div className={`h-full rounded-full ${barCl}`} style={{ width: `${pct}%` }} />
+                                            </div>
+                                            <span className={`text-[9px] font-bold ${compCl}`}>{comp > 0 ? `✓ ${comp.toLocaleString()} · ${pct}%` : "—"}</span>
+                                          </>
+                                        )}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                                {/* Grand total column */}
+                                <td className="px-4 py-3 text-center bg-indigo-700">
+                                  <div className="flex flex-col items-center gap-0.5">
+                                    <span className="text-base font-black text-white">{grandTotal.toLocaleString()}</span>
+                                    <div className="w-full h-[3px] rounded-full bg-indigo-500/40 overflow-hidden">
+                                      <div className={`h-full rounded-full ${oBar}`} style={{ width: `${oPct}%` }} />
+                                    </div>
+                                    <span className={`text-[9px] font-bold ${oPct >= 100 ? "text-emerald-400" : oPct >= 60 ? "text-blue-300" : oPct >= 30 ? "text-amber-300" : "text-red-300"}`}>✓ {grandComp.toLocaleString()} · {oPct}%</span>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })()}
+
                         </tbody>
                       </table>
                     </div>
