@@ -6,6 +6,14 @@ from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy import text, select, and_
 
+
+class TypeEnum(enum.Enum):
+    finished_goods = "Finished Goods"
+    raw_material = "Raw Material"
+    packaging = "Packaging"
+    semi_finished = "Semi Finished"
+
+
 from .category.category import productCategory, RawMaterialCategory
 from .category.sub_category import productSubCategory
 from .classification import Classification
@@ -22,13 +30,6 @@ class ProductStatusEnum(enum.Enum):
     active = "Active"
     inactive = "Inactive"
     discontinued = "Discontinued"
-
-
-class TypeEnum(enum.Enum):
-    finished_goods = "Finished Goods"
-    raw_material = "Raw Material"
-    packaging = "Packaging"
-    semi_finished = "Semi Finished"
 
 
 class ProductValueEnum(str, enum.Enum):

@@ -32,6 +32,7 @@ export class ProductCategoriesService {
   public static postProductCategoryCreate(body: {
     description: string;
     code: string;
+    type?: string;
     three_letter_code?: string;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -72,6 +73,7 @@ export class ProductCategoriesService {
     code: string,
     description: string,
     three_letter_code?: string,
+    type?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
@@ -81,6 +83,7 @@ export class ProductCategoriesService {
         code: code,
         description: description,
         three_letter_code: three_letter_code,
+        type: type,
       },
       errors: {
         403: `Product category does not exist.`,

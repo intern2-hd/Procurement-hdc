@@ -104,7 +104,16 @@ def create(user_id, user_role):
         category = productCategory.get_by_id(category_id)
 
         if main_type and category:
-            seq_record = CategorySequence.get_sequence(category_id, main_type_id)
+            # For packaging, all main types share the same sequence (Commercial)
+            seq_main_type_id = main_type_id
+            if category.type == TypeEnum.packaging:
+                commercial_type = MainProductType.query.filter(
+                    db.func.lower(MainProductType.name) == "commercial"
+                ).first()
+                if commercial_type:
+                    seq_main_type_id = commercial_type.id
+
+            seq_record = CategorySequence.get_sequence(category_id, seq_main_type_id)
 
             if not sku:
                 # Generate new SKU if none provided
@@ -115,7 +124,13 @@ def create(user_id, user_role):
                 cat_code = category.three_letter_code or (
                     category.code[:3].upper() if category.code else "XXX"
                 )
-                sku = f"{prefix}{cat_code}-{next_seq:04d}"
+
+                if category.type == TypeEnum.packaging:
+                    prefix = "P"
+                    sku = f"{prefix}{cat_code}{next_seq:04d}"
+                else:
+                    sku = f"{prefix}{cat_code}-{next_seq:04d}"
+
                 payload["sku"] = sku
             else:
                 # If SKU is provided, check if we need to advance the sequence
