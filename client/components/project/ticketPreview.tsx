@@ -3656,9 +3656,9 @@ export default function TicketPreview({
                       </button>
                     </div>
                   ) : (
-                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xs bg-white dark:bg-slate-950">
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs bg-white dark:bg-slate-950" style={{ minWidth: "max-content" }}>
                       <table className="w-full border-collapse text-left text-xs min-w-max">
-                        <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
+                        <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
                           <tr>
                             {/* SKU Column Header */}
                             <th className="sticky left-0 z-30 bg-slate-100 dark:bg-slate-900 px-3 py-3 text-left font-bold text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-800 min-w-[260px]">
