@@ -17,6 +17,12 @@ class JobWorkPlanStatusEnum(str, enum.Enum):
     Cancelled = "Cancelled"
 
 
+class MaterialIssueStatusEnum(str, enum.Enum):
+    Pending = "Pending"
+    Draft = "Draft"
+    Final_Issued = "Final Issued"
+
+
 class JobWorkPlan(db.Model):
     __tablename__ = "jobwork_plans"
 
@@ -79,6 +85,13 @@ class JobWorkPlanItem(db.Model):
     status = db.Column(
         db.String(50), default="Pending", nullable=True
     )  # Pending, In_Progress, Completed
+
+    # Material issue status (Pending, Draft, Final Issued)
+    material_issue_status = db.Column(
+        db.Enum(MaterialIssueStatusEnum, native_enum=False),
+        default=MaterialIssueStatusEnum.Pending,
+        nullable=True,
+    )
 
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)

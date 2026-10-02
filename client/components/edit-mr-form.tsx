@@ -165,8 +165,6 @@ const mrFormSchema = z
     reason: z.string().min(1, "MR Reason is required"),
     location: z.string().min(1, "MR Location is required"),
     po_number: z.string().optional(),
-    jobwork_out_order_no: z.string().optional(),
-    material_out_challan_no: z.string().optional(),
     remarks: z.string().optional(),
   })
   // Check if sum of Amount Bifurcation is same as Total Amount
@@ -268,7 +266,6 @@ export default function EditMRForm({
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [poUploadIssue, setPoUploadIssue] = useState<any | null>(null);
   const [pendingPOFile, setPendingPOFile] = useState<File | null>(null);
-  const [pendingChallanFile, setPendingChallanFile] = useState<File | null>(null);
   const [vendorOverdueIssue, setVendorOverdueIssue] = useState<any | null>(null);
   const [revisedDates, setRevisedDates] = useState<Record<string, string>>({});
   const [tallyConfirmed, setTallyConfirmed] = useState<Record<string, boolean>>({});
@@ -375,8 +372,6 @@ export default function EditMRForm({
     reason: String(mrData.reason),
     location: String(mrData.location),
     po_number: "",
-    jobwork_out_order_no: mrData.jobwork_out_order_no || "",
-    material_out_challan_no: mrData.material_out_challan_no || "",
     remarks: "",
   };
 
@@ -494,20 +489,11 @@ export default function EditMRForm({
       return;
     }
 
-    if (values.type === "Job Work") {
-      if (!values.jobwork_out_order_no || !values.material_out_challan_no) {
-        toast.error("For Job Work, both Order No. and Challan No. are mandatory.");
-        return;
-      }
-    }
-
     setIsSubmitting(true);
 
-    // Pass the extra fields in the payload
+    // Only PO Number is required; annex is auto-generated at release stage
     const payload = {
       po_number: values.po_number,
-      jobwork_out_order_no: values.jobwork_out_order_no || null,
-      material_out_challan_no: values.material_out_challan_no || null,
     };
 
     MRService.patchPOCreate(mrData.id, payload) // Update your service to accept an object
@@ -621,15 +607,14 @@ export default function EditMRForm({
   }
 
   // PO Upload Function
-  async function onPOUpload(poFile: File, challanFile?: File, force = false) {
+  async function onPOUpload(poFile: File, _challanFile?: File, force = false) {
     if (!force) {
       setPendingPOFile(poFile);
-      if (challanFile) setPendingChallanFile(challanFile);
     }
 
     setIsSubmitting(true);
 
-    MRService.patchPOUpload(mrData.id, poFile, challanFile, force)
+    MRService.patchPOUpload(mrData.id, poFile, undefined, force)
       .then(() => {
         toast.success("PO Uploaded Successfully!");
         router.push("/procurement/mrs");
@@ -2320,47 +2305,7 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
               </div>
             )}
 
-            {/* NEW: Job Work Specific Fields */}
-            {!mrData.po_created_date &&
-              mrData.mr_review_date &&
-              form.watch("type") === "Job Work" && ( // Adjust "Job Work" to match your actual type label/ID
-                <>
-                  <div className="w-full">
-                    <FormField
-                      control={form.control}
-                      name="jobwork_out_order_no"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className="required">
-                            Jobwork Out Order No.
-                          </FormLabel>
-                          <FormControl>
-                            <Input placeholder="Enter JW Order No." {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                  <div className="w-full">
-                    <FormField
-                      control={form.control}
-                      name="material_out_challan_no"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel className="required">
-                            Material Out Challan No.
-                          </FormLabel>
-                          <FormControl>
-                            <Input placeholder="Enter Challan No." {...field} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </div>
-                </>
-              )}
+            {/* Job Work: annex is auto-generated at PO release — no manual fields needed */}
 
             {/* PO is Created */}
             {/* PO Number */}
@@ -2373,16 +2318,8 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
               <div className="w-full">PO Created: {mrData.po_created_date}</div>
             )}
 
-            {mrData.jobwork_out_order_no && (
-              <div className="w-full">
-                JobWork Out Order No: {mrData.jobwork_out_order_no}
-              </div>
-            )}
-            {mrData.material_out_challan_no && (
-              <div className="w-full">
-                Material Out Challan No: {mrData.material_out_challan_no}
-              </div>
-            )}
+            {/* jobwork_out_order_no / material_out_challan_no are no longer shown
+                — the material-issue annex is auto-appended to the PO PDF at release. */}
 
             {/* PO is Reviewed */}
             {/* PO Review Date */}
@@ -2492,11 +2429,15 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
               )}
             {/* PO Upload */}
             {mrData.po_approved_date && !mrData.po_drive_id && (
-              <div className="w-full flex justify-center items-center">
+              <div className="w-full flex flex-col justify-center items-center gap-2">
                 <Button
                   type="button"
                   onClick={() => setUploadDialogOpen(true)}
-                  className="w-60 h-70 text-lg"
+                  disabled={
+                    isSubmitting ||
+                    (isJobWorkType && mrData.is_jobwork_material_final_issued === false)
+                  }
+                  className="w-60 h-70 text-lg disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isSubmitting ? (
                     <>
@@ -2508,6 +2449,11 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                     "Upload PO"
                   )}
                 </Button>
+                {isJobWorkType && mrData.is_jobwork_material_final_issued === false && (
+                  <p className="text-xs text-amber-600 font-semibold bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 text-center max-w-md">
+                    ⚠️ PO Upload disabled: Materials must be marked as <b>Final Issued</b> in the Job Work Plan before uploading the PO.
+                  </p>
+                )}
                 <POUploadDialog
                   onUpload={onPOUpload}
                   open={uploadDialogOpen}
@@ -2517,7 +2463,7 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
               </div>
             )}
 
-            {/* PO Download and Challan Download Group */}
+            {/* PO Download Button */}
             <div className="flex flex-wrap justify-center gap-4">
               {/* Existing PO Download Button */}
               {mrData.po_drive_id && (
@@ -2533,22 +2479,6 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                   )}
                 </Button>
               )}
-
-              {/* NEW: Material Out Download Button */}
-              {mrData.type === "Job Work" &&
-                mrData.material_out_challan_drive_id && (
-                  <Button
-                    type="button"
-                    onClick={() => onChallanDownload()}
-                    className="w-60 h-12 text-lg bg-slate-800 hover:bg-slate-900"
-                  >
-                    {isSubmitting ? (
-                      <FaSpinner className="animate-spin mr-2" />
-                    ) : (
-                      <>Download Material Out</>
-                    )}
-                  </Button>
-                )}
             </div>
           </div>
           {poUploadIssue && (
@@ -2629,10 +2559,10 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                           return;
                         }
                         setPoUploadIssue(null);
-                        // Trigger upload using BOTH stored pending files
+                        // Trigger force-submit with stored PO file only
                         onPOUpload(
                           pendingPOFile,
-                          pendingChallanFile || undefined,
+                          undefined,
                           true,
                         );
                       }}

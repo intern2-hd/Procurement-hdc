@@ -183,6 +183,10 @@ export default function BlinkitCheckList({
       toast.error("Please select a reason for the delay");
       return;
     }
+    if (totalCartons > 0 && unscannedCartons > 0 && !force) {
+      toast.error(`${unscannedCartons} carton(s) have not been scanned by security at the gate yet.`);
+      return;
+    }
     setApproving(true);
     setHardErrors([]);
     try {
@@ -582,8 +586,23 @@ export default function BlinkitCheckList({
                  disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark)}
                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95 disabled:active:scale-100 disabled:shadow-none"
                >
-                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+                 {approving 
+                   ? "Finalizing Authorization..." 
+                   : totalCartons > 0 && !allCartonsScanned 
+                   ? `Awaiting Security Scan (${scannedCartons}/${totalCartons} Scanned)`
+                   : "Finalize Dispatch Approval"}
                </button>
+               {totalCartons > 0 && !allCartonsScanned && (
+                 <div className="text-center pt-2">
+                   <button
+                     type="button"
+                     onClick={() => setShowWarning(true)}
+                     className="text-xs text-amber-600 dark:text-amber-400 underline font-semibold hover:text-amber-700"
+                   >
+                     Override & Force Approve (Requires Reason)
+                   </button>
+                 </div>
+               )}
              </>
           )}
         </section>

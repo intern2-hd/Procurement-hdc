@@ -27,6 +27,8 @@ from core.libs.helpers import (
     get_ist_now_datetime,
     get_view_timestamp,
     send_high_value_po_review_email,
+    generate_jobwork_material_html,
+    append_jobwork_html_to_po_pdf,
 )
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
@@ -1195,12 +1197,16 @@ def mr_review(user_id, user_role, mrid):
 @check_jwt
 @role_required([1, 2, 7])
 def po_create(user_id, user_role, mrid):
-    """Create a PO of an existing MR."""
+    """Create a PO of an existing MR.
+
+    Only the PO Number is required. jobwork_out_order_no and
+    material_out_challan_no fields are no longer collected at PO creation
+    time — the material-issue annex is automatically appended to the PO PDF
+    at the PO upload (release) stage for Job Work type MRs.
+    """
     data = request.get_json()
-    print("po_data::",data)
+    print("po_data::", data)
     po_number = data.get("po_number")
-    jobwork_out_order_no = data.get("jobwork_out_order_no")
-    material_out_challan_no = data.get("material_out_challan_no")
 
     mr_db = MR.get_by_id(mrid)
 
@@ -1228,8 +1234,6 @@ def po_create(user_id, user_role, mrid):
     try:
         update_values = {
             "po_number": po_number,
-            "jobwork_out_order_no": jobwork_out_order_no,
-            "material_out_challan_no": material_out_challan_no,
             "po_created_date": get_ist_now_datetime(),
             "po_created_by": user_id,
             "updated_by": user_id,
@@ -1584,11 +1588,36 @@ def po_upload(user_id, user_role, mrid):
         return APIResponse.respond(
             {"message": f"MR with ID {mrid} does not exist."}, 404
         )
-    if mr.type == job_work_type.id and "challan_file" not in files:
-        return APIResponse.respond(
-            {"message": "Material Out Challan is mandatory for Job Work MRs."},
-            400,
+
+    # For Job Work POs: Ensure materials for all plan items are marked as 'Final Issued'
+    if job_work_type and mr.type == job_work_type.id:
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+
+        _pr_links = (
+            db.session.query(SkuPRBifurcation.prid)
+            .filter(SkuPRBifurcation.mrid == mrid)
+            .distinct()
+            .all()
         )
+        _pr_ids = [row.prid for row in _pr_links if row.prid]
+        if _pr_ids:
+            _plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(_pr_ids)).all()
+            for _p in _plans:
+                for _item in _p.items:
+                    _status = getattr(_item, "material_issue_status", None)
+                    _status_val = _status.value if hasattr(_status, "value") else str(_status)
+                    if _status_val not in ["Final Issued", "Final_Issued"]:
+                        _sku_str = _item.product.sku if (_item.product and _item.product.sku) else f"Item #{_item.id}"
+                        return APIResponse.respond(
+                            {
+                                "message": f"Cannot upload PO: Raw material for SKU '{_sku_str}' in Job Work Plan '{_p.plan_name}' is not marked as 'Final Issued'. Please final issue all materials before uploading PO."
+                            },
+                            400,
+                        )
+
+    # Material Out Challan is no longer required for Job Work MRs.
+    # The material-issue annex is appended to the PO PDF automatically from the JobWorkPlan.
 
     # Get vendor data safely to use for WhatsApp and email
     vendor_data = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
@@ -1743,14 +1772,146 @@ def po_upload(user_id, user_role, mrid):
                     {"message": "You are not authorized to force submit this PO."},
                     403,
                 )
-        if force_submit and mr.type == job_work_type.id and not challan_path:
-            return APIResponse.respond(
-                {
-                    "status": "blocked",
-                    "message": "Force submit is not allowed without Material Out Challan for Job Work.",
-                },
-                400,
-            )
+        # (Challan no longer required for Job Work force-submit)
+
+        # ── Job Work annex: append material-issue table to PO PDF ─────────────
+        # Only executed when PO type is "Job Work". Fetches the JobWorkPlan
+        # linked to any PR associated with this MR, retrieves the issued
+        # materials from jobwork_material_issues, generates a branded HTML
+        # table, and appends it as an extra page to the temporary PO PDF
+        # (po_filepath). The existing upload/email flow then picks up the
+        # combined PDF transparently. All other PO types are completely unaffected.
+        if mr.type == job_work_type.id:
+            try:
+                from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem
+                from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+                from core.models.product.product import Product as _Product
+
+                # Find PR IDs linked to this MR
+                _pr_links = (
+                    db.session.query(SkuPRBifurcation.prid)
+                    .filter(SkuPRBifurcation.mrid == mrid)
+                    .distinct()
+                    .all()
+                )
+                _pr_ids = [row.prid for row in _pr_links if row.prid]
+
+                _plan = None
+                if _pr_ids:
+                    _plan = (
+                        JobWorkPlan.query
+                        .filter(JobWorkPlan.pr_id.in_(_pr_ids))
+                        .first()
+                    )
+
+                if _plan:
+                    _plan_name = _plan.plan_name or f"Plan #{_plan.id}"
+
+                    # Fetch all plan items, map plan_item_id -> (master_sku_str, master_sku_name)
+                    _plan_items = (
+                        JobWorkPlanItem.query
+                        .filter_by(plan_id=_plan.id)
+                        .all()
+                    )
+                    _item_sku_map: dict = {}  # plan_item_id -> {sku, name}
+                    for _pi in _plan_items:
+                        if _pi.sku_id:
+                            _pi_prod = _Product.query.filter_by(id=_pi.sku_id).first()
+                            _item_sku_map[_pi.id] = {
+                                "sku": (
+                                    (_pi_prod.sku if _pi_prod and _pi_prod.sku else None)
+                                    or f"Item #{_pi.id}"
+                                ),
+                                "name": (
+                                    (_pi_prod.name if _pi_prod and _pi_prod.name else None)
+                                    or ""
+                                ),
+                            }
+                        else:
+                            _item_sku_map[_pi.id] = {"sku": f"Item #{_pi.id}", "name": ""}
+
+                    # Fetch all material issues for this plan
+                    _issues = (
+                        db.session.query(JobWorkMaterialIssue)
+                        .filter(JobWorkMaterialIssue.plan_id == _plan.id)
+                        .all()
+                    )
+
+                    # Group issues by plan_item_id — one section per master SKU.
+                    # OrderedDict preserves plan-item order.
+                    from collections import OrderedDict as _OD
+                    _sections_map: _OD = _OD()
+                    for _issue in _issues:
+                        _pid = _issue.plan_item_id
+                        if _pid not in _sections_map:
+                            _sections_map[_pid] = []
+                        _comp_prod = (
+                            _Product.query
+                            .filter(_Product.sku == _issue.component_sku)
+                            .first()
+                        )
+                        _uom = (
+                            getattr(_comp_prod, "unit_of_measure", None)
+                            or getattr(_comp_prod, "uom", None)
+                            or getattr(_comp_prod, "unit", None)
+                        ) if _comp_prod else None
+                        _sections_map[_pid].append({
+                                "component_sku": _issue.component_sku,
+                                "component_name": (
+                                    (_comp_prod.name if _comp_prod and _comp_prod.name else None)
+                                    or ""
+                                ),
+                                "issued_qty": _issue.issued_qty,
+                                "uom": _uom,
+                            })
+
+                    _sku_sections = [
+                        {
+                            "master_sku": _item_sku_map.get(_pid, {"sku": f"Item #{_pid}", "name": ""}).get("sku", f"Item #{_pid}"),
+                            "master_sku_name": _item_sku_map.get(_pid, {"sku": "", "name": ""}).get("name", ""),
+                            "issue_rows": rows,
+                        }
+                        for _pid, rows in _sections_map.items()
+                    ]
+
+                    # If no issues at all, still show a section per plan item
+                    if not _sku_sections:
+                        _sku_sections = [
+                            {
+                                "master_sku": _item_sku_map.get(_pi.id, {"sku": f"Item #{_pi.id}", "name": ""}).get("sku", f"Item #{_pi.id}"),
+                                "master_sku_name": _item_sku_map.get(_pi.id, {"sku": "", "name": ""}).get("name", ""),
+                                "issue_rows": [],
+                            }
+                            for _pi in _plan_items
+                        ]
+
+                    logging.info(
+                        f"[JobWork] MR #{mrid}: plan={_plan.id} '{_plan_name}', "
+                        f"sku_sections={len(_sku_sections)}, "
+                        f"total_issues={sum(len(s['issue_rows']) for s in _sku_sections)}"
+                    )
+
+                    # Generate HTML and append to PO PDF (in-place)
+                    _html = generate_jobwork_material_html(_plan_name, _sku_sections)
+                    append_jobwork_html_to_po_pdf(po_filepath, _html)
+                    logging.info(
+                        f"[JobWork] Successfully appended material-issue page "
+                        f"to PO PDF for MR #{mrid}."
+                    )
+                else:
+                    logging.warning(
+                        f"[JobWork] MR #{mrid} is Job Work type but no "
+                        f"linked JobWorkPlan found for PR IDs {_pr_ids}. "
+                        f"Sending PO PDF without material-issue page."
+                    )
+            except Exception as _annex_err:
+                # Non-fatal: log and continue — the PO should still go through
+                logging.error(
+                    f"[JobWork] Failed to append material-issue page "
+                    f"to PO PDF for MR #{mrid}: {_annex_err}"
+                )
+        # ── End Job Work material-issue page ──────────────────────────────────
+
         # 1. Upload File to Azure (canonical folders: mr/po_files, mr/challan_files)
         token = get_token()
         po_item_id = upload_file_by_id(
@@ -1761,24 +1922,12 @@ def po_upload(user_id, user_role, mrid):
         )
         public_url = get_public_link(token, po_item_id)["link"]["webUrl"]
 
+
         # 2. Update your Database
         po_drive_id = public_url
         challan_drive_id = None
-        if mr.type == job_work_type.id:
-            if not challan_path or not os.path.exists(challan_path):
-                raise ValueError("Challan missing for Job Work")
-
-            # Upload Challan to canonical challan_files folder
-            challan_item_id = upload_file_by_id(
-                access_token=token,
-                folder_id="mr/challan_files",
-                file_path=challan_path,
-                file_name=os.path.basename(challan_path),
-            )
-            challan_public_url = get_public_link(token, challan_item_id)["link"][
-                "webUrl"
-            ]
-            challan_drive_id = challan_public_url
+        # Challan upload removed — no longer required for Job Work.
+        # The combined PO+material-issue PDF is uploaded as a single file above.
 
         update_data = {
             "po_drive_id": po_drive_id,
@@ -1786,8 +1935,6 @@ def po_upload(user_id, user_role, mrid):
             "po_released_by": user_id,
             "po_released_date": get_ist_now_datetime(),
         }
-        if challan_drive_id:
-            update_data["material_out_challan_drive_id"] = challan_drive_id
 
         db.session.execute(update(MR).where(MR.id == mrid).values(update_data))
 
@@ -1845,9 +1992,7 @@ def po_upload(user_id, user_role, mrid):
         cache.delete(f"vendor_pos_{mr.vendor_code}")
 
         challan_url = None
-
-        if mr.type == job_work_type.id:
-            challan_url = challan_public_url  # you already generated this
+        # Challan no longer uploaded — challan_url stays None for all MR types.
 
         # 3. If Quality & Return Terms are enabled for this MR, resolve approval link
         has_quality_terms = bool(getattr(mr, "apply_quality_return_terms", False))

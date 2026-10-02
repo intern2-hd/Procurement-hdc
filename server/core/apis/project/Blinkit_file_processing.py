@@ -1594,6 +1594,12 @@ def get_ready_for_security(user_id, user_role):
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
                 ),
+                db.or_(
+                    BlinkitFile.generated_excel_url.isnot(None),
+                    BlinkitFile.ticket_id.in_(
+                        db.session.query(TicketCarton.ticket_id).distinct()
+                    ),
+                ),
             )
             .all()
         )

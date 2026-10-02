@@ -128,8 +128,6 @@ export class MRService {
     id: number,
     body: {
       po_number: string;
-      jobwork_out_order_no?: string;
-      material_out_challan_no?: string;
     },
   ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
