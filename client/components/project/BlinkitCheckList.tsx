@@ -183,10 +183,6 @@ export default function BlinkitCheckList({
       toast.error("Please select a reason for the delay");
       return;
     }
-    if (totalCartons > 0 && unscannedCartons > 0 && !force) {
-      toast.error(`${unscannedCartons} carton(s) have not been scanned by security at the gate yet.`);
-      return;
-    }
     setApproving(true);
     setHardErrors([]);
     try {
@@ -350,7 +346,7 @@ export default function BlinkitCheckList({
                 <div>
                   <div className="flex items-center gap-2">
                     <h4 className="font-black text-sm">
-                      Security Gate Carton Scan Status
+                      Carton Packaging & Scan Status
                     </h4>
                     {totalCartons > 0 && (
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${
@@ -366,8 +362,8 @@ export default function BlinkitCheckList({
                     {totalCartons === 0
                       ? "No cartons packed for this ticket."
                       : allCartonsScanned
-                      ? `All ${totalCartons} box(es) have been scanned perfectly by the security guard at the gate.`
-                      : `${scannedCartons} of ${totalCartons} box(es) scanned. Security guard must scan the remaining ${unscannedCartons} box(es) before dispatch approval.`}
+                      ? `All ${totalCartons} box(es) have been scanned by security.`
+                      : `${scannedCartons} of ${totalCartons} box(es) scanned (${unscannedCartons} remaining). Security will scan cartons at the gate.`}
                   </p>
                 </div>
               </div>
@@ -583,26 +579,11 @@ export default function BlinkitCheckList({
 
                <button 
                  onClick={() => handleApprove(false)} 
-                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark) || (totalCartons > 0 && !allCartonsScanned)}
+                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark)}
                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95 disabled:active:scale-100 disabled:shadow-none"
                >
-                 {approving 
-                   ? "Finalizing Authorization..." 
-                   : totalCartons > 0 && !allCartonsScanned 
-                   ? `Awaiting Security Scan (${scannedCartons}/${totalCartons} Scanned)`
-                   : "Finalize Dispatch Approval"}
+                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
                </button>
-               {totalCartons > 0 && !allCartonsScanned && (
-                 <div className="text-center pt-2">
-                   <button
-                     type="button"
-                     onClick={() => setShowWarning(true)}
-                     className="text-xs text-amber-600 dark:text-amber-400 underline font-semibold hover:text-amber-700"
-                   >
-                     Override & Force Approve (Requires Reason)
-                   </button>
-                 </div>
-               )}
              </>
           )}
         </section>
