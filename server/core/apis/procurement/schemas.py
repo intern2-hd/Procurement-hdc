@@ -17,6 +17,7 @@ from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurc
 from core.models.procurement.budget import Budget
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.inventory import Inventory
+from core.models.procurement.godown_inventory import GodownInventory
 from core.models.procurement.rfq import RFQ
 from core.models.procurement.sku_rfq_bifurcation import SkuRFQBifurcation
 from core.models.procurement.sku_vendor_rfq_bifurcaiton import SkuVendorRFQBifurcation
@@ -126,7 +127,53 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
         if not getattr(obj, "material_out_challan_drive_id", None):
             return None
-        return get_sas_url(obj.material_out_challan_drive_id, is_image=False)
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True  # Not a Job Work MR — no restriction
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                # No PRs linked at all — legacy MR, not applicable
+                return None
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
@@ -214,6 +261,54 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
 
     def get_vendor_informed_date_formatted(self, obj):
         return get_view_timestamp(obj.vendor_informed_date)
+
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True  # Not a Job Work MR — no restriction
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                # No PRs linked at all — legacy MR, not applicable
+                return None
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
 
 mr_light_schema = MRLightSchema(many=True)
@@ -437,6 +532,32 @@ class InventorySchema(ma.SQLAlchemyAutoSchema):
 # import these for creating dump dbs
 inventory_schema = InventorySchema()
 inventorys_schema = InventorySchema(many=True)
+
+
+class GodownInventorySchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = GodownInventory
+        load_instance = True
+        include_fk = True
+
+    id = ma.auto_field()
+    location = ma.auto_field()
+    product_id = ma.auto_field()
+    qty = ma.auto_field()
+    uom = ma.auto_field()
+    last_tally_updated_at = ma.auto_field()
+    sku = fields.Method("get_sku")
+    product_name = fields.Method("get_product_name")
+
+    def get_sku(self, obj):
+        return obj.product.sku if obj and obj.product else None
+
+    def get_product_name(self, obj):
+        return obj.product.name if obj and obj.product else None
+
+
+godown_inventory_schema = GodownInventorySchema()
+godown_inventories_schema = GodownInventorySchema(many=True)
 
 
 class RFQSchema(ma.SQLAlchemyAutoSchema):
@@ -704,6 +825,7 @@ class JobWorkSchema(ma.SQLAlchemyAutoSchema):
     Vendor_rate = ma.auto_field()
     remarks = ma.auto_field()
     bom_data = ma.auto_field()
+    process_type = ma.auto_field()
 
 
 job_work_schema = JobWorkSchema(many=False)

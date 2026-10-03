@@ -111,6 +111,9 @@ def sync_gate_entry_status(entry, user_id):
         .first()
         is not None
     )
+    is_challan = (has_challan and not has_invoice) or bool(
+        entry.is_challan_flow and not has_invoice
+    )
 
     old_status = entry.status
 
@@ -142,7 +145,10 @@ def sync_gate_entry_status(entry, user_id):
                 and not entry.is_received_by_owner
             ):
                 entry.status = "pending_receipt_approval"
-            elif has_challan and not has_invoice:
+            elif entry.is_qc_required is True and not entry.qc_completed:
+                if entry.status != "qc_receipient_pending":
+                    entry.status = "grn_done"
+            elif is_challan:
                 entry.status = "invoice_pending"
             elif entry.grn_number == "Not Required":
                 entry.status = "pending_pb"
@@ -151,7 +157,7 @@ def sync_gate_entry_status(entry, user_id):
 
         # Check for Physical Verification (Initial step)
         elif entry.is_physical_invoice_checked:
-            if has_challan and not has_invoice:
+            if is_challan:
                 entry.status = "processed"
             elif entry.is_grn_required:
                 entry.status = "pending_grn"
@@ -725,6 +731,7 @@ def list_qc_pending_entries(user_id, user_role):
                         GateEntry.status == "qc_pending",
                         GateEntry.status == "grn_done",
                         GateEntry.status == "processed",
+                        GateEntry.status == "invoice_pending",
                     ),
                 ),
                 GateEntry.status == "qc_receipient_pending",
@@ -830,7 +837,10 @@ def list_challan_entries(user_id, user_role):
         # 🔹 MAIN FILTER LOGIC (Updated for QC)
         # --------------------------------------
         filter_conditions = [
-            GateEntry.id.in_(challan_ids_subquery),
+            or_(
+                GateEntry.id.in_(challan_ids_subquery),
+                GateEntry.is_challan_flow == True,
+            ),
             or_(
                 GateEntry.purchase_booking_number.is_(None),
                 GateEntry.purchase_booking_number == "",
@@ -1397,6 +1407,55 @@ def generate_gate_status_html(entry, updated_by_name):
 
 
 @gate_entry_resource.route(
+    "/check-duplicate-bill", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def check_duplicate_bill(user_id, user_role):
+    try:
+        vendor_name = (request.args.get("vendor_name") or "").strip()
+        bill_no = (request.args.get("bill_no") or "").strip()
+        exclude_id = request.args.get("exclude_id")
+
+        if not vendor_name or not bill_no:
+            return {"is_duplicate": False}, 200
+
+        query = GateEntry.query.filter(
+            func.lower(func.trim(GateEntry.vendor_name)) == func.lower(vendor_name),
+            func.lower(func.trim(GateEntry.bill_no)) == func.lower(bill_no),
+        )
+        if exclude_id:
+            try:
+                query = query.filter(GateEntry.id != int(exclude_id))
+            except (ValueError, TypeError):
+                pass
+
+        duplicate = query.first()
+        if duplicate:
+            return {
+                "is_duplicate": True,
+                "message": (
+                    f"Duplicate bill no detected! Bill No '{duplicate.bill_no}' "
+                    f"for vendor '{duplicate.vendor_name}' already exists in "
+                    f"Gate Entry #{duplicate.gate_entry_no} (ID: {duplicate.id})."
+                ),
+                "duplicate_gate_entry": {
+                    "id": duplicate.id,
+                    "gate_entry_no": duplicate.gate_entry_no,
+                    "bill_no": duplicate.bill_no,
+                    "vendor_name": duplicate.vendor_name,
+                    "status": duplicate.status,
+                    "po_number": duplicate.po_number,
+                },
+            }, 200
+
+        return {"is_duplicate": False}, 200
+    except Exception as e:
+        print(f"Error checking duplicate bill: {e}")
+        return {"is_duplicate": False, "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
     "/update-status/<int:id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
@@ -1517,6 +1576,43 @@ def update_gate_entry_status(user_id, user_role, id):
                 incoming_identified = gate_data.get("identified_items")
                 if incoming_identified is not None:
                     entry.identified_items = incoming_identified
+
+            # -------------------------------------------------------
+            # 🔍 DUPLICATE BILL NO CHECK (per vendor)
+            # If this gate entry has a bill_no and a vendor_name is
+            # being assigned, ensure no other gate entry for the same
+            # vendor already carries the same bill_no.
+            # -------------------------------------------------------
+            incoming_vendor = (vendor_name or "").strip()
+            current_bill_no = (gate_data.get("bill_no") or entry.bill_no or "").strip()
+            if current_bill_no and incoming_vendor:
+                duplicate = (
+                    GateEntry.query.filter(
+                        GateEntry.id != entry.id,
+                        func.lower(func.trim(GateEntry.vendor_name))
+                        == func.lower(incoming_vendor),
+                        func.lower(func.trim(GateEntry.bill_no))
+                        == func.lower(current_bill_no),
+                    ).first()
+                )
+                if duplicate:
+                    return {
+                        "message": (
+                            f"Duplicate bill no detected! Bill No '{current_bill_no}' "
+                            f"for vendor '{incoming_vendor}' already exists in "
+                            f"Gate Entry #{duplicate.gate_entry_no} (ID: {duplicate.id}). "
+                            "Please verify before proceeding."
+                        ),
+                        "duplicate_gate_entry": {
+                            "id": duplicate.id,
+                            "gate_entry_no": duplicate.gate_entry_no,
+                            "bill_no": duplicate.bill_no,
+                            "vendor_name": duplicate.vendor_name,
+                            "status": duplicate.status,
+                            "po_number": duplicate.po_number,
+                        },
+                        "is_duplicate_bill": True,
+                    }, 409
 
             entry.process_type = process_type
             entry.vendor_name = vendor_name or ""
@@ -2237,6 +2333,7 @@ def is_qc_pending(entry):
             "qc_pending",
             "grn_done",
             "processed",
+            "invoice_pending",
         ]
         and not entry.purchase_booking_number
     )
@@ -3285,10 +3382,18 @@ def mark_qc_batch_received(batch_id):
                 ]
             )
             if all_received:
-                entry.status = "pending_pb"
+                has_challan, has_invoice = get_invoice_flags(entry.id)
+                is_challan = (has_challan and not has_invoice) or bool(
+                    entry.is_challan_flow and not has_invoice
+                )
+                if is_challan:
+                    entry.status = "invoice_pending"
+                    message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Invoice Pending (Challan Flow).</b>"
+                else:
+                    entry.status = "pending_pb"
+                    message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Purchase Booking.</b>"
                 entry.is_received_by_owner = True
                 entry.is_received_by_owner_at = helpers.get_ist_now()
-                message += "<br/><br/><b>All batches have been received. Gate Entry has successfully been moved to Purchase Booking.</b>"
 
         db.session.commit()
 
@@ -3650,7 +3755,14 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
         entry.updated_by = user_id
 
         if all_received:
-            entry.status = "pending_pb"  # Move straight to Purchase Booking
+            has_challan, has_invoice = get_invoice_flags(entry.id)
+            is_challan = (has_challan and not has_invoice) or bool(
+                entry.is_challan_flow and not has_invoice
+            )
+            if is_challan:
+                entry.status = "invoice_pending"  # Move to Challan Pending (Invoice Pending)
+            else:
+                entry.status = "pending_pb"  # Move straight to Purchase Booking
             entry.is_received_by_owner = True
             entry.is_received_by_owner_at = helpers.get_ist_now()
         else:
@@ -3952,10 +4064,18 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
             )
 
             if all_received:
-                entry.status = "pending_pb"  # Move straight to Purchase Booking
+                has_challan, has_invoice = get_invoice_flags(entry.id)
+                is_challan = (has_challan and not has_invoice) or bool(
+                    entry.is_challan_flow and not has_invoice
+                )
+                if is_challan:
+                    entry.status = "invoice_pending"
+                    message = "QC Review approved successfully. Gate Entry moved to Invoice Pending."
+                else:
+                    entry.status = "pending_pb"  # Move straight to Purchase Booking
+                    message = "QC Review approved successfully. Gate Entry moved to Purchase Booking."
                 entry.is_received_by_owner = True
                 entry.is_received_by_owner_at = helpers.get_ist_now()
-                message = "QC Review approved successfully. Gate Entry moved to Purchase Booking."
             else:
                 entry.status = "qc_receipient_pending"
                 message = (

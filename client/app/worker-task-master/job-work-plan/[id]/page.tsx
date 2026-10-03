@@ -101,6 +101,7 @@ export default function JobWorkPlanDetailsPage() {
 
   const handleIssuesSaved = () => {
     refetchIssues();
+    refetchPlan();
   };
 
   if (isLoadingPlan) {

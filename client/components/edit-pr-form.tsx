@@ -11,13 +11,13 @@ import { copyToClipboard } from "@/lib/procurementClipboard";
 import { toast as sonnerToast } from "sonner";
 import { useToast } from "@/components/ui/use-toast";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useCallback } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 import { z } from "zod";
 import Link from "next/link";
 import { OptimizedCombobox } from "./ui/optimized-combobox";
 import { DatePicker } from "./ui/date-picker";
-import { Check, Eye, Minus, Pencil, Plus, Trash2, User, X } from "lucide-react";
+import { Check, Eye, Minus, Pencil, Plus, Trash2, X } from "lucide-react";
 import {
   Form,
   FormControl,
@@ -65,7 +65,6 @@ import { Dialog, DialogContent, DialogTitle } from "@radix-ui/react-dialog";
 import { DialogHeader } from "./ui/dialog";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
 import { formatDistanceToNow } from "date-fns";
-import { is } from "date-fns/locale";
 import { User } from "@/middleware/models/User";
 import useStore from "@/stores/authStore";
 import {
@@ -360,36 +359,108 @@ export default function EditPRForm({
             ? new Date(item.delivery_date)
             : undefined,
         })) || [],
-      extra_charges_bifurcation: extraChargesBifurcation?.length
-        ? extraChargesBifurcation.map((c) => ({
-            extra_charges: c.amount,
-            tax: c.tax,
-            extra_charges_remarks: c.remarks || "",
-            extra_charges_amount: c.amount + (c.amount * c.tax) / 100,
-          }))
-        : [defaultExtraChargeItem],
+      extra_charges_bifurcation: (() => {
+        const jwTotal = (jobWork && jobWork.length > 0)
+          ? jobWork.reduce(
+              (sum, jw) =>
+                sum +
+                (Number(jw.qty) || 0) *
+                  (Number(jw.Vendor_rate ?? jw.vendor_rate ?? 0)),
+              0
+            )
+          : 0;
+
+        if (extraChargesBifurcation?.length) {
+          return extraChargesBifurcation.map((c, idx) => {
+            let remarksVal = c.remarks || "";
+            if (
+              !remarksVal ||
+              remarksVal.toLowerCase().includes("job work") ||
+              ((jobWork?.length ?? 0) > 0 && !remarksVal)
+            ) {
+              remarksVal = "Raw Material Processing Charges";
+            }
+            const isJwCategory =
+              remarksVal.toLowerCase() === "raw material processing charges" ||
+              idx === 0;
+            const chargesAmount =
+              isJwCategory && jwTotal > 0 ? jwTotal : c.amount || 0;
+
+            const safeTax =
+              c.tax !== undefined && c.tax !== null && Number(c.tax) >= 0
+                ? Number(c.tax)
+                : 0;
+
+            return {
+              extra_charges: chargesAmount,
+              tax: safeTax,
+              extra_charges_remarks: remarksVal,
+              extra_charges_amount:
+                chargesAmount + (chargesAmount * safeTax) / 100,
+            };
+          });
+        }
+
+        return [
+          {
+            ...defaultExtraChargeItem,
+            extra_charges: jwTotal > 0 ? jwTotal : 0,
+            extra_charges_remarks: "Raw Material Processing Charges",
+            extra_charges_amount: jwTotal > 0 ? jwTotal : 0,
+          },
+        ];
+      })(),
       other_job_work: jobWork?.length
-        ? jobWork.map((j) => ({
-            skuid: String(j.skuid || j.id || ""),
-            qty: j.qty,
-            process_type: j.process_type,
-            cop_in_house: j.cop_in_house ?? 0,
-            cop_in_job: j.cop_in_job ?? 0,
-            vendor_code: j.vendor_code,
-            vendor_rate: j.Vendor_rate ?? 0,
-            remarks: j.remarks,
-            bom_data: j.bom_data?.map((b) => ({
-              sku: b.sku || "",
-              quantity: b.quantity || 0,
-              unit_of_measure: b.unit_of_measure || "",
-              image_url: b.image_url || "", // if you have image URL
-            })),
-          }))
+        ? jobWork.map((j) => {
+            const matchedSku = allSkus.find(
+              (s) => String(s.id) === String(j.skuid) || s.sku === j.skuid
+            );
+            return {
+              id: j.id,
+              skuid: matchedSku ? matchedSku.sku : String(j.skuid || j.id || ""),
+              qty: j.qty,
+              process_type: j.process_type,
+              cop_in_house: j.cop_in_house ?? 0,
+              cop_in_job: j.cop_in_job ?? 0,
+              vendor_code: j.vendor_code,
+              vendor_rate: j.Vendor_rate ?? 0,
+              remarks: j.remarks,
+              bom_data: Array.isArray(j.bom_data) && j.bom_data.length > 0
+                ? j.bom_data
+                    .filter((b: any) =>
+                      Boolean(
+                        b.sku ||
+                          (Array.isArray(b.SelectedSkus)
+                            ? b.SelectedSkus[0]
+                            : b.SelectedSkus) ||
+                          b.component_sku
+                      )
+                    )
+                    .map((b: any) => ({
+                      id: b.id || b.component_id,
+                      component_id: b.component_id || b.id,
+                      sku:
+                        b.sku ||
+                        (Array.isArray(b.SelectedSkus)
+                          ? b.SelectedSkus[0]
+                          : b.SelectedSkus) ||
+                        b.component_sku ||
+                        "",
+                      name: b.name || b.component_name || "",
+                      quantity: Number(b.quantity ?? b.qty ?? 1),
+                      unit_of_measure: b.unit_of_measure || b.uom || "Nos",
+                      image_url: b.image_url || "",
+                      level: b.level ?? 1,
+                      is_selected: b.is_selected !== false,
+                    }))
+                : [],
+            };
+          })
         : [], // <-- always an array, even if empty
     };
 
     return state;
-  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork, prData]);
+  }, [updateSkuBifurcation, extraChargesBifurcation, jobWork, prData, allSkus]);
   console.log(
     "Initial Default Form State: ",
     initialDefaultFormState.other_job_work,
@@ -462,23 +533,7 @@ export default function EditPRForm({
     setJobworkRows(newJobworkRows);
   }, [initialDefaultFormState]);
 
-  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
-  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
 
-  const fetchBomData = async (skuId: number, rowIndex: number) => {
-    try {
-      const res = await ProductBomingService.getBomingByProductId(skuId);
-      if (res && res.length > 0) {
-        console.log(`BOM data for row ${rowIndex}`, res);
-        setBomDataMap((prev) => ({ ...prev, [rowIndex]: res }));
-      } else {
-        setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
-      }
-    } catch (error) {
-      console.error("Failed to fetch BOM data:", error);
-      setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
-    }
-  };
 
   useEffect(() => {
     const fetchLastUploadTime = async () => {
@@ -525,6 +580,39 @@ export default function EditPRForm({
 
     // Update Total Amount
     calculateTotalAmount();
+  };
+
+  // Function to auto-calculate Extra Charges (Service Details) from Job Work Bifurcation
+  const recalculateJobWorkCharges = () => {
+    const jobWorks = form.getValues("other_job_work") || [];
+    if (jobWorks.length === 0) return;
+    const totalJobWorkCharges = jobWorks.reduce(
+      (sum, jw) => sum + (Number(jw.qty) || 0) * (Number(jw.vendor_rate) || 0),
+      0
+    );
+    const extraCharges = form.getValues("extra_charges_bifurcation") || [];
+    let targetIndex = extraCharges.findIndex(
+      (e) =>
+        e.extra_charges_remarks?.toLowerCase() ===
+          "raw material processing charges" ||
+        e.extra_charges_remarks?.toLowerCase()?.includes("job work")
+    );
+    if (targetIndex === -1 && extraCharges.length > 0) {
+      targetIndex = 0;
+    }
+    if (targetIndex >= 0) {
+      form.setValue(
+        `extra_charges_bifurcation.${targetIndex}.extra_charges`,
+        totalJobWorkCharges
+      );
+      const currentTax = Number(
+        form.getValues(`extra_charges_bifurcation.${targetIndex}.tax`)
+      );
+      if (currentTax < 0 || isNaN(currentTax)) {
+        form.setValue(`extra_charges_bifurcation.${targetIndex}.tax`, 0);
+      }
+      calculateExtraChargesAmount(targetIndex);
+    }
   };
   const validateJobWorkBOM = () => {
     const jobWorkEntries = form.getValues("other_job_work");
@@ -623,16 +711,23 @@ export default function EditPRForm({
       })),
     };
 
-    const otherJobWorkDataToSend = values.other_job_work?.map((job) => ({
-      skuid: Number(job.skuid),
-      process_type: job.process_type,
-      qty: Number(job.qty),
-      cop_in_house: Number(job.cop_in_house),
-      cop_in_job: Number(job.cop_in_job),
-      vendor_code: Number(job.vendor_code),
-      vendor_rate: Number(job.vendor_rate),
-      remarks: job.remarks || "",
-    }));
+    const otherJobWorkDataToSend = values.other_job_work?.map((job) => {
+      const matchedSku = allSkus.find(
+        (s) => s.sku === job.skuid || String(s.id) === String(job.skuid),
+      );
+      return {
+        id: (job as any).id,
+        skuid: matchedSku ? matchedSku.id : Number(job.skuid) || 0,
+        process_type: job.process_type,
+        qty: Number(job.qty),
+        cop_in_house: Number(job.cop_in_house) || 0,
+        cop_in_job: Number(job.cop_in_job) || 0,
+        vendor_code: Number(job.vendor_code),
+        vendor_rate: Number(job.vendor_rate) || 0,
+        remarks: job.remarks || "",
+        bom_data: job.bom_data || [],
+      };
+    });
     console.log("otherJobWorkDataToSend", otherJobWorkDataToSend);
 
     const hasHdc = values.sku_bifurcation.some(
@@ -739,7 +834,7 @@ export default function EditPRForm({
       .filter((sku: any) => sku.sku) // Ensure sku.sku is present
       .map((sku: any) => ({
         label: sku.sku, // Display label
-        value: String(sku.id || sku.skuid), // Set value as the SKU id
+        value: sku.sku, // Value as the SKU code
       }));
   }, [allSkus]);
 
@@ -752,11 +847,12 @@ export default function EditPRForm({
     [allSkus],
   );
 
-  // Sku Lookup for fast access
+  // Sku Lookup for fast access (by sku code and id)
   const skuLookup = useMemo(
     () =>
       allSkus.reduce((acc: Record<string, any>, sku: any) => {
         acc[sku.sku] = sku;
+        if (sku.id) acc[String(sku.id)] = sku;
         return acc;
       }, {}),
     [allSkus],
@@ -803,21 +899,32 @@ export default function EditPRForm({
   const [hasHdcSku, setHasHdcSku] = useState(false);
   const [hasJobWork, setHasJobWork] = useState(false);
 
-  // Add new useEffect to track global HDC presence
+  // Track HDC presence and Job Work display
   useEffect(() => {
-    const currentSkus = form.getValues("sku_bifurcation");
+    const currentSkus = form.getValues("sku_bifurcation") || [];
     const hdcFound = currentSkus.some((sku) => sku.sku?.toLowerCase() === "hdc");
-    const currentExtraCharges = form.getValues("extra_charges_bifurcation");
+    const currentExtraCharges = form.getValues("extra_charges_bifurcation") || [];
     const extraWorkFound = currentExtraCharges.some(
       (item) =>
         item.extra_charges_remarks?.toLowerCase() ===
-        "raw material processing charges",
+          "raw material processing charges" ||
+        item.extra_charges_remarks?.toLowerCase()?.includes("job work"),
     );
-    console.log("HDC Found in SKU Bifurcation:", hdcFound);
-    console.log("Extra Work Found in Extra Charges:", extraWorkFound);
+    const hasJobWorkRecords =
+      (jobWork && jobWork.length > 0) ||
+      (form.getValues("other_job_work") &&
+        form.getValues("other_job_work").length > 0) ||
+      typeName?.toLowerCase() === "job work";
+
     setHasHdcSku(hdcFound);
-    setHasJobWork(extraWorkFound);
-  }, [form.watch("sku_bifurcation")]);
+    setHasJobWork(extraWorkFound || Boolean(hasJobWorkRecords));
+  }, [
+    form.watch("sku_bifurcation"),
+    form.watch("extra_charges_bifurcation"),
+    form.watch("other_job_work"),
+    jobWork,
+    typeName,
+  ]);
 
   // Near other useMemo/useState declarations
   const isJobWorkMissingBom = useMemo(() => {
@@ -896,6 +1003,47 @@ export default function EditPRForm({
     setCarouselImages(urls);
     setIsCarouselOpen(true);
   };
+
+  const [bomDataMap, setBomDataMap] = useState<Record<number, any[]>>({});
+  const [showBomDialogIndex, setShowBomDialogIndex] = useState<number | null>(null);
+
+  const fetchBomData = useCallback(
+    async (skuId: number, rowIndex: number) => {
+      try {
+        const res = await ProductBomingService.getNewBomingByProductId(skuId);
+        if (res && res.length > 0) {
+          const mapped = res.map((b: any) => ({
+            id: b.id || b.component_id,
+            component_id: b.component_id || b.id,
+            sku:
+              b.sku ||
+              (Array.isArray(b.SelectedSkus)
+                ? b.SelectedSkus[0]
+                : b.SelectedSkus) ||
+              b.component_sku ||
+              "",
+            name: b.name || b.component_name || "",
+            quantity: Number(b.quantity ?? b.qty ?? 1),
+            unit_of_measure: b.unit_of_measure || b.uom || "Nos",
+            image_url: b.image_url || "",
+            level: b.level ?? 1,
+            is_selected: b.is_selected !== false,
+          }));
+          setBomDataMap((prev) => ({ ...prev, [rowIndex]: mapped }));
+          form.setValue(`other_job_work.${rowIndex}.bom_data`, mapped);
+        } else {
+          setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
+        }
+      } catch (error) {
+        console.error("Failed to fetch BOM data:", error);
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
+      }
+    },
+    [form]
+  );
+
+
+
 
   const serviceOptions = [
     { label: "Design & Develoment Charges", value: "Design & Develoment Charges" },
@@ -1515,6 +1663,7 @@ export default function EditPRForm({
                               <Textarea
                                 placeholder="Enter Remarks"
                                 {...field}
+                                value={field.value ?? ""}
                                 disabled={!isEditable || !!prData.pr_approved_date}
                               />
                             </FormControl>
@@ -2022,7 +2171,7 @@ export default function EditPRForm({
                                                 },
                                               ]
                                         }
-                                        value={field.value}
+                                        value={skuLookup[field.value]?.sku || field.value}
                                         disabled={!isEditable}
                                         onChange={async (selectedValue: string) => {
                                           field.onChange(selectedValue);
@@ -2087,13 +2236,14 @@ export default function EditPRForm({
                                         {...field}
                                         // Calculate Amount Before Tax
                                         value={field.value ?? ""} // Ensures value is NEVER undefined
-                                        onChange={(e) =>
-                                          field.onChange(
+                                        onChange={(e) => {
+                                          const val =
                                             e.target.value === ""
                                               ? ""
-                                              : Number(e.target.value),
-                                          )
-                                        }
+                                              : Number(e.target.value);
+                                          field.onChange(val);
+                                          setTimeout(recalculateJobWorkCharges, 0);
+                                        }}
                                       />
                                     </FormControl>
                                     <FormMessage />
@@ -2175,6 +2325,7 @@ export default function EditPRForm({
                                         // Calculate Amount Before Tax
                                         onChange={(e) => {
                                           field.onChange(Number(e.target.value));
+                                          setTimeout(recalculateJobWorkCharges, 0);
                                         }}
                                       />
                                     </FormControl>
@@ -2233,6 +2384,7 @@ export default function EditPRForm({
                                         className="resize-y min-h-[80px] max-h-[200px] overflow-y-auto
                                   overflow-x-auto"
                                         {...field}
+                                        value={field.value ?? ""}
                                       />
                                     </FormControl>
                                     <FormMessage />
@@ -2245,9 +2397,21 @@ export default function EditPRForm({
                             <div className="col-span-full">
                               {bomForRow.length > 0 && bomForRow[0].sku !== "" ? (
                                 <div className="mt-4">
-                                  <h4 className="font-semibold">
-                                    Selected BOM SKUs
-                                  </h4>
+                                  <div className="flex items-center justify-between mb-2">
+                                    <h4 className="font-semibold">
+                                      Selected BOM SKUs
+                                    </h4>
+                                    {isEditable && (
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setShowBomDialogIndex(index)}
+                                      >
+                                        Edit BOM Data
+                                      </Button>
+                                    )}
+                                  </div>
                                   <table className="w-full table-auto border">
                                     <thead>
                                       <tr>
@@ -2278,7 +2442,7 @@ export default function EditPRForm({
                                               <img
                                                 src={bomItem.image_url}
                                                 alt={bomItem.sku}
-                                                className="w-12 h-12 object-cover"
+                                                className="w-12 h-12 object-cover mx-auto"
                                               />
                                             ) : (
                                               <span className="text-gray-500 text-xs">
@@ -2292,10 +2456,78 @@ export default function EditPRForm({
                                   </table>
                                 </div>
                               ) : (
-                                // This warning now only shows for the specific block missing its BOM
-                                <p className="text-red-600 font-bold mt-2">
-                                  ⚠️ BOM Selection Required for this item
-                                </p>
+                                <div className="mt-2 flex items-center justify-between">
+                                  <p className="text-red-600 font-bold">
+                                    ⚠️ BOM Selection Required for this item
+                                  </p>
+                                  {isEditable && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setShowBomDialogIndex(index)}
+                                    >
+                                      Add BOM Data
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* BOM DIALOG */}
+                              {showBomDialogIndex === index && (
+                                <Dialog
+                                  open={true}
+                                  onOpenChange={(open) =>
+                                    !open && setShowBomDialogIndex(null)
+                                  }
+                                >
+                                  <DialogContent className="max-w-2xl bg-white dark:bg-slate-900 border p-6 rounded-2xl">
+                                    <DialogHeader>
+                                      <DialogTitle>
+                                        BOM Data for Row {index + 1}
+                                      </DialogTitle>
+                                    </DialogHeader>
+
+                                    <JobBomSelectionDialog
+                                      bomingSkus={allSkus}
+                                      bombingFormState={
+                                        bomDataMap[index] || bomForRow || []
+                                      }
+                                      handleBombingFormChange={(updatedData) => {
+                                        setBomDataMap((prev) => ({
+                                          ...prev,
+                                          [index]: updatedData,
+                                        }));
+                                      }}
+                                      isLoadingSkus={false}
+                                      bombingMessage=""
+                                      onClose={() => setShowBomDialogIndex(null)}
+                                    />
+
+                                    <div className="flex justify-end mt-4 space-x-4">
+                                      <Button
+                                        variant="outline"
+                                        onClick={() => setShowBomDialogIndex(null)}
+                                      >
+                                        Cancel
+                                      </Button>
+
+                                      <Button
+                                        onClick={() => {
+                                          const updated =
+                                            bomDataMap[index] || bomForRow || [];
+                                          form.setValue(
+                                            `other_job_work.${index}.bom_data`,
+                                            updated
+                                          );
+                                          setShowBomDialogIndex(null);
+                                        }}
+                                      >
+                                        Save BOM Data
+                                      </Button>
+                                    </div>
+                                  </DialogContent>
+                                </Dialog>
                               )}
                             </div>
                           </div>

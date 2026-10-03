@@ -40,7 +40,17 @@ export interface JobWorkPlanItemResponse {
   deadline: string | null;
   completed_qty: number;
   status: string;
+  material_issue_status?: "Pending" | "Draft" | "Final Issued";
   created_at: string;
+  /** Previously saved BOM components (from job_work.bom_data) for restoring selections on edit */
+  saved_bom?: { component_id?: number; sku: string; quantity: number; unit_of_measure: string }[];
+}
+
+export interface ReleasedPOInfo {
+  mr_id: number;
+  po_number: string | null;
+  po_drive_id: string;
+  po_download_link: string | null;
 }
 
 export interface JobWorkPlanResponse {
@@ -49,11 +59,18 @@ export interface JobWorkPlanResponse {
   pr_id: number | null;
   is_pr_approved?: boolean;
   status: string;
+  all_items_final_issued?: boolean;
   location: string;
   created_by: number | null;
   created_at: string;
   updated_at: string | null;
   items: JobWorkPlanItemResponse[];
+  is_po_released?: boolean;
+  po_drive_id?: string | null;
+  po_download_link?: string | null;
+  mr_id?: number | null;
+  po_number?: string | null;
+  released_pos?: ReleasedPOInfo[];
 }
 
 export interface MaterialAllocationItem {
@@ -257,6 +274,47 @@ export class JobWorkPlanService {
       },
     });
   }
+
+  /**
+   * Fetch all PRs of type "Job Work" with their line items.
+   * Used by the create form to optionally link a plan to an existing PR.
+   * GET /worker/job-work-plan/job-work-prs
+   */
+  public static getJobWorkPRs(): CancelablePromise<{
+    data: JobWorkPR[];
+    total: number;
+    message: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/worker/job-work-plan/job-work-prs",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Update the material issue status for a plan item (e.g. "Final Issued", "Draft", "Pending")
+   * PATCH /worker/job-work-plan/{plan_id}/items/{item_id}/material-issue-status
+   */
+  public static updateItemMaterialIssueStatus(
+    planId: number,
+    itemId: number,
+    status: "Pending" | "Draft" | "Final Issued"
+  ): CancelablePromise<{ data: JobWorkPlanItemResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/job-work-plan/${planId}/items/${itemId}/material-issue-status`,
+      body: { status },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan or item not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
 
 export interface InwardGateEntry {
@@ -318,4 +376,28 @@ export interface MaterialIssueUpsert {
   tally_voucher_no?: string | null;
   tally_return_voucher_no?: string | null;
   returned_qty: number;
+}
+
+/** A single SKU line inside a Job Work PR */
+export interface JobWorkPRItem {
+  sku_id: number;
+  sku_code: string | null;
+  sku_name: string | null;
+  qty: number;
+  vendor_id: number | null;
+  vendor_name: string | null;
+  vendor_rate: number | null;
+  process_type: string | null;
+  bom_data: { sku: string; quantity: number; unit_of_measure: string; component_id?: number }[];
+}
+
+/** A Job Work type PR returned by GET /worker/job-work-plan/job-work-prs */
+export interface JobWorkPR {
+  pr_id: number;
+  location: string | null;
+  date: string | null;
+  is_approved: boolean;
+  is_reviewed: boolean;
+  already_linked: boolean;
+  items: JobWorkPRItem[];
 }

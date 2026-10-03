@@ -130,7 +130,7 @@ export class CartonPackagingService {
   static scanCarton(
     ticketId: number,
     barcode: string
-  ): CancelablePromise<{ message: string }> {
+  ): CancelablePromise<{ message: string; barcode?: string; carton_id?: number; is_duplicate?: boolean }> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/project/carton/scan/${ticketId}`,

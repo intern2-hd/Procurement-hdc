@@ -134,8 +134,8 @@ def send_image_to_whatsapp(
         logger.error("[OpenWA] No image_url provided – skipping.")
         return False
 
-    # Force https for ngrok URLs
-    if "ngrok" in image_url and image_url.startswith("http://"):
+    # Force https for all non-localhost URLs (OpenWA's SSRF guard blocks HTTP -> HTTPS redirects)
+    if image_url.startswith("http://") and not ("localhost" in image_url or "127.0.0.1" in image_url):
         image_url = "https://" + image_url[len("http://"):]
 
     endpoint = f"{_base_url}/api/sessions/{_session_id}/messages/send-image"
@@ -155,14 +155,19 @@ def send_image_to_whatsapp(
             payload["mentions"] = mention_list
 
         try:
+            print(f"[OpenWA] Sending image to {chat_id} (url: {image_url})")
             logger.info("[OpenWA] Sending image to %s (url: %s, mentions: %s)", chat_id, image_url, mention_list)
             res = requests.post(endpoint, headers=headers, json=payload, timeout=60)
             res.raise_for_status()
+            print(f"[OpenWA] Image sent successfully to {chat_id}: HTTP {res.status_code}")
             logger.info("[OpenWA] Image sent successfully to %s: HTTP %s | response: %s", chat_id, res.status_code, res.text[:200])
         except requests.exceptions.HTTPError as exc:
-            logger.error("[OpenWA] HTTP error sending image to %s: %s | body: %s", chat_id, exc, getattr(exc.response, "text", "")[:500])
+            err_body = getattr(exc.response, "text", "")[:500]
+            print(f"[OpenWA] HTTP error sending image to {chat_id}: {exc} | body: {err_body}")
+            logger.error("[OpenWA] HTTP error sending image to %s: %s | body: %s", chat_id, exc, err_body)
             all_success = False
         except requests.exceptions.RequestException as exc:
+            print(f"[OpenWA] Network error sending image to {chat_id}: {exc}")
             logger.error("[OpenWA] Network error sending image to %s: %s", chat_id, exc)
             all_success = False
 

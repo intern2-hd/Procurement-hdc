@@ -25,6 +25,8 @@ class TicketSku(db.Model):
 
     completion_history = db.Column(db.JSON, nullable=True)
 
+    product_tally_voucher_no = db.Column(db.String(250), nullable=True)
+
 
     ticket = db.relationship("Ticket", backref="skus")
     sku = db.relationship("Product")

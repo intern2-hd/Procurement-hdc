@@ -37,7 +37,11 @@ import Papa from "papaparse";
 import { FastSearchableSelect, SelectOption } from "./FastSearchableSelect";
 import { PRService } from "@/middleware/services/procurement/PRService";
 import { JobWorkService } from "@/middleware/services/procurement/JobWorkServices";
-import { JobWorkPlanService } from "@/middleware/services/procurement/JobWorkPlanService";
+import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
+import {
+  JobWorkPlanService,
+  JobWorkPR,
+} from "@/middleware/services/procurement/JobWorkPlanService";
 import { ProductBomingService } from "@/middleware/services/product-master/ProductBomingService";
 import useStore from "@/stores/authStore";
 
@@ -399,6 +403,119 @@ export default function CreateJobWorkForm({
   const selectedLocation =
     initialData?.location || useStore((state) => state.selectedLocation) || "Ahmedabad";
 
+  // ── Existing-PR linking mode ──────────────────────────────
+  const [existingPrId, setExistingPrId] = useState<number | null>(
+    initialData?.pr_id ?? null
+  );
+  const [jobWorkPRs, setJobWorkPRs] = useState<JobWorkPR[]>([]);
+  const [isLoadingPRs, setIsLoadingPRs] = useState(false);
+  const [prSearch, setPrSearch] = useState("");
+  const [showPrDropdown, setShowPrDropdown] = useState(false);
+  const prDropdownRef = useRef<HTMLDivElement>(null);
+
+  // Fetch job-work PRs on mount (lightweight, cached by the browser)
+  useEffect(() => {
+    if (isEdit) return; // not needed in edit mode
+    setIsLoadingPRs(true);
+    JobWorkPlanService.getJobWorkPRs()
+      .then((res) => setJobWorkPRs(res.data || []))
+      .catch(() => {})
+      .finally(() => setIsLoadingPRs(false));
+  }, [isEdit]);
+
+  // Close PR dropdown on outside click
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (prDropdownRef.current && !prDropdownRef.current.contains(e.target as Node)) {
+        setShowPrDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  const filteredPRs = useMemo(() => {
+    const q = prSearch.toLowerCase();
+    return jobWorkPRs.filter(
+      (pr) =>
+        String(pr.pr_id).includes(q) ||
+        (pr.items.some((i) => (i.sku_code || "").toLowerCase().includes(q)))
+    );
+  }, [jobWorkPRs, prSearch]);
+
+  const selectedPR = useMemo(
+    () => jobWorkPRs.find((p) => p.pr_id === existingPrId) ?? null,
+    [jobWorkPRs, existingPrId]
+  );
+
+  // ── Fetch BOM components for a given product id ──────────────
+  const fetchBomForProduct = useCallback(async (skuId: number): Promise<BomComponent[]> => {
+    try {
+      const data = await ProductBomingService.getNewBomingByProductId(skuId);
+      if (Array.isArray(data) && data.length > 0) {
+        return data.map((b: any) => ({
+          id: b.id,
+          sku: b.sku,
+          quantity: b.quantity,
+          unit_of_measure: b.unit_of_measure || "Nos",
+          image_url: b.image_url || "",
+        }));
+      }
+    } catch {
+      // No BOM or error — silently ignore
+    }
+    return [];
+  }, []);
+
+  // Auto-fill items when user selects an existing PR
+  const handleSelectExistingPR = useCallback(
+    async (pr: JobWorkPR) => {
+      setExistingPrId(pr.pr_id);
+      setShowPrDropdown(false);
+      setPrSearch("");
+      
+      // Fetch all BOMs in parallel and map PR items cleanly
+      const mapped: JobWorkItem[] = await Promise.all(
+        pr.items.map(async (it) => {
+          const bom = await fetchBomForProduct(it.sku_id);
+          const savedBom = it.bom_data as { sku: string }[] | undefined;
+          let preSelected: number[];
+          if (savedBom && savedBom.length > 0) {
+            const savedSkus = new Set(savedBom.map((s) => s.sku));
+            preSelected = bom.filter((c) => savedSkus.has(c.sku)).map((c) => c.id);
+            if (!preSelected.length) preSelected = bom.map((c) => c.id);
+          } else {
+            preSelected = bom.map((c) => c.id);
+          }
+
+          return {
+            sku_id: it.sku_id,
+            sku_code: it.sku_code || `SKU#${it.sku_id}`,
+            qty: it.qty ?? 1,
+            vendor_id: it.vendor_id ? String(it.vendor_id) : "",
+            vendor_name: it.vendor_name || "",
+            vendor_rate: it.vendor_rate ?? 0,
+            process_type: it.process_type || "Stitching",
+            deadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+              .toISOString()
+              .split("T")[0],
+            bom_components: bom,
+            selected_bom_ids: preSelected,
+            bom_expanded: bom.length > 0,
+          };
+        })
+      );
+
+      setItems(mapped);
+    },
+    [fetchBomForProduct]
+  );
+
+  const handleClearExistingPR = useCallback(() => {
+    setExistingPrId(null);
+    setItems([]);
+  }, []);
+
   // Pre-index vendors for O(1) lookup
   const vendorMap = useMemo(() => {
     const map = new Map<string, any>();
@@ -408,9 +525,9 @@ export default function CreateJobWorkForm({
     return map;
   }, [vendors]);
 
-  // Filter products to ONLY those with a BOM (has_bom === true)
+  // Filter products to ONLY those with an approved BOM (is_bom_approved === true)
   const bomProducts = useMemo(() => {
-    return products.filter((p) => Boolean(p.has_bom));
+    return products.filter((p) => Boolean(p.is_bom_approved));
   }, [products]);
 
   // Pre-index BOM products for O(1) lookup
@@ -453,25 +570,6 @@ export default function CreateJobWorkForm({
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [vendors]);
 
-  // ── Fetch BOM components for a given product id ──────────────
-  const fetchBomForProduct = useCallback(async (skuId: number): Promise<BomComponent[]> => {
-    try {
-      const data = await ProductBomingService.getNewBomingByProductId(skuId);
-      if (Array.isArray(data) && data.length > 0) {
-        return data.map((b: any) => ({
-          id: b.id,
-          sku: b.sku,
-          quantity: b.quantity,
-          unit_of_measure: b.unit_of_measure || "Nos",
-          image_url: b.image_url || "",
-        }));
-      }
-    } catch {
-      // No BOM or error — silently ignore
-    }
-    return [];
-  }, []);
-
   // ── On first load in edit mode: fetch BOM for each item ──────
   useEffect(() => {
     if (!isEdit || !initialData?.items?.length) return;
@@ -479,17 +577,35 @@ export default function CreateJobWorkForm({
       if ((item.bom_components?.length ?? 0) > 0) return; // already loaded
       const bom = await fetchBomForProduct(item.sku_id);
       if (bom.length === 0) return;
+
+      // Restore previously-saved BOM selections returned by the API as saved_bom.
+      // Match by SKU string since component IDs are stable across product BOM fetches.
+      const savedBom = (item as any).saved_bom as
+        | { sku: string }[]
+        | undefined;
+      let preSelectedIds: number[];
+      if (savedBom && savedBom.length > 0) {
+        const savedSkus = new Set(savedBom.map((s) => s.sku));
+        preSelectedIds = bom
+          .filter((c) => savedSkus.has(c.sku))
+          .map((c) => c.id);
+        // Fallback: select all if nothing matched (e.g. SKU rename edge case)
+        if (preSelectedIds.length === 0) preSelectedIds = bom.map((c) => c.id);
+      } else {
+        // No prior selection — default to all selected
+        preSelectedIds = bom.map((c) => c.id);
+      }
+
       setItems((prev) =>
         prev.map((i) =>
           i.sku_id === item.sku_id
             ? {
                 ...i,
                 bom_components: bom,
-                // If no saved selections, default select all
                 selected_bom_ids:
                   (i.selected_bom_ids?.length ?? 0) > 0
                     ? i.selected_bom_ids
-                    : bom.map((c) => c.id),
+                    : preSelectedIds,
               }
             : i
         )
@@ -690,8 +806,8 @@ export default function CreateJobWorkForm({
                 const rawProduct = products.find(
                   (p) => p.sku?.toUpperCase() === skuCode
                 );
-                if (rawProduct && !rawProduct.has_bom) {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have BOM`);
+                if (rawProduct && !rawProduct.is_bom_approved) {
+                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have an approved BOM`);
                 } else {
                   errors.push(`Row ${index + 1}: SKU "${skuCode}" not found`);
                 }
@@ -700,7 +816,7 @@ export default function CreateJobWorkForm({
 
             if (errors.length > 0) {
               toast.warning(`Imported ${addedCount} SKUs`, {
-                description: `${errors.length} rows skipped (SKUs without BOM or not found).`,
+                description: `${errors.length} rows skipped (SKUs without approved BOM or not found).`,
               });
             } else {
               toast.success(`Bulk imported ${addedCount} SKUs successfully`);
@@ -805,6 +921,120 @@ export default function CreateJobWorkForm({
           ? allDeadlines[allDeadlines.length - 1]
           : new Date().toISOString().split("T")[0];
 
+      // Link to existing Job Work PR
+      if (existingPrId) {
+        toast.info(`Linking plan to existing PR #${existingPrId}...`);
+
+        // 1. Upsert JobWork records on the existing PR with the BOM data
+        toast.info(`Updating ${items.length} Job Work item(s) on PR #${existingPrId}...`);
+        for (const item of items) {
+          const bomData = buildSelectedBom(item);
+          const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+          const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+          const vendorName =
+            opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+          const vendorRate = item.vendor_rate ?? 0;
+          const cleanName = planName.trim();
+          const itemRemark = cleanName
+            ? `Plan - ${cleanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
+            : `Vendor - ${vendorName}, Price - ${vendorRate}`;
+
+          await JobWorkService.postJobWork({
+            id: 0,
+            prid: existingPrId,
+            vendor_code: Number(item.vendor_id),
+            skuid: item.sku_id,
+            process_type: item.process_type || "Stitching",
+            qty: item.qty,
+            cop_in_house: 0,
+            cop_in_job: 0,
+            Vendor_rate: Number(item.vendor_rate) || 0,
+            vendor_rate: Number(item.vendor_rate) || 0,
+            remarks: itemRemark,
+            bom_data: bomData,
+            bomData: bomData,
+          });
+        }
+
+        // Sync ExtraChargesBifurcation with total vendor amount on existing PR
+        const totalVendorAmount = items.reduce(
+          (sum, item) => sum + (Number(item.vendor_rate) || 0) * (Number(item.qty) || 0),
+          0
+        );
+        try {
+          await ExtraChargesBifurcationService.editByPr(
+            [
+              {
+                amount: totalVendorAmount,
+                tax: 0,
+                remarks: "Raw Material Processing Charges",
+              },
+            ],
+            existingPrId
+          );
+        } catch (e) {
+          console.warn("Failed to update extra charges for existing PR", e);
+        }
+
+        // 2. Save the Job Work Plan linked to the existing PR
+        const planPayload = {
+          plan_name: planName.trim(),
+          pr_id: existingPrId,
+          location: selectedLocation || "Ahmedabad",
+          items: items.map((item) => ({
+            sku_id: item.sku_id,
+            qty: item.qty,
+            vendor_id: Number(item.vendor_id),
+            vendor_rate: Number(item.vendor_rate) || 0,
+            process_type: item.process_type || "Stitching",
+            deadline: item.deadline,
+            selected_bom: buildSelectedBom(item),
+          })),
+        };
+        await JobWorkPlanService.createPlan(planPayload);
+
+        toast.success(`Job Work Plan created — linked to existing PR #${existingPrId}.`);
+        onSuccess({
+          planName: planName.trim(),
+          prId: existingPrId,
+          location: selectedLocation || "Ahmedabad",
+          status: "PR",
+          items,
+          createdAt: new Date().toISOString(),
+        });
+        setItems([]);
+        setPlanName("");
+        setExistingPrId(null);
+        return;
+      }
+
+      // ── PATH B: Generate a brand-new PR \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+
+      // Auto-calculate total vendor rate amount (rate \u00d7 qty for all items)
+      const totalVendorAmount = items.reduce(
+        (sum, item) => sum + (Number(item.vendor_rate) || 0) * (Number(item.qty) || 0),
+        0
+      );
+
+      const cleanPlanName = planName.trim();
+      // Format vendor remark as "Plan - {Plan Name}, Vendor - {Vendor Name}, Price - {Vendor Rate}"
+      const vendorParts = Array.from(
+        new Set(
+          items.map((item) => {
+            const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+            const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+            const vendorName =
+              opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+            const vendorRate = item.vendor_rate ?? 0;
+            return `Vendor - ${vendorName}, Price - ${vendorRate}`;
+          })
+        )
+      ).join("; ");
+
+      const fullRemark = cleanPlanName
+        ? `Plan - ${cleanPlanName}, ${vendorParts}`
+        : vendorParts;
+
       // 2. Automatically generate PR payload
       const prPayload: any = {
         location: selectedLocation || "Ahmedabad",
@@ -818,16 +1048,17 @@ export default function CreateJobWorkForm({
             uom: "Nos",
             qty: 1,
             delivery_date: lastDeadline,
-            remarks: "Job Work",
+            remarks: fullRemark,
           },
         ],
         extra_charges_bifurcation: [
           {
-            extra_charges: 0,
+            // amount is auto-filled as sum of (vendor_rate \u00d7 qty) for all items
+            extra_charges: totalVendorAmount,
             tax: 0,
             extra_charges_category: "Raw Material Processing Charges",
             extra_charges_remarks: "Raw Material Processing Charges",
-            amount: 0,
+            amount: totalVendorAmount,
             remarks: "Raw Material Processing Charges",
           },
         ],
@@ -845,6 +1076,14 @@ export default function CreateJobWorkForm({
       toast.info(`Linking ${items.length} Job Work items to PR #${prId}...`);
       for (const item of items) {
         const bomData = buildSelectedBom(item);
+        const opt = vendorOptions.find((o) => o.value === String(item.vendor_id));
+        const vendorObj = item.vendor_id ? vendorMap.get(String(item.vendor_id)) : null;
+        const vendorName =
+          opt?.label || vendorObj?.name || item.vendor_name || "Vendor";
+        const vendorRate = item.vendor_rate ?? 0;
+        const itemRemark = cleanPlanName
+          ? `Plan - ${cleanPlanName}, Vendor - ${vendorName}, Price - ${vendorRate}`
+          : `Vendor - ${vendorName}, Price - ${vendorRate}`;
 
         await JobWorkService.postJobWork({
           id: 0,
@@ -856,8 +1095,10 @@ export default function CreateJobWorkForm({
           cop_in_house: 0,
           cop_in_job: 0,
           Vendor_rate: Number(item.vendor_rate) || 0,
-          remarks: "Job Work",
+          vendor_rate: Number(item.vendor_rate) || 0,
+          remarks: itemRemark,
           bom_data: bomData,
+          bomData: bomData,
         });
       }
 
@@ -902,6 +1143,7 @@ export default function CreateJobWorkForm({
     }
   };
 
+
   const totalQty = useMemo(
     () => items.reduce((acc, curr) => acc + (Number(curr.qty) || 0), 0),
     [items]
@@ -909,6 +1151,138 @@ export default function CreateJobWorkForm({
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
+
+      {/* ── Link to Existing PR (create mode only) ──────────────── */}
+      {!isEdit && (
+        <div className="bg-indigo-50/60 border border-indigo-100 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-indigo-600" />
+              <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700">
+                Link to Existing Job Work PR
+              </span>
+              <span className="text-[10px] text-indigo-500 font-medium">
+                (optional — skips generating a new PR)
+              </span>
+            </div>
+            {existingPrId && (
+              <button
+                type="button"
+                onClick={handleClearExistingPR}
+                className="text-[10px] text-red-500 hover:underline font-bold uppercase tracking-wider"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {/* Selected PR badge */}
+          {existingPrId && selectedPR ? (
+            <div className="flex flex-wrap items-center gap-2 bg-white border border-indigo-200 rounded-xl px-4 py-3">
+              <span className="text-xs font-black text-indigo-700">
+                PR #{existingPrId}
+              </span>
+              <span className="text-[10px] text-slate-400">•</span>
+              <span className="text-[11px] text-slate-600">
+                {selectedPR.items.length} SKU(s)
+              </span>
+              <span className="text-[10px] text-slate-400">•</span>
+              <span className="text-[11px] text-slate-500">{selectedPR.location}</span>
+              {selectedPR.is_approved && (
+                <span className="ml-auto text-[10px] font-bold text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                  Approved
+                </span>
+              )}
+              {selectedPR.already_linked && (
+                <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-2 py-0.5 rounded-full">
+                  Already has a plan
+                </span>
+              )}
+            </div>
+          ) : (
+            /* Searchable dropdown */
+            <div className="relative" ref={prDropdownRef}>
+              <div
+                className="flex items-center gap-2 bg-white border border-indigo-200 rounded-xl px-4 h-11 cursor-pointer hover:border-indigo-400 transition-colors"
+                onClick={() => setShowPrDropdown(true)}
+              >
+                {isLoadingPRs ? (
+                  <Loader2 className="w-3.5 h-3.5 text-indigo-400 animate-spin" />
+                ) : (
+                  <PackageOpen className="w-3.5 h-3.5 text-slate-400" />
+                )}
+                <input
+                  value={prSearch}
+                  onChange={(e) => {
+                    setPrSearch(e.target.value);
+                    setShowPrDropdown(true);
+                  }}
+                  onFocus={() => setShowPrDropdown(true)}
+                  placeholder={
+                    isLoadingPRs
+                      ? "Loading Job Work PRs..."
+                      : `Search existing PR by ID or SKU… (${jobWorkPRs.length} available)`
+                  }
+                  className="flex-1 bg-transparent text-sm font-medium text-slate-700 outline-none placeholder:text-slate-400"
+                />
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </div>
+
+              {showPrDropdown && filteredPRs.length > 0 && (
+                <div className="absolute z-50 top-full mt-1.5 w-full bg-white border border-indigo-100 rounded-2xl shadow-xl overflow-hidden max-h-72 overflow-y-auto">
+                  {filteredPRs.map((pr) => (
+                    <button
+                      key={pr.pr_id}
+                      type="button"
+                      disabled={pr.is_approved}
+                      onClick={() => handleSelectExistingPR(pr)}
+                      className="w-full text-left px-4 py-3 hover:bg-indigo-50/60 transition-colors border-b border-slate-50 last:border-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-black text-indigo-700 shrink-0">
+                            PR #{pr.pr_id}
+                          </span>
+                          <span className="text-[10px] text-slate-400">{pr.date}</span>
+                          <span className="text-[10px] text-slate-500 truncate">
+                            {pr.items.map((i) => i.sku_code).join(", ")}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {pr.already_linked && (
+                            <span className="text-[9px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded-full">
+                              Has plan
+                            </span>
+                          )}
+                          {pr.is_reviewed && (
+                            <span className="text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-full">
+                              Reviewed
+                            </span>
+                          )}
+                          {pr.is_approved && (
+                            <span className="text-[9px] font-bold text-red-600 bg-red-50 border border-red-200 px-1.5 py-0.5 rounded-full">
+                              Approved
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {showPrDropdown && !isLoadingPRs && filteredPRs.length === 0 && (
+                <div className="absolute z-50 top-full mt-1.5 w-full bg-white border border-indigo-100 rounded-2xl shadow-xl px-4 py-6 text-center">
+                  <p className="text-xs text-slate-400 font-medium">
+                    {prSearch ? `No PRs matching "${prSearch}"` : "No Job Work PRs found"}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Plan Details & Name */}
       <div className="bg-slate-50/70 p-5 rounded-2xl border border-slate-100 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
@@ -1074,14 +1448,19 @@ export default function CreateJobWorkForm({
           type="button"
           onClick={handleSavePlan}
           disabled={items.length === 0 || isSaving || !planName.trim()}
-          className="w-full md:w-[280px] h-13 bg-slate-900 hover:bg-indigo-600 text-white font-black uppercase text-[11px] tracking-[0.18em] rounded-2xl shadow-xl transition-all active:scale-95"
+          className="w-full md:w-[320px] h-13 bg-slate-900 hover:bg-indigo-600 text-white font-black uppercase text-[11px] tracking-[0.18em] rounded-2xl shadow-xl transition-all active:scale-95 flex items-center justify-center gap-2"
         >
+          {isSaving && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
           {isSaving
             ? isEdit
               ? "Updating Plan & PR..."
+              : existingPrId
+              ? "Linking to PR & Saving..."
               : "Creating PR & Plan..."
             : isEdit
             ? "Update Job Work Plan"
+            : existingPrId
+            ? `Link to PR #${existingPrId} & Save Plan`
             : "Create Job Work Plan"}
         </Button>
       </div>

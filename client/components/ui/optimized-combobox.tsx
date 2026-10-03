@@ -45,8 +45,13 @@ const OptimizedCombobox = React.forwardRef<
     React.useImperativeHandle(ref, () => inputRef.current!);
 
     useEffect(() => {
-      const selectedOption = options.find((option) => option.value === value);
-      setSearchTerm(selectedOption ? selectedOption.label : "");
+      const strVal = String(value ?? "").trim();
+      const selectedOption = options.find(
+        (option) =>
+          String(option.value).trim() === strVal ||
+          String(option.label).trim() === strVal,
+      );
+      setSearchTerm(selectedOption ? selectedOption.label : (value ? String(value) : ""));
     }, [value, options]);
 
     // Filter and limit options based on search term
@@ -89,10 +94,13 @@ const OptimizedCombobox = React.forwardRef<
     }, [filteredOptions]);
 
     // Find selected option for display
+    const strVal = String(value ?? "").trim();
     const selectedOption = options.find(
-      (option: ComboboxOption) => option.value === value,
+      (option: ComboboxOption) =>
+        String(option.value).trim() === strVal ||
+        String(option.label).trim() === strVal,
     );
-    const displayValue = selectedOption ? selectedOption.label : "";
+    const displayValue = selectedOption ? selectedOption.label : (value ? String(value) : "");
 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>): void => {
       const inputValue = e.target.value;

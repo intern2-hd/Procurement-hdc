@@ -19,6 +19,7 @@ from core.libs.helpers import (
     send_sent_sku_info_email,
     customization_ticket_email,
     send_packaging_stock_journal_email,
+    send_warehouse_ticket_sku_email,
 )
 
 
@@ -33,18 +34,22 @@ def safe_image_url(url):
     return get_sas_url(url, is_image=True) if url else None
 
 
-from flask import Blueprint, request, send_file
+from flask import Blueprint, request, send_file, current_app
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
-from core.libs.user_helper import role_required
+from core.libs.user_helper import role_required, api_key_required
 import json
+import logging
+import threading
 from core.libs import helpers
+from core.libs.openwa import send_image_to_whatsapp
 from core.models.Project.Notification_ticket import TicketNotification
 from sqlalchemy import func, cast, Integer, or_
 from collections import defaultdict
 from core.libs.production_lead_time_service import complete_mfg_ticket_link
 from sqlalchemy.orm import selectinload, contains_eager, aliased
+from sqlalchemy.orm.attributes import flag_modified
 from core.models.product.bombing import ProductBombing
 
 
@@ -325,7 +330,7 @@ def ticket_creation(user_id, user_role):
                 parent_id=parent_id,
                 remarks=remarks,
                 assigned_department=assigned_department,
-                location=data.get("location"),
+                location=clean_val("location", default="Ahmedabad") or "Ahmedabad",
                 channel=channel,
                 shipped_to_state_id=shipped_to_state_id,
                 shipped_to_city=shipped_to_city,
@@ -468,7 +473,7 @@ def ticket_creation(user_id, user_role):
             )
             db.session.add(notification)
             ticket.add_log(
-                f"Ticket created — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}",
+                f"Ticket created — Type: {ticket.ticket_type}, Dept: {ticket.assigned_department or 'N/A'}, Location: {ticket.location or 'Ahmedabad'}",
                 creator_email,
             )
 
@@ -698,6 +703,7 @@ def list_all(user_id, user_role):
                         "sent_qty": s.sent_qty or 0,
                         "completion_qty": s.completion_qty or 0,
                         "bin": s.sku.bin if s.sku else None,
+                        "product_tally_voucher_no": s.product_tally_voucher_no,
                     }
                     for s in t.skus
                 ],
@@ -882,7 +888,7 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         ticket.updated_by = user_id
         ticket.updated_at = helpers.get_ist_now()
 
-        # Activity Log
+        # Activity Log – basic SKU update entry
         updater_email = get_user_email_by_id(user_id)
         ticket.add_log(
             f"SKUs updated — {len(updated_skus_list)} SKU(s) in final list",
@@ -890,6 +896,103 @@ def update_ticket_skus(user_id, user_role, ticket_id):
         )
 
         db.session.commit()
+
+        # ---------------------------------------------------------------
+        # 6. Stock availability check & email notification
+        #    Only runs for Bulk-Ond tickets — skip entirely otherwise.
+        # ---------------------------------------------------------------
+        if ticket.ticket_type != "Bulk-Ond":
+            # Not a Bulk-Ond ticket — no stock check or email needed
+            pass
+        else:
+            short_stock_items = []
+
+            for ts in updated_skus_list:
+                product = db.session.get(Product, ts.sku_id)
+                if not product:
+                    continue
+
+                requested_qty = ts.qty or 0
+                sku_code = product.sku or str(product.id)
+                sku_name = product.name or sku_code
+
+                if product.is_bundle:
+                    # Step 1: Check if requested > the bundle SKU's own available stock
+                    bundle_available = product.available_stock or 0
+                    extra_qty = requested_qty - bundle_available
+
+                    if extra_qty > 0:
+                        # Step 2: For the extra qty only, check each BOM component
+                        bom_components = ProductBombing.get_by_product(product.id)
+                        for bom in bom_components:
+                            # bom.quantity = how many of this component per 1 bundle unit
+                            component_required = (bom.quantity or 0) * extra_qty
+
+                            component_product = (
+                                db.session.query(Product)
+                                .filter(Product.sku == bom.sku)
+                                .first()
+                            )
+                            component_available = (
+                                component_product.available_stock or 0
+                                if component_product
+                                else 0
+                            )
+
+                            if component_required > component_available:
+                                short_stock_items.append(
+                                    {
+                                        "sku_code": sku_code,
+                                        "sku_name": sku_name,
+                                        "is_bundle": True,
+                                        "component": bom.sku,
+                                        # deficit = how much more is needed beyond what's available
+                                        "required_qty": component_required - component_available,
+                                    }
+                                )
+                else:
+                    # Non-bundle: check SKU's own available_stock
+                    available_qty = product.available_stock or 0
+                    if requested_qty > available_qty:
+                        short_stock_items.append(
+                            {
+                                "sku_code": sku_code,
+                                "sku_name": sku_name,
+                                "is_bundle": False,
+                                "component": None,
+                                # deficit = how much more is needed beyond what's available
+                                "required_qty": requested_qty - available_qty,
+                            }
+                        )
+
+            # Activity log + email dispatch
+            if short_stock_items:
+                shortage_summary = ", ".join(
+                    f"{item['sku_code']}"
+                    + (f" (component: {item['component']})" if item.get('component') else "")
+                    + f" needs {item['required_qty']}"
+                    for item in short_stock_items
+                )
+                ticket.add_log(
+                    f"Stock shortage email sent to bhavin.solanki@hairdramacompany.com — "
+                    f"{len(short_stock_items)} SKU(s) below required qty: {shortage_summary}",
+                    updater_email,
+                )
+                db.session.commit()
+
+                # Fire async email only when shortages exist
+                send_warehouse_ticket_sku_email(
+                    ticket_id=ticket.project_id,
+                    ticket_name=ticket.project_name,
+                    deadline=ticket.deadline_date,
+                    short_stock_items=short_stock_items,
+                )
+            else:
+                ticket.add_log(
+                    "Stock check passed — all SKUs have sufficient stock. No shortage email sent.",
+                    updater_email,
+                )
+                db.session.commit()
 
         return APIResponse.respond(
             {
@@ -1180,6 +1283,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
                 "sent_qty": ts.sent_qty or 0,
                 "sent_history": ts.sent_history,
                 "completion_history": ts.completion_history,
+                "product_tally_voucher_no": ts.product_tally_voucher_no,
                 "bin": ts.sku.bin if ts.sku else None,
             }
             skus_list.append(sku_data)
@@ -1222,6 +1326,7 @@ def get_ticket_sku_details(user_id, user_role, ticket_id):
             "start_date": ticket.start_date,
             "completion_date": ticket.completion_date,
             "activity_log": ticket.activity_log,
+            "location": ticket.location or "Ahmedabad",
             "skus": skus_list,
             "completion_skus": completion_list,
         }
@@ -1314,6 +1419,7 @@ def get_all_sub_tickets(user_id, user_role):
                         "uom": s.uom,
                         "completion_qty": s.completion_qty or 0,
                         "sent_qty": s.sent_qty or 0,
+                        "product_tally_voucher_no": s.product_tally_voucher_no,
                     }
                     for s in t.skus
                 ],
@@ -2026,6 +2132,9 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         updater_email = get_user_email_by_id(user_id)
 
         # 2. Iterate through input data and update records
+        # Track per-SKU changes for the activity log
+        sku_log_entries = []
+
         for item in completion_data:
             sku_id = item.get("sku_id")
             new_completion_qty = item.get("qty")
@@ -2059,6 +2168,34 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     )
                     # Force SQLALchemy to detect the change on mutable types (JSON)
                     ticket_sku_item.completion_history = list(history)
+                    flag_modified(ticket_sku_item, "completion_history")
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
+
+                    # Track for activity log
+                    sku_product = db.session.get(Product, sku_id)
+                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
+                    delta = new_qty - old_qty
+                    sign = "+" if delta >= 0 else ""
+                    sku_log_entries.append(
+                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
+                    )
 
                 db.session.add(ticket_sku_item)
                 updated_count += 1
@@ -2144,11 +2281,15 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
             ticket.is_locked = True
             db.session.add(ticket)
 
-        # Activity Log for completion qty update
+        # Activity Log for completion qty update — include per-SKU detail
         updater_email = get_user_email_by_id(user_id)
-        log_msg = "Completion quantities updated"
+        if sku_log_entries:
+            sku_detail = "; ".join(sku_log_entries)
+            log_msg = f"Completion qty updated — {sku_detail}"
+        else:
+            log_msg = "Completion quantities updated (no changes)"
         if should_lock_ticket:
-            log_msg += " — ticket locked"
+            log_msg += " | ticket locked"
         ticket.add_log(log_msg, updater_email)
 
         db.session.commit()
@@ -2670,6 +2811,7 @@ def get_tickets_subtickets(user_id, user_role, ticket_id):
                         "uom": ts.uom,
                         "completion_qty": ts.completion_qty or 0,
                         "sent_qty": ts.sent_qty or 0,
+                        "product_tally_voucher_no": ts.product_tally_voucher_no,
                     }
                     for ts in t.skus
                 ],
@@ -2744,6 +2886,7 @@ def get_all_tickets_and_subtickets(user_id, user_role):
                     "uom": ts.uom,
                     "completion_qty": ts.completion_qty or 0,
                     "sent_qty": ts.sent_qty or 0,
+                    "product_tally_voucher_no": ts.product_tally_voucher_no,
                 }
             )
 
@@ -4417,6 +4560,189 @@ def export_vinculum_adj(user_id, user_role, ticket_id):
             download_name=filename,
             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CRON: Daily Completion Progress Summary Email
+# ─────────────────────────────────────────────────────────────────────────────
+
+@ticket_resources.route("/cron/completion-progress-summary", methods=["POST"], strict_slashes=False)
+@api_key_required
+def cron_completion_progress_summary():
+    """
+    Cron endpoint — sends a daily email showing cumulative SKU completion progress
+    for all active tickets that have at least one SKU with completion_history,
+    and sends a screenshot summary to WhatsApp group via OpenWA.
+
+    Each SKU row shows:
+      • Assigned qty (target)
+      • Cumulative completion qty so far
+      • Per-day breakdown from completion_history (date → delta added)
+
+    Secured with @api_key_required (X-API-KEY header).
+    """
+    try:
+        # Fetch active Bulk-Ond tickets only (not Completed / Cancelled)
+        active_tickets = (
+            db.session.query(Ticket)
+            .filter(
+                Ticket.ticket_type == "Bulk-Ond",
+                Ticket.status.notin_(["Completed", "Cancelled"]),
+            )
+            .all()
+        )
+
+        tickets_with_progress = []
+
+        for ticket in active_tickets:
+            sku_rows = ticket.skus  # via backref on TicketSku
+
+            sku_progress = []
+            for ts in sku_rows:
+                history = ts.completion_history
+                if not history or not isinstance(history, list):
+                    continue
+
+                # Build per-day delta map: date_str → total delta added that day
+                daily_map = {}
+                for entry in history:
+                    raw_ts = entry.get("updated_at")
+                    delta = entry.get("delta", 0)
+                    if raw_ts:
+                        # Parse to date string (IST) – handle both str and datetime
+                        if isinstance(raw_ts, str):
+                            day_str = raw_ts[:10]  # "YYYY-MM-DD"
+                        else:
+                            day_str = raw_ts.strftime("%Y-%m-%d")
+                    else:
+                        day_str = "Unknown"
+
+                    daily_map[day_str] = daily_map.get(day_str, 0) + delta
+
+                # Reconcile if ts.completion_qty is greater than sum of deltas
+                actual_comp = ts.completion_qty or 0
+                history_sum = sum(daily_map.values())
+                if actual_comp > history_sum:
+                    unaccounted = actual_comp - history_sum
+                    if ts.completion_qty_added_at:
+                        c_date = (
+                            ts.completion_qty_added_at.strftime("%Y-%m-%d")
+                            if hasattr(ts.completion_qty_added_at, "strftime")
+                            else str(ts.completion_qty_added_at)[:10]
+                        )
+                    else:
+                        c_date = helpers.get_today_date()
+                    daily_map[c_date] = daily_map.get(c_date, 0) + unaccounted
+
+                product = db.session.get(Product, ts.sku_id)
+                sku_code = product.sku if product else f"SKU#{ts.sku_id}"
+
+                sku_progress.append(
+                    {
+                        "sku": sku_code,
+                        "assigned_qty": ts.qty or 0,
+                        "completion_qty": ts.completion_qty or 0,
+                        "daily_breakdown": daily_map,  # {date: delta}
+                    }
+                )
+
+            if not sku_progress:
+                continue
+
+            # Build owner + requester info
+            owner     = db.session.get(User, ticket.owner_id)     if ticket.owner_id     else None
+            requester = db.session.get(User, ticket.requester_id) if ticket.requester_id else None
+
+            # Effective deadline: revised_deadline takes priority over deadline_date
+            effective_deadline = ticket.revised_deadline or ticket.deadline_date
+            deadline_str = (
+                effective_deadline.strftime("%Y-%m-%d")
+                if hasattr(effective_deadline, "strftime")
+                else (str(effective_deadline)[:10] if effective_deadline else None)
+            )
+
+            tickets_with_progress.append(
+                {
+                    "ticket_id": ticket.project_id,
+                    "ticket_name": ticket.project_name,
+                    "ticket_type": ticket.ticket_type,
+                    "status": ticket.status,
+                    "assigned_department": ticket.assigned_department,
+                    "deadline_date": deadline_str,
+                    "owner_email": owner.email if owner else None,
+                    "requester_email": requester.email if requester else None,
+                    "skus": sku_progress,
+                }
+            )
+
+        if not tickets_with_progress:
+            return {"message": "No active tickets with completion history found."}, 200
+
+        # Send the summary email
+        recipients = [
+            "utsav@hairdramacompany.com",
+            "nagji@hairdramacompany.com",
+            "tulsiram.prajapat@hairdramacompany.com",
+            "vivek.pawar@hairdramacompany.com",
+            "priyanka@hairdramacompany.com",
+        ]
+
+        # Collect every unique requester email across all tickets → CC
+        requester_emails = list({
+            t["requester_email"]
+            for t in tickets_with_progress
+            if t.get("requester_email")
+        })
+        cc_recipients = list({ *requester_emails,})
+
+        helpers.send_ticket_completion_summary_email(
+            recipients=recipients,
+            cc_recipients=cc_recipients,
+            tickets_data=tickets_with_progress,
+        )
+
+        # ── OpenWA: Send email screenshot to WhatsApp group ──
+        _app = current_app._get_current_object()
+        _url_root = request.url_root
+
+        def _send_openwa_screenshot_bg():
+            with _app.app_context():
+                try:
+                    screenshot_info = helpers.save_ticket_completion_summary_screenshot(
+                        tickets_data=tickets_with_progress,
+                        url_root=_url_root,
+                    )
+                    image_url = (
+                        screenshot_info.get("public_url")
+                        if isinstance(screenshot_info, dict)
+                        else None
+                    )
+                    if image_url:
+                        caption = (
+                            "@all Here is the Daily SKU Completion Progress Summary Report.\n\n"
+                            "Thank you,\n"
+                            "The Hair Drama Company"
+                        )
+                        send_image_to_whatsapp(
+                            image_url=image_url,
+                            caption=caption,
+                            targets=["120363428680333033@g.us"],
+                        )
+                    else:
+                        print(f"[OpenWA] Screenshot generated no image_url: {screenshot_info}")
+                except Exception as img_err:
+                    print(f"[OpenWA] Error sending completion progress report WhatsApp: {img_err}")
+                    logging.error(f"Error sending completion progress report WhatsApp: {img_err}")
+
+        threading.Thread(target=_send_openwa_screenshot_bg, daemon=False).start()
+
+        return {
+            "message": "Completion progress summary email and WhatsApp triggered.",
+            "tickets_included": len(tickets_with_progress),
+        }, 200
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)

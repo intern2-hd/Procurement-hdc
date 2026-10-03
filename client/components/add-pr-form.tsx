@@ -421,8 +421,14 @@ export default function AddPRForm({
     try {
       const { other_job_work, is_priority, ...mainPrData } = values;
 
+      const cleanedExtraCharges = (mainPrData.extra_charges_bifurcation || []).map((c: any) => ({
+        ...c,
+        tax: (c.tax !== undefined && c.tax !== null && Number(c.tax) >= 0) ? Number(c.tax) : 0,
+      }));
+
       const prPayload = {
         ...mainPrData,
+        extra_charges_bifurcation: cleanedExtraCharges,
         is_priority: is_priority || false,
         sku_bifurcation: mainPrData.sku_bifurcation.map((sku) => ({
           ...sku,
@@ -458,12 +464,22 @@ export default function AddPRForm({
           );
 
           // if nothing selected -> send all
-          const finalBomData =
+          const chosenBom =
             selectedBomData.length > 0
               ? selectedBomData
               : allBomData;
 
-          // Correct the bom_data payload to use the 'sku' key
+          const finalBomData = chosenBom.map((b: any) => ({
+            id: b.id || b.component_id,
+            component_id: b.component_id || b.id,
+            sku: b.sku || (Array.isArray(b.SelectedSkus) ? b.SelectedSkus[0] : b.SelectedSkus) || b.component_sku || "",
+            name: b.name || b.component_name || "",
+            quantity: Number(b.quantity ?? b.qty ?? 1),
+            unit_of_measure: b.unit_of_measure || b.uom || "Nos",
+            image_url: b.image_url || "",
+            level: b.level ?? 1,
+            is_selected: b.is_selected !== false,
+          }));
 
           const jobWorkPayload = {
             prid: prid,
@@ -474,8 +490,9 @@ export default function AddPRForm({
             cop_in_house: jobWorkItem.cop_in_house,
             cop_in_job: jobWorkItem.cop_in_job,
             Vendor_rate: jobWorkItem.vendor_rate,
+            vendor_rate: jobWorkItem.vendor_rate,
             remarks: jobWorkItem.remarks,
-            // Now send the corrected BOM data
+            bom_data: finalBomData,
             bomData: finalBomData,
           };
 
@@ -634,11 +651,12 @@ export default function AddPRForm({
     [allSkus],
   );
 
-  // Sku Lookup for fast access
+  // Sku Lookup for fast access (by sku code and id)
   const skuLookup = useMemo(
     () =>
       allSkus.reduce((acc: Record<string, any>, sku: any) => {
         acc[sku.sku] = sku;
+        if (sku.id) acc[String(sku.id)] = sku;
         return acc;
       }, {}),
     [allSkus],
@@ -1693,6 +1711,7 @@ export default function AddPRForm({
                                     type="number"
                                     step="any"
                                     {...field}
+                                    value={field.value ?? ""}
                                     // Calculate Amount Before Tax
                                     onChange={(e) => {
                                       field.onChange(Number(e.target.value));
@@ -1717,6 +1736,7 @@ export default function AddPRForm({
                                     type="number"
                                     step="any"
                                     {...field}
+                                    value={field.value ?? ""}
                                     // Calculate Amount Before Tax
                                     onChange={(e) => {
                                       field.onChange(Number(e.target.value));
@@ -1741,6 +1761,7 @@ export default function AddPRForm({
                                     type="number"
                                     step="any"
                                     {...field}
+                                    value={field.value ?? ""}
                                     // Calculate Amount Before Tax
                                     onChange={(e) => {
                                       field.onChange(Number(e.target.value));

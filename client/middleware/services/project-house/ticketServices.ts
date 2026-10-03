@@ -25,6 +25,11 @@ export type UpdateSentSkusPayload = {
 export type SkuCompletionQty = {
   sku_id: number;
   qty: number;
+  bin?: string;
+  assigned_qty?: number;
+  sent_qty?: number;
+  received_qty?: number;
+  product_tally_voucher_no?: string | null;
 };
 
 export type SkuLineItem = {
@@ -486,7 +491,13 @@ export class TicketServices {
     ticketId: number,
     payload: {
       is_final: boolean;
-      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      completion_skus: {
+        sku_id: number;
+        qty: number;
+        received_qty: number;
+        product_tally_voucher_no?: string | null;
+      }[];
+      tally_voucher_no?: string;
       bin_overrides?: Record<number, string>;
     },
   ): CancelablePromise<any> {
@@ -506,10 +517,16 @@ export class TicketServices {
 
   public static unlockAssemblingBundleQty(
     ticketId: number,
+    requestBody?: {
+      sku_vouchers?: Array<{ sku_id: number; tally_voucher_no: string }>;
+      tally_voucher_no?: string;
+    },
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/project/ticket/assembling/${ticketId}/unlock-bundle-qty`,
+      body: requestBody,
+      mediaType: "application/json",
       errors: {
         400: ``,
         403: `Forbidden`,
