@@ -1589,9 +1589,10 @@ def po_upload(user_id, user_role, mrid):
             {"message": f"MR with ID {mrid} does not exist."}, 404
         )
 
-    # For Job Work POs: Ensure materials for all plan items are marked as 'Final Issued'
+    # For Job Work POs: Ensure materials for all plan items are marked as 'Final Issued'.
+    # Legacy Job Work MRs/PRs (created before the JobWorkPlan feature) have no linked
+    # JobWorkPlan. In that case, if force=true is passed, we skip this gate entirely.
     if job_work_type and mr.type == job_work_type.id:
-        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
         from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
 
         _pr_links = (
@@ -1603,18 +1604,44 @@ def po_upload(user_id, user_role, mrid):
         _pr_ids = [row.prid for row in _pr_links if row.prid]
         if _pr_ids:
             _plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(_pr_ids)).all()
-            for _p in _plans:
-                for _item in _p.items:
-                    _status = getattr(_item, "material_issue_status", None)
-                    _status_val = _status.value if hasattr(_status, "value") else str(_status)
-                    if _status_val not in ["Final Issued", "Final_Issued"]:
-                        _sku_str = _item.product.sku if (_item.product and _item.product.sku) else f"Item #{_item.id}"
-                        return APIResponse.respond(
-                            {
-                                "message": f"Cannot upload PO: Raw material for SKU '{_sku_str}' in Job Work Plan '{_p.plan_name}' is not marked as 'Final Issued'. Please final issue all materials before uploading PO."
-                            },
-                            400,
-                        )
+
+            if not _plans:
+                # No JobWorkPlan linked — this is a legacy MR.
+                if force_submit:
+                    # Caller explicitly passed ?force=true, allow PO release.
+                    logging.info(
+                        f"MR {mrid}: No JobWorkPlan linked (legacy Job Work MR). "
+                        f"force=true passed — skipping material-issued gate."
+                    )
+                else:
+                    return APIResponse.respond(
+                        {
+                            "message": (
+                                "This Job Work MR has no linked Job Work Plan, so material "
+                                "issuance cannot be verified. If you are sure materials have "
+                                "been issued, re-submit with force=true to release the PO."
+                            )
+                        },
+                        400,
+                    )
+            else:
+                # JobWorkPlan exists — enforce material-issued check regardless of force flag.
+                for _p in _plans:
+                    for _item in _p.items:
+                        _status = getattr(_item, "material_issue_status", None)
+                        _status_val = _status.value if hasattr(_status, "value") else str(_status)
+                        if _status_val not in ["Final Issued", "Final_Issued"]:
+                            _sku_str = _item.product.sku if (_item.product and _item.product.sku) else f"Item #{_item.id}"
+                            return APIResponse.respond(
+                                {
+                                    "message": (
+                                        f"Cannot upload PO: Raw material for SKU '{_sku_str}' "
+                                        f"in Job Work Plan '{_p.plan_name}' is not marked as "
+                                        f"'Final Issued'. Please final issue all materials before uploading PO."
+                                    )
+                                },
+                                400,
+                            )
 
     # Material Out Challan is no longer required for Job Work MRs.
     # The material-issue annex is appended to the PO PDF automatically from the JobWorkPlan.
