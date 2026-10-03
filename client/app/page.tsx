@@ -182,8 +182,10 @@ export default function HomePage() {
       invalidateCache();
       fetchLastTallySyncTime();
     } catch (error: any) {
+      const backendMessage =
+        error.body?.data?.message || error.body?.message || error.message;
       toast.error("Tally Sync Failed", {
-        description: error.message,
+        description: backendMessage,
       });
     } finally {
       setIsSyncingTally(false);
