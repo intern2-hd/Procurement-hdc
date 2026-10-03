@@ -1591,7 +1591,7 @@ def po_upload(user_id, user_role, mrid):
 
     # For Job Work POs: Ensure materials for all plan items are marked as 'Final Issued'.
     # Legacy Job Work MRs/PRs (created before the JobWorkPlan feature) have no linked
-    # JobWorkPlan. In that case, if force=true is passed, we skip this gate entirely.
+    # JobWorkPlan — these are allowed to upload PO directly with no gate check.
     if job_work_type and mr.type == job_work_type.id:
         from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
 
@@ -1606,26 +1606,13 @@ def po_upload(user_id, user_role, mrid):
             _plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(_pr_ids)).all()
 
             if not _plans:
-                # No JobWorkPlan linked — this is a legacy MR.
-                if force_submit:
-                    # Caller explicitly passed ?force=true, allow PO release.
-                    logging.info(
-                        f"MR {mrid}: No JobWorkPlan linked (legacy Job Work MR). "
-                        f"force=true passed — skipping material-issued gate."
-                    )
-                else:
-                    return APIResponse.respond(
-                        {
-                            "message": (
-                                "This Job Work MR has no linked Job Work Plan, so material "
-                                "issuance cannot be verified. If you are sure materials have "
-                                "been issued, re-submit with force=true to release the PO."
-                            )
-                        },
-                        400,
-                    )
+                # No JobWorkPlan linked — legacy MR, skip the gate entirely.
+                logging.info(
+                    f"MR {mrid}: No JobWorkPlan linked (legacy Job Work MR). "
+                    f"Skipping material-issued gate."
+                )
             else:
-                # JobWorkPlan exists — enforce material-issued check regardless of force flag.
+                # JobWorkPlan exists — enforce material-issued check.
                 for _p in _plans:
                     for _item in _p.items:
                         _status = getattr(_item, "material_issue_status", None)
