@@ -130,11 +130,17 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
 
     def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
         try:
             from core.models.procurement.mr_type import MRType
             job_work_type = MRType.get_by_name("Job Work")
             if not job_work_type or obj.type != job_work_type.id:
-                return True
+                return True  # Not a Job Work MR — no restriction
 
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
             from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
@@ -148,11 +154,13 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
             )
             pr_ids = [row.prid for row in pr_links if row.prid]
             if not pr_ids:
-                return False
+                # No PRs linked at all — legacy MR, not applicable
+                return None
 
             plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
             if not plans:
-                return False
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
 
             for plan in plans:
                 if not plan.items:
@@ -257,11 +265,17 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
 
     def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
         try:
             from core.models.procurement.mr_type import MRType
             job_work_type = MRType.get_by_name("Job Work")
             if not job_work_type or obj.type != job_work_type.id:
-                return True
+                return True  # Not a Job Work MR — no restriction
 
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
             from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
@@ -275,11 +289,13 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
             )
             pr_ids = [row.prid for row in pr_links if row.prid]
             if not pr_ids:
-                return False
+                # No PRs linked at all — legacy MR, not applicable
+                return None
 
             plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
             if not plans:
-                return False
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
 
             for plan in plans:
                 if not plan.items:
