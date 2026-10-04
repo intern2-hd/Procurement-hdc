@@ -76,19 +76,29 @@ def sync_tally_data():
 
         # 1. Fetch data from Tally DB
         with engine.connect() as connection:
-            # Optimized aggregated query
             tally_query = text(
                 """
             SELECT
-                item AS sku,
+                sku,
                 godown,
                 SUM(quantity) AS closing_quantity
             FROM (
-                SELECT item, godown, COALESCE(opening_balance, 0) AS quantity FROM mst_opening_batch_allocation
+                -- 1. Compress Opening Balances first
+                SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
+                FROM mst_opening_batch_allocation
+                GROUP BY item, godown
+
                 UNION ALL
-                SELECT item, godown, COALESCE(quantity, 0) AS quantity FROM trn_batch
+
+                -- 2. Compress transaction movements first
+                SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
+                FROM trn_batch b
+                JOIN trn_voucher v ON b.guid = v.guid
+                WHERE v.is_inventory_voucher = 1
+                  AND v.is_order_voucher = 0
+                GROUP BY b.item, b.godown
             ) AS combined_inventory
-            GROUP BY item, godown
+            GROUP BY sku, godown
             HAVING SUM(quantity) != 0
             """
             )
