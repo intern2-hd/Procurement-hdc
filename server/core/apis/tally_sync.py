@@ -76,32 +76,46 @@ def sync_tally_data():
 
         # 1. Fetch data from Tally DB
         with engine.connect() as connection:
-            tally_query = text(
+            # Check if materialized view exists
+            view_exists = connection.execute(
+                text("SELECT to_regclass('mv_godown_inventory')")
+            ).scalar()
+
+            if view_exists:
+                # Instant O(1) fetch from Materialized View
+                tally_query = text(
+                    "SELECT sku, godown, closing_quantity FROM mv_godown_inventory"
+                )
+            else:
+                # Fallback to Optimized Aggregated Query
+                tally_query = text(
+                    """
+                SELECT
+                    sku,
+                    godown,
+                    SUM(quantity) AS closing_quantity
+                FROM (
+                    -- 1. Compress Opening Balances first
+                    SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
+                    FROM mst_opening_batch_allocation
+                    GROUP BY item, godown
+
+                    UNION ALL
+
+                    -- 2. Compress transaction movements first
+                    SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
+                    FROM trn_batch b
+                    JOIN trn_voucher v ON b.guid = v.guid
+                    WHERE v.is_inventory_voucher = 1
+                      AND v.is_order_voucher = 0
+                      AND v.voucher_type != 'Physical Stock'
+                    GROUP BY b.item, b.godown
+                ) AS combined_inventory
+                GROUP BY sku, godown
+                HAVING SUM(quantity) != 0
                 """
-            SELECT
-                sku,
-                godown,
-                SUM(quantity) AS closing_quantity
-            FROM (
-                -- 1. Compress Opening Balances first
-                SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
-                FROM mst_opening_batch_allocation
-                GROUP BY item, godown
+                )
 
-                UNION ALL
-
-                -- 2. Compress transaction movements first
-                SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
-                FROM trn_batch b
-                JOIN trn_voucher v ON b.guid = v.guid
-                WHERE v.is_inventory_voucher = 1
-                  AND v.is_order_voucher = 0
-                GROUP BY b.item, b.godown
-            ) AS combined_inventory
-            GROUP BY sku, godown
-            HAVING SUM(quantity) != 0
-            """
-            )
             tally_result = connection.execute(tally_query)
             tally_rows = tally_result.mappings().all()
 
