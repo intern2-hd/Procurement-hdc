@@ -226,6 +226,20 @@ export default function JobWorkPlanList({
                             PR #{plan.pr_id}
                           </Link>
                         )}
+
+                        {/* Step 3: Final Issued Badge */}
+                        {plan.all_items_final_issued && (
+                          <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                            Final Issued ✓
+                          </span>
+                        )}
+
+                        {/* PO Released Badge */}
+                        {plan.is_po_released && plan.po_number && (
+                          <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+                            PO #{plan.po_number}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-3 mt-1.5 text-[11px] font-medium text-slate-400 flex-wrap">

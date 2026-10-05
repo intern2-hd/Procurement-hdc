@@ -4,6 +4,7 @@ from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
+from core.libs import helpers
 
 from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem, JobWorkPlanStatusEnum
 
@@ -209,8 +210,16 @@ def create_job_work_plan(user_id, user_role):
             )
             db.session.add(item)
 
-        # If linked to a PR, ensure SkuPRBifurcation, JobWork remarks, and ExtraChargesBifurcation match plan details
+        # If linked to a PR, ensure PR location, SkuPRBifurcation, JobWork remarks, and ExtraChargesBifurcation match plan details
         if plan.pr_id:
+            try:
+                from core.models.procurement.pr import PR
+                pr_obj = PR.query.get(plan.pr_id)
+                if pr_obj and plan.location:
+                    pr_obj.location = plan.location
+            except Exception as ex:
+                print(f"Error updating PR location in create_job_work_plan: {ex}")
+
             try:
                 from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
                 from core.models.user.user import User as UserModel
@@ -1110,17 +1119,72 @@ def get_inward_flow(user_id, user_role, plan_id):
             return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
 
         gate_entries = []
+        po_identifiers = set()
+        po_drive_id = None
+        is_po_released = False
+        po_download_link = None
+        po_number = None
+        released_pos = []
+
         if plan.pr_id:
-            # Gate entries store PR id as string in po_number field
-            pr_id_str = str(plan.pr_id)
-            gate_entries = GateEntry.query.filter(
-                GateEntry.po_number == pr_id_str,
-            ).order_by(GateEntry.in_time.desc()).all()
+            po_identifiers.add(str(plan.pr_id))
+            try:
+                from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+                from core.models.procurement.mr import MR
+                from core.libs.azure_blob import get_sas_url
+
+                sku_prs = SkuPRBifurcation.query.filter_by(prid=plan.pr_id).all()
+                linked_mr_ids = list({sp.mrid for sp in sku_prs if sp.mrid})
+                if linked_mr_ids:
+                    mrs = MR.query.filter(MR.id.in_(linked_mr_ids)).all()
+                    for m in mrs:
+                        po_identifiers.add(str(m.id))
+                        if m.po_number and m.po_number.strip():
+                            po_identifiers.add(m.po_number.strip())
+                        if m.po_drive_id:
+                            sas_url = None
+                            try:
+                                sas_url = get_sas_url(m.po_drive_id)
+                            except Exception:
+                                pass
+                            released_pos.append({
+                                "mr_id": m.id,
+                                "po_number": m.po_number,
+                                "po_drive_id": m.po_drive_id,
+                                "po_download_link": sas_url,
+                            })
+                    if released_pos:
+                        is_po_released = True
+                        po_drive_id = released_pos[0]["po_drive_id"]
+                        po_download_link = released_pos[0]["po_download_link"]
+                        po_number = released_pos[0]["po_number"]
+                    elif mrs:
+                        po_number = mrs[0].po_number
+            except Exception as ex:
+                print(f"Error resolving PO numbers for plan #{plan.id}: {ex}")
+
+        if po_identifiers:
+            from sqlalchemy import or_, func
+
+            clean_identifiers = [p.strip() for p in po_identifiers if p and p.strip()]
+            gate_entries = (
+                GateEntry.query.filter(
+                    or_(
+                        func.trim(GateEntry.po_number).in_(clean_identifiers),
+                        func.lower(func.trim(GateEntry.po_number)).in_(
+                            [p.lower() for p in clean_identifiers]
+                        ),
+                    )
+                )
+                .order_by(GateEntry.in_time.desc())
+                .all()
+            )
 
         def _ser_ge(ge):
             return {
                 "id": ge.id,
                 "gate_entry_no": ge.gate_entry_no,
+                "po_number": ge.po_number,
                 "parcel_name": ge.parcel_name,
                 "vendor_name": ge.vendor_name,
                 "process_type": ge.process_type,
@@ -1157,10 +1221,264 @@ def get_inward_flow(user_id, user_role, plan_id):
                 "data": [_ser_ge(ge) for ge in gate_entries],
                 "total": len(gate_entries),
                 "pr_id": plan.pr_id,
+                "po_number": po_number,
+                "is_po_released": is_po_released,
+                "po_download_link": po_download_link,
+                "released_pos": released_pos,
                 "message": "Inward flow fetched successfully",
             },
             200,
         )
     except Exception as e:
         return HDCoError.server_error(error=e, rollback_db=False)
+
+
+# ─────────────────────────────────────────────────────────────
+#  GET /worker/job-work-plan/tally-issue-dashboard
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route(
+    "/tally-issue-dashboard", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def jobwork_tally_issue_dashboard(user_id, user_role):
+    """
+    Returns a component-centric view of all Job Work issued materials.
+    Groups components by (component_sku, tally_voucher_no).
+    """
+    try:
+        from sqlalchemy import or_
+        from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+        from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanStatusEnum
+        from core.models.product.product import Product
+        from core.models.user.user import User
+
+        req_user = User.query.get(user_id)
+        user_location = getattr(req_user, "location", "Ahmedabad")
+
+        if user_location == "Ahmedabad":
+            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.is_(None))
+        else:
+            loc_filter = JobWorkPlan.location == user_location
+
+        issues = (
+            db.session.query(JobWorkMaterialIssue, JobWorkPlan)
+            .join(JobWorkPlan, JobWorkPlan.id == JobWorkMaterialIssue.plan_id)
+            .filter(
+                loc_filter,
+                JobWorkPlan.status != JobWorkPlanStatusEnum.Cancelled,
+                or_(
+                    JobWorkMaterialIssue.issued_qty > 0,
+                    JobWorkMaterialIssue.extra_issued_qty > 0,
+                )
+            )
+            .all()
+        )
+
+        skus = list({issue.component_sku for issue, plan in issues if issue.component_sku})
+        products_map = {}
+        if skus:
+            prods = Product.query.filter(Product.sku.in_(skus)).all()
+            for p in prods:
+                if p.sku:
+                    products_map[p.sku.upper()] = p
+
+        component_map = {}
+        for issue, plan in issues:
+            total_issued = (issue.issued_qty or 0.0) + (issue.extra_issued_qty or 0.0)
+            if total_issued <= 0:
+                continue
+
+            sku_key = (issue.component_sku or "").strip()
+            prod = products_map.get(sku_key.upper())
+            voucher_no = issue.tally_voucher_no or ""
+
+            group_key = f"{sku_key}_{voucher_no}"
+            if group_key not in component_map:
+                component_map[group_key] = {
+                    "line_ids": [],
+                    "component_id": prod.id if prod else 0,
+                    "component_sku": sku_key,
+                    "component_name": prod.name if prod and prod.name else sku_key,
+                    "uom": prod.unit_of_measure if prod and prod.unit_of_measure else "Nos",
+                    "total_issued": 0.0,
+                    "tally_issue_voucher_no": issue.tally_voucher_no,
+                    "tally_return_voucher_no": None,
+                    "plan_names": [],
+                }
+
+            component_map[group_key]["line_ids"].append(issue.id)
+            component_map[group_key]["total_issued"] += total_issued
+            if plan.plan_name and plan.plan_name not in component_map[group_key]["plan_names"]:
+                component_map[group_key]["plan_names"].append(plan.plan_name)
+
+        result = list(component_map.values())
+        result.sort(key=lambda x: (1 if x["tally_issue_voucher_no"] else 0, x["component_name"] or ""))
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+# ─────────────────────────────────────────────────────────────
+#  GET /worker/job-work-plan/tally-return-dashboard
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route(
+    "/tally-return-dashboard", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def jobwork_tally_return_dashboard(user_id, user_role):
+    """
+    Returns a component-centric view of all Job Work returned materials.
+    Groups components by (component_sku, tally_return_voucher_no).
+    """
+    try:
+        from sqlalchemy import or_
+        from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+        from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanStatusEnum
+        from core.models.product.product import Product
+        from core.models.user.user import User
+
+        req_user = User.query.get(user_id)
+        user_location = getattr(req_user, "location", "Ahmedabad")
+
+        if user_location == "Ahmedabad":
+            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.is_(None))
+        else:
+            loc_filter = JobWorkPlan.location == user_location
+
+        issues = (
+            db.session.query(JobWorkMaterialIssue, JobWorkPlan)
+            .join(JobWorkPlan, JobWorkPlan.id == JobWorkMaterialIssue.plan_id)
+            .filter(
+                loc_filter,
+                JobWorkPlan.status != JobWorkPlanStatusEnum.Cancelled,
+                JobWorkMaterialIssue.returned_qty > 0,
+            )
+            .all()
+        )
+
+        skus = list({issue.component_sku for issue, plan in issues if issue.component_sku})
+        products_map = {}
+        if skus:
+            prods = Product.query.filter(Product.sku.in_(skus)).all()
+            for p in prods:
+                if p.sku:
+                    products_map[p.sku.upper()] = p
+
+        component_map = {}
+        for issue, plan in issues:
+            total_returned = issue.returned_qty or 0.0
+            if total_returned <= 0:
+                continue
+
+            sku_key = (issue.component_sku or "").strip()
+            prod = products_map.get(sku_key.upper())
+            voucher_no = issue.tally_return_voucher_no or ""
+
+            group_key = f"{sku_key}_{voucher_no}"
+            if group_key not in component_map:
+                component_map[group_key] = {
+                    "line_ids": [],
+                    "component_id": prod.id if prod else 0,
+                    "component_sku": sku_key,
+                    "component_name": prod.name if prod and prod.name else sku_key,
+                    "uom": prod.unit_of_measure if prod and prod.unit_of_measure else "Nos",
+                    "total_returned": 0.0,
+                    "tally_issue_voucher_no": None,
+                    "tally_return_voucher_no": issue.tally_return_voucher_no,
+                    "plan_names": [],
+                }
+
+            component_map[group_key]["line_ids"].append(issue.id)
+            component_map[group_key]["total_returned"] += total_returned
+            if plan.plan_name and plan.plan_name not in component_map[group_key]["plan_names"]:
+                component_map[group_key]["plan_names"].append(plan.plan_name)
+
+        result = list(component_map.values())
+        result.sort(key=lambda x: (1 if x["tally_return_voucher_no"] else 0, x["component_name"] or ""))
+
+        return APIResponse.respond(result, 200)
+    except Exception as e:
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
+
+# ─────────────────────────────────────────────────────────────
+#  PATCH /worker/job-work-plan/save-tally-voucher
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route(
+    "/save-tally-voucher", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def save_job_work_tally_voucher(user_id, user_role):
+    """
+    Save a Tally voucher number for one or more JobWorkMaterialIssue records.
+    Body: { line_id (optional), line_ids (optional list), voucher_no, voucher_type: 'issue' | 'return' }
+    Returns 409 if the voucher number is already set (prevents duplicates).
+    """
+    try:
+        from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+
+        data = request.get_json(force=True) or {}
+        line_ids = data.get("line_ids", [])
+        single_line_id = data.get("line_id")
+        if single_line_id and single_line_id not in line_ids:
+            line_ids.append(single_line_id)
+
+        voucher_no = (data.get("voucher_no") or "").strip()
+        voucher_type = data.get("voucher_type")  # 'issue' or 'return'
+
+        if not line_ids or not voucher_no or voucher_type not in ("issue", "return"):
+            return APIResponse.respond(
+                {"error": "line_id(s), voucher_no, and voucher_type ('issue' or 'return') are required"},
+                400,
+            )
+
+        now = helpers.get_ist_now()
+
+        for lid in line_ids:
+            issue = db.session.get(JobWorkMaterialIssue, lid)
+            if not issue:
+                continue
+
+            if voucher_type == "issue":
+                if issue.tally_voucher_no and issue.tally_voucher_no != voucher_no:
+                    return APIResponse.respond(
+                        {
+                            "error": "Duplicate entry prevented",
+                            "message": f"Issue record {lid} already has Tally Issue Voucher: {issue.tally_voucher_no}",
+                            "existing_voucher": issue.tally_voucher_no,
+                        },
+                        409,
+                    )
+                issue.tally_voucher_no = voucher_no
+                issue.updated_at = now
+
+            elif voucher_type == "return":
+                if issue.tally_return_voucher_no and issue.tally_return_voucher_no != voucher_no:
+                    return APIResponse.respond(
+                        {
+                            "error": "Duplicate entry prevented",
+                            "message": f"Issue record {lid} already has Tally Return Voucher: {issue.tally_return_voucher_no}",
+                            "existing_voucher": issue.tally_return_voucher_no,
+                        },
+                        409,
+                    )
+                issue.tally_return_voucher_no = voucher_no
+                issue.updated_at = now
+
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": f"Tally {voucher_type} voucher saved successfully", "voucher_no": voucher_no},
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        import traceback; traceback.print_exc()
+        return HDCoError.server_error(error=str(e))
+
 

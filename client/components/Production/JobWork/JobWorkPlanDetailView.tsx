@@ -441,13 +441,19 @@ function MaterialIssueAllocator({
                 <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black">
                   PR #{plan.pr_id} MATCHED
                 </Badge>
+                {inwardGateEntries[0]?.po_number && (
+                  <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black">
+                    PO #{inwardGateEntries[0].po_number}
+                  </Badge>
+                )}
                 <Badge className="bg-indigo-100 text-indigo-800 border-indigo-200 text-[10px] font-bold">
                   {inwardGateEntries.length} Gate Entry Record(s)
                 </Badge>
               </div>
               <p className="text-xs text-slate-700 font-medium mt-1">
                 Gate Entry <strong>{inwardGateEntries[0]?.gate_entry_no}</strong> (
-                {inwardGateEntries[0]?.vendor_name || "Vendor"}) has arrived with finished goods. Click below to view the PR → Inward tracking flow or collect goods.
+                {inwardGateEntries[0]?.vendor_name || "Vendor"})
+                {inwardGateEntries[0]?.po_number ? ` for PO #${inwardGateEntries[0].po_number}` : ""} has arrived with finished goods. Click below to view the PR → Inward tracking flow or collect goods.
               </p>
             </div>
           </div>
@@ -1083,14 +1089,55 @@ function InwardFlowDashboard({
   const ge = activeGateEntry;
   const isPrCreated = true;
   const isPrApproved = Boolean(plan.is_pr_approved);
-  const isMaterialIssued = true; // Material issue records exist
+
+  // STEP 3: Raw Material Outward - completed ONLY when all items are Final Issued
+  const isFinalIssued = Boolean(
+    plan.all_items_final_issued ||
+    (plan.items &&
+      plan.items.length > 0 &&
+      plan.items.every(
+        (it) =>
+          it.material_issue_status === "Final Issued" ||
+          (it as any).material_issue_status === "Final_Issued"
+      ))
+  );
+
+  // PO Released Status
+  const isPoReleased = Boolean(
+    plan.is_po_released ||
+    plan.po_drive_id ||
+    (plan.released_pos && plan.released_pos.length > 0)
+  );
+  const poNumber =
+    plan.po_number ||
+    (plan.released_pos && plan.released_pos[0]?.po_number) ||
+    ge?.po_number ||
+    null;
+
+  // Gate Entry for PO Added & Inwarded
   const isGateArrived = Boolean(ge && ge.gate_entry_no);
-  const isOwnerReceived = Boolean(ge && (ge.is_received_by_owner || ge.is_received_by_owner_at));
-  const isPhysicalInvoiceChecked = Boolean(ge && (ge.is_physical_invoice_checked || ge.physical_invoice_checked_at));
+  const isInwarded = Boolean(
+    ge &&
+      (ge.is_received_by_owner ||
+        ge.is_received_by_owner_at ||
+        ge.is_physical_invoice_checked ||
+        ge.grn_number ||
+        ge.status === "closed" ||
+        ge.status === "grn_done" ||
+        ge.status === "pending_grn")
+  );
+  const isOwnerReceived = Boolean(
+    ge && (ge.is_received_by_owner || ge.is_received_by_owner_at)
+  );
+  const isPhysicalInvoiceChecked = Boolean(
+    ge && (ge.is_physical_invoice_checked || ge.physical_invoice_checked_at)
+  );
   const isQcPassed = Boolean(ge && ge.qc_completed);
   const isQcPending = Boolean(ge && ge.is_qc_required && !ge.qc_completed);
   const isGrnCreated = Boolean(ge && (ge.grn_number || ge.grn_done_at));
-  const isPurchaseBooked = Boolean(ge && (ge.purchase_booking_number || ge.purchase_booking_done_at));
+  const isPurchaseBooked = Boolean(
+    ge && (ge.purchase_booking_number || ge.purchase_booking_done_at)
+  );
   const isClosed = Boolean(ge && (ge.closed_at || ge.status === "closed"));
 
   const allStages = [
@@ -1118,49 +1165,70 @@ function InwardFlowDashboard({
     },
     {
       id: 3,
-      phase: "Phase 1: Planning",
-      title: "Raw Material Outward",
-      description: "BOM raw materials allocated and issued with outward Tally voucher",
-      isDone: isMaterialIssued,
-      isActive: isPrApproved && !isGateArrived,
+      phase: "Phase 2: Material Issue",
+      title: "Raw Material Outward (Step 3)",
+      description: isFinalIssued
+        ? "All BOM raw materials Final Issued ✓ with outward Tally voucher"
+        : "Raw material issue in progress (Step 3 completes only when all SKUs are Final Issued)",
+      isDone: isFinalIssued,
+      isActive: isPrApproved && !isFinalIssued,
       icon: Boxes,
+      timestamp: isFinalIssued ? "Final Issued ✓" : undefined,
     },
     {
       id: 4,
-      phase: "Phase 2: Subcontracting",
-      title: "Vendor Processing",
-      description: `Job work active at ${vendorList.join(", ") || "vendor workshop"}`,
-      isDone: isGateArrived,
-      isActive: isPrApproved && !isGateArrived,
-      icon: Building,
+      phase: "Phase 3: Procurement & PO",
+      title: "Purchase Order (PO) Released",
+      description: isPoReleased
+        ? (poNumber
+            ? `Purchase Order #${poNumber} released and dispatched to vendor`
+            : "Purchase Order released and uploaded")
+        : "Awaiting PO upload & release for subcontracting PR",
+      isDone: isPoReleased,
+      isActive: isFinalIssued && !isPoReleased,
+      icon: FileCheck,
+      timestamp: isPoReleased ? (poNumber ? `PO #${poNumber}` : "Released") : undefined,
     },
     {
       id: 5,
-      phase: "Phase 3: Gate Inward",
-      title: "Security Gate Entry",
-      description: ge
-        ? `Arrived at Gate: #${ge.gate_entry_no} (${ge.no_of_packets ?? 0} Packets, Bill: ${ge.bill_no || "—"})`
-        : "Awaiting physical arrival at warehouse gate",
+      phase: "Phase 3: Procurement & PO",
+      title: "Vendor Subcontracting Active",
+      description: isGateArrived
+        ? "Goods finished and delivered by vendor to warehouse entrance"
+        : `Job work processing at ${vendorList.join(", ") || "vendor workshop"}`,
       isDone: isGateArrived,
-      isActive: isGateArrived && !isOwnerReceived,
+      isActive: isPoReleased && !isGateArrived,
+      icon: Building,
+    },
+    {
+      id: 6,
+      phase: "Phase 4: Gate Inward",
+      title: "Gate Entry for PO Added",
+      description: isGateArrived
+        ? `Gate Entry #${ge?.gate_entry_no} added for PO #${ge?.po_number || poNumber || "—"} (${ge?.no_of_packets ?? 0} Packets, Bill: ${ge?.bill_no || "—"})`
+        : `Awaiting security gate entry log at factory entrance for PO ${poNumber ? `#${poNumber}` : ""}`,
+      isDone: isGateArrived,
+      isActive: isPoReleased && !isGateArrived,
       icon: Truck,
       timestamp: ge?.in_time,
     },
     {
-      id: 6,
-      phase: "Phase 3: Gate Inward",
-      title: "Department Parcel Receipt",
-      description: isOwnerReceived
-        ? "Department owner verified and claimed the parcel"
-        : "Pending parcel claim / identification",
-      isDone: isOwnerReceived,
-      isActive: isGateArrived && !isOwnerReceived,
+      id: 7,
+      phase: "Phase 4: Gate Inward",
+      title: "Gate Entry Inwarded & Claimed",
+      description: isInwarded
+        ? `Gate Entry #${ge?.gate_entry_no} inwarded & received by department owner`
+        : isGateArrived
+        ? "Goods received at gate, awaiting department owner inward verification"
+        : "Pending gate arrival",
+      isDone: isInwarded,
+      isActive: isGateArrived && !isInwarded,
       icon: PackageCheck,
       timestamp: ge?.is_received_by_owner_at,
     },
     {
-      id: 7,
-      phase: "Phase 3: Gate Inward",
+      id: 8,
+      phase: "Phase 4: Gate Inward",
       title: "Physical Invoice & Challan Check",
       description: isPhysicalInvoiceChecked
         ? "Physical invoice verified against delivery challan"
@@ -1173,8 +1241,8 @@ function InwardFlowDashboard({
       timestamp: ge?.physical_invoice_checked_at || ge?.challan_uploaded_at,
     },
     {
-      id: 8,
-      phase: "Phase 4: Quality & GRN",
+      id: 9,
+      phase: "Phase 5: Quality & GRN",
       title: "QC Inspection",
       description: isQcPassed
         ? "Quality Control inspection passed ✓"
@@ -1188,8 +1256,8 @@ function InwardFlowDashboard({
       icon: CheckCircle2,
     },
     {
-      id: 9,
-      phase: "Phase 4: Quality & GRN",
+      id: 10,
+      phase: "Phase 5: Quality & GRN",
       title: "Goods Receipt Note (GRN)",
       description: isGrnCreated
         ? `GRN Created: #${ge?.grn_number || "Verified"} (Qty: ${ge?.total_grn_qty ? fmtQty(ge.total_grn_qty) : "Full"})`
@@ -1200,28 +1268,18 @@ function InwardFlowDashboard({
       timestamp: ge?.grn_done_at,
     },
     {
-      id: 10,
-      phase: "Phase 5: Accounting & Closure",
-      title: "Tally Purchase Booking",
-      description: isPurchaseBooked
-        ? `Purchase voucher booked in Tally: #${ge?.purchase_booking_number || "Completed"}`
-        : "Pending commercial invoice booking in Tally",
-      isDone: isPurchaseBooked,
-      isActive: isGrnCreated && !isPurchaseBooked,
-      icon: Receipt,
-      timestamp: ge?.purchase_booking_done_at || ge?.invoice_received_at,
-    },
-    {
       id: 11,
-      phase: "Phase 5: Accounting & Closure",
+      phase: "Phase 6: Accounting & Closure",
       title: "Inward Completed & Closed",
       description: isClosed
-        ? "Gate entry closed and inventory officially updated"
+        ? `Gate entry closed and purchase booked in Tally #${ge?.purchase_booking_number || "Completed"}`
+        : isPurchaseBooked
+        ? `Purchase voucher booked in Tally #${ge?.purchase_booking_number || "Completed"}`
         : "Inward pipeline in progress",
       isDone: isClosed,
-      isActive: isPurchaseBooked && !isClosed,
+      isActive: isGrnCreated && !isClosed,
       icon: CheckCircle,
-      timestamp: ge?.closed_at,
+      timestamp: ge?.closed_at || ge?.purchase_booking_done_at,
     },
   ];
 
@@ -1278,7 +1336,7 @@ function InwardFlowDashboard({
 
         {/* ── High-Level 5 Phase Progress Bar ───────────────── */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          {/* Phase 1 */}
+          {/* Phase 1: Planning & PR */}
           <div
             className={cn(
               "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
@@ -1304,38 +1362,42 @@ function InwardFlowDashboard({
             </p>
           </div>
 
-          {/* Phase 2 */}
+          {/* Phase 2: Raw Material Outward (Step 3) */}
           <div
             className={cn(
               "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
-              isGateArrived
+              isFinalIssued
                 ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                : "bg-indigo-50/80 border-indigo-200 text-indigo-950"
+                : isPrApproved
+                ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
             )}
           >
             <div className="flex items-center justify-between">
               <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
-                Phase 2
+                Step 3
               </span>
-              {isGateArrived ? (
+              {isFinalIssued ? (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : isPrApproved ? (
+                <Clock className="w-3.5 h-3.5 text-amber-600 animate-spin" />
               ) : (
-                <Clock className="w-3.5 h-3.5 text-indigo-600 animate-spin" />
+                <Boxes className="w-3.5 h-3.5 text-slate-400" />
               )}
             </div>
-            <p className="text-xs font-black uppercase tracking-tight">Vendor Processing</p>
+            <p className="text-xs font-black uppercase tracking-tight">Material Outward</p>
             <p className="text-[10px] font-medium text-slate-600">
-              {isGateArrived ? "Goods Dispatched ✓" : "In Production at Vendor"}
+              {isFinalIssued ? "Final Issued ✓" : "Issue In Progress"}
             </p>
           </div>
 
-          {/* Phase 3 */}
+          {/* Phase 3: PO Released */}
           <div
             className={cn(
               "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
-              isPhysicalInvoiceChecked
+              isPoReleased
                 ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                : isGateArrived
+                : isFinalIssued
                 ? "bg-amber-50/80 border-amber-200 text-amber-950"
                 : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
             )}
@@ -1344,7 +1406,38 @@ function InwardFlowDashboard({
               <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
                 Phase 3
               </span>
-              {isPhysicalInvoiceChecked ? (
+              {isPoReleased ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <FileCheck className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </div>
+            <p className="text-xs font-black uppercase tracking-tight">PO Released Status</p>
+            <p className="text-[10px] font-medium text-slate-600">
+              {isPoReleased
+                ? poNumber
+                  ? `PO #${poNumber} Released ✓`
+                  : "PO Released ✓"
+                : "Awaiting PO Release"}
+            </p>
+          </div>
+
+          {/* Phase 4: Gate Entry for PO Inward */}
+          <div
+            className={cn(
+              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
+              isInwarded
+                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : isGateArrived
+                ? "bg-amber-50/80 border-amber-200 text-amber-950"
+                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
+                Phase 4
+              </span>
+              {isInwarded ? (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               ) : isGateArrived ? (
                 <Truck className="w-3.5 h-3.5 text-amber-600 animate-pulse" />
@@ -1354,57 +1447,26 @@ function InwardFlowDashboard({
             </div>
             <p className="text-xs font-black uppercase tracking-tight">Gate Entry Inward</p>
             <p className="text-[10px] font-medium text-slate-600">
-              {isPhysicalInvoiceChecked
+              {isInwarded
                 ? "Inward Verified ✓"
                 : isGateArrived
                 ? `Gate #${ge?.gate_entry_no} Logged`
+                : poNumber
+                ? `Awaiting PO #${poNumber} Gate`
                 : "Awaiting Gate Arrival"}
             </p>
           </div>
 
-          {/* Phase 4 */}
-          <div
-            className={cn(
-              "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
-              isGrnCreated
-                ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                : isQcPassed
-                ? "bg-amber-50/80 border-amber-200 text-amber-950"
-                : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
-            )}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-[9px] font-black uppercase tracking-wider text-slate-500">
-                Phase 4
-              </span>
-              {isGrnCreated ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              ) : isQcPassed ? (
-                <CheckCircle2 className="w-3.5 h-3.5 text-amber-600" />
-              ) : (
-                <Clock className="w-3.5 h-3.5 text-slate-400" />
-              )}
-            </div>
-            <p className="text-xs font-black uppercase tracking-tight">QC &amp; GRN Intake</p>
-            <p className="text-[10px] font-medium text-slate-600">
-              {isGrnCreated
-                ? "GRN Verified ✓"
-                : isQcPassed
-                ? "QC Passed (GRN Pending)"
-                : isGateArrived
-                ? "QC Inspection Pending"
-                : "Pending Inward"}
-            </p>
-          </div>
-
-          {/* Phase 5 */}
+          {/* Phase 5: QC, GRN & Closure */}
           <div
             className={cn(
               "rounded-2xl p-3.5 border transition-all space-y-1 relative overflow-hidden",
               isClosed
                 ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
-                : isPurchaseBooked
+                : isGrnCreated
                 ? "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+                : isQcPassed
+                ? "bg-amber-50/80 border-amber-200 text-amber-950"
                 : "bg-slate-50 border-slate-200 opacity-70 text-slate-600"
             )}
           >
@@ -1414,8 +1476,8 @@ function InwardFlowDashboard({
               </span>
               {isClosed ? (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-              ) : isPurchaseBooked ? (
-                <Receipt className="w-3.5 h-3.5 text-emerald-600" />
+              ) : isGrnCreated ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
               ) : (
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
               )}
@@ -1426,7 +1488,9 @@ function InwardFlowDashboard({
                 ? "Fully Closed ✓"
                 : isPurchaseBooked
                 ? "Tally Booked ✓"
-                : "Pending Accounting"}
+                : isGrnCreated
+                ? "GRN Verified ✓"
+                : "Pending Intake"}
             </p>
           </div>
         </div>
@@ -1589,6 +1653,31 @@ function InwardFlowDashboard({
               <div className="space-y-3 text-xs">
                 <div className="flex justify-between py-1.5 border-b border-slate-50">
                   <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Linked PO Number
+                  </span>
+                  <span className="font-black text-indigo-700 text-right">
+                    {ge.po_number || poNumber || "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
+                    Inward Status
+                  </span>
+                  <span
+                    className={cn(
+                      "font-black text-right",
+                      isInwarded ? "text-emerald-600" : "text-amber-600"
+                    )}
+                  >
+                    {isInwarded
+                      ? "Gate Entry Inwarded ✓"
+                      : "Pending Inward Verification"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between py-1.5 border-b border-slate-50">
+                  <span className="text-slate-400 font-bold uppercase text-[10px]">
                     Vendor Name
                   </span>
                   <span className="font-bold text-slate-800 text-right">
@@ -1702,11 +1791,19 @@ function InwardFlowDashboard({
                 <Clock className="w-6 h-6 animate-spin" />
               </div>
               <h4 className="text-sm font-black uppercase text-slate-800">
-                Awaiting Gate Inward
+                {isPoReleased ? "Awaiting Gate Entry for PO" : "Awaiting PO Release & Gate Inward"}
               </h4>
               <p className="text-xs text-slate-500">
-                No gate entry matching PR #{plan.pr_id} has arrived at the factory entrance yet. When received, the security gate log and QC details will populate here automatically.
+                {isPoReleased
+                  ? `PO #${poNumber || "Released"} is released. No gate entry matching PO #${poNumber || plan.pr_id} has arrived at the factory entrance yet. When received, the security gate log and QC details will populate here automatically.`
+                  : `PR #${plan.pr_id} is awaiting PO release. Once materials are Final Issued (Step 3) and PO is released, vendor delivery to factory gate will be tracked here.`}
               </p>
+              {isPoReleased && (
+                <div className="inline-flex items-center gap-1.5 bg-indigo-50 border border-indigo-200 text-indigo-700 text-xs font-bold px-3 py-1 rounded-full mt-2">
+                  <FileCheck className="w-3.5 h-3.5" />
+                  <span>PO #{poNumber || "Released"} Released ✓</span>
+                </div>
+              )}
             </div>
           )}
 

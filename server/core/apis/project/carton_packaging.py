@@ -174,14 +174,15 @@ def _items_for_amazon(ticket_id: int) -> list:
     from core.models.Project.Amazon_file import AmazonFBAFile, AmazonFBAFileItem
     from sqlalchemy.orm import joinedload as jl
 
-    file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
-    if not file_record:
+    file_records = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).all()
+    if not file_records:
         return []
 
+    file_ids = [f.id for f in file_records]
     items = (
         AmazonFBAFileItem.query
         .options(jl(AmazonFBAFileItem.product))
-        .filter_by(file_id=file_record.id)
+        .filter(AmazonFBAFileItem.file_id.in_(file_ids))
         .all()
     )
 
