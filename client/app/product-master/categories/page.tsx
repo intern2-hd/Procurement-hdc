@@ -33,15 +33,24 @@ import {
 } from "@tanstack/react-table";
 import { ProductCategoriesService } from "@/middleware";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 export default function CategoriesPage() {
   const [categories, setCategories] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [filterType, setFilterType] = useState<string>("All");
 
   // ────────────────────────── Dialog state ──────────────────────────
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
   const [categoryCode, setCategoryCode] = useState("");
+  const [categoryType, setCategoryType] = useState("finished_goods");
   const [threeLetterCode, setThreeLetterCode] = useState("");
   const [categoryDescription, setCategoryDescription] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -76,6 +85,7 @@ export default function CategoriesPage() {
   const openEditDialog = (category: any) => {
     setEditingCategory(category);
     setCategoryCode(category.code);
+    setCategoryType(category.type || "finished_goods");
     setThreeLetterCode(category.three_letter_code || "");
     setCategoryDescription(category.description || "");
     setDialogOpen(true);
@@ -93,11 +103,13 @@ export default function CategoriesPage() {
           categoryCode,
           categoryDescription,
           threeLetterCode,
+          categoryType,
         );
         toast.success("Category updated successfully");
       } else {
         await ProductCategoriesService.postProductCategoryCreate({
           code: categoryCode,
+          type: categoryType,
           description: categoryDescription,
           three_letter_code: threeLetterCode,
         });
@@ -107,6 +119,7 @@ export default function CategoriesPage() {
       setDialogOpen(false);
       setEditingCategory(null);
       setCategoryCode("");
+      setCategoryType("finished_goods");
       setThreeLetterCode("");
       setCategoryDescription("");
       await loadCategories();
@@ -139,15 +152,22 @@ export default function CategoriesPage() {
 
   // ────────────────────────── Filtering ──────────────────────────────
   const filteredCategories = useMemo(() => {
+    let filtered = categories;
+    if (filterType !== "All") {
+      filtered = filtered.filter((cat) => cat.type === filterType);
+    }
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return categories;
-    return categories.filter((cat) => cat.code?.toLowerCase().includes(term));
-  }, [categories, searchTerm]);
+    if (term) {
+      filtered = filtered.filter((cat) => cat.code?.toLowerCase().includes(term));
+    }
+    return filtered;
+  }, [categories, searchTerm, filterType]);
   // ───────────────────────────────────────────────────────────────────
 
   const columns: ColumnDef<any>[] = [
     { accessorKey: "id", header: "No.", cell: ({ row }) => row.getValue("id") },
     { accessorKey: "code", header: "Category Code" },
+    { accessorKey: "type", header: "Category Type" },
     { accessorKey: "three_letter_code", header: "3-Letter Code" },
     {
       accessorKey: "description",
@@ -190,11 +210,25 @@ export default function CategoriesPage() {
       <main className="container flex-1 py-8">
         {/* ───────── Heading & Create ───────── */}
         <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Product Categories</h1>
+          <div className="flex items-center gap-4">
+            <h1 className="text-2xl font-bold">Product Categories</h1>
+            <Select value={filterType} onValueChange={setFilterType}>
+              <SelectTrigger className="w-[180px]">
+                <SelectValue placeholder="Filter by Type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="All">All Types</SelectItem>
+                <SelectItem value="finished_goods">Finished Goods</SelectItem>
+                <SelectItem value="packaging">Packaging</SelectItem>
+                <SelectItem value="semi_finished">Semi Finished(WIP)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Button
             onClick={() => {
               setEditingCategory(null);
               setCategoryCode("");
+              setCategoryType("finished_goods");
               setThreeLetterCode("");
               setCategoryDescription("");
               setDialogOpen(true);
@@ -225,6 +259,23 @@ export default function CategoriesPage() {
                   onChange={(e) => setCategoryCode(e.target.value)}
                   className="col-span-3"
                 />
+              </div>
+              <div className="grid grid-cols-4 items-center gap-4">
+                <Label htmlFor="category-type" className="text-right">
+                  Type
+                </Label>
+                <Select value={categoryType} onValueChange={setCategoryType}>
+                  <SelectTrigger className="col-span-3">
+                    <SelectValue placeholder="Select Type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="finished_goods">Finished Goods</SelectItem>
+                    <SelectItem value="packaging">Packaging</SelectItem>
+                    <SelectItem value="semi_finished">
+                      Semi Finished(WIP)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid grid-cols-4 items-center gap-4">
                 <Label htmlFor="three-letter-code" className="text-right">

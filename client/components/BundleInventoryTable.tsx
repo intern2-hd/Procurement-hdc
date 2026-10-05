@@ -56,11 +56,11 @@ const BundleInventoryTable: React.FC = () => {
         const [bundleResult, stockSyncResult, tallySyncResult] = await Promise.all([
           DashboardService.getBundleInventory(),
           OrderSkuService.getLastStockUploadTime(),
-          InventoryService.getLastUploadTime(),
+          OrderSkuService.getLastTallySyncTime(),
         ]);
         setBundleData(bundleResult);
         setLastStockSyncTime(stockSyncResult.last_stock_upload_time);
-        setLastTallySyncTime(tallySyncResult.last_upload_time);
+        setLastTallySyncTime(tallySyncResult.last_sync_time);
       } catch (error) {
         console.error("Failed to fetch bundle inventory data:", error);
         setBundleData([]);
