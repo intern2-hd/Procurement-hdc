@@ -521,6 +521,11 @@ function TypeProductsView({
       return;
     }
 
+    if (field === "type") {
+      setFormState((p: any) => ({ ...p, type: value, category: null, sku: "" }));
+      return;
+    }
+
     if (field === "procurement_type_ids") {
       const selectedIds = value as number[];
       const procs = procurementTypes.filter((t) => selectedIds.includes(t.id));
@@ -546,9 +551,9 @@ function TypeProductsView({
     setFormState((p: any) => ({ ...p, [field]: v }));
   };
 
-  // Auto-fetch SKU when category, kid or size changes (only for finished goods)
+  // Auto-fetch SKU when category, kid or size changes (for finished goods and packaging)
   useEffect(() => {
-    if (formState.type !== "finished_goods") {
+    if (formState.type !== "finished_goods" && formState.type !== "packaging") {
       return;
     }
     if (!formState.category || !mainType?.id || mainType.id === -1) {
@@ -969,10 +974,21 @@ function TypeProductsView({
                 placeholder="Filter Categories"
                 options={[
                   { label: "No Category", value: "-1" },
-                  ...categories.map((c) => ({
-                    label: c.name || c.code || "Unnamed Category",
-                    value: String(c.id),
-                  })),
+                  ...categories
+                    .filter((c: any) => {
+                      if (selectedProductType === "Packaging")
+                        return c.type === "packaging";
+                      if (
+                        selectedProductType === "Finished Goods" ||
+                        selectedProductType === "Semi Finished"
+                      )
+                        return c.type === "finished_goods" || !c.type;
+                      return true;
+                    })
+                    .map((c: any) => ({
+                      label: c.name || c.code || "Unnamed Category",
+                      value: String(c.id),
+                    })),
                 ]}
                 selected={[
                   ...(selectedCategoryIds.includes(-1)

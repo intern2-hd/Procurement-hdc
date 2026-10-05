@@ -2184,10 +2184,16 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                 <Label className="font-semibold">Category:</Label>
                 {isEditing ? (
                   <Combobox
-                    options={categories.map((cat: any) => ({
-                      label: cat.code,
-                      value: String(cat.id),
-                    }))}
+                    options={categories
+                      .filter((cat: any) =>
+                        formState.type?.toLowerCase() === "packaging"
+                          ? cat.type === "packaging"
+                          : cat.type === "finished_goods" || !cat.type,
+                      )
+                      .map((cat: any) => ({
+                        label: cat.code,
+                        value: String(cat.id),
+                      }))}
                     value={
                       formState.category ? String(formState.category) : undefined
                     }

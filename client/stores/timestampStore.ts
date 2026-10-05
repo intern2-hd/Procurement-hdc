@@ -6,6 +6,9 @@ import { OrderSkuService } from "@/middleware/services/project-house/pendencySer
 
 type TimestampStore = {
   inventoryTime: string | null;
+  tallySyncTime: string | null;
+  tallyConnectorSyncTime: string | null;
+  tallyConnectorSyncStatus: string | null;
   poTime: string | null;
   vinculumTime: string | null;
   pendencyTime: string | null;
@@ -18,6 +21,9 @@ const useTimestampStore = create<TimestampStore>()(
   persist(
     (set, get) => ({
       inventoryTime: null,
+      tallySyncTime: null,
+      tallyConnectorSyncTime: null,
+      tallyConnectorSyncStatus: null,
       poTime: null,
       vinculumTime: null,
       pendencyTime: null,
@@ -32,17 +38,26 @@ const useTimestampStore = create<TimestampStore>()(
         if (force || isStale) {
           try {
             let hasError = false;
-            
-            const wrap = <T>(promise: Promise<T>, fallback: T) => 
+
+            const wrap = <T>(promise: Promise<T>, fallback: T) =>
               promise.catch((err) => {
                 hasError = true;
                 return fallback;
               });
 
-            const [inv, po, vinc, pend] = await Promise.all([
-              wrap(InventoryService.getLastUploadTime(), { last_upload_time: null }),
-              wrap(OpenPurchaseOrderService.getLastUploadTime(), { last_upload_time: null }),
-              wrap(OrderSkuService.getLastStockUploadTime(), { last_stock_upload_time: null }),
+            const [inv, tally, po, vinc, pend] = await Promise.all([
+              wrap(InventoryService.getLastUploadTime(), {
+                last_upload_time: null,
+              }),
+              wrap(OrderSkuService.getLastTallySyncTime(), {
+                last_sync_time: null,
+              }),
+              wrap(OpenPurchaseOrderService.getLastUploadTime(), {
+                last_upload_time: null,
+              }),
+              wrap(OrderSkuService.getLastStockUploadTime(), {
+                last_stock_upload_time: null,
+              }),
               wrap(OrderSkuService.getLastUploadTime(), { last_upload_time: null }),
             ]);
 
@@ -54,6 +69,9 @@ const useTimestampStore = create<TimestampStore>()(
 
             set({
               inventoryTime: inv?.last_upload_time || null,
+              tallySyncTime: tally?.last_sync_time || null,
+              tallyConnectorSyncTime: tally?.tally_connector_sync_time || null,
+              tallyConnectorSyncStatus: tally?.tally_connector_sync_status || null,
               poTime: po?.last_upload_time || null,
               vinculumTime: vinc?.last_stock_upload_time || null,
               pendencyTime: pend?.last_upload_time || null,
@@ -71,6 +89,9 @@ const useTimestampStore = create<TimestampStore>()(
       invalidateCache: () => {
         set({
           inventoryTime: null,
+          tallySyncTime: null,
+          tallyConnectorSyncTime: null,
+          tallyConnectorSyncStatus: null,
           poTime: null,
           vinculumTime: null,
           pendencyTime: null,

@@ -144,6 +144,7 @@ def get_next_sku(user_id, user_role):
         from core.models.product.category_sequence import CategorySequence
         from core.models.product.category.category import productCategory
         from core.models.product.size import Size
+        from core.models.product.product import TypeEnum
 
         main_type = MainProductType.get_by_id(main_type_id)
         category = productCategory.get_by_id(category_id)
@@ -154,7 +155,18 @@ def get_next_sku(user_id, user_role):
         if not category:
             return APIResponse.respond({"message": "Category not found"}, 404)
 
-        next_seq = CategorySequence.get_next_sequence_number(category_id, main_type_id)
+        # For packaging, all main types share the same sequence (Commercial)
+        seq_main_type_id = main_type_id
+        if category.type == TypeEnum.packaging:
+            commercial_type = MainProductType.query.filter(
+                db.func.lower(MainProductType.name) == "commercial"
+            ).first()
+            if commercial_type:
+                seq_main_type_id = commercial_type.id
+
+        next_seq = CategorySequence.get_next_sequence_number(
+            category_id, seq_main_type_id
+        )
         prefix = main_type.prefix_code or ""
         cat_code = category.three_letter_code or (
             category.code[:3].upper() if category.code else "XXX"
@@ -170,7 +182,12 @@ def get_next_sku(user_id, user_role):
         hyphen = "-" if main_type.requires_hyphen else ""
 
         # Format: [MainTypePrefix][CategoryCode][Kid][Size]-[Sequence]
-        suggested_sku = f"{prefix}{cat_code}{kid_code}{size_code}{hyphen}{next_seq:04d}"
+        if category.type == TypeEnum.packaging:
+            suggested_sku = f"P{cat_code}{next_seq:04d}"
+        else:
+            suggested_sku = (
+                f"{prefix}{cat_code}{kid_code}{size_code}{hyphen}{next_seq:04d}"
+            )
 
         return APIResponse.respond(
             {
