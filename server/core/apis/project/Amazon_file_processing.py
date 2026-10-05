@@ -171,6 +171,65 @@ def upload_amazon_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+def serialize_amazon_file(file_record, ticket=None):
+    if not ticket:
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(file_record.ticket_id)
+
+    items = AmazonFBAFileItem.query.filter_by(file_id=file_record.id).all()
+
+    return {
+        "file_id": file_record.id,
+        "ticket_id": file_record.ticket_id,
+        "ticket_status": ticket.status if ticket else None,
+        "file_url": get_sas_url(file_record.file_path),
+        "original_filename": file_record.original_filename,
+        "fba_shipment_id": file_record.fba_shipment_id,
+        "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
+        "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
+        "generated_excel_filename": file_record.generated_excel_filename,
+        "generated_excel_url": get_sas_url(file_record.generated_excel_url),
+        "fba_box_pdf_filename": file_record.fba_box_pdf_filename,
+        "fba_box_pdf_url": get_sas_url(file_record.fba_box_pdf_url),
+        "fba_label_pdf_filename": file_record.fba_label_pdf_filename,
+        "fba_label_pdf_url": get_sas_url(file_record.fba_label_pdf_url),
+        "uploaded_at": file_record.uploaded_at.isoformat() if hasattr(file_record.uploaded_at, "isoformat") else str(file_record.uploaded_at) if file_record.uploaded_at else None,
+        "uploaded_by": file_record.uploaded_by,
+        "total_skus": file_record.total_skus,
+        "total_units": file_record.total_units,
+        "is_dispatch_approved": file_record.is_dispatch_approved,
+        "approved_at": file_record.approved_at.isoformat() if hasattr(file_record.approved_at, "isoformat") else str(file_record.approved_at) if file_record.approved_at else None,
+        "approval_remarks": file_record.approval_remarks,
+        "is_courier_charge_available": file_record.is_courier_charge_available,
+        "courier_charges": file_record.courier_charges,
+        "security_otp": file_record.security_otp,
+        "remaining_qty_remark": file_record.remaining_qty_remark,
+        "ticket_deadline": (
+            ticket.deadline_date.isoformat()
+            if ticket and ticket.deadline_date
+            else None
+        ),
+        "items": [
+            {
+                "id": i.id,
+                "external_order_number": i.external_order_number,
+                "sku": i.sku,
+                "product_description": i.product_description,
+                "fnsku": i.fnsku,
+                "asin": i.asin,
+                "sku_id": i.sku_id,
+                "shipped_qty": i.shipped_qty,
+                "cogs": i.cogs,
+                "unit_cost": i.unit_cost,
+                "net_amount": i.net_amount,
+                "item_status": i.item_status,
+                "barcode": i.barcode,
+            }
+            for i in items
+        ],
+    }
+
+
 @Amazon_file_processing_resources.route(
     "/get/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
@@ -179,64 +238,49 @@ def upload_amazon_file(user_id, user_role, ticket_id):
 def get_amazon_file(user_id, user_role, ticket_id):
 
     try:
-        file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+        file_id = request.args.get("file_id")
+        if file_id:
+            file_record = AmazonFBAFile.query.filter_by(id=file_id, ticket_id=ticket_id).first()
+        else:
+            file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+
         from core.models.Project.Ticket import Ticket
         ticket = Ticket.query.get(ticket_id)
 
         if not file_record:
             return APIResponse.respond({"message": "No Amazon FBA file found"}, 404)
 
-        items = AmazonFBAFileItem.query.filter_by(file_id=file_record.id).all()
+        return APIResponse.respond(serialize_amazon_file(file_record, ticket), 200)
 
-        response_data = {
-            "file_id": file_record.id,
-            "file_url": get_sas_url(file_record.file_path),
-            "original_filename": file_record.original_filename,
-            "fba_shipment_id": file_record.fba_shipment_id,
-            "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
-            "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
-            "generated_excel_filename": file_record.generated_excel_filename,
-            "generated_excel_url": get_sas_url(file_record.generated_excel_url),
-            "fba_box_pdf_filename": file_record.fba_box_pdf_filename,
-            "fba_box_pdf_url": get_sas_url(file_record.fba_box_pdf_url),
-            "fba_label_pdf_filename": file_record.fba_label_pdf_filename,
-            "fba_label_pdf_url": get_sas_url(file_record.fba_label_pdf_url),
-            "uploaded_at": file_record.uploaded_at,
-            "uploaded_by": file_record.uploaded_by,
-            "total_skus": file_record.total_skus,
-            "total_units": file_record.total_units,
-            "is_dispatch_approved": file_record.is_dispatch_approved,
-            "approved_at": file_record.approved_at,
-            "approval_remarks": file_record.approval_remarks,
-            "is_courier_charge_available": file_record.is_courier_charge_available,
-            "courier_charges": file_record.courier_charges,
-            "security_otp": file_record.security_otp,
-            "remaining_qty_remark": file_record.remaining_qty_remark,
-            "ticket_deadline": (
-                ticket.deadline_date.isoformat()
-                if ticket and ticket.deadline_date
-                else None
-            ),
-            "items": [
-                {
-                    "id": i.id,
-                    "external_order_number": i.external_order_number,
-                    "sku": i.sku,
-                    "product_description": i.product_description,
-                    "fnsku": i.fnsku,
-                    "asin": i.asin,
-                    "sku_id": i.sku_id,
-                    "shipped_qty": i.shipped_qty,
-                    "cogs": i.cogs,
-                    "unit_cost": i.unit_cost,
-                    "net_amount": i.net_amount,
-                    "item_status": i.item_status,
-                    "barcode": i.barcode,
-                    "product_description": i.product_description,
-                }
-                for i in items
-            ],
-        }
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e,
+            message="Unable to fetch Amazon FBA file details",
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/get-all/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_all_amazon_files(user_id, user_role, ticket_id):
+
+    try:
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
+        file_records = (
+            AmazonFBAFile.query.filter_by(ticket_id=ticket_id)
+            .order_by(AmazonFBAFile.id.asc())
+            .all()
+        )
+
+        response_data = [
+            serialize_amazon_file(f, ticket)
+            for f in file_records
+        ]
 
         return APIResponse.respond(response_data, 200)
 
@@ -244,7 +288,37 @@ def get_amazon_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(
             rollback_db=False,
             error=e,
-            message="Unable to fetch Amazon FBA file details",
+            message="Unable to fetch all Amazon FBA files",
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/delete/<int:file_id>", methods=["DELETE"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def delete_amazon_file(user_id, user_role, file_id):
+
+    try:
+        file_record = AmazonFBAFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        if file_record.is_dispatch_approved:
+            return APIResponse.respond(
+                {"message": "Cannot delete an approved PO / shipment."}, 400
+            )
+
+        db.session.delete(file_record)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Amazon FBA file/PO deleted successfully"}, 200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True, error=e, message="Failed to delete Amazon FBA file"
         )
 
 

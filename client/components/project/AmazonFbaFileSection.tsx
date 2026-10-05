@@ -5,8 +5,18 @@ import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonSer
 import { Button } from "@/components/ui/button";
 import AmazonPrintLabelDialog from "@/components/ui/amazonPrintLabel";
 import { toast } from "sonner";
-import { CheckCircle, Loader2, ExternalLink, Lock, ArrowRight, ShieldCheck } from "lucide-react";
-import { useRouter } from "next/navigation";
+import {
+  CheckCircle,
+  Loader2,
+  ExternalLink,
+  Lock,
+  Plus,
+  Trash2,
+  Package,
+  FileSpreadsheet,
+  AlertCircle,
+  Calendar,
+} from "lucide-react";
 import AmazonFbaCheckList from "./AmazonFbaCheckList";
 
 export default function AmazonFBASection({
@@ -16,40 +26,54 @@ export default function AmazonFBASection({
   ticketId: number;
   allSkus: any[];
 }) {
-  const [fileData, setFileData] = useState<any>(null);
+  const [files, setFiles] = useState<any[]>([]);
+  const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploadingExcel, setUploadingExcel] = useState(false);
+  const [isAddingNewPo, setIsAddingNewPo] = useState(false);
   const [showPrintDialog, setShowPrintDialog] = useState(false);
   const [uploadingChallan, setUploadingChallan] = useState(false);
   const [uploadingBoxPdf, setUploadingBoxPdf] = useState(false);
   const [uploadingLabelPdf, setUploadingLabelPdf] = useState(false);
   const [generatingExcel, setGeneratingExcel] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
-
-
-  const router = useRouter();
+  const [deletingPo, setDeletingPo] = useState(false);
 
   // -------------------------------------------------------------
-  // Load Amazon FBA file
+  // Load All Amazon FBA files for this ticket
   // -------------------------------------------------------------
-  const loadAmazonFile = async () => {
+  const loadAmazonFiles = async (preferredFileId?: number) => {
     try {
       setLoading(true);
-      const res = await AmazonFbaServices.getAmazonFile(ticketId);
-      setFileData(res);
-    } catch {
-      setFileData(null);
+      const res = await AmazonFbaServices.getAllAmazonFiles(ticketId);
+      const fileList = Array.isArray(res) ? res : [];
+      setFiles(fileList);
+
+      if (fileList.length > 0) {
+        if (preferredFileId && fileList.some((f: any) => f.file_id === preferredFileId)) {
+          setSelectedFileId(preferredFileId);
+        } else if (!selectedFileId || !fileList.some((f: any) => f.file_id === selectedFileId)) {
+          setSelectedFileId(fileList[0].file_id);
+        }
+      } else {
+        setSelectedFileId(null);
+      }
+    } catch (err) {
+      console.error("Failed to load Amazon FBA files", err);
+      setFiles([]);
+      setSelectedFileId(null);
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadAmazonFile();
+    loadAmazonFiles();
   }, [ticketId]);
 
+  const activeFile = files.find((f: any) => f.file_id === selectedFileId) || files[0] || null;
+
   // -------------------------------------------------------------
-  // Upload Amazon Excel
+  // Upload Amazon Excel (Initial or New PO)
   // -------------------------------------------------------------
   const handleExcelUpload = async (e: any) => {
     const file = e.target.files?.[0];
@@ -57,13 +81,37 @@ export default function AmazonFBASection({
 
     setUploadingExcel(true);
     try {
-      await AmazonFbaServices.uploadAmazonFile(ticketId, file);
-      toast.success("Excel uploaded successfully");
-      await loadAmazonFile();
+      const res: any = await AmazonFbaServices.uploadAmazonFile(String(ticketId), file);
+      toast.success("Amazon PO Excel uploaded successfully");
+      setIsAddingNewPo(false);
+      await loadAmazonFiles(res?.file_id);
     } catch (error) {
-      toast.error("Upload failed");
+      console.error(error);
+      toast.error("Upload failed. Please check the file format.");
     } finally {
       setUploadingExcel(false);
+      e.target.value = "";
+    }
+  };
+
+  // -------------------------------------------------------------
+  // Delete PO
+  // -------------------------------------------------------------
+  const handleDeletePo = async (fileId: number) => {
+    if (!window.confirm("Are you sure you want to delete this Amazon PO section? All associated uploads and items will be removed.")) {
+      return;
+    }
+
+    setDeletingPo(true);
+    try {
+      await AmazonFbaServices.deleteAmazonFile(fileId);
+      toast.success("Amazon PO deleted successfully");
+      await loadAmazonFiles();
+    } catch (error: any) {
+      console.error(error);
+      toast.error(error?.message || "Failed to delete PO");
+    } finally {
+      setDeletingPo(false);
     }
   };
 
@@ -72,18 +120,19 @@ export default function AmazonFBASection({
   // -------------------------------------------------------------
   const handleChallanUpload = async (e: any) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !activeFile) return;
 
     setUploadingChallan(true);
     try {
-      await AmazonFbaServices.uploadDeliveryChallan(
-        fileData.file_id,
-        file
-      );
-      toast.success("Challan uploaded");
-      await loadAmazonFile();
+      await AmazonFbaServices.uploadDeliveryChallan(String(activeFile.file_id), file);
+      toast.success("Delivery Challan uploaded");
+      await loadAmazonFiles(activeFile.file_id);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to upload Delivery Challan");
     } finally {
       setUploadingChallan(false);
+      e.target.value = "";
     }
   };
 
@@ -92,18 +141,19 @@ export default function AmazonFBASection({
   // -------------------------------------------------------------
   const handleUploadBoxPdf = async (e: any) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !activeFile) return;
 
     setUploadingBoxPdf(true);
     try {
-      await AmazonFbaServices.uploadFbaBoxPdf(
-        fileData.file_id,
-        file
-      );
+      await AmazonFbaServices.uploadFbaBoxPdf(String(activeFile.file_id), file);
       toast.success("Box PDF uploaded");
-      await loadAmazonFile();
+      await loadAmazonFiles(activeFile.file_id);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to upload Box PDF");
     } finally {
       setUploadingBoxPdf(false);
+      e.target.value = "";
     }
   };
 
@@ -112,18 +162,19 @@ export default function AmazonFBASection({
   // -------------------------------------------------------------
   const handleUploadLabelPdf = async (e: any) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !activeFile) return;
 
     setUploadingLabelPdf(true);
     try {
-      await AmazonFbaServices.uploadAmazonFbaLabelPdf(
-        fileData.file_id,
-        file
-      );
+      await AmazonFbaServices.uploadAmazonFbaLabelPdf(String(activeFile.file_id), file);
       toast.success("Label PDF uploaded");
-      await loadAmazonFile();
+      await loadAmazonFiles(activeFile.file_id);
+    } catch (err) {
+      console.error(err);
+      toast.error("Failed to upload Label PDF");
     } finally {
       setUploadingLabelPdf(false);
+      e.target.value = "";
     }
   };
 
@@ -131,14 +182,15 @@ export default function AmazonFBASection({
   // Generate Amazon Excel
   // -------------------------------------------------------------
   const handleGenerateAmazonExcel = async () => {
-    if (!fileData?.file_id) return;
+    if (!activeFile?.file_id) return;
 
     setGeneratingExcel(true);
     try {
-      await AmazonFbaServices.generateAmazonExcel(fileData.file_id);
-      toast.success("Amazon Excel Generated");
-      await loadAmazonFile();
+      await AmazonFbaServices.generateAmazonExcel(String(activeFile.file_id));
+      toast.success("Amazon Excel Generated successfully");
+      await loadAmazonFiles(activeFile.file_id);
     } catch (error) {
+      console.error(error);
       toast.error("Generation failed");
     } finally {
       setGeneratingExcel(false);
@@ -146,180 +198,400 @@ export default function AmazonFBASection({
   };
 
   // -------------------------------------------------------------
-  // Approve and Close Ticket
-  // -------------------------------------------------------------
-  const handleApprovalAndClose = async () => {
-  if (!window.confirm("Are you sure you want to approve this shipment and close the ticket?")) return;
-  
-  setIsClosing(true);
-  try {
-    await AmazonFbaServices.closeTicket(ticketId);
-    
-    // 1. Show success message
-    toast.success("Shipment Approved and Ticket Closed");
-    
-    // 2. Redirect after a short delay so they can read the toast
-    setTimeout(() => {
-      router.push("/project-house/Tickets");
-    }, 1200); 
-
-  } catch (error) {
-    console.error("Closure Error:", error);
-    toast.error("Failed to close ticket. Please try again.");
-  } finally {
-    setIsClosing(false);
-  }
-};
-
-  // -------------------------------------------------------------
-  // UI
+  // UI RENDER
   // -------------------------------------------------------------
   return (
-    <div className="p-6 rounded-2xl border shadow bg-gray-50 dark:bg-gray-900">
-      <div className="flex justify-between items-center mb-4">
-        <h2 className="text-2xl font-semibold">Amazon FBA Section</h2>
-        {fileData?.ticket_status === "Closed" && (
-          <span className="flex items-center gap-1 text-xs font-bold text-green-600 bg-green-100 px-2 py-1 rounded">
-            <Lock className="w-3 h-3" /> CLOSED
-          </span>
-        )}
+    <div className="p-6 rounded-2xl border shadow-sm bg-gray-50 dark:bg-gray-900 space-y-6">
+      {/* SECTION HEADER */}
+      <div className="flex flex-wrap justify-between items-center gap-3 border-b pb-4 dark:border-gray-800">
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-orange-100 dark:bg-orange-950/60 rounded-xl text-orange-600">
+            <Package className="w-6 h-6" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+                Amazon FBA Sections
+              </h2>
+              {files.length > 0 && (
+                <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300">
+                  {files.length} PO{files.length > 1 ? "s" : ""}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              Manage and process multiple Amazon FBA shipments / POs for this ticket
+            </p>
+          </div>
+        </div>
+
+        {/* TOP ACTION BUTTONS */}
+        <div className="flex items-center gap-2">
+          {files.length > 0 && (
+            <Button
+              onClick={() => setIsAddingNewPo((prev) => !prev)}
+              variant={isAddingNewPo ? "secondary" : "outline"}
+              size="sm"
+              className={
+                isAddingNewPo
+                  ? "border border-gray-300 dark:border-gray-700"
+                  : "border-orange-500 text-orange-600 hover:bg-orange-50 dark:hover:bg-orange-950/50 hover:text-orange-700"
+              }
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              {isAddingNewPo ? "Cancel Add PO" : "Add More PO"}
+            </Button>
+          )}
+
+          {activeFile?.ticket_status === "Closed" && (
+            <span className="flex items-center gap-1 text-xs font-bold text-green-700 bg-green-100 dark:bg-green-950/80 dark:text-green-300 px-3 py-1.5 rounded-lg">
+              <Lock className="w-3.5 h-3.5" /> TICKET CLOSED
+            </span>
+          )}
+        </div>
       </div>
 
+      {/* LOADING STATE */}
       {loading && (
-        <div className="flex items-center gap-2 text-sm text-gray-500">
-          <Loader2 className="w-4 h-4 animate-spin" /> Loading Amazon FBA data...
+        <div className="flex items-center justify-center gap-2 py-12 text-sm text-gray-500">
+          <Loader2 className="w-5 h-5 animate-spin text-orange-500" />
+          Loading Amazon FBA PO data...
         </div>
       )}
 
-      {!loading && !fileData && (
-        <div className="flex flex-col items-center justify-center p-8 border-2 border-dashed rounded-xl">
-           <label className="flex flex-col items-center space-y-4 cursor-pointer">
-            <span className="text-sm font-medium text-gray-600">Upload Amazon FBA Excel to start</span>
-            <div className="bg-orange-600 text-white px-4 py-2 rounded-lg hover:bg-orange-700 transition-colors">
-              {uploadingExcel ? "Uploading..." : "Select File"}
+      {/* EMPTY STATE (NO FILES YET) */}
+      {!loading && files.length === 0 && (
+        <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-gray-300 dark:border-gray-700 rounded-2xl bg-white dark:bg-gray-800/40 text-center space-y-4">
+          <div className="p-4 bg-orange-50 dark:bg-orange-950/40 rounded-full text-orange-500">
+            <FileSpreadsheet className="w-10 h-10" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="font-semibold text-lg text-gray-800 dark:text-gray-200">
+              No Amazon FBA POs Uploaded
+            </h3>
+            <p className="text-sm text-gray-500 max-w-md">
+              Upload an Amazon FBA Excel spreadsheet to create the first PO section for this ticket.
+            </p>
+          </div>
+          <label className="cursor-pointer">
+            <div className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white font-medium px-5 py-2.5 rounded-xl shadow-sm transition">
+              {uploadingExcel ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" /> Uploading Excel...
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" /> Upload Amazon FBA Excel
+                </>
+              )}
             </div>
-            <input type="file" className="hidden" onChange={handleExcelUpload} disabled={uploadingExcel} />
+            <input
+              type="file"
+              className="hidden"
+              accept=".xlsx,.csv"
+              onChange={handleExcelUpload}
+              disabled={uploadingExcel}
+            />
           </label>
         </div>
       )}
 
-      {!loading && fileData && (
-        <div className="space-y-6">
-
-          {/* FILE INFO */}
-          <div className="flex justify-between items-center p-3 bg-gray-200 dark:bg-gray-800 rounded-lg">
-            <p className="font-medium text-sm truncate max-w-[200px]">{fileData.original_filename}</p>
-            <Button asChild variant="outline" size="sm">
-              <a href={fileData.file_url} target="_blank" rel="noreferrer">
-                <ExternalLink className="w-4 h-4 mr-1" /> View Excel
-              </a>
+      {/* "ADD MORE PO" UPLOAD PANEL (Toggled by user) */}
+      {isAddingNewPo && files.length > 0 && (
+        <div className="p-6 border-2 border-dashed border-orange-400 dark:border-orange-500/50 bg-orange-50/50 dark:bg-orange-950/20 rounded-2xl space-y-4 animate-in fade-in duration-200">
+          <div className="flex justify-between items-start">
+            <div className="flex items-center gap-2.5 text-orange-700 dark:text-orange-400">
+              <Plus className="w-5 h-5" />
+              <h3 className="font-semibold text-base">Add Another Amazon FBA PO Section</h3>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setIsAddingNewPo(false)}
+              className="text-xs text-gray-500 hover:text-gray-700"
+            >
+              Cancel
             </Button>
           </div>
-
-          {/* DELIVERY CHALLAN */}
-          {fileData.fba_shipment_id && (
-            <UploadSection
-              title={`Delivery Challan (Shipment ID: ${fileData.fba_shipment_id})`}
-              fileUrl={fileData.uploaded_pdf_url}
-              uploading={uploadingChallan}
-              onUpload={handleChallanUpload}
-              isClosed={fileData.ticket_status === "Closed"}
-            />
-          )}
-
-          {/* FBA BOX PDF */}
-          <UploadSection
-            title="FBA Box / Delivery Box PDF"
-            fileUrl={fileData.fba_box_pdf_url}
-            uploading={uploadingBoxPdf}
-            onUpload={handleUploadBoxPdf}
-            isClosed={fileData.ticket_status === "Closed"}
-          />
-
-          {/* FBA LABEL PDF */}
-          <UploadSection
-            title="FBA Label PDF"
-            fileUrl={fileData.fba_label_pdf_url}
-            uploading={uploadingLabelPdf}
-            onUpload={handleUploadLabelPdf}
-            isClosed={fileData.ticket_status === "Closed"}
-          />
-
-          {/* AMAZON EXCEL & APPROVAL ACTION */}
-          {fileData.uploaded_pdf_url && (
-            <div className="p-4 border bg-white dark:bg-gray-800 rounded-lg space-y-4">
-               <div className="flex flex-wrap items-center justify-between gap-4">
-                {!fileData.generated_excel_url ? (
-                  <Button
-                    onClick={handleGenerateAmazonExcel}
-                    disabled={generatingExcel || fileData.ticket_status === "Closed"}
-                  >
-                    {generatingExcel ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                    Generate Amazon Excel
-                  </Button>
+          <p className="text-xs text-gray-600 dark:text-gray-400">
+            Upload another Amazon FBA Excel file. A dedicated, separate PO section with its own challan, box details, label PDFs, and checklist will be created for this ticket.
+          </p>
+          <div className="flex items-center gap-3">
+            <label className="cursor-pointer">
+              <div className="inline-flex items-center gap-2 bg-orange-600 hover:bg-orange-700 text-white text-sm font-medium px-4 py-2 rounded-lg shadow-sm transition">
+                {uploadingExcel ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Uploading PO Excel...
+                  </>
                 ) : (
-                  <Button asChild variant="outline" className="border-orange-500 text-orange-600">
-                    <a href={fileData.generated_excel_url} target="_blank" rel="noreferrer">
-                      Download Amazon Excel
+                  <>
+                    <FileSpreadsheet className="w-4 h-4" /> Select Excel File
+                  </>
+                )}
+              </div>
+              <input
+                type="file"
+                className="hidden"
+                accept=".xlsx,.csv"
+                onChange={handleExcelUpload}
+                disabled={uploadingExcel}
+              />
+            </label>
+            <span className="text-xs text-gray-500">Supports .xlsx and .csv files</span>
+          </div>
+        </div>
+      )}
+
+      {/* PO TABS / SELECTOR (When at least 1 file exists) */}
+      {!loading && files.length > 0 && (
+        <div className="space-y-6">
+          <div className="flex items-center gap-2 overflow-x-auto pb-2 border-b dark:border-gray-800 scrollbar-thin">
+            {files.map((f: any, idx: number) => {
+              const isActive = f.file_id === activeFile?.file_id;
+              const poTitle = f.fba_shipment_id || f.original_filename || `PO #${idx + 1}`;
+
+              return (
+                <button
+                  key={f.file_id}
+                  onClick={() => {
+                    setSelectedFileId(f.file_id);
+                    setIsAddingNewPo(false);
+                  }}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all shrink-0 border ${
+                    isActive
+                      ? "bg-orange-500 text-white border-orange-500 shadow-sm"
+                      : "bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:border-orange-300 dark:hover:border-orange-700"
+                  }`}
+                >
+                  <span className="font-semibold">PO #{idx + 1}</span>
+                  <span className="max-w-[130px] truncate opacity-90">{poTitle}</span>
+                  {f.total_units ? (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] ${
+                        isActive
+                          ? "bg-orange-600 text-orange-50"
+                          : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300"
+                      }`}
+                    >
+                      {f.total_units}u
+                    </span>
+                  ) : null}
+                  {f.is_dispatch_approved && (
+                    <CheckCircle
+                      className={`w-3.5 h-3.5 ${
+                        isActive ? "text-white" : "text-green-500"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+
+            {/* Quick inline "+ Add PO" button */}
+            <button
+              onClick={() => setIsAddingNewPo(true)}
+              className="flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-orange-600 dark:text-orange-400 border border-dashed border-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/40 transition shrink-0"
+              title="Add another Amazon FBA PO"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add PO
+            </button>
+          </div>
+
+          {/* ACTIVE PO DETAILS VIEW */}
+          {activeFile && (
+            <div className="space-y-6">
+              {/* ACTIVE PO BANNER */}
+              <div className="flex flex-wrap justify-between items-center gap-4 p-4 bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300">
+                      PO Details
+                    </span>
+                    <h3 className="font-bold text-base text-gray-900 dark:text-gray-100">
+                      {activeFile.fba_shipment_id ? (
+                        <>Shipment ID: <span className="font-mono">{activeFile.fba_shipment_id}</span></>
+                      ) : (
+                        activeFile.original_filename
+                      )}
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
+                    <span className="truncate max-w-[220px]" title={activeFile.original_filename}>
+                      File: {activeFile.original_filename}
+                    </span>
+                    {activeFile.total_skus != null && (
+                      <span>SKUs: <strong className="text-gray-700 dark:text-gray-300">{activeFile.total_skus}</strong></span>
+                    )}
+                    {activeFile.total_units != null && (
+                      <span>Units: <strong className="text-gray-700 dark:text-gray-300">{activeFile.total_units}</strong></span>
+                    )}
+                    {activeFile.uploaded_at && (
+                      <span className="flex items-center gap-1">
+                        <Calendar className="w-3 h-3" />
+                        {new Date(activeFile.uploaded_at).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Button asChild variant="outline" size="sm">
+                    <a href={activeFile.file_url} target="_blank" rel="noreferrer">
+                      <ExternalLink className="w-3.5 h-3.5 mr-1" /> View Excel
                     </a>
                   </Button>
-                )}
 
-                {/* APPROVAL ACTION IS NOW HANDLED BY AMAZONFBACHECKLIST BELOW */}
+                  {!activeFile.is_dispatch_approved && activeFile.ticket_status !== "Closed" && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDeletePo(activeFile.file_id)}
+                      disabled={deletingPo}
+                      className="text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      title="Delete this Amazon PO"
+                    >
+                      <Trash2 className="w-3.5 h-3.5 mr-1" /> Delete PO
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {/* UPLOAD SECTIONS GRID (Challan, Box, Label) */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* 1. DELIVERY CHALLAN */}
+                <UploadSection
+                  title={
+                    activeFile.fba_shipment_id
+                      ? `Delivery Challan (${activeFile.fba_shipment_id})`
+                      : "Delivery Challan PDF"
+                  }
+                  fileUrl={activeFile.uploaded_pdf_url}
+                  uploading={uploadingChallan}
+                  onUpload={handleChallanUpload}
+                  isClosed={activeFile.ticket_status === "Closed"}
+                />
+
+                {/* 2. FBA BOX PDF */}
+                <UploadSection
+                  title="FBA Box / Delivery Box PDF"
+                  fileUrl={activeFile.fba_box_pdf_url}
+                  uploading={uploadingBoxPdf}
+                  onUpload={handleUploadBoxPdf}
+                  isClosed={activeFile.ticket_status === "Closed"}
+                />
+
+                {/* 3. FBA LABEL PDF */}
+                <UploadSection
+                  title="FBA Label PDF"
+                  fileUrl={activeFile.fba_label_pdf_url}
+                  uploading={uploadingLabelPdf}
+                  onUpload={handleUploadLabelPdf}
+                  isClosed={activeFile.ticket_status === "Closed"}
+                />
+              </div>
+
+              {/* GENERATE / DOWNLOAD AMAZON EXCEL */}
+              {activeFile.uploaded_pdf_url && (
+                <div className="p-4 border bg-white dark:bg-gray-800 rounded-xl flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h4 className="font-semibold text-sm">Vinculum Amazon Processed Excel</h4>
+                    <p className="text-xs text-gray-500">
+                      Generate the formatted export Excel with Challan metadata and order details.
+                    </p>
+                  </div>
+                  <div>
+                    {!activeFile.generated_excel_url ? (
+                      <Button
+                        onClick={handleGenerateAmazonExcel}
+                        disabled={generatingExcel || activeFile.ticket_status === "Closed"}
+                        className="bg-orange-600 hover:bg-orange-700 text-white"
+                        size="sm"
+                      >
+                        {generatingExcel ? (
+                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        ) : null}
+                        Generate Amazon Excel
+                      </Button>
+                    ) : (
+                      <Button asChild variant="outline" size="sm" className="border-orange-500 text-orange-600">
+                        <a href={activeFile.generated_excel_url} target="_blank" rel="noreferrer">
+                          Download Amazon Excel
+                        </a>
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* AMAZON FBA CHECKLIST (Final Approval & OTP for this PO) */}
+              {activeFile.generated_excel_url && activeFile.ticket_status !== "Closed" && (
+                <AmazonFbaCheckList
+                  fileId={activeFile.file_id}
+                  initialApproved={activeFile.is_dispatch_approved}
+                  approvalRemarks={activeFile.approval_remarks}
+                  approvedAt={activeFile.approved_at}
+                  ticketDeadline={activeFile.ticket_deadline}
+                  courierCharges={activeFile.courier_charges}
+                  isCourierChargeAvailable={activeFile.is_courier_charge_available}
+                  securityOtp={activeFile.security_otp}
+                  remainingQtyRemark={activeFile.remaining_qty_remark}
+                  ticketId={ticketId}
+                />
+              )}
+
+              {/* PRINT LABELS ACTION */}
+              {activeFile.items?.length > 0 && (
+                <div className="flex justify-between items-center pt-2">
+                  <h4 className="font-semibold text-sm text-gray-700 dark:text-gray-300">
+                    PO Items ({activeFile.items.length} SKUs)
+                  </h4>
+                  <Button
+                    onClick={() => setShowPrintDialog(true)}
+                    variant="secondary"
+                    size="sm"
+                  >
+                    Print Labels for this PO
+                  </Button>
+                </div>
+              )}
+
+              {/* ITEMS TABLE FOR ACTIVE PO */}
+              <div className="overflow-auto border rounded-xl max-h-96 bg-white dark:bg-gray-800 shadow-sm">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-100 dark:bg-gray-700/60 sticky top-0">
+                    <tr>
+                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 dark:text-gray-300">SKU</th>
+                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 dark:text-gray-300">FNSKU</th>
+                      <th className="px-3 py-2.5 text-left text-xs font-semibold text-gray-600 dark:text-gray-300">ASIN</th>
+                      <th className="px-3 py-2.5 text-center text-xs font-semibold text-gray-600 dark:text-gray-300">Shipped Qty</th>
+                      <th className="px-3 py-2.5 text-right text-xs font-semibold text-gray-600 dark:text-gray-300">COGS</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y dark:divide-gray-700">
+                    {activeFile.items?.map((item: any) => (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                      >
+                        <td className="px-3 py-2 font-mono text-xs">{item.sku}</td>
+                        <td className="px-3 py-2 text-xs text-gray-600 dark:text-gray-400">{item.fnsku || "—"}</td>
+                        <td className="px-3 py-2 text-xs text-gray-600 dark:text-gray-400">{item.asin || "—"}</td>
+                        <td className="px-3 py-2 text-center font-semibold text-xs">{item.shipped_qty}</td>
+                        <td className="px-3 py-2 text-right text-xs">₹{item.cogs ?? "0.0"}</td>
+                      </tr>
+                    ))}
+                    {(!activeFile.items || activeFile.items.length === 0) && (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-xs text-gray-400">
+                          No items found for this PO.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}
-
-          {/* AMAZON FBA CHECKLIST (Final Approval & OTP) */}
-          {fileData.generated_excel_url && fileData.ticket_status !== "Closed" && (
-            <AmazonFbaCheckList
-              fileId={fileData.file_id}
-              initialApproved={fileData.is_dispatch_approved}
-              approvalRemarks={fileData.approval_remarks}
-              approvedAt={fileData.approved_at}
-              ticketDeadline={fileData.ticket_deadline}
-              courierCharges={fileData.courier_charges}
-              isCourierChargeAvailable={fileData.is_courier_charge_available}
-              securityOtp={fileData.security_otp}
-              remainingQtyRemark={fileData.remaining_qty_remark}
-              ticketId={ticketId}
-            />
-          )}
-
-          {/* PRINT LABEL ACTION */}
-          {fileData.items?.length > 0 && (
-            <div className="flex justify-end">
-              <Button onClick={() => setShowPrintDialog(true)} variant="secondary">
-                Print Labels
-              </Button>
-            </div>
-          )}
-
-          {/* ITEMS TABLE */}
-          <div className="overflow-auto border rounded-lg max-h-96 bg-white dark:bg-gray-800">
-            <table className="w-full text-sm">
-              <thead className="bg-gray-100 dark:bg-gray-700 sticky top-0">
-                <tr>
-                  <th className="px-3 py-2 text-left">SKU</th>
-                  <th className="px-3 py-2 text-left">FNSKU</th>
-                  <th className="px-3 py-2 text-left">ASIN</th>
-                  <th className="px-3 py-2 text-center">Shipped</th>
-                  <th className="px-3 py-2 text-right">COGS</th>
-                </tr>
-              </thead>
-              <tbody>
-                {fileData.items.map((item: any) => (
-                  <tr key={item.id} className="border-t dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/50">
-                    <td className="px-3 py-2 font-mono text-xs">{item.sku}</td>
-                    <td className="px-3 py-2 text-xs">{item.fnsku}</td>
-                    <td className="px-3 py-2 text-xs">{item.asin}</td>
-                    <td className="px-3 py-2 text-center font-semibold">{item.shipped_qty}</td>
-                    <td className="px-3 py-2 text-right">₹{item.cogs}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
 
@@ -327,7 +599,7 @@ export default function AmazonFBASection({
       <AmazonPrintLabelDialog
         open={showPrintDialog}
         onClose={() => setShowPrintDialog(false)}
-        items={fileData?.items || []}
+        items={activeFile?.items || []}
         ticketId={ticketId}
         allSkus={allSkus}
       />
@@ -341,29 +613,31 @@ function UploadSection({
   fileUrl,
   uploading,
   onUpload,
-  isClosed
+  isClosed,
 }: any) {
   return (
-    <div className="p-4 rounded-lg border bg-white dark:bg-gray-800 space-y-3">
-      <h4 className="font-semibold text-sm">{title}</h4>
+    <div className="p-4 rounded-xl border bg-white dark:bg-gray-800 space-y-3 shadow-xs">
+      <h4 className="font-semibold text-xs text-gray-800 dark:text-gray-200 truncate" title={title}>
+        {title}
+      </h4>
 
       {!fileUrl ? (
-        <input 
-          type="file" 
-          accept="application/pdf" 
-          onChange={onUpload} 
+        <input
+          type="file"
+          accept="application/pdf"
+          onChange={onUpload}
           disabled={isClosed}
-          className="text-xs file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 disabled:opacity-50"
+          className="text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-orange-50 file:text-orange-700 hover:file:bg-orange-100 disabled:opacity-50 cursor-pointer w-full"
         />
       ) : (
-        <div className="flex items-center gap-3">
-          <Button asChild variant="outline" size="sm">
+        <div className="flex items-center justify-between gap-2">
+          <Button asChild variant="outline" size="sm" className="text-xs">
             <a href={fileUrl} target="_blank" rel="noreferrer">
-              View PDF
+              <ExternalLink className="w-3 h-3 mr-1" /> View PDF
             </a>
           </Button>
           {!isClosed && (
-            <label className="cursor-pointer text-xs text-blue-500 hover:underline">
+            <label className="cursor-pointer text-xs text-blue-600 dark:text-blue-400 hover:underline">
               Replace
               <input type="file" hidden onChange={onUpload} accept="application/pdf" />
             </label>
@@ -373,9 +647,9 @@ function UploadSection({
 
       {uploading && (
         <div className="flex items-center gap-2 text-xs text-orange-500 animate-pulse">
-          <Loader2 className="w-3 h-3 animate-spin" /> Uploading…
+          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Uploading PDF…
         </div>
       )}
     </div>
   );
-}
+}

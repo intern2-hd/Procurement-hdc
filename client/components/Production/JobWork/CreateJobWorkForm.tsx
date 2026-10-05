@@ -400,8 +400,9 @@ export default function CreateJobWorkForm({
   const [items, setItems] = useState<JobWorkItem[]>(initialData?.items || []);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const selectedLocation =
-    initialData?.location || useStore((state) => state.selectedLocation) || "Ahmedabad";
+  const [selectedLocation, setSelectedLocation] = useState<string>(
+    initialData?.location || useStore((state) => state.selectedLocation) || "Ahmedabad"
+  );
 
   // ── Existing-PR linking mode ──────────────────────────────
   const [existingPrId, setExistingPrId] = useState<number | null>(
@@ -471,6 +472,9 @@ export default function CreateJobWorkForm({
   const handleSelectExistingPR = useCallback(
     async (pr: JobWorkPR) => {
       setExistingPrId(pr.pr_id);
+      if (pr.location) {
+        setSelectedLocation(pr.location);
+      }
       setShowPrDropdown(false);
       setPrSearch("");
       
@@ -1299,11 +1303,25 @@ export default function CreateJobWorkForm({
           </div>
           <div className="md:col-span-4 space-y-1.5">
             <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">
-              Plan Location
+              Plan Location *
             </Label>
-            <div className="h-11 flex items-center px-4 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700">
-              {selectedLocation}
-            </div>
+            <Select
+              value={selectedLocation}
+              onValueChange={setSelectedLocation}
+              disabled={isSaving}
+            >
+              <SelectTrigger className="h-11 rounded-xl bg-white border-slate-200 text-xs font-bold text-slate-700">
+                <SelectValue placeholder="Select Location" />
+              </SelectTrigger>
+              <SelectContent className="z-[99999]">
+                <SelectItem value="Ahmedabad" className="text-xs font-medium">
+                  Ahmedabad
+                </SelectItem>
+                <SelectItem value="Delhi" className="text-xs font-medium">
+                  Delhi
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
 
