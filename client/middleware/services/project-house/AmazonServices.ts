@@ -66,15 +66,46 @@ export class AmazonFbaServices{
         });
     }
 
-    public static getAmazonFile(ticketId:string):CancelablePromise<AmazonFbaFileExportType>{
-        return __request(OpenAPI,{
-            method:"GET",
-            url:`/project/amazon/get/${ticketId}`,
-            errors:{
-                500:"Interval Server Error",
-                400:"Bad request"
-            }
-        })
+    public static getAmazonFile(
+        ticketId: string | number,
+        fileId?: string | number
+    ): CancelablePromise<any> {
+        const query = fileId ? `?file_id=${fileId}` : "";
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/amazon/get/${ticketId}${query}`,
+            errors: {
+                500: "Internal Server Error",
+                400: "Bad request",
+            },
+        });
+    }
+
+    public static getAllAmazonFiles(
+        ticketId: string | number
+    ): CancelablePromise<any[]> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/amazon/get-all/${ticketId}`,
+            errors: {
+                500: "Internal Server Error",
+                400: "Bad request",
+            },
+        });
+    }
+
+    public static deleteAmazonFile(
+        file_id: string | number
+    ): CancelablePromise<{ message: string }> {
+        return __request(OpenAPI, {
+            method: "DELETE",
+            url: `/project/amazon/delete/${file_id}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "File not found",
+                400: "Bad request",
+            },
+        });
     }
 
 

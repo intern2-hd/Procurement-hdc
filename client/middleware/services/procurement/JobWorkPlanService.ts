@@ -263,6 +263,10 @@ export class JobWorkPlanService {
     data: InwardGateEntry[];
     total: number;
     pr_id: number | null;
+    po_number?: string | null;
+    is_po_released?: boolean;
+    po_download_link?: string | null;
+    released_pos?: ReleasedPOInfo[];
     message: string;
   }> {
     return __request(OpenAPI, {
@@ -315,11 +319,83 @@ export class JobWorkPlanService {
       },
     });
   }
+
+  /**
+   * Get all Job Work issued raw materials (issued_qty > 0 or extra_issued_qty > 0).
+   * Used for the Job Work Tally Issue Voucher Dashboard.
+   * GET /worker/job-work-plan/tally-issue-dashboard
+   */
+  public static getTallyIssueDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/worker/job-work-plan/tally-issue-dashboard",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Get all Job Work returned raw materials (returned_qty > 0).
+   * Used for the Job Work Tally Return Voucher Dashboard.
+   * GET /worker/job-work-plan/tally-return-dashboard
+   */
+  public static getTallyReturnDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/worker/job-work-plan/tally-return-dashboard",
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Save a Tally voucher number to JobWorkMaterialIssue line(s).
+   * Returns 409 if the voucher is already saved (duplicate prevention).
+   * PATCH /worker/job-work-plan/save-tally-voucher
+   */
+  public static saveTallyVoucher(
+    lineIds: number | number[],
+    voucherNo: string,
+    voucherType: "issue" | "return"
+  ): CancelablePromise<any> {
+    const ids = Array.isArray(lineIds) ? lineIds : [lineIds];
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: "/worker/job-work-plan/save-tally-voucher",
+      body: {
+        line_ids: ids,
+        voucher_no: voucherNo,
+        voucher_type: voucherType,
+      },
+      errors: {
+        400: "Bad Request",
+        404: "Line Not Found",
+        409: "Voucher Already Exists (Duplicate Prevention)",
+        500: "Internal Server Error",
+      },
+    });
+  }
+}
+
+export interface JobWorkTallyComponentRow {
+  line_ids: number[];
+  component_id: number;
+  component_sku: string;
+  component_name: string;
+  uom: string;
+  total_issued?: number;
+  total_returned?: number;
+  tally_issue_voucher_no: string | null;
+  tally_return_voucher_no: string | null;
+  plan_names?: string[];
 }
 
 export interface InwardGateEntry {
   id: number;
   gate_entry_no: string;
+  po_number?: string | null;
   parcel_name: string | null;
   vendor_name: string | null;
   process_type: string | null;
