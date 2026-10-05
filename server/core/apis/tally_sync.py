@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, text
 import os
 import pytz
 from datetime import datetime
+from psycopg2.extras import execute_values
 from core import db, cache
 from core.models.app_settings import AppSettings
 
@@ -76,46 +77,33 @@ def sync_tally_data():
 
         # 1. Fetch data from Tally DB
         with engine.connect() as connection:
-            # Check if materialized view exists
-            view_exists = connection.execute(
-                text("SELECT to_regclass('mv_godown_inventory')")
-            ).scalar()
-
-            if view_exists:
-                # Instant O(1) fetch from Materialized View
-                tally_query = text(
-                    "SELECT sku, godown, closing_quantity FROM mv_godown_inventory"
-                )
-            else:
-                # Fallback to Optimized Aggregated Query
-                tally_query = text(
-                    """
-                SELECT
-                    sku,
-                    godown,
-                    SUM(quantity) AS closing_quantity
-                FROM (
-                    -- 1. Compress Opening Balances first
-                    SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
-                    FROM mst_opening_batch_allocation
-                    GROUP BY item, godown
-
-                    UNION ALL
-
-                    -- 2. Compress transaction movements first
-                    SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
-                    FROM trn_batch b
-                    JOIN trn_voucher v ON b.guid = v.guid
-                    WHERE v.is_inventory_voucher = 1
-                      AND v.is_order_voucher = 0
-                      AND v.voucher_type != 'Physical Stock'
-                    GROUP BY b.item, b.godown
-                ) AS combined_inventory
-                GROUP BY sku, godown
-                HAVING SUM(quantity) != 0
+            # Standard Optimized Aggregated Query (Without Physical Stock Filter)
+            tally_query = text(
                 """
-                )
+            SELECT
+                sku,
+                godown,
+                SUM(quantity) AS closing_quantity
+            FROM (
+                -- 1. Compress Opening Balances first
+                SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
+                FROM mst_opening_batch_allocation
+                GROUP BY item, godown
 
+                UNION ALL
+
+                -- 2. Compress transaction movements first
+                SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
+                FROM trn_batch b
+                JOIN trn_voucher v ON b.guid = v.guid
+                WHERE v.is_inventory_voucher = 1
+                  AND v.is_order_voucher = 0
+                GROUP BY b.item, b.godown
+            ) AS combined_inventory
+            GROUP BY sku, godown
+            HAVING SUM(quantity) != 0
+            """
+            )
             tally_result = connection.execute(tally_query)
             tally_rows = tally_result.mappings().all()
 
@@ -180,9 +168,18 @@ def sync_tally_data():
 
             # 3.2 Bulk insert new godown inventory
             if godown_insert_data:
-                db.session.execute(
-                    GodownInventory.__table__.insert(), godown_insert_data
-                )
+                now_utc = datetime.now(pytz.UTC)
+                insert_query = """
+                    INSERT INTO godown_inventory (product_id, uom, qty, location, last_tally_updated_at)
+                    VALUES %s
+                """
+                insert_tuples = [
+                    (d["product_id"], d["uom"], d["qty"], d["location"], now_utc)
+                    for d in godown_insert_data
+                ]
+                raw_conn = db.session.connection().connection
+                with raw_conn.cursor() as cursor:
+                    execute_values(cursor, insert_query, insert_tuples)
 
             # 3.3 Reset available_stock to 0 for target types
             db.session.execute(
@@ -193,16 +190,16 @@ def sync_tally_data():
 
             # 3.4 Update available_stock with Gujarat data
             if gujarat_stock:
-                update_list = [
-                    {"id_val": pid, "qty_val": qty}
-                    for pid, qty in gujarat_stock.items()
-                ]
-                db.session.execute(
-                    text(
-                        "UPDATE products SET available_stock = :qty_val WHERE id = :id_val"
-                    ),
-                    update_list,
-                )
+                update_query = """
+                    UPDATE products AS p
+                    SET available_stock = v.qty
+                    FROM (VALUES %s) AS v(qty, pid)
+                    WHERE p.id = v.pid
+                """
+                update_tuples = [(qty, pid) for pid, qty in gujarat_stock.items()]
+                raw_conn = db.session.connection().connection
+                with raw_conn.cursor() as cursor:
+                    execute_values(cursor, update_query, update_tuples)
 
             # 3.5 Save sync timestamp
             ts_key = "last_tally_db_sync_time"
