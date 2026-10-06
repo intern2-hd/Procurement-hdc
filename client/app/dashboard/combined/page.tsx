@@ -152,14 +152,14 @@ const CombinedDashboardPage = () => {
           ProductTagsService.getAllOwners(),
           ProductTagsService.getProductTags(),
           ProcurementTypesService.getProcurementTypes(),
-          InventoryService.getLastUploadTime(),
+          OrderSkuService.getLastTallySyncTime(),
           OrderSkuService.getLastStockUploadTime(),
         ]);
         setProductTypes(types);
         setOwners(ownerList);
         setCollections(allCollections.tags);
         setProcurementTypes(procurementTypesData);
-        setLastTallySyncTime(tallySyncResult.last_upload_time);
+        setLastTallySyncTime(tallySyncResult.last_sync_time);
         setLastStockSyncTime(stockSyncResult.last_stock_upload_time);
       } catch (error) {
         console.error("Failed to fetch filter data:", error);

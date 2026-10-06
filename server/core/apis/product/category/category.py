@@ -21,11 +21,28 @@ def create(user_id, user_role):
     """Create a new product category."""
     payload = request.get_json()
     code = payload["code"]
-    if productCategory.get_by_code(code):
-        return APIResponse.respond({"message": f"code: {code} already exists"}, 403)
+    category_type_str = payload.get("type", "finished_goods")
+
+    from core.models.product.product import TypeEnum
+
+    try:
+        category_type = (
+            TypeEnum[category_type_str]
+            if category_type_str in TypeEnum.__members__
+            else TypeEnum(category_type_str)
+        )
+    except ValueError:
+        category_type = TypeEnum.finished_goods
+
+    if productCategory.get_by_code(code, category_type):
+        return APIResponse.respond(
+            {"message": f"code: {code} already exists for type {category_type.value}"},
+            403,
+        )
     try:
         product_category = productCategory(
             code=code,
+            type=category_type,
             description=payload.get("description", ""),
             three_letter_code=payload.get("three_letter_code"),
             created_by=user_id,
@@ -52,6 +69,20 @@ def edit(user_id, user_role):
 
     payload.pop("id")
     payload["updated_by"] = user_id
+
+    if "type" in payload:
+        from core.models.product.product import TypeEnum
+
+        category_type_str = payload["type"]
+        try:
+            payload["type"] = (
+                TypeEnum[category_type_str]
+                if category_type_str in TypeEnum.__members__
+                else TypeEnum(category_type_str)
+            )
+        except ValueError:
+            payload["type"] = TypeEnum.finished_goods
+
     try:
         prdouct_category_update = (
             update(productCategory)

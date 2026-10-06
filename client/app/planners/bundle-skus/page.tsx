@@ -561,7 +561,7 @@ const BeautySkuPlanner = () => {
         PlannerService.getPlannerData(),
         DashboardService.getBundleInventory(),
         DashboardService.getIndividualSkus(),
-        InventoryService.getLastUploadTime(),
+        OrderSkuService.getLastTallySyncTime(),
         OrderSkuService.getLastStockUploadTime(),
       ]);
       setDrops(dropsRes.drops);
@@ -569,7 +569,7 @@ const BeautySkuPlanner = () => {
 
       const combinedData = [...bundleInvData, ...individualSkusData];
       setAllBundles(combinedData);
-      setLastTallySyncTime(tallySyncRes.last_upload_time);
+      setLastTallySyncTime(tallySyncRes.last_sync_time);
       setLastStockSyncTime(stockSyncRes.last_stock_upload_time);
 
       const bundleMap: Record<string, BundleProduct> = {};

@@ -33,6 +33,7 @@ export default function HomePage() {
   const [showUpdateData, setShowUpdateData] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isSyncingTally, setIsSyncingTally] = useState(false);
   const role = user?.role;
   const invalidateCache = useTimestampStore((state) => state.invalidateCache);
 
@@ -49,6 +50,11 @@ export default function HomePage() {
   const [lastStockUploadTime, setLastStockUploadTime] = useState<string | null>(
     null,
   );
+  const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
+  const [tallyConnectorTime, setTallyConnectorTime] = useState<string | null>(null);
+  const [tallyConnectorStatus, setTallyConnectorStatus] = useState<string | null>(
+    null,
+  );
   const [cooldownRemainingMs, setCooldownRemainingMs] = useState<number | null>(
     null,
   );
@@ -63,8 +69,20 @@ export default function HomePage() {
     }
   };
 
+  const fetchLastTallySyncTime = async () => {
+    try {
+      const res = await OrderSkuService.getLastTallySyncTime();
+      setLastTallySyncTime(res.last_sync_time);
+      setTallyConnectorTime(res.tally_connector_sync_time);
+      setTallyConnectorStatus(res.tally_connector_sync_status);
+    } catch (err) {
+      console.error("Failed to load tally timestamp:", err);
+    }
+  };
+
   useEffect(() => {
     fetchLastStockUploadTime();
+    fetchLastTallySyncTime();
   }, []);
 
   useEffect(() => {
@@ -152,6 +170,67 @@ export default function HomePage() {
     }
   };
 
+  const handleSyncTally = async () => {
+    if (isSyncingTally) return;
+
+    setIsSyncingTally(true);
+    toast.info("Tally Sync started. Connecting to database...");
+
+    try {
+      const res = await OrderSkuService.syncTallyData();
+      toast.success(res.message);
+      invalidateCache();
+      fetchLastTallySyncTime();
+    } catch (error: any) {
+      const backendMessage =
+        error.body?.data?.message || error.body?.message || error.message;
+      toast.error("Tally Sync Failed", {
+        description: backendMessage,
+      });
+    } finally {
+      setIsSyncingTally(false);
+    }
+  };
+
+  const parseTallyDate = (dateStr: string | null) => {
+    if (!dateStr) return 0;
+    try {
+      const parts = dateStr.split(", ");
+      if (parts.length === 2) {
+        const [day, month, year] = parts[0].split("/");
+        return new Date(`${month}/${day}/${year} ${parts[1]}`).getTime();
+      }
+    } catch (e) {
+      // ignore
+    }
+    return new Date(dateStr).getTime();
+  };
+
+  const connectorTimeMs = parseTallyDate(tallyConnectorTime);
+  const dbTimeMs = lastTallySyncTime ? new Date(lastTallySyncTime).getTime() : 0;
+  const isTallySyncEnabled = connectorTimeMs > dbTimeMs;
+
+  let tallyButtonText = "Sync from Tally";
+  if (isSyncingTally) {
+    tallyButtonText = "Syncing...";
+  } else if (isTallySyncEnabled) {
+    tallyButtonText = "Sync from Tally";
+  } else {
+    if (tallyConnectorStatus === "failed") {
+      tallyButtonText = "Tally connector sync failed";
+    } else {
+      tallyButtonText = "Waiting for new Tally data";
+    }
+  }
+
+  const displayDate = isTallySyncEnabled
+    ? lastTallySyncTime
+      ? new Date(lastTallySyncTime)
+      : null
+    : tallyConnectorTime
+      ? new Date(connectorTimeMs)
+      : null;
+
   return (
     <div className="min-h-screen bg-background p-6">
       <StaleDataWarning />
@@ -171,37 +250,64 @@ export default function HomePage() {
               </h1>
             </div>
             {canSeeSync && (
-              <div>
-                {/*Sync Stock Button */}
-                <Button
-                  onClick={handleSyncStock}
-                  disabled={isSyncing || isCooldownActive}
-                  className="space-x-2"
-                  variant="outline"
-                >
-                  {isSyncing ? (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="mr-2 h-4 w-4" />
+              <div className="flex items-start gap-4">
+                <div>
+                  {/* Tally Sync Button */}
+                  <Button
+                    onClick={handleSyncTally}
+                    disabled={isSyncingTally || !isTallySyncEnabled}
+                    className="space-x-2"
+                    variant="outline"
+                  >
+                    {isSyncingTally ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Database className="mr-2 h-4 w-4" />
+                    )}
+                    <span>{tallyButtonText}</span>
+                  </Button>
+                  {displayDate && (
+                    <div className="text-xs italic text-center text-gray-600 mt-1">
+                      Updated:{" "}
+                      {formatDistanceToNow(displayDate, {
+                        addSuffix: true,
+                      })}
+                    </div>
                   )}
-                  <span>
-                    {isSyncing
-                      ? "Syncing..."
-                      : isCooldownActive
-                        ? `Sync Live Stock after ${Math.ceil(
-                            (cooldownRemainingMs ?? 0) / 60000,
-                          )} min`
-                        : "Sync Live Stock"}
-                  </span>
-                </Button>
-                {lastStockUploadTime && (
-                  <div className="text-xs italic text-center text-gray-600 mt-1">
-                    Updated:{" "}
-                    {formatDistanceToNow(new Date(lastStockUploadTime), {
-                      addSuffix: true,
-                    })}
-                  </div>
-                )}
+                </div>
+
+                <div>
+                  {/*Sync Stock Button */}
+                  <Button
+                    onClick={handleSyncStock}
+                    disabled={isSyncing || isCooldownActive}
+                    className="space-x-2"
+                    variant="outline"
+                  >
+                    {isSyncing ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <RefreshCw className="mr-2 h-4 w-4" />
+                    )}
+                    <span>
+                      {isSyncing
+                        ? "Syncing..."
+                        : isCooldownActive
+                          ? `Sync Live Stock after ${Math.ceil(
+                              (cooldownRemainingMs ?? 0) / 60000,
+                            )} min`
+                          : "Sync Live Stock"}
+                    </span>
+                  </Button>
+                  {lastStockUploadTime && (
+                    <div className="text-xs italic text-center text-gray-600 mt-1">
+                      Updated:{" "}
+                      {formatDistanceToNow(new Date(lastStockUploadTime), {
+                        addSuffix: true,
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
