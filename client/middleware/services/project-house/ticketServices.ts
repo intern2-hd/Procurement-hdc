@@ -546,4 +546,20 @@ export class TicketServices {
     });
   } // forces nextjs cache clear
 
+  public static sendMatrixSnapshotWhatsApp(
+    payload: { image_base64: string; caption?: string; targets?: string[] },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/whatsapp/send-matrix-snapshot`,
+      body: payload,
+      mediaType: "application/json",
+      errors: {
+        400: `Bad request`,
+        403: `Forbidden`,
+        500: `Internal server error`,
+      },
+    });
+  }
+
 }
