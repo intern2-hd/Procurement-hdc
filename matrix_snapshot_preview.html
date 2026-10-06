@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Warehouse SKU Planning Matrix - Executive Preview</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; }
+  .matrix-wrapper { max-width:1380px; margin:0 auto; background-color:#ffffff; border-radius:18px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:1px solid #1e293b; }
+  table { border-collapse:collapse; width:100%; }
+</style>
+</head>
+<body>
+
+<div class="matrix-wrapper">
+
+  <!-- ── 1. Top Executive Bar ── -->
+  <div style="background-color:#020617; padding:16px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
+    <div style="position:absolute; top:0; left:0; right:0; height:3px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <div style="width:36px; height:36px; border-radius:10px; background-color:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.35); display:flex; align-items:center; justify-content:center; font-size:18px;">
+          📊
+        </div>
+        <div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <h1 style="margin:0; font-size:16px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
+            <span style="font-size:9px; font-weight:800; background-color:rgba(99,102,241,0.25); color:#a5b4fc; padding:2px 8px; border-radius:12px; border:1px solid rgba(165,180,252,0.3); text-transform:uppercase;">EXECUTIVE</span>
+          </div>
+          <p style="margin:3px 0 0; font-size:11px; color:#94a3b8;">Effective Deadline · Packing &amp; Assembly Schedule</p>
+        </div>
+      </div>
+
+      <!-- KPI Pills -->
+      <div style="display:flex; align-items:center; gap:8px;">
+        <div style="display:flex; align-items:center; gap:12px; font-size:11px; background-color:#0f172a; padding:7px 16px; border-radius:10px; border:1px solid #1e293b;">
+          <span style="color:#94a3b8;">Total:</span>
+          <strong style="color:#ffffff; font-size:13px; font-weight:900;">9,900</strong>
+          <span style="color:#334155;">|</span>
+          <strong style="color:#f87171; font-weight:900;">1,680</strong> <span style="color:#f87171; opacity:0.8;">overdue</span>
+          <span style="color:#334155;">|</span>
+          <strong style="color:#fbbf24; font-weight:900;">4,740</strong> <span style="color:#fbbf24; opacity:0.8;">today</span>
+          <span style="color:#334155;">|</span>
+          <strong style="color:#34d399; font-weight:900;">3,330</strong> <span style="color:#34d399; opacity:0.8;">upcoming</span>
+          <span style="color:#334155;">|</span>
+          <span style="color:#94a3b8;">4 SKUs · 1 tickets</span>
+        </div>
+
+        <button style="display:inline-flex; align-items:center; gap:6px; background-color:#4f46e5; color:#ffffff; border:none; padding:7px 14px; border-radius:8px; font-size:11px; font-weight:700; cursor:pointer;">
+          ⬇ Export
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 2. Filter & Search Toolbar ── -->
+  <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 20px; background-color:#ffffff; border-bottom:1px solid #e2e8f0; font-size:12px;">
+    <div style="display:flex; align-items:center; gap:12px;">
+      <span style="background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:4px 10px; border-radius:8px; font-size:11px; font-weight:700;">
+        ⚠ 1,680 overdue · 1 SKU Filter
+      </span>
+      <div style="background-color:#f1f5f9; padding:6px 12px; border-radius:8px; color:#64748b; font-size:11px; border:1px solid #e2e8f0; width:220px;">
+        🔍 Search SKU code or title...
+      </div>
+      <div style="display:flex; gap:4px;">
+        <span style="background-color:#0f172a; color:#ffffff; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:700;">All (4)</span>
+        <span style="background-color:#f1f5f9; color:#475569; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600;">Overdue (1)</span>
+        <span style="background-color:#f1f5f9; color:#475569; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600;">Today (2)</span>
+        <span style="background-color:#f1f5f9; color:#475569; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:600;">Upcoming (2)</span>
+      </div>
+    </div>
+    <div style="color:#64748b; font-size:11px; font-weight:600;">
+      Sort: <strong>Highest Qty (Pareto) ▼</strong> &nbsp;·&nbsp; Showing 4 of 4 SKUs
+    </div>
+  </div>
+
+  <!-- ── 3. Matrix Table ── -->
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th align="left" style="padding:14px 18px; background-color:#f8fafc; color:#475569; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e2e8f0; width:300px;">
+            <div>SKU &amp; PRODUCT DETAILS</div>
+            <div style="font-size:10px; color:#94a3b8; font-weight:600; text-transform:none; margin-top:2px;">Packed ✓ / Planned qty · SET items highlighted</div>
+          </th>
+          
+        <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#991b1b; border:1px solid #e2e8f0; width:160px;">
+            <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">MON</div>
+            <div style="font-size:16px; font-weight:900; margin-top:2px;">05 Oct</div>
+            <div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#b91c1c; border-radius:12px; font-size:10px; font-weight:700;">1d overdue</div>
+        </th>
+        <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#b45309; border:1px solid #e2e8f0; width:160px;">
+            <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">TUE</div>
+            <div style="font-size:16px; font-weight:900; margin-top:2px;">06 Oct</div>
+            <div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#b45309; border-radius:12px; font-size:10px; font-weight:700;">TODAY</div>
+        </th>
+        <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#1e293b; border:1px solid #e2e8f0; width:160px;">
+            <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">WED</div>
+            <div style="font-size:16px; font-weight:900; margin-top:2px;">07 Oct</div>
+            <div style="display:inline-block; margin-top:4px; font-size:10px; color:#64748b; font-weight:600;">in 1d</div>
+        </th>
+        <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#1e293b; border:1px solid #e2e8f0; width:160px;">
+            <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">THU</div>
+            <div style="font-size:16px; font-weight:900; margin-top:2px;">08 Oct</div>
+            <div style="display:inline-block; margin-top:4px; font-size:10px; color:#64748b; font-weight:600;">in 2d</div>
+        </th>
+          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e9d5ff; width:170px;">
+            CONSOLIDATED TOTAL
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        
+        <tr style="background-color:#ffffff; transition:all 0.15s ease;">
+            <!-- SKU Column -->
+            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+                <div style="display:flex; align-items:flex-start; gap:12px;">
+                    <div style="width:44px; height:44px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
+                        🎁
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">SET-0348</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
+                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                            Celebration Gift Set - Blush Rush
+                        </div>
+                        <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
+                            <div>
+                                <span style="font-size:12px; font-weight:800; color:#2563eb;">250</span>
+                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / 1,000</span>
+                            </div>
+                            <span style="font-size:10px; font-weight:800; background-color:#dbeafe; color:#2563eb; padding:2px 8px; border-radius:12px;">
+                                25%
+                            </span>
+                        </div>
+                        <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
+                            <div style="width:25%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </td>
+
+            <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">700</div>
+                    <div style="width:50px; height:3px; background-color:#10b981; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 250</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2867</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">150</div>
+                    <div style="width:50px; height:3px; background-color:#f59e0b; border-radius:2px; margin:4px auto 0;"></div>
+                    
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2867</div>
+                </td><td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>
+
+            <!-- Consolidated Total Column -->
+            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+                <div style="font-size:18px; font-weight:900; color:#4338ca;">1,000</div>
+                <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
+                <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">250 done - 25%</div>
+            </td>
+        </tr>
+        <tr style="background-color:#ffffff; transition:all 0.15s ease;">
+            <!-- SKU Column -->
+            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+                <div style="display:flex; align-items:flex-start; gap:12px;">
+                    <div style="width:44px; height:44px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
+                        🎁
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">SET-0349</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
+                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                            Celebration Gift Set – Luxe
+                        </div>
+                        <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
+                            <div>
+                                <span style="font-size:12px; font-weight:800; color:#2563eb;">430</span>
+                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / 1,200</span>
+                            </div>
+                            <span style="font-size:10px; font-weight:800; background-color:#dbeafe; color:#2563eb; padding:2px 8px; border-radius:12px;">
+                                35%
+                            </span>
+                        </div>
+                        <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
+                            <div style="width:35%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </td>
+
+            
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">180</div>
+                    <div style="width:50px; height:3px; background-color:#2563eb; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 180</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2867</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">840</div>
+                    <div style="width:50px; height:3px; background-color:#10b981; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 430</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2867</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">180</div>
+                    <div style="width:50px; height:3px; background-color:#f59e0b; border-radius:2px; margin:4px auto 0;"></div>
+                    
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2867</div>
+                </td><td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>
+
+            <!-- Consolidated Total Column -->
+            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+                <div style="font-size:18px; font-weight:900; color:#4338ca;">1,200</div>
+                <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
+                <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">430 done - 35%</div>
+            </td>
+        </tr>
+        <tr style="background-color:#ffffff; transition:all 0.15s ease;">
+            <!-- SKU Column -->
+            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+                <div style="display:flex; align-items:flex-start; gap:12px;">
+                    <div style="width:44px; height:44px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
+                        🎁
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">SET-0350</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
+                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                            Royal Velvet Luxe Scrunchie Set
+                        </div>
+                        <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
+                            <div>
+                                <span style="font-size:12px; font-weight:800; color:#2563eb;">3,150</span>
+                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / 4,500</span>
+                            </div>
+                            <span style="font-size:10px; font-weight:800; background-color:#fef3c7; color:#d97706; padding:2px 8px; border-radius:12px;">
+                                70%
+                            </span>
+                        </div>
+                        <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
+                            <div style="width:70%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </td>
+
+            
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">1,500</div>
+                    <div style="width:50px; height:3px; background-color:#2563eb; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 1,500</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2868</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">2,000</div>
+                    <div style="width:50px; height:3px; background-color:#10b981; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 1,650</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2868</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">1,000</div>
+                    <div style="width:50px; height:3px; background-color:#f59e0b; border-radius:2px; margin:4px auto 0;"></div>
+                    
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2869</div>
+                </td><td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>
+
+            <!-- Consolidated Total Column -->
+            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+                <div style="font-size:18px; font-weight:900; color:#4338ca;">4,500</div>
+                <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
+                <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">3,150 done - 70%</div>
+            </td>
+        </tr>
+        <tr style="background-color:#ffffff; transition:all 0.15s ease;">
+            <!-- SKU Column -->
+            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+                <div style="display:flex; align-items:flex-start; gap:12px;">
+                    <div style="width:44px; height:44px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;">
+                        🎁
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">SET-0351</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
+                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                            Gilded Blossom Pearl Headband Set
+                        </div>
+                        <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
+                            <div>
+                                <span style="font-size:12px; font-weight:800; color:#2563eb;">1,280</span>
+                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / 3,200</span>
+                            </div>
+                            <span style="font-size:10px; font-weight:800; background-color:#dbeafe; color:#2563eb; padding:2px 8px; border-radius:12px;">
+                                40%
+                            </span>
+                        </div>
+                        <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
+                            <div style="width:40%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </td>
+
+            <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">1,200</div>
+                    <div style="width:50px; height:3px; background-color:#10b981; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 800</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2868</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">1,000</div>
+                    <div style="width:50px; height:3px; background-color:#f59e0b; border-radius:2px; margin:4px auto 0;"></div>
+                    <div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ 480</div>
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2869</div>
+                </td>
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:#0f172a;">1,000</div>
+                    <div style="width:50px; height:3px; background-color:#6366f1; border-radius:2px; margin:4px auto 0;"></div>
+                    
+                    <div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#2870</div>
+                </td>
+
+            <!-- Consolidated Total Column -->
+            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+                <div style="font-size:18px; font-weight:900; color:#4338ca;">3,200</div>
+                <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
+                <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">1,280 done - 40%</div>
+            </td>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr style="background-color:#020617; color:#ffffff;">
+          <td style="padding:16px 20px; border:1px solid #1e293b;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:13px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
+              <span style="font-size:10px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">4 SKUs</span>
+            </div>
+            <div style="font-size:12px; color:#4ade80; font-weight:800; margin-top:4px;">
+              ✓ 5,110 packed
+              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.18); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:800;">51%</span>
+            </div>
+            <div style="width:100%; height:4px; background-color:#1e293b; border-radius:2px; margin-top:6px; overflow:hidden;">
+              <div style="width:51%; height:4px; background-color:#4ade80; border-radius:2px;"></div>
+            </div>
+          </td>
+          
+        <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
+            <div style="font-size:18px; font-weight:900; color:#ffffff;">1,680</div>
+            <div style="width:60px; height:3px; background-color:#2563eb; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ 1,680 · 100%</div>
+        </td>
+        <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
+            <div style="font-size:18px; font-weight:900; color:#ffffff;">4,740</div>
+            <div style="width:60px; height:3px; background-color:#10b981; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ 3,130 · 66%</div>
+        </td>
+        <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
+            <div style="font-size:18px; font-weight:900; color:#ffffff;">2,330</div>
+            <div style="width:60px; height:3px; background-color:#f59e0b; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ 480 · 20%</div>
+        </td>
+        <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
+            <div style="font-size:18px; font-weight:900; color:#ffffff;">1,000</div>
+            <div style="width:60px; height:3px; background-color:#6366f1; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:11px; color:#64748b; margin-top:4px;">—</div>
+        </td>
+          <td align="center" style="padding:16px 12px; background-color:#312e81; border:1px solid #4338ca;">
+            <div style="font-size:20px; font-weight:900; color:#ffffff;">9,900</div>
+            <div style="width:70px; height:3px; background-color:#a5b4fc; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:12px; color:#86efac; font-weight:800; margin-top:4px;">✓ 5,110 · 51%</div>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+</div>
+
+</body>
+</html>

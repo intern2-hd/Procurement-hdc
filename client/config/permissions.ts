@@ -301,6 +301,7 @@ export const productionNavLinks: NavLink[] = [
     url: "/worker_page/tally-dashboard",
     roles: [1, 2, 3, 4, 5, 7, 10],
   },
+  
   {
     name: "Job Work Tally Dashboard",
     url: "/worker_page/job-work-tally-dashboard",

@@ -127,8 +127,10 @@ export default function SecurityDashboard() {
   const [statusFilter, setStatusFilter] = useState<"all" | "ready" | "scanning" | "awaiting_otp">("all");
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const [copiedTicketId, setCopiedTicketId] = useState<number | null>(null);
+  const [globalScanInput, setGlobalScanInput] = useState<string>("");
 
   const inputRefs = useRef<{ [key: number]: HTMLInputElement | null }>({});
+  const globalScanRef = useRef<HTMLInputElement | null>(null);
   const scannedCartonsCache = useRef<{ [key: number]: Set<string> }>({});
 
   // Web Audio synthesizer for scanner beeps
@@ -199,7 +201,7 @@ export default function SecurityDashboard() {
 
     try {
       const [blinkitRes, hamleysRes, broadwayRes, swiggyRes, amazonRes] = await Promise.all([
-        BlinkitServices.getReadyForSecurity(),
+        BlinkitServices.getReadyForSecurity().catch(() => ({ data: [] })),
         HamleysServices.getReadyForSecurity().catch(() => ({ data: [] })),
         BroadwayServices.getReadyForSecurity().catch(() => ({ data: [] })),
         SwiggyServices.getReadyForSecurity().catch(() => ({ data: [] })),
@@ -397,6 +399,48 @@ export default function SecurityDashboard() {
     }
   };
 
+  const handleGlobalScan = async (rawCode?: string) => {
+    const code = (rawCode !== undefined ? rawCode : globalScanInput).trim();
+    if (!code) return;
+    setGlobalScanInput("");
+    if (globalScanRef.current) {
+      globalScanRef.current.value = "";
+    }
+
+    // Parse ticket ID from pattern like "BLK-3354-0001" or "3354-0001"
+    let targetTicketId: number | null = null;
+    const parts = code.split("-");
+    if (parts.length >= 2) {
+      const possibleId = parseInt(parts[1], 10);
+      if (!isNaN(possibleId)) {
+        targetTicketId = possibleId;
+      }
+    }
+    if (!targetTicketId && parts.length >= 1) {
+      const possibleId = parseInt(parts[0], 10);
+      if (!isNaN(possibleId)) {
+        targetTicketId = possibleId;
+      }
+    }
+
+    // Match ticket in active queue
+    let matchedTicket = tickets.find((t) => t.ticket_id === targetTicketId);
+    if (!matchedTicket) {
+      matchedTicket = tickets.find((t) => code.toUpperCase().includes(t.ticket_id.toString()));
+    }
+
+    if (matchedTicket) {
+      // Auto-switch channel tab if current tab is hiding this ticket
+      if (selectedSource !== "all" && selectedSource !== matchedTicket.source) {
+        setSelectedSource(matchedTicket.source);
+      }
+      await handleScan(matchedTicket.ticket_id, code);
+    } else {
+      playAudio("error");
+      toast.error(`Ticket not found in active dispatch queue for barcode: ${code}`);
+    }
+  };
+
   // KPI Calculations
   const stats = useMemo(() => {
     const totalDispatches = tickets.length;
@@ -459,10 +503,13 @@ export default function SecurityDashboard() {
         }
       }
 
-      // Search query filter
+      // Search query filter (matches ticket_id, project name, channel, or scanned barcode format like BLK-3354-0001)
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase().trim();
-        const matchesId = t.ticket_id.toString().includes(q) || `#tkt-${t.ticket_id}`.includes(q);
+        const matchesId =
+          t.ticket_id.toString().includes(q) ||
+          `#tkt-${t.ticket_id}`.includes(q) ||
+          q.includes(t.ticket_id.toString());
         const matchesProject = t.project_name?.toLowerCase().includes(q);
         const matchesSource = t.source.toLowerCase().includes(q);
         if (!matchesId && !matchesProject && !matchesSource) {
@@ -591,6 +638,56 @@ export default function SecurityDashboard() {
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">orders</span>
               </div>
             </div>
+          </div>
+        </div>
+
+        {/* Quick Gate Barcode Scanner (e.g. BLK-3354-0001) */}
+        <div className="bg-gradient-to-r from-amber-500/10 via-emerald-500/10 to-teal-500/10 dark:from-amber-950/30 dark:via-emerald-950/30 dark:to-teal-950/30 p-3.5 sm:p-4 rounded-2xl border border-amber-200/80 dark:border-amber-900/50 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500 text-white shrink-0 shadow-sm">
+              <Barcode size={22} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-black uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                  Gate Direct Barcode Scanner
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/80 text-amber-800 dark:text-amber-300">
+                  Auto-Detects Ticket
+                </span>
+              </div>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Point handheld scanner at any carton barcode (e.g. <span className="font-mono font-bold text-amber-700 dark:text-amber-400">BLK-3354-0001</span>)
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 max-w-md w-full">
+            <div className="relative flex-1">
+              <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
+              <input
+                ref={globalScanRef}
+                type="text"
+                value={globalScanInput}
+                onChange={(e) => setGlobalScanInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleGlobalScan(e.currentTarget.value);
+                  }
+                }}
+                placeholder="Scan carton barcode e.g. BLK-3354-0001..."
+                className="w-full pl-9 pr-3.5 py-2 text-xs font-mono font-bold rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:ring-2 focus:ring-amber-500 transition-all shadow-inner"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => handleGlobalScan()}
+              disabled={!globalScanInput.trim()}
+              className="bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-4 py-2 rounded-xl font-black text-xs transition-all shadow-sm shrink-0"
+            >
+              Scan
+            </button>
           </div>
         </div>
 
@@ -760,11 +857,11 @@ export default function SecurityDashboard() {
                           </span>
                         ) : !isCartonsFinished ? (
                           <span className="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wide bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                            Scan Required
+                            Scan Required ({unscannedCartons} left)
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase tracking-wide bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                            Awaiting OTP
+                            All Scanned — Awaiting Transport Charges
                           </span>
                         )}
                       </div>
@@ -869,7 +966,7 @@ export default function SecurityDashboard() {
                                     inputRefs.current[t.ticket_id] = el;
                                   }}
                                   type="text"
-                                  placeholder="Scan barcode or press Enter..."
+                                  placeholder={`Scan barcode (e.g. BLK-${t.ticket_id}-0001)...`}
                                   value={scanInputs[t.ticket_id] || ""}
                                   autoComplete="off"
                                   autoCorrect="off"
@@ -1009,14 +1106,14 @@ export default function SecurityDashboard() {
                         </div>
                         <div className="text-xs">
                           <p className="font-bold text-slate-800 dark:text-slate-200">
-                            {t.is_dispatched_approved
-                              ? "Awaiting Transport Charges"
-                              : "Pending Management Approval"}
+                            {isCartonsFinished
+                              ? "All Boxes Scanned — Awaiting Transport Charges"
+                              : "Awaiting Transport Charges"}
                           </p>
                           <p className="text-[11px] text-slate-400">
-                            {t.is_dispatched_approved
-                              ? "OTP will generate automatically once courier amount is entered."
-                              : "Waiting for approval from dispatch manager."}
+                            {isCartonsFinished
+                              ? "All carton boxes are verified! Operations will enter transport charges to generate the Gate Pass OTP."
+                              : "Scan boxes above. Operations will enter transport charges to generate the Gate OTP."}
                           </p>
                         </div>
                       </div>
