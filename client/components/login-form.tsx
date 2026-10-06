@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 import { UsersService } from "@/middleware";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 export function LoginForm({ className, ...props }: React.ComponentProps<"div">) {
     const router = useRouter();
@@ -26,6 +27,7 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     // const userRole = useStore((state) => state.user?.role); 
 
     const [isLoading, setIsLoading] = useState(false);
+    const [loginError, setLoginError] = useState<string | null>(null);
     const [loginMode, setLoginMode] = useState<"password" | "magicLink">("password");
     const [authRequest, setAuthRequest] = useState({
         identifier: "",
@@ -61,11 +63,13 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const { name, value } = e.target;
         setAuthRequest((prev) => ({ ...prev, [name]: value }));
+        setLoginError(null);
     };
 
     const handlePasswordSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         setIsLoading(true);
+        setLoginError(null);
 
         try {
             // 1. Login (Sets the token in the store)
@@ -98,8 +102,16 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
             }
         } catch (err: any) {
             console.error("Login error:", err);
-            const errorMessage = err.message || "An unknown login error occurred.";
-            toast.error(`Login failed: ${errorMessage}`);
+            const responseMessage =
+                err?.body?.data?.message ??
+                err?.body?.message ??
+                err?.response?.data?.message ??
+                err?.response?.message;
+            const errorMessage =
+                (typeof responseMessage === "string" && responseMessage) ||
+                err?.message ||
+                "An unknown login error occurred.";
+            setLoginError(errorMessage);
         } finally {
             setIsLoading(false);
         }
@@ -133,6 +145,12 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                     {/* ... (CardDescription is commented out) ... */}
                 </CardHeader>
                 <CardContent>
+                    {loginError && (
+                        <Alert variant="destructive" className="mb-4 text-center">
+                            <AlertTitle className="text-center">Unable to sign in</AlertTitle>
+                            <AlertDescription className="text-center">{loginError}</AlertDescription>
+                        </Alert>
+                    )}
                     <form
                         onSubmit={
                             loginMode === "password"
@@ -217,11 +235,12 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                                 <Button
                                     variant="link"
                                     type="button"
-                                    onClick={() =>
+                                    onClick={() => {
+                                        setLoginError(null);
                                         setLoginMode((prev) =>
                                             prev === "password" ? "magicLink" : "password",
-                                        )
-                                    }
+                                        );
+                                    }}
                                 >
                                     {loginMode === "password"
                                         ? "Use Magic Link instead"
@@ -230,6 +249,20 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                             </div>
                         </div>
                     </form>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        className="mt-3 w-full"
+                        onClick={() => {
+                            const apiBase = (
+                                process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
+                            ).replace(/\/$/, "");
+
+                            window.location.assign(`${apiBase}/user/microsoft/login`);
+                        }}
+                    >
+                        Sign in with Microsoft
+                    </Button>
                 </CardContent>
             </Card>
         </div>

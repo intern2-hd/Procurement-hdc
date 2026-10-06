@@ -42,6 +42,23 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Ban,
+  CheckCircle2,
+  Clock3,
+  MoreHorizontal,
+  RotateCcw,
+  ShieldCheck,
+  ShieldOff,
+} from "lucide-react";
 
 export default function UsersPage() {
   const searchParams = useSearchParams();
@@ -77,6 +94,17 @@ export default function UsersPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const validationToken = useStore((state) => state.validationToken);
   const searchTerm = useSearchStore((state) => state.searchTerm);
+  const userIsSuperAdmin = useStore((state) => state.user?.is_super_admin);
+  const currentUserId = useStore((state) => state.user?.id);
+  const [userEmailSearchTerm, setUserEmailSearchTerm] = useState("");
+
+  // Access Requests state
+  const [accessRequests, setAccessRequests] = useState<any[]>([]);
+  const [loadingRequests, setLoadingRequests] = useState(false);
+  const [requestStatusFilter, setRequestStatusFilter] = useState<string>("all");
+  const [requestSearchTerm, setRequestSearchTerm] = useState<string>("");
+  const [selectedRole, setSelectedRole] = useState<string>("");
+  const [processingRequestId, setProcessingRequestId] = useState<number | null>(null);
 
   useEffect(() => {
     if (tabParam && tabParam !== activeTab) {
@@ -126,6 +154,28 @@ export default function UsersPage() {
       setLoadingVendors(false);
     }
   };
+
+  // Loads requests using the selected status and search filters.
+  const loadAccessRequests = async () => {
+    if (!userIsSuperAdmin) return;
+    setLoadingRequests(true);
+    try {
+      const status = requestStatusFilter === "all" ? undefined : requestStatusFilter;
+      const res = await UsersService.getAccessRequestsList(status, requestSearchTerm);
+      setAccessRequests(res);
+    } catch (error: any) {
+      console.error("Failed to fetch access requests", error);
+      toast.error("Failed to fetch access requests");
+    } finally {
+      setLoadingRequests(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "access-requests" && userIsSuperAdmin) {
+      loadAccessRequests();
+    }
+  }, [activeTab, userIsSuperAdmin, requestStatusFilter, requestSearchTerm]);
   useEffect(() => {
     loadData();
     loadVendors();
@@ -143,15 +193,17 @@ export default function UsersPage() {
   }, [vendors, searchTerm]);
   const filteredUsers = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    if (!term) return users;
+    const emailTerm = userEmailSearchTerm.trim().toLowerCase();
     return users.filter(
       (user) =>
-        user.name?.toLowerCase().includes(term) ||
-        user.phoneNumber?.toLowerCase().includes(term) ||
-        user.email?.toLowerCase().includes(term) ||
-        String(user.role).includes(term),
+        (!term ||
+          user.name?.toLowerCase().includes(term) ||
+          user.phoneNumber?.toLowerCase().includes(term) ||
+          user.email?.toLowerCase().includes(term) ||
+          String(user.role).includes(term)) &&
+        (!emailTerm || user.email?.toLowerCase().includes(emailTerm)),
     );
-  }, [users, searchTerm]);
+  }, [users, searchTerm, userEmailSearchTerm]);
 
   const handleDeleteUser = async () => {
     if (!editingUser) return;
@@ -198,21 +250,25 @@ export default function UsersPage() {
     {
       accessorKey: "name",
       header: "Name",
+      size: 220,
       cell: ({ row }) => <span>{row.getValue("name")}</span>,
     },
     {
       accessorKey: "phone_number",
       header: "Phone",
+      size: 160,
       cell: ({ row }) => <span>{row.getValue("phone_number")}</span>,
     },
     {
       accessorKey: "email",
       header: "Email",
+      size: 340,
       cell: ({ row }) => <span>{row.getValue("email")}</span>,
     },
     {
       accessorKey: "created_at",
       header: "Created At",
+      size: 170,
       cell: ({ row }) => {
         const isoString = row.getValue("created_at") as string;
         const dateOnly = new Date(isoString).toLocaleDateString("en-IN", {
@@ -228,11 +284,48 @@ export default function UsersPage() {
     {
       accessorKey: "email",
       header: "Email",
-      cell: ({ row }) => <span>{row.getValue("email")}</span>,
+      size: 300,
+      minSize: 260,
+      cell: ({ row }) => (
+        <div className="min-w-0 space-y-0.5">
+          {row.original.name && (
+            <div className="truncate font-medium text-foreground">
+              {row.original.name}
+            </div>
+          )}
+          <div className="truncate text-base text-slate-700 dark:text-slate-300">
+            {row.getValue("email") || "No email"}
+          </div>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      size: 110,
+      cell: ({ row }) => {
+        const status = row.getValue("status") as string;
+        const statusStyle =
+          status === "active"
+            ? "border-emerald-300 bg-emerald-100 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+            : status === "pending"
+              ? "border-amber-300 bg-amber-100 text-amber-950 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+              : "border-rose-500 bg-rose-200 text-rose-950 ring-1 ring-inset ring-rose-300 dark:border-rose-700 dark:bg-rose-900 dark:text-rose-50 dark:ring-rose-700";
+        return (
+          <Badge
+            variant="outline"
+            className={`px-3 py-1 text-sm font-semibold capitalize ${statusStyle}`}
+          >
+            {status === "blocked" && <Ban className="mr-1 h-3.5 w-3.5" />}
+            {status}
+          </Badge>
+        );
+      },
     },
     {
       accessorKey: "role",
       header: "Role",
+      size: 140,
       cell: ({ row }) => {
         const roleId: number = row.getValue("role");
         let roleLabel = "";
@@ -255,20 +348,147 @@ export default function UsersPage() {
         } else if (roleId === 10) {
           roleLabel = "Finance";
         }
-        return <Badge variant="outline">{roleLabel}</Badge>;
+        return (
+          <Badge
+            variant="outline"
+            className="border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100"
+          >
+            {roleLabel}
+          </Badge>
+        );
       },
+    },
+    {
+      accessorKey: "is_super_admin",
+      header: "Super Admin",
+      size: 150,
+      cell: ({ row }) =>
+        row.original.is_super_admin ? (
+          <div className="flex justify-center">
+            <Badge className="border border-violet-300 bg-violet-100 px-3 py-1 text-sm font-semibold text-violet-950 hover:bg-violet-100 dark:border-violet-800 dark:bg-violet-950/60 dark:text-violet-200 dark:hover:bg-violet-950/60">
+              <ShieldCheck className="mr-1 h-3 w-3" />
+              Super Admin
+            </Badge>
+          </div>
+        ) : (
+          <div className="text-center text-base text-slate-700 dark:text-slate-300">
+            --
+          </div>
+        ),
     },
     {
       accessorKey: "created_at",
       header: "Created At",
+      size: 140,
       cell: ({ row }) => {
         const isoString = row.getValue("created_at") as string;
+        if (!isoString) return <span className="text-slate-700 dark:text-slate-300">--</span>;
         const dateOnly = new Date(isoString).toLocaleDateString("en-IN", {
           year: "numeric",
           month: "short",
           day: "numeric",
         });
-        return <span>{dateOnly}</span>;
+        return <span className="text-base text-slate-700 dark:text-slate-300">{dateOnly}</span>;
+      },
+    },
+    {
+      id: "actions",
+      header: () => <div className="text-right">Actions</div>,
+      size: 72,
+      minSize: 72,
+      maxSize: 72,
+      cell: ({ row }) => {
+        const user = row.original;
+        if (!userIsSuperAdmin) return null;
+
+        const canManageAccount = user.id !== currentUserId;
+        if (!canManageAccount) {
+          return (
+            <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Current account</span>
+          );
+        }
+
+        return (
+          <div className="flex justify-end" onClick={(event) => event.stopPropagation()}>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                  aria-label={`Actions for ${user.name || user.email || "user"}`}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-56">
+                <DropdownMenuLabel className="truncate text-sm font-medium text-slate-700 dark:text-slate-300">
+                  {user.name || user.email || "User actions"}
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {user.status === "active" ? (
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => {
+                      if (window.confirm("Are you sure you want to block this user?")) {
+                        void handleUpdateUserStatus(user.id, "blocked");
+                      }
+                    }}
+                  >
+                    <Ban className="mr-2 h-4 w-4 text-destructive" />
+                    <span>Block account</span>
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => {
+                      if (window.confirm("Are you sure you want to reactivate this user?")) {
+                        void handleUpdateUserStatus(user.id, "active");
+                      }
+                    }}
+                  >
+                    <RotateCcw className="mr-2 h-4 w-4 text-emerald-600" />
+                    <span>Reactivate account</span>
+                  </DropdownMenuItem>
+                )}
+                {user.is_super_admin ? (
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => {
+                      if (
+                        window.confirm(
+                          `Revoke Super Admin permission from ${user.email || user.name}?`,
+                        )
+                      ) {
+                        void handleUpdateUserSuperAdmin(user.id, false);
+                      }
+                    }}
+                  >
+                    <ShieldOff className="mr-2 h-4 w-4 text-amber-600" />
+                    <span>Revoke Super Admin</span>
+                  </DropdownMenuItem>
+                ) : user.status === "active" ? (
+                  <DropdownMenuItem
+                    className="cursor-pointer"
+                    onSelect={() => {
+                      if (
+                        window.confirm(
+                          `Grant Super Admin permission to ${user.email || user.name}?`,
+                        )
+                      ) {
+                        void handleUpdateUserSuperAdmin(user.id, true);
+                      }
+                    }}
+                  >
+                    <ShieldCheck className="mr-2 h-4 w-4 text-primary" />
+                    <span>Make Super Admin</span>
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        );
       },
     },
   ];
@@ -429,6 +649,76 @@ export default function UsersPage() {
       toast.error(`Failed to save ${activeTab === "vendors" ? "vendor" : "user"}`);
     }
   };
+
+  // Access Requests handlers
+  // Approves a request with the selected role, then refreshes the list.
+  const handleApproveRequest = async (requestId: number) => {
+    if (!selectedRole) {
+      toast.error("Please select a role");
+      return;
+    }
+    setProcessingRequestId(requestId);
+    try {
+      await UsersService.postApproveAccessRequest(requestId, { role_id: Number(selectedRole) });
+      toast.success("Access request approved");
+      setSelectedRole("");
+      await loadAccessRequests();
+    } catch (error: any) {
+      console.error("Failed to approve request", error);
+      toast.error("Failed to approve request");
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  // Blocks a pending request, then refreshes the list.
+  const handleBlockRequest = async (requestId: number) => {
+    setProcessingRequestId(requestId);
+    try {
+      await UsersService.postBlockAccessRequest(requestId);
+      toast.success("Access request blocked");
+      await loadAccessRequests();
+    } catch (error: any) {
+      console.error("Failed to block request", error);
+      toast.error("Failed to block request");
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleUpdateUserStatus = async (userId: number, newStatus: string) => {
+    try {
+      await UsersService.patchUserStatus(userId, { status: newStatus });
+      toast.success(`User ${newStatus === "blocked" ? "blocked" : "reactivated"}`);
+      await loadData();
+    } catch (error: any) {
+      console.error("Failed to update user status", error);
+      toast.error(error?.body?.message || "Failed to update user status");
+    }
+  };
+
+  const handleUpdateUserSuperAdmin = async (
+    userId: number,
+    isSuperAdmin: boolean,
+  ) => {
+    try {
+      await UsersService.patchUserSuperAdmin(userId, {
+        is_super_admin: isSuperAdmin,
+      });
+      toast.success(
+        isSuperAdmin
+          ? "Super Admin permission granted"
+          : "Super Admin permission revoked",
+      );
+      await loadData();
+    } catch (error: any) {
+      console.error("Failed to update Super Admin permission", error);
+      toast.error(
+        error?.body?.message || "Failed to update Super Admin permission",
+      );
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <main className="container py-8 flex-1">
@@ -726,9 +1016,30 @@ export default function UsersPage() {
             <TabsTrigger value="vendors" className="flex-1">
               Vendors
             </TabsTrigger>
+            {useStore((state) => state.user?.is_super_admin) && (
+              <TabsTrigger value="access-requests" className="flex-1">
+                Access Requests
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="users">
+            <div className="mb-4 flex flex-col gap-3 rounded-xl border border-slate-300 bg-card p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
+              <Input
+                type="search"
+                placeholder="Search users by email..."
+                aria-label="Search users by email"
+                value={userEmailSearchTerm}
+                onChange={(e) => setUserEmailSearchTerm(e.target.value)}
+                className="w-full border-slate-400 bg-background focus-visible:border-slate-600 focus-visible:ring-slate-400 sm:max-w-md dark:border-slate-600 dark:focus-visible:border-slate-400"
+              />
+              <div className="text-base text-slate-800 dark:text-slate-200">
+                <span className="font-medium text-foreground">
+                  {filteredUsers.length}
+                </span>{" "}
+                {filteredUsers.length === 1 ? "user" : "users"}
+              </div>
+            </div>
             {loading ? (
               <div className="space-y-2">
                 <Skeleton className="h-10 w-1/3" />
@@ -760,13 +1071,32 @@ export default function UsersPage() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-md border animate-in fade-in duration-300 w-full overflow-x-auto">
-                <Table className="w-full">
+              <div className="w-full overflow-hidden rounded-xl border border-slate-300 bg-card shadow-sm animate-in fade-in duration-300">
+                <Table className="w-full min-w-[900px] table-fixed text-base">
                   <TableHeader>
                     {table.getHeaderGroups().map((headerGroup) => (
-                      <TableRow key={headerGroup.id}>
+                      <TableRow
+                        key={headerGroup.id}
+                        className="border-b-2 border-slate-300 bg-slate-100 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                      >
                         {headerGroup.headers.map((header) => (
-                          <TableHead key={header.id}>
+                          <TableHead
+                            key={header.id}
+                            style={{
+                              width: header.getSize(),
+                              transform:
+                                header.column.id === "role"
+                                  ? "translateX(10px)"
+                                  : header.column.id === "is_super_admin"
+                                    ? "translateX(-10px)"
+                                    : undefined,
+                            }}
+                            className={`h-12 text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200 ${
+                              header.column.id === "is_super_admin"
+                                ? "text-center"
+                                : ""
+                            }`}
+                          >
                             {flexRender(
                               header.column.columnDef.header,
                               header.getContext(),
@@ -782,9 +1112,39 @@ export default function UsersPage() {
                         <TableRow
                           key={row.id}
                           onClick={() => handleOpenDialog(row.original)}
+                          className={`cursor-pointer border-b border-slate-300 odd:bg-background even:bg-slate-50 dark:border-slate-700 ${
+                            row.original.status === "blocked"
+                              ? "border-b-2 border-rose-200 odd:bg-rose-50 even:bg-rose-50 hover:bg-rose-100 dark:border-rose-900 dark:odd:bg-rose-950/40 dark:even:bg-rose-950/40 dark:hover:bg-rose-950/70"
+                              : "hover:bg-sky-50 dark:even:bg-slate-900/40 dark:hover:bg-slate-800"
+                          }`}
                         >
                           {row.getVisibleCells().map((cell) => (
-                            <TableCell key={cell.id}>
+                            <TableCell
+                              key={cell.id}
+                              style={{
+                                width: cell.column.getSize(),
+                                transform:
+                                  cell.column.id === "role"
+                                    ? "translateX(10px)"
+                                    : cell.column.id === "is_super_admin"
+                                      ? "translateX(-10px)"
+                                      : undefined,
+                              }}
+                              className={`${
+                                cell.column.id === "actions"
+                                  ? "py-2 pl-2 pr-3 text-right text-base"
+                                  : "py-4 text-base text-slate-950 dark:text-slate-100"
+                              } ${
+                                cell.column.id === "is_super_admin"
+                                  ? "text-center"
+                                  : ""
+                              } ${
+                                cell.column.id === "email" &&
+                                row.original.status === "blocked"
+                                  ? "border-l-4 border-l-rose-500 dark:border-l-rose-400"
+                                  : ""
+                              }`}
+                            >
                               {flexRender(
                                 cell.column.columnDef.cell,
                                 cell.getContext(),
@@ -795,8 +1155,11 @@ export default function UsersPage() {
                       ))
                     ) : (
                       <TableRow>
-                        <TableCell colSpan={columns.length} className="text-center">
-                          No users found.
+                        <TableCell
+                          colSpan={columns.length}
+                          className="h-28 text-center text-base text-slate-700 dark:text-slate-300"
+                        >
+                          No users match your search.
                         </TableCell>
                       </TableRow>
                     )}
@@ -843,13 +1206,20 @@ export default function UsersPage() {
                 </div>
               </div>
             ) : (
-              <div className="rounded-md border animate-in fade-in duration-300 w-full overflow-x-auto">
-                <Table className="w-full">
+              <div className="w-full overflow-x-auto rounded-xl border border-slate-300 bg-card shadow-sm animate-in fade-in duration-300">
+                <Table className="w-full min-w-[900px] table-fixed text-base">
                   <TableHeader>
                     {vendorTable.getHeaderGroups().map((headerGroup) => (
-                      <TableRow key={headerGroup.id}>
+                      <TableRow
+                        key={headerGroup.id}
+                        className="border-b-2 border-slate-300 bg-slate-100 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900"
+                      >
                         {headerGroup.headers.map((header) => (
-                          <TableHead key={header.id}>
+                          <TableHead
+                            key={header.id}
+                            style={{ width: header.getSize() }}
+                            className="h-12 text-sm font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200"
+                          >
                             {flexRender(
                               header.column.columnDef.header,
                               header.getContext(),
@@ -865,10 +1235,14 @@ export default function UsersPage() {
                         <TableRow
                           key={row.id}
                           onClick={() => handleOpenDialog(row.original)}
-                          className="cursor-pointer hover:bg-muted"
+                          className="cursor-pointer border-b border-slate-300 odd:bg-background even:bg-slate-50 hover:bg-sky-50 dark:border-slate-700 dark:even:bg-slate-900/40 dark:hover:bg-slate-800"
                         >
                           {row.getVisibleCells().map((cell) => (
-                            <TableCell key={cell.id}>
+                            <TableCell
+                              key={cell.id}
+                              style={{ width: cell.column.getSize() }}
+                              className="py-4 text-base text-slate-950 dark:text-slate-100"
+                            >
                               {flexRender(
                                 cell.column.columnDef.cell,
                                 cell.getContext(),
@@ -881,7 +1255,7 @@ export default function UsersPage() {
                       <TableRow>
                         <TableCell
                           colSpan={vendorColumns.length}
-                          className="text-center"
+                          className="h-28 text-center text-base text-slate-700 dark:text-slate-300"
                         >
                           No vendors found.
                         </TableCell>
@@ -892,6 +1266,131 @@ export default function UsersPage() {
               </div>
             )}
           </TabsContent>
+          {userIsSuperAdmin && (
+            <TabsContent value="access-requests">
+              <div className="space-y-4">
+                <div className="flex gap-4">
+                  <Input
+                    placeholder="Search email or name..."
+                    value={requestSearchTerm}
+                    onChange={(e) => setRequestSearchTerm(e.target.value)}
+                    aria-label="Search access requests by email or name"
+                    className="flex-1 border-slate-400 focus-visible:border-slate-600 focus-visible:ring-slate-400 dark:border-slate-600 dark:focus-visible:border-slate-400"
+                  />
+                  <Select
+                    value={requestStatusFilter}
+                    onValueChange={setRequestStatusFilter}
+                  >
+                    <SelectTrigger className="w-40 border-slate-400 dark:border-slate-600">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All</SelectItem>
+                      <SelectItem value="pending">Pending</SelectItem>
+                      <SelectItem value="approved">Approved</SelectItem>
+                      <SelectItem value="blocked">Blocked</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {loadingRequests ? (
+                  <div className="space-y-2">
+                    {[...Array(3)].map((_, i) => (
+                      <Skeleton key={i} className="h-20 w-full" />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {accessRequests.length === 0 ? (
+                      <div className="rounded-xl border border-slate-300 bg-slate-50 py-8 text-center text-base text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+                        No access requests found
+                      </div>
+                    ) : (
+                      accessRequests.map((req) => (
+                        <div
+                          key={req.id}
+                          className={`flex items-center justify-between rounded-xl border p-4 ${
+                            req.status === "pending"
+                              ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
+                              : req.status === "approved"
+                                ? "border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30"
+                                : "border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/30"
+                          }`}
+                        >
+                          <div className="flex-1">
+                            <div className="text-base font-semibold text-slate-950 dark:text-slate-100">
+                              {req.email}
+                            </div>
+                            <div className="text-sm text-slate-700 dark:text-slate-300">
+                              {req.display_name}
+                            </div>
+                            <div className="mt-1 text-sm text-slate-700 dark:text-slate-300">
+                              Requested: {new Date(req.requested_at).toLocaleDateString()}
+                            </div>
+                            <Badge
+                              variant="outline"
+                              className={`mt-2 px-3 py-1 text-sm font-semibold capitalize ${
+                                req.status === "pending"
+                                  ? "border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
+                                  : req.status === "approved"
+                                    ? "border-emerald-400 bg-emerald-100 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-100"
+                                    : "border-rose-400 bg-rose-100 text-rose-950 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-100"
+                              }`}
+                            >
+                              {req.status === "pending" ? (
+                                <Clock3 className="mr-1 h-3.5 w-3.5" />
+                              ) : req.status === "approved" ? (
+                                <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
+                              ) : (
+                                <Ban className="mr-1 h-3.5 w-3.5" />
+                              )}
+                              {req.status}
+                            </Badge>
+                          </div>
+
+                          {req.status === "pending" && (
+                            <div className="flex gap-2 items-end">
+                              <div className="flex flex-col gap-2">
+                                <Select value={selectedRole} onValueChange={setSelectedRole}>
+                                  <SelectTrigger className="w-40">
+                                    <SelectValue placeholder="Select role" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {roles.map((r) => (
+                                      <SelectItem key={r.id} value={String(r.id)}>
+                                        {r.role}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                                <div className="flex gap-2">
+                                  <Button
+                                    size="sm"
+                                    onClick={() => handleApproveRequest(req.id)}
+                                    disabled={processingRequestId === req.id || !selectedRole}
+                                  >
+                                    Approve
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="destructive"
+                                    onClick={() => handleBlockRequest(req.id)}
+                                    disabled={processingRequestId === req.id}
+                                  >
+                                    Block
+                                  </Button>
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            </TabsContent>
+          )}
         </Tabs>
       </main>
     </div>

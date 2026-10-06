@@ -19,7 +19,8 @@ def check_password(password: str, user_password_hash: str):
     return bcrypt.check_password_hash(user_password_hash, password)
 
 
-def role_required(required_role: list[int]):
+# Optionally permits active Super Admins alongside the endpoint's allowed roles.
+def role_required(required_role: list[int], allow_super_admin: bool = False):
     """Decorator to restrict access based on user role."""
 
     def decorator(f):
@@ -27,11 +28,32 @@ def role_required(required_role: list[int]):
         def decorated_function(user, user_role, *args, **kwargs):
             if user_role in required_role:
                 return f(user, user_role, *args, **kwargs)
+            if allow_super_admin:
+                from core.models.user import User
+
+                account = User.get_by_id(user)
+                if account and account.is_super_admin and account.status == "active":
+                    return f(user, user_role, *args, **kwargs)
             return APIResponse.respond({"message": "Insufficient permissions"}, 403)
 
         return decorated_function
 
     return decorator
+
+
+def super_admin_required(f):
+    """Decorator to restrict access to Super Admin users only."""
+
+    @wraps(f)
+    def decorated_function(user_id, user_role, *args, **kwargs):
+        from core.models.user import User
+
+        user = User.get_by_id(user_id)
+        if not user or not getattr(user, "is_super_admin", False):
+            return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+        return f(user_id, user_role, *args, **kwargs)
+
+    return decorated_function
 
 
 def api_key_required(f):

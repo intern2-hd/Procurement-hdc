@@ -2,14 +2,14 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { UsersService } from "@/middleware"; // Ensure this path is correct
 import tokenService from "@/middleware/services/TokenService"; // Ensure this path is correct
-
+import { exchangeMicrosoftLoginCode } from "../middleware/services/EntraAuthService";
 type User = {
   email?: string;
   id?: number;
-  // password?: string; // Usually don't store password in state
   role?: number;
   location?: string;
-  // Add other relevant non-sensitive user fields if needed
+  status?: string;
+  is_super_admin?: boolean;
 };
 
 type AuthStore = {
@@ -27,6 +27,7 @@ type AuthStore = {
   loginWithToken: (token: string) => Promise<void>;
   loginWithMagicLink: (magicToken: string) => Promise<void>;
   clearAuth: () => void;
+  loginWithMicrosoftCode: (code: string) => Promise<void>;
 };
 
 interface StoreState {
@@ -75,8 +76,15 @@ const useStore = create<AuthStore>()(
           set({ loading: false });
         } catch (error: any) {
           console.log("Login error:", error);
+          const responseMessage =
+            error?.body?.data?.message ??
+            error?.body?.message ??
+            error?.response?.data?.message ??
+            error?.response?.message;
           const message =
-            error.response?.message || error.message || "Login failed";
+            (typeof responseMessage === "string" && responseMessage) ||
+            error?.message ||
+            "Login failed";
           get().clearAuth();
           set({ error: message, loading: false });
           throw new Error(message);
@@ -168,6 +176,32 @@ const useStore = create<AuthStore>()(
         }
       },
 
+      // Exchanges the Entra handoff code, then validates and stores the Procure session.
+      loginWithMicrosoftCode: async (code: string) => {
+        set({ loading: true, error: null });
+
+        try {
+          if (!code) {
+            throw new Error("Microsoft login code is missing.");
+          }
+
+          const token = await exchangeMicrosoftLoginCode(code);
+          tokenService.token = token;
+          set({ token });
+
+          const isValid = await get().validationToken();
+          if (!isValid) {
+            throw new Error("Microsoft login session could not be validated.");
+          }
+
+          set({ loading: false });
+        } catch (error: any) {
+          const message = error?.message || "Microsoft login failed.";
+          get().clearAuth();
+          set({ error: message, loading: false });
+          throw new Error(message);
+        }
+      },
       loginWithToken: async (token: string) => {
         set({ loading: true, error: null });
         if (!token) {
@@ -216,7 +250,15 @@ const useStore = create<AuthStore>()(
           }
 
           // Call backend to validate the token
-          const response = await UsersService.postUserCheckjwt();
+          const response = (await UsersService.postUserCheckjwt()) as {
+            id?: number;
+            email?: string;
+            role?: number;
+            user_role?: number;
+            location?: string;
+            status?: string;
+            is_super_admin?: boolean;
+          };
 
           if (response && response?.email) {
             // Update user state with fresh data from backend
@@ -224,8 +266,10 @@ const useStore = create<AuthStore>()(
               user: {
                 id: response.id,
                 email: response.email,
-                role: response.role ?? response.user_role, // FIXED
+                role: response.role ?? response.user_role,
                 location: response.location,
+                status: response.status,
+                is_super_admin: response.is_super_admin,
               },
               selectedLocation: get().selectedLocation || response.location || "Ahmedabad",
               token: currentToken, // Keep the same token

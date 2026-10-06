@@ -6,6 +6,8 @@ services:
     container_name: flask-backend
     ports:
       - "8000:8000"
+    env_file:
+      - ./server/.env
     environment:
       - FLASK_ENV=production
       - FLASK_SECRET_KEY=HFnUN7O3kJHwDAjPuUYoZ-P3L_8yKAsgYiwz_eNT6ZQ=
@@ -18,11 +20,6 @@ services:
       - MSSQL_SERVER=host.docker.internal
       - MSSQL_DATABASE=HairDramaInternal
       - MSSQL_DRIVER=ODBC Driver 18 for SQL Server
-      - PG_HOST=aws-0-ap-southeast-1.pooler.supabase.com
-      - PG_PORT=6543
-      - PG_DATABASE=postgres
-      - PG_USER=postgres
-      - PG_PASSWORD=6ykjPxWYD0956PzS
     networks:
       - app-network
 

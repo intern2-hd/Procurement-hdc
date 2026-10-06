@@ -80,35 +80,40 @@ def check_jwt(f: Callable) -> Callable:
                 os.getenv("FLASK_SECRET_KEY"),
                 algorithms=["HS256"],
             )
-            logger.debug("JWT payload decoded for user_id=%s", data.get("user_id"))
-            logger.debug("JWT payload decoded for user_role=%s", data.get("role"))
-
-            # Vendor token branch
-            # if data.get("is_vendor"):
-            #     user = User.get_by_id(_id=data["user_id"])
-            #     role = data["role"]
-            #     _audit("jwt_valid_vendor", user_id=user.id if user else None)
-            #     return f(user.id, role, True, *args, **kwargs)
-
-            # User token branch
-            user = User.get_by_id(_id=data["user_id"])
-            if not user:
-                _audit("jwt_user_not_found", user_id=data.get("user_id"))
-                return APIResponse.respond({"message": "User not found"}, 404)
-
-            role = data["role"]
-            _audit("jwt_valid_user", user_id=user.id)
-            return f(user.id, role, *args, **kwargs)
-
         except jwt.ExpiredSignatureError:
             _audit("jwt_expired")
             return APIResponse.respond({"message": "Token has expired"}, 401)
         except jwt.InvalidTokenError:
             _audit("jwt_invalid")
             return APIResponse.respond({"message": "Invalid token"}, 401)
-        except Exception as e:
-            logger.exception("JWT processing error: %s", e)
-            _audit("jwt_error", error=str(e))
-            return APIResponse.respond({"message": "Token verification failed"}, 401)
+
+        user_id = data.get("user_id")
+        role = data.get("role")
+        if user_id is None or role is None:
+            _audit("jwt_invalid")
+            return APIResponse.respond({"message": "Invalid token"}, 401)
+
+        logger.debug("JWT payload decoded for user_id=%s", user_id)
+        logger.debug("JWT payload decoded for user_role=%s", role)
+
+        # User token branch
+        user = User.get_by_id(_id=user_id)
+        if not user:
+            _audit("jwt_user_not_found", user_id=user_id)
+            return APIResponse.respond({"message": "User not found"}, 404)
+
+        # Check user status: reject pending or blocked users
+        if hasattr(user, "status") and user.status in ("pending", "blocked"):
+            _audit(
+                "jwt_user_account_suspended",
+                user_id=user.id,
+                status=user.status,
+            )
+            return APIResponse.respond(
+                {"message": "Your account is not active"}, 403
+            )
+
+        _audit("jwt_valid_user", user_id=user.id)
+        return f(user.id, role, *args, **kwargs)
 
     return decorated

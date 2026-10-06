@@ -1,17 +1,38 @@
 from core import db
 from core.libs import helpers
+from sqlalchemy import text
 
 from .role import Role
 
 
 class User(db.Model):
     __tablename__ = "users"
+    __table_args__ = (
+        db.CheckConstraint(
+            "status IN ('active', 'pending', 'blocked')",
+            name="ck_users_status",
+        ),
+    )
+
     id = db.Column(db.Integer, primary_key=True, autoincrement=True, nullable=False)
     email = db.Column(db.String(255), nullable=True, unique=True, index=True)
     name = db.Column(db.String(500), nullable=True, index=True)
     phone_number = db.Column(db.String(100), nullable=True, index=True)
     password = db.Column(db.String(500), nullable=True)
     role = db.Column(db.Integer, db.ForeignKey(Role.id), nullable=False, index=True)
+    status = db.Column(
+        db.String(50),
+        default="active",
+        server_default=text("'active'"),
+        nullable=False,
+        index=True,
+    )
+    is_super_admin = db.Column(
+        db.Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
+    )
 
     department = db.Column(db.String(100), nullable=True, index=True)
     location = db.Column(db.String(100), default="Ahmedabad", nullable=True)

@@ -331,4 +331,113 @@ export class UsersService {
       },
     });
   }
+
+  /**
+   * List access requests (Super Admin only).
+   * <br/>
+   * @returns any A list of access requests.
+   * @throws ApiError
+   */
+  public static getAccessRequestsList(
+    status?: string,
+    search?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/user/access-requests/list",
+      query: { status, search },
+      errors: {
+        403: `Insufficient permissions.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Approve an access request (Super Admin only).
+   * <br/>
+   * @returns any Access request approved.
+   * @throws ApiError
+   */
+  public static postApproveAccessRequest(
+    request_id: number,
+    body: { role_id: number },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/user/access-requests/${request_id}/approve`,
+      body: body,
+      errors: {
+        400: `Invalid input or request not pending.`,
+        403: `Insufficient permissions.`,
+        404: `Request or role not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Block an access request (Super Admin only).
+   * <br/>
+   * @returns any Access request blocked.
+   * @throws ApiError
+   */
+  public static postBlockAccessRequest(request_id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/user/access-requests/${request_id}/block`,
+      errors: {
+        400: `Invalid input or request not pending.`,
+        403: `Insufficient permissions.`,
+        404: `Request not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Update user status (Super Admin only).
+   * <br/>
+   * @returns any User status updated.
+   * @throws ApiError
+   */
+  public static patchUserStatus(
+    target_user_id: number,
+    body: { status: string },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/user/users/${target_user_id}/status`,
+      body: body,
+      errors: {
+        400: `Invalid status value.`,
+        403: `Insufficient permissions.`,
+        404: `User not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
+  /**
+   * Grant or revoke Super Admin permission (Super Admin only).
+   * <br/>
+   * @returns any Super Admin permission updated.
+   * @throws ApiError
+   */
+  public static patchUserSuperAdmin(
+    target_user_id: number,
+    body: { is_super_admin: boolean },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/user/users/${target_user_id}/super-admin`,
+      body,
+      errors: {
+        400: `Invalid request or last active Super Admin protection.`,
+        403: `Insufficient permissions.`,
+        404: `User not found.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
 }

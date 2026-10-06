@@ -54,7 +54,7 @@ def delete(user_id, user_role):
 
 @user_role_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 7])
+@role_required([1, 7], allow_super_admin=True)
 def list_all(user_id, user_role):
     """List all user roles."""
     roles = Role.get_all()

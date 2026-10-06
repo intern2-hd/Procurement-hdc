@@ -111,3 +111,4 @@ zope.event==5.0
 zope.interface==7.2
 azure-storage-blob==12.19.0
 imgkit==1.2.3
+msal==1.39.0

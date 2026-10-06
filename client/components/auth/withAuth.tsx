@@ -20,7 +20,7 @@ export function withAuth(
     useEffect(() => {
       if (token === undefined || role === undefined) {
         return; // Wait for the auth store to load
-      }
+      }   
 
       if (!token || !allowedRoles.includes(role)) {
         router.push("/"); // Redirect if not authorized

@@ -1,17 +1,29 @@
 import logging
+import hmac
+import json
+import os
+import logging
+from urllib.parse import urlencode
 
+from flask import Blueprint, redirect, request
+from sqlalchemy import func, update
+
+from core.libs.entra_auth import (
+    get_entra_user_profile,
+    redeem_entra_auth_code,
+    start_entra_auth_flow,
+)
 from core import app, db, redis, cache
 from core.apis.user import role
 from core.libs.exceptions import HDCoError
-from core.libs.helpers import generate_otp
+from core.libs.helpers import generate_otp, send_email
+from core.libs import helpers
 from core.libs.jwt import check_jwt, create_jwt
 from core.libs.response import APIResponse
 from core.libs.sms import vendor_otp_message, login_link, send_whatsapp_message
 from core.libs.mr_email import send_magic_link_email
 from core.libs.user_helper import check_password, hash_password, role_required
 from core.models.user import User
-from flask import Blueprint, request
-from sqlalchemy import update
 import secrets
 from sqlalchemy import or_
 from core.models.Worker.ProductionTask import ProductionTask
@@ -60,6 +72,18 @@ def login():
 
     try:
         if is_valid:
+            # Check user status
+            if hasattr(user, "status") and user.status in ("pending", "blocked"):
+                app.logger.warning(f"Login attempt for {user.status} account: {user.id}")
+                message = (
+                    "Your account is not active. Please contact your administrator for assistance."
+                    if user.status == "blocked"
+                    else "Your account is pending approval. Please wait for an administrator to review your access request."
+                )
+                return APIResponse.respond(
+                    {"message": message}, 403
+                )
+            
             jwt = create_jwt(user_id=user.id, role=user.role)
             print(f"User {user.id} logged in successfully.,{jwt}")
             app.logger.info(f"user: {user.id} has logged in.")
@@ -72,6 +96,201 @@ def login():
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
+
+# Redirects to the client with a one-time login code or access result.
+def _entra_frontend_redirect(**params):
+    callback_url = os.getenv("ENTRA_FRONTEND_CALLBACK_URL")
+    if not callback_url:
+        raise RuntimeError("ENTRA_FRONTEND_CALLBACK_URL is not configured")
+
+    separator = "&" if "?" in callback_url else "?"
+    response = redirect(f"{callback_url}{separator}{urlencode(params)}")
+    response.delete_cookie(
+        "entra_browser_state",
+        path="/user/microsoft",
+        httponly=True,
+        samesite="Lax",
+        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+    )
+    return response
+
+
+# Starts Entra sign-in and binds its short-lived state to this browser.
+@user_resources.route("/microsoft/login", methods=["GET"], strict_slashes=False)
+def microsoft_login():
+    try:
+        flow = start_entra_auth_flow()
+        browser_state = secrets.token_urlsafe(32)
+
+        redis.setex(
+            f"entra_auth_flow:{flow['state']}",
+            600,
+            json.dumps({"flow": flow, "browser_state": browser_state}),
+        )
+
+        response = redirect(flow["auth_uri"])
+        response.set_cookie(
+            "entra_browser_state",
+            browser_state,
+            max_age=600,
+            httponly=True,
+            secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+            samesite="Lax",
+            path="/user/microsoft",
+        )
+        return response
+
+    except Exception:
+        app.logger.exception("Could not start Microsoft sign-in")
+        return APIResponse.respond(
+            {"message": "Microsoft sign-in could not be started."}, 500
+        )
+
+
+# Validates the Entra response and routes users by their Procure access status.
+@user_resources.route(
+    "/microsoft/callback", methods=["GET"], strict_slashes=False
+)
+def microsoft_callback():
+    try:
+        if request.args.get("error"):
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        state = request.args.get("state")
+        if not state:
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        flow_key = f"entra_auth_flow:{state}"
+        raw_flow = redis.get(flow_key)
+        if not raw_flow:
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        stored = json.loads(
+            raw_flow.decode("utf-8")
+            if isinstance(raw_flow, bytes)
+            else raw_flow
+        )
+
+        cookie_state = request.cookies.get("entra_browser_state", "")
+        if not cookie_state or not hmac.compare_digest(
+            cookie_state, stored["browser_state"]
+        ):
+            redis.delete(flow_key)
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        # Consume the flow before redeeming the authorization code.
+        redis.delete(flow_key)
+
+        token_result = redeem_entra_auth_code(
+            stored["flow"],
+            request.args.to_dict(),
+        )
+        access_token = token_result.get("access_token")
+        if not access_token:
+            app.logger.warning(
+                "Microsoft code redemption failed: %s",
+                token_result.get("error", "unknown_error"),
+            )
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        profile = get_entra_user_profile(access_token)
+        email = (profile.get("mail") or profile.get("userPrincipalName") or "")
+        email = email.strip().lower()
+        display_name = profile.get("displayName", "")
+        object_id = profile.get("id", "")
+        
+        # Get tenant ID from ENTRA config, not from untrusted profile data
+        import os
+        tenant_id = os.getenv("ENTRA_TENANT_ID", "")
+
+        if not email or not object_id or not tenant_id:
+            return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+        user = User.query.filter(func.lower(User.email) == email).first()
+
+        # Vendor accounts keep using the existing phone-and-OTP flow.
+        if user and user.role == 6:
+            return _entra_frontend_redirect(error="account_not_authorized")
+
+        # Check existing user status
+        if user:
+            if user.status == "pending":
+                return _entra_frontend_redirect(status="request_pending")
+            elif user.status == "blocked":
+                return _entra_frontend_redirect(status="account_blocked")
+            elif user.status == "active":
+                # Active user: issue JWT
+                procure_jwt = create_jwt(user_id=user.id, role=user.role)
+                login_code = secrets.token_urlsafe(32)
+                redis.setex(f"entra_login_code:{login_code}", 60, procure_jwt)
+                return _entra_frontend_redirect(code=login_code)
+        else:
+            # Unknown user: create or update pending access request
+            from core.models.user import AccessRequest
+
+            try:
+                existing_request = AccessRequest.get_by_entra_identity(tenant_id, object_id)
+                if existing_request:
+                    # Update existing request
+                    existing_request.email = email
+                    existing_request.display_name = display_name
+                    db.session.commit()
+                else:
+                    # Create new pending request
+                    access_req = AccessRequest(
+                        email=email,
+                        display_name=display_name,
+                        entra_tenant_id=tenant_id,
+                        entra_object_id=object_id,
+                        status="pending",
+                    )
+                    db.session.add(access_req)
+                    db.session.commit()
+            except Exception as e:
+                app.logger.exception(f"Error creating access request: {e}")
+                db.session.rollback()
+                return _entra_frontend_redirect(status="access_request_failed")
+            
+            return _entra_frontend_redirect(status="request_pending")
+
+    except Exception:
+        app.logger.exception("Microsoft sign-in callback failed")
+        return _entra_frontend_redirect(error="microsoft_sign_in_failed")
+
+
+@user_resources.route(
+    "/microsoft/exchange", methods=["POST"], strict_slashes=False
+)
+# Consumes the one-time handoff code and returns the Procure JWT.
+def exchange_microsoft_login_code():
+    data = request.get_json(silent=True) or {}
+    login_code = data.get("code")
+
+    if not login_code:
+        return APIResponse.respond({"message": "Login code is required."}, 400)
+
+    # Read and delete atomically so the temporary code can only be used once.
+    procure_jwt = redis.eval(
+        """
+        local value = redis.call('GET', KEYS[1])
+        if value then
+            redis.call('DEL', KEYS[1])
+        end
+        return value
+        """,
+        1,
+        f"entra_login_code:{login_code}",
+    )
+
+    if not procure_jwt:
+        return APIResponse.respond(
+            {"message": "Login code is invalid or expired."}, 401
+        )
+
+    if isinstance(procure_jwt, bytes):
+        procure_jwt = procure_jwt.decode("utf-8")
+
+    return APIResponse.respond({"token": procure_jwt}, 200)
 
 @user_resources.route("/create", methods=["POST"], strict_slashes=False)
 @check_jwt
@@ -124,10 +343,17 @@ def delete(user_id, user_role):
     if not user:
         return APIResponse.respond({"message": "The user does not exist"}, 403)
     try:
-        db.session.delete(user)
-        db.session.commit()
+        if user.is_super_admin and user.status == "active":
+            active_super_admins = _lock_active_super_admins()
+            if len(active_super_admins) <= 1:
+                return APIResponse.respond(
+                    {"message": "Cannot delete the last active Super Admin"}, 400
+                )
+
         cache.delete("all_users")
         cache.delete("all_vendors")
+        db.session.delete(user)
+        db.session.commit()
         return APIResponse.respond(
             {"message": f"The user({user.email})'s account was deleted"}, 200
         )
@@ -137,7 +363,7 @@ def delete(user_id, user_role):
 
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 3, 4, 5, 7, 9, 12])
+@role_required([1, 2, 3, 4, 5, 7, 9, 12], allow_super_admin=True)
 @cache.cached(timeout=900, key_prefix="all_users")
 def list_all(user_id, user_role):
     """List all users."""
@@ -157,6 +383,12 @@ def edit(user_id, user_role):
     """Edit an existing User."""
     payload = request.get_json()
     user_id = payload["id"]
+
+    if "is_super_admin" in payload:
+        return APIResponse.respond(
+            {"message": "Use the Super Admin permission endpoint to change this flag"},
+            400,
+        )
 
     if not User.get_by_id(user_id):
         return APIResponse.respond({"message": "User does not exist"}, 403)
@@ -193,6 +425,8 @@ def check_jwt_route(user_id, user_role):
                     "email": user.name,
                     "user_role": user_role,
                     "location": getattr(user, "location", "Ahmedabad"),
+                    "status": getattr(user, "status", "active"),
+                    "is_super_admin": getattr(user, "is_super_admin", False),
                 },
                 200,
             )
@@ -202,6 +436,8 @@ def check_jwt_route(user_id, user_role):
                 "email": user.email,
                 "user_role": user_role,
                 "location": getattr(user, "location", "Ahmedabad"),
+                "status": getattr(user, "status", "active"),
+                "is_super_admin": getattr(user, "is_super_admin", False),
             },
             200,
         )
@@ -309,6 +545,19 @@ def verify_magic_link():
             app.logger.error(f"Magic link verified, but user ID {user_id} not found.")
             return APIResponse.respond({"message": "User not found"}, 404)
 
+        # Check user status
+        if hasattr(user, "status") and user.status in ("pending", "blocked"):
+            app.logger.warning(f"Magic link login attempt for {user.status} account: {user.id}")
+            redis.delete(redis_key)  # Still delete the token
+            message = (
+                "Your account is not active. Please contact your administrator for assistance."
+                if user.status == "blocked"
+                else "Your account is pending approval. Please wait for an administrator to review your access request."
+            )
+            return APIResponse.respond(
+                {"message": message}, 403
+            )
+
         # We found the user, create their JWT (same as your /login route)
         jwt = create_jwt(user_id=user.id, role=user.role)
 
@@ -363,6 +612,11 @@ def verify_otp():
     if not vendor:
         logger.warning("verify_otp: Invalid phone number")
         return APIResponse.respond({"error": "Invalid phone number"}, 401)
+
+    # Check vendor status
+    if hasattr(vendor, "status") and vendor.status in ("pending", "blocked"):
+        logger.warning(f"verify_otp: Blocked or pending vendor: {vendor.id}")
+        return APIResponse.respond({"error": "Your account is not active"}, 403)
 
     vendor_code = vendor.id
     vendor_role = vendor.role
@@ -724,3 +978,322 @@ def delete_worker(user_id, user_role, worker_id):
     except Exception as e:
         # If anything fails, rollback prevents partial deletion
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+
+# ============================================================================ #
+#                           Super Admin Endpoints                             #
+# ============================================================================ #
+
+def _lock_active_super_admins():
+    """Serialize privilege/status changes that could remove the last active admin."""
+    return (
+        User.query.filter(
+            User.is_super_admin.is_(True),
+            User.status == "active",
+        )
+        .order_by(User.id)
+        .with_for_update()
+        .all()
+    )
+
+
+# Returns filtered access requests to an authenticated Super Admin.
+@user_resources.route("/access-requests/list", methods=["GET"], strict_slashes=False)
+@check_jwt
+def list_access_requests(user_id, user_role):
+    """List access requests. Super Admin only."""
+    from core.models.user import AccessRequest
+
+    # Check Super Admin permission
+    user = User.get_by_id(user_id)
+    if not user or not getattr(user, "is_super_admin", False):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    try:
+        status_filter = request.args.get("status")  # pending, approved, blocked
+        search_term = request.args.get("search", "").strip().lower()
+
+        query = AccessRequest.query
+        
+        if status_filter:
+            query = query.filter(AccessRequest.status == status_filter)
+        
+        if search_term:
+            query = query.filter(
+                (func.lower(AccessRequest.email).contains(search_term)) |
+                (func.lower(AccessRequest.display_name).contains(search_term))
+            )
+
+        requests = query.order_by(
+            AccessRequest.status != "pending",
+            AccessRequest.requested_at.desc()
+        ).all()
+
+        return APIResponse.respond(
+            [
+                {
+                    "id": r.id,
+                    "email": r.email,
+                    "display_name": r.display_name,
+                    "status": r.status,
+                    "requested_at": r.requested_at.isoformat() if r.requested_at else None,
+                    "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+                    "assigned_role_id": r.assigned_role_id,
+                }
+                for r in requests
+            ],
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# Activates the requester with the selected role and records the review.
+@user_resources.route("/access-requests/<int:request_id>/approve", methods=["POST"], strict_slashes=False)
+@check_jwt
+def approve_access_request(user_id, user_role, request_id):
+    """Approve an access request and create/activate user. Super Admin only."""
+    from core.models.user import AccessRequest
+
+    # Check Super Admin permission
+    user = User.get_by_id(user_id)
+    if not user or not getattr(user, "is_super_admin", False):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    try:
+        data = request.get_json()
+        role_id = data.get("role_id")
+
+        if not role_id:
+            return APIResponse.respond({"message": "role_id is required"}, 400)
+
+        # Get the access request
+        access_req = AccessRequest.get_by_id(request_id)
+        if not access_req:
+            return APIResponse.respond({"message": "Access request not found"}, 404)
+
+        if access_req.status != "pending":
+            return APIResponse.respond(
+                {"message": f"Request is {access_req.status}, not pending"}, 400
+            )
+
+        # Validate role exists and is not Vendor
+        from core.models.user import Role
+        role_obj = Role.get_by_id(role_id)
+        if not role_obj:
+            return APIResponse.respond({"message": "Role does not exist"}, 404)
+        
+        # Vendor (role_id=6) must use OTP, not Entra
+        if role_id == 6:
+            return APIResponse.respond(
+                {"message": "Vendor role is not eligible for Microsoft sign-in"}, 403
+            )
+
+        # Create or update user
+        existing_user = User.query.filter(func.lower(User.email) == func.lower(access_req.email)).first()
+        
+        if existing_user:
+            # Update existing user to active
+            existing_user.status = "active"
+            existing_user.role = role_id
+            created_user = existing_user
+        else:
+            # Create new user
+            created_user = User(
+                email=access_req.email,
+                name=access_req.display_name or access_req.email,
+                role=role_id,
+                status="active",
+                password="",  # No password for Entra users
+            )
+            db.session.add(created_user)
+
+        # Update access request
+        access_req.status = "approved"
+        access_req.assigned_role_id = role_id
+        access_req.reviewed_by = user_id
+        access_req.reviewed_at = helpers.get_ist_now()
+
+        db.session.commit()
+        cache.delete("all_users")
+
+        # Send approval email
+        try:
+            send_email(
+                subject="Procure Access Granted",
+                recipients=access_req.email,
+                html=f"""
+                <p>Hello {access_req.display_name or 'User'},</p>
+                <p>Your access request for Procure has been approved.</p>
+                <p>You can now sign in using your Microsoft account.</p>
+                <p>Best regards,<br>Procure Admin</p>
+                """
+            )
+        except Exception as e:
+            app.logger.error(f"Failed to send approval email to {access_req.email}: {e}")
+
+        return APIResponse.respond(
+            {"message": "Access request approved", "user_id": created_user.id}, 200
+        )
+
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# Marks a pending access request as blocked and records its reviewer.
+@user_resources.route("/access-requests/<int:request_id>/block", methods=["POST"], strict_slashes=False)
+@check_jwt
+def block_access_request(user_id, user_role, request_id):
+    """Block a pending access request. Super Admin only."""
+    from core.models.user import AccessRequest
+
+    # Check Super Admin permission
+    user = User.get_by_id(user_id)
+    if not user or not getattr(user, "is_super_admin", False):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    try:
+        access_req = AccessRequest.get_by_id(request_id)
+        if not access_req:
+            return APIResponse.respond({"message": "Access request not found"}, 404)
+
+        if access_req.status != "pending":
+            return APIResponse.respond(
+                {"message": f"Request is {access_req.status}, not pending"}, 400
+            )
+
+        access_req.status = "blocked"
+        access_req.reviewed_by = user_id
+        access_req.reviewed_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        return APIResponse.respond({"message": "Access request blocked"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# Updates an account status while protecting the last active Super Admin.
+@user_resources.route("/users/<int:target_user_id>/status", methods=["PATCH"], strict_slashes=False)
+@check_jwt
+def update_user_status(user_id, user_role, target_user_id):
+    """Block or reactivate a user. Super Admin only."""
+    # Check Super Admin permission
+    user = User.get_by_id(user_id)
+    if not user or not getattr(user, "is_super_admin", False):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    try:
+        data = request.get_json()
+        new_status = data.get("status")
+
+        if new_status not in ("active", "blocked"):
+            return APIResponse.respond(
+                {"message": "Status must be 'active' or 'blocked'"}, 400
+            )
+
+        target_user = User.get_by_id(target_user_id)
+        if not target_user:
+            return APIResponse.respond({"message": "User not found"}, 404)
+
+        # Prevent a Super Admin from blocking themselves
+        if user_id == target_user_id and new_status == "blocked":
+            return APIResponse.respond(
+                {"message": "Cannot block your own account"}, 400
+            )
+
+        if (
+            target_user.is_super_admin
+            and target_user.status == "active"
+            and new_status == "blocked"
+        ):
+            active_super_admins = _lock_active_super_admins()
+            if len(active_super_admins) <= 1:
+                return APIResponse.respond(
+                    {"message": "Cannot block the last active Super Admin"}, 400
+                )
+
+        cache.delete("all_users")
+        target_user.status = new_status
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": f"User status updated to {new_status}"}, 200
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# Grants or revokes Super Admin permission with self-change and lockout safeguards.
+@user_resources.route(
+    "/users/<int:target_user_id>/super-admin",
+    methods=["PATCH"],
+    strict_slashes=False,
+)
+@check_jwt
+def update_user_super_admin(user_id, user_role, target_user_id):
+    """Grant or revoke Super Admin permission. Super Admin only."""
+    actor = User.get_by_id(user_id)
+    if not actor or not actor.is_super_admin:
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    if user_id == target_user_id:
+        return APIResponse.respond(
+            {"message": "You cannot change your own Super Admin permission"}, 400
+        )
+
+    data = request.get_json(silent=True) or {}
+    is_super_admin = data.get("is_super_admin")
+    if not isinstance(is_super_admin, bool):
+        return APIResponse.respond(
+            {"message": "is_super_admin must be a boolean"}, 400
+        )
+
+    target_user = User.get_by_id(target_user_id)
+    if not target_user:
+        return APIResponse.respond({"message": "User not found"}, 404)
+
+    if is_super_admin and target_user.status != "active":
+        return APIResponse.respond(
+            {"message": "Only active users can be made Super Admin"}, 400
+        )
+
+    try:
+        if (
+            target_user.is_super_admin
+            and target_user.status == "active"
+            and not is_super_admin
+        ):
+            active_super_admins = _lock_active_super_admins()
+            if len(active_super_admins) <= 1:
+                return APIResponse.respond(
+                    {"message": "Cannot revoke the last active Super Admin"}, 400
+                )
+
+        cache.delete("all_users")
+        target_user.is_super_admin = is_super_admin
+        db.session.commit()
+        app.logger.info(
+            "Super Admin permission %s for user %s by user %s",
+            "granted" if is_super_admin else "revoked",
+            target_user_id,
+            user_id,
+        )
+        return APIResponse.respond(
+            {
+                "message": (
+                    "Super Admin permission granted"
+                    if is_super_admin
+                    else "Super Admin permission revoked"
+                ),
+                "is_super_admin": target_user.is_super_admin,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=False, error=e)
