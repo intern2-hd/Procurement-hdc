@@ -407,6 +407,26 @@ export default function SKUCompletionQtyEditor({
       }
     }
 
+    // ✅ Bulk-Ond validations: completion qty cannot exceed assigned qty
+    if (ticketType?.toLowerCase() === "bulk-ond") {
+      const overAssigned = skuList.filter(
+        (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
+      );
+      if (overAssigned.length > 0) {
+        const errorMsg = `Completion quantity cannot exceed assigned quantity for: ${overAssigned
+          .map(
+            (item) =>
+              `${getSkuLabel(item.sku_id)} (Total: ${getDisplayQty(
+                item,
+              )}, Max: ${item.assigned_qty ?? 0})`,
+          )
+          .join(", ")}.`;
+        setError(errorMsg);
+        toast.error(errorMsg);
+        return;
+      }
+    }
+
     // ✅ BIN validation ONLY for Inventory + Production
     if (showBinField) {
       const hasInvalidBin = skuList.some((item) => {
@@ -457,6 +477,25 @@ export default function SKUCompletionQtyEditor({
   };
 
   const handleFinalConfirm = async () => {
+    if (ticketType?.toLowerCase() === "bulk-ond") {
+      const overAssigned = skuList.filter(
+        (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
+      );
+      if (overAssigned.length > 0) {
+        const errorMsg = `Completion quantity cannot exceed assigned quantity for: ${overAssigned
+          .map(
+            (item) =>
+              `${getSkuLabel(item.sku_id)} (Total: ${getDisplayQty(
+                item,
+              )}, Max: ${item.assigned_qty ?? 0})`,
+          )
+          .join(", ")}.`;
+        setError(errorMsg);
+        toast.error(errorMsg);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       const finalPayload = {
@@ -1025,23 +1064,53 @@ export default function SKUCompletionQtyEditor({
                                 : "0 pcs"}
                             </div>
                           ) : (
-                            <Input
-                              type="number"
-                              min={0}
-                              disabled={
-                                isLocked ||
-                                isSentStage ||
-                                (isAssemblingFlow && !canAddReceivedQty)
-                              }
-                              value={receivedQtyMap[item.sku_id] || 0}
-                              onChange={(e) =>
-                                setReceivedQtyMap((prev) => ({
-                                  ...prev,
-                                  [item.sku_id]: Number(e.target.value) || 0,
-                                }))
-                              }
-                              className="text-center font-semibold"
-                            />
+                            <div className="flex flex-col items-center w-full">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={
+                                  ticketType?.toLowerCase() === "bulk-ond"
+                                    ? Math.max(0, (item.assigned_qty ?? 0) - (item.qty || 0))
+                                    : undefined
+                                }
+                                disabled={
+                                  isLocked ||
+                                  isSentStage ||
+                                  (isAssemblingFlow && !canAddReceivedQty)
+                                }
+                                value={receivedQtyMap[item.sku_id] || 0}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  if (ticketType?.toLowerCase() === "bulk-ond") {
+                                    const maxAllowed = Math.max(
+                                      0,
+                                      (item.assigned_qty ?? 0) - (item.qty || 0),
+                                    );
+                                    if (val > maxAllowed) {
+                                      toast.warning(
+                                        `Cannot exceed assigned quantity (${item.assigned_qty ?? 0}). Max additional is ${maxAllowed}.`,
+                                      );
+                                    }
+                                  }
+                                  setReceivedQtyMap((prev) => ({
+                                    ...prev,
+                                    [item.sku_id]: val,
+                                  }));
+                                }}
+                                className={cn(
+                                  "text-center font-semibold",
+                                  ticketType?.toLowerCase() === "bulk-ond" &&
+                                    getDisplayQty(item) > (item.assigned_qty ?? 0) &&
+                                    "border-red-500 bg-red-50 dark:bg-red-950/30 text-red-600 focus-visible:ring-red-500",
+                                )}
+                              />
+                              {ticketType?.toLowerCase() === "bulk-ond" &&
+                                getDisplayQty(item) > (item.assigned_qty ?? 0) && (
+                                  <span className="text-[10px] text-red-600 font-bold mt-1">
+                                    Exceeds {item.assigned_qty ?? 0}
+                                  </span>
+                                )}
+                            </div>
                           )}
                         </div>
                       )}

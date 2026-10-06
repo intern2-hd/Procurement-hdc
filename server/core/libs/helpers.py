@@ -6115,9 +6115,12 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
             # ── Build SKU rows ────────────────────────────────────────────
             sku_rows_html = ""
             for sku in skus:
+                completion_qty = sku.get("completion_qty", 0)
+                if not completion_qty or completion_qty <= 0:
+                    continue
+
                 sku_code       = sku.get("sku", "—")
                 assigned_qty   = sku.get("assigned_qty", 0)
-                completion_qty = sku.get("completion_qty", 0)
                 daily          = sku.get("daily_breakdown", {})
                 today_qty      = daily.get(today_iso, 0)
 
@@ -6161,6 +6164,9 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                         </div>
                     </td>
                 </tr>"""
+
+            if not sku_rows_html:
+                continue
 
             ticket_cards_html += f"""
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; background-color:#ffffff; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; margin-bottom:24px;">
@@ -6403,9 +6409,12 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         # ── Build SKU rows ────────────────────────────────────────────
         sku_rows_html = ""
         for sku in skus:
+            completion_qty = sku.get("completion_qty", 0)
+            if not completion_qty or completion_qty <= 0:
+                continue
+
             sku_code       = sku.get("sku", "—")
             assigned_qty   = sku.get("assigned_qty", 0)
-            completion_qty = sku.get("completion_qty", 0)
             daily          = sku.get("daily_breakdown", {})
             today_qty      = daily.get(today_iso, 0)
 
@@ -6449,6 +6458,9 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
                     </div>
                 </td>
             </tr>"""
+
+        if not sku_rows_html:
+            continue
 
         ticket_cards_html += f"""
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border-collapse:collapse; background-color:#ffffff; border:1px solid #cbd5e1; border-radius:10px; overflow:hidden; margin-bottom:24px;">
@@ -6656,6 +6668,338 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
     delete_file_later(img_path, delay=300)
 
     return {"token": token, "path": img_path, "public_url": public_url}
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Warehouse SKU Planning Matrix Screenshot Generator (for WhatsApp Cron)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> dict:
+    """
+    Renders the Executive Warehouse SKU Planning Matrix into a high-resolution
+    image and saves it to server/upload/, returning public_url for OpenWA.
+    """
+    import os
+    import shutil
+    import uuid
+    import logging
+    from PIL import Image
+    import imgkit
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+
+    IST = _tz(_td(hours=5, minutes=30))
+    now_ist = _dt.now(IST)
+    today_date = now_ist.date()
+    today_str = today_date.strftime("%Y-%m-%d")
+
+    grand_total = matrix_data.get("grand_total", 0)
+    grand_completed = matrix_data.get("grand_completed", 0)
+    overdue_qty = matrix_data.get("overdue_qty", 0)
+    today_qty = matrix_data.get("today_qty", 0)
+    upcoming_qty = matrix_data.get("upcoming_qty", 0)
+    sku_count = matrix_data.get("sku_count", 0)
+    ticket_count = matrix_data.get("ticket_count", 0)
+    deadlines = matrix_data.get("deadlines", [])
+    sku_rows = matrix_data.get("sku_rows", [])
+
+    # Column headers HTML
+    th_cols_html = ""
+    col_totals = {d: {"qty": 0, "completed": 0} for d in deadlines}
+    accent_colors = ["#2563eb", "#10b981", "#f59e0b", "#6366f1"]
+
+    for idx, dl in enumerate(deadlines):
+        if dl == "No Deadline":
+            th_cols_html += """
+            <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#64748b; font-size:11px; text-transform:uppercase; border:1px solid #e2e8f0; width:150px;">
+                <div>NO DEADLINE</div>
+            </th>"""
+        else:
+            try:
+                d_obj = _dt.strptime(dl[:10], "%Y-%m-%d").date()
+                day_name = d_obj.strftime("%a").upper()
+                date_disp = d_obj.strftime("%d %b")
+                diff = (d_obj - today_date).days
+
+                if diff < 0:
+                    badge = f'<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#b91c1c; border-radius:12px; font-size:10px; font-weight:700;">{abs(diff)}d overdue</div>'
+                    th_color = "#991b1b"
+                elif diff == 0:
+                    badge = '<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#b45309; border-radius:12px; font-size:10px; font-weight:700;">TODAY</div>'
+                    th_color = "#b45309"
+                else:
+                    badge = f'<div style="display:inline-block; margin-top:4px; font-size:10px; color:#64748b; font-weight:600;">in {diff}d</div>'
+                    th_color = "#1e293b"
+
+                th_cols_html += f"""
+                <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:{th_color}; border:1px solid #e2e8f0; width:150px;">
+                    <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">{day_name}</div>
+                    <div style="font-size:16px; font-weight:900; margin-top:2px;">{date_disp}</div>
+                    {badge}
+                </th>"""
+            except Exception:
+                th_cols_html += f"""<th align="center" style="padding:12px; background-color:#f8fafc; border:1px solid #e2e8f0;">{dl}</th>"""
+
+    # Rows HTML
+    tbody_html = ""
+    for r in sku_rows:
+        sku_code = r.get("sku_code", "—")
+        prod_name = r.get("product_name", "")
+        planned_total = r.get("planned_total", 0)
+        completed_total = r.get("completed_total", 0)
+        pct = r.get("pct", 0)
+        dates_map = r.get("dates", {})
+
+        pct_badge_color = "#16a34a" if pct >= 80 else ("#d97706" if pct >= 50 else "#2563eb")
+        pct_badge_bg = "#dcfce7" if pct >= 80 else ("#fef3c7" if pct >= 50 else "#dbeafe")
+
+        cells_html = ""
+        for idx, dl in enumerate(deadlines):
+            cell = dates_map.get(dl)
+            if not cell or cell.get("qty", 0) <= 0:
+                cells_html += '<td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>'
+            else:
+                q = cell.get("qty", 0)
+                cq = cell.get("completion_qty", 0)
+                t_ids = cell.get("ticket_ids", [])
+                line_color = accent_colors[idx % len(accent_colors)]
+                t_badge = f'<div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#{t_ids[0]}</div>' if t_ids else ""
+                comp_badge = f'<div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ {cq:,}</div>' if cq > 0 else ""
+
+                col_totals[dl]["qty"] += q
+                col_totals[dl]["completed"] += cq
+
+                cells_html += f"""
+                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
+                    <div style="font-size:16px; font-weight:900; color:{line_color if q > 5000 else '#0f172a'};">{q:,}</div>
+                    <div style="width:50px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
+                    {comp_badge}
+                    {t_badge}
+                </td>"""
+
+        tbody_html += f"""
+        <tr style="background-color:#ffffff;">
+            <!-- SKU Column -->
+            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+                <div style="display:flex; align-items:flex-start; gap:12px;">
+                    <div style="width:40px; height:40px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
+                        🎁
+                    </div>
+                    <div style="flex:1; min-width:0;">
+                        <div style="display:flex; align-items:center; gap:6px;">
+                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">{sku_code}</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
+                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                        </div>
+                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                            {prod_name}
+                        </div>
+                        <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
+                            <div>
+                                <span style="font-size:12px; font-weight:800; color:#2563eb;">{completed_total:,}</span>
+                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / {planned_total:,}</span>
+                            </div>
+                            <span style="font-size:10px; font-weight:800; background-color:{pct_badge_bg}; color:{pct_badge_color}; padding:2px 8px; border-radius:12px;">
+                                {pct}%
+                            </span>
+                        </div>
+                        <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
+                            <div style="width:{pct}%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </td>
+
+            {cells_html}
+
+            <!-- Consolidated Total Column -->
+            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+                <div style="font-size:18px; font-weight:900; color:#4338ca;">{planned_total:,}</div>
+                <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
+                <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">{completed_total:,} done - {pct}%</div>
+            </td>
+        </tr>"""
+
+    # Bottom summary row HTML
+    total_cells_html = ""
+    for idx, dl in enumerate(deadlines):
+        tq = col_totals[dl]["qty"]
+        tc = col_totals[dl]["completed"]
+        pct_col = min(100, int((tc / tq) * 100)) if tq else 0
+        line_color = accent_colors[idx % len(accent_colors)]
+        comp_text = f'<div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ {tc:,} · {pct_col}%</div>' if tc > 0 else '<div style="font-size:11px; color:#64748b; margin-top:4px;">—</div>'
+
+        total_cells_html += f"""
+        <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
+            <div style="font-size:18px; font-weight:900; color:#ffffff;">{tq:,}</div>
+            <div style="width:60px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
+            {comp_text}
+        </td>"""
+
+    grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
+
+    full_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Warehouse SKU Planning Matrix</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  body {{ margin:0; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; }}
+  .matrix-wrapper {{ max-width:1380px; margin:0 auto; background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:1px solid #1e293b; }}
+  table {{ border-collapse:collapse; width:100%; }}
+</style>
+</head>
+<body>
+
+<div class="matrix-wrapper">
+
+  <!-- Header -->
+  <div style="background-color:#020617; padding:16px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
+    <div style="position:absolute; top:0; left:0; right:0; height:3px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
+
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div style="display:flex; align-items:center; gap:12px;">
+        <div style="width:36px; height:36px; border-radius:10px; background-color:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.35); display:flex; align-items:center; justify-content:center; font-size:18px;">
+          📊
+        </div>
+        <div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <h1 style="margin:0; font-size:16px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
+            <span style="font-size:9px; font-weight:800; background-color:rgba(99,102,241,0.25); color:#a5b4fc; padding:2px 8px; border-radius:12px; border:1px solid rgba(165,180,252,0.3); text-transform:uppercase;">EXECUTIVE</span>
+          </div>
+          <p style="margin:3px 0 0; font-size:11px; color:#94a3b8;">Effective Deadline · Packing &amp; Assembly Schedule</p>
+        </div>
+      </div>
+
+      <!-- KPI Pills -->
+      <div style="display:flex; align-items:center; gap:10px; font-size:11px; background-color:#0f172a; padding:7px 16px; border-radius:10px; border:1px solid #1e293b;">
+        <span style="color:#94a3b8;">Total:</span>
+        <strong style="color:#ffffff; font-size:13px; font-weight:900;">{grand_total:,}</strong>
+        <span style="color:#334155;">|</span>
+        <strong style="color:#f87171; font-weight:900;">{overdue_qty:,}</strong> <span style="color:#f87171; opacity:0.8;">overdue</span>
+        <span style="color:#334155;">|</span>
+        <strong style="color:#fbbf24; font-weight:900;">{today_qty:,}</strong> <span style="color:#fbbf24; opacity:0.8;">today</span>
+        <span style="color:#334155;">|</span>
+        <strong style="color:#34d399; font-weight:900;">{upcoming_qty:,}</strong> <span style="color:#34d399; opacity:0.8;">upcoming</span>
+        <span style="color:#334155;">|</span>
+        <span style="color:#94a3b8;">{sku_count} SKUs · {ticket_count} tickets</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Table -->
+  <div style="overflow-x:auto;">
+    <table>
+      <thead>
+        <tr>
+          <th align="left" style="padding:14px 18px; background-color:#f8fafc; color:#475569; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e2e8f0; width:300px;">
+            <div>SKU &amp; PRODUCT DETAILS</div>
+            <div style="font-size:10px; color:#94a3b8; font-weight:600; text-transform:none; margin-top:2px;">Packed ✓ / Planned qty · SET items highlighted</div>
+          </th>
+          {th_cols_html}
+          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e9d5ff; width:170px;">
+            CONSOLIDATED TOTAL
+          </th>
+        </tr>
+      </thead>
+      <tbody>
+        {tbody_html}
+      </tbody>
+      <tfoot>
+        <tr style="background-color:#020617; color:#ffffff;">
+          <td style="padding:16px 20px; border:1px solid #1e293b;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:13px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
+              <span style="font-size:10px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">{sku_count} SKUs</span>
+            </div>
+            <div style="font-size:12px; color:#4ade80; font-weight:800; margin-top:4px;">
+              ✓ {grand_completed:,} packed
+              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.18); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:800;">{grand_pct}%</span>
+            </div>
+            <div style="width:100%; height:4px; background-color:#1e293b; border-radius:2px; margin-top:6px; overflow:hidden;">
+              <div style="width:{grand_pct}%; height:4px; background-color:#4ade80; border-radius:2px;"></div>
+            </div>
+          </td>
+          {total_cells_html}
+          <td align="center" style="padding:16px 12px; background-color:#312e81; border:1px solid #4338ca;">
+            <div style="font-size:20px; font-weight:900; color:#ffffff;">{grand_total:,}</div>
+            <div style="width:70px; height:3px; background-color:#a5b4fc; border-radius:2px; margin:4px auto 0;"></div>
+            <div style="font-size:12px; color:#86efac; font-weight:800; margin-top:4px;">✓ {grand_completed:,} · {grand_pct}%</div>
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+</div>
+
+</body>
+</html>"""
+
+    # Locate wkhtmltoimage
+    wkhtmltoimage_bin = (
+        os.getenv("WKHTMLTOIMAGE_PATH")
+        or shutil.which("wkhtmltoimage")
+        or "/usr/bin/wkhtmltoimage"
+    )
+
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin
+        and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        else None
+    )
+
+    options = {
+        "format": "png",
+        "width": 1350,
+        "quality": 95,
+        "enable-local-file-access": None,
+        "disable-smart-width": None,
+    }
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+    token = uuid.uuid4().hex
+    png_filename = f"matrix_report_{token}.png"
+    png_path = os.path.abspath(os.path.join(upload_dir, png_filename))
+    jpeg_filename = f"matrix_report_{token}.jpeg"
+    jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
+
+    try:
+        imgkit.from_string(full_html, png_path, options=options, config=config)
+
+        with Image.open(png_path) as img:
+            rgb_img = img.convert("RGB")
+            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+
+        try:
+            if os.path.exists(png_path):
+                os.remove(png_path)
+        except OSError:
+            pass
+    except Exception as e:
+        for p in (png_path, jpeg_path):
+            try:
+                if os.path.exists(p):
+                    os.remove(p)
+            except OSError:
+                pass
+        logging.error(f"Planning matrix imgkit failed: {e}")
+        raise
+
+    base_url = (url_root or "").rstrip("/")
+    if "ngrok" in base_url:
+        pass
+    elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
+        base_url = "https://ahoy-magnify-caddy.ngrok-free.dev"
+    elif base_url.startswith("http://"):
+        base_url = "https://" + base_url[len("http://"):]
+    public_url = f"{base_url}/upload/{jpeg_filename}"
+
+    delete_file_later(jpeg_path, delay=300)
+
+    return {"token": token, "path": jpeg_path, "public_url": public_url}
 
 
 # ---------------------------------------------------------------------------
