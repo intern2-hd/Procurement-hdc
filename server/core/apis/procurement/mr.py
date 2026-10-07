@@ -692,22 +692,6 @@ def create(user_id, user_role):
             )
             db.session.add(q_terms)
 
-            # Send WhatsApp approval link notification to vendor
-            frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
-            approval_link = f"{frontend_base}/vendor-terms/{token}"
-            vendor_user = User.get_by_id(vendor_code_db.id)
-            if vendor_user and vendor_user.phone_number:
-                print(f"[QualityTermsWA] Triggering WA send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                send_quality_terms_approval_link(
-                    vendor_name=vendor_user.name,
-                    phone_number=vendor_user.phone_number,
-                    approval_link=approval_link,
-                    mrid=mrid,
-                    po_number=data.get("po_number"),
-                )
-            else:
-                print(f"[QualityTermsWA] SKIPPED for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
-
         # Adding entry to Amount Bifurcation Table
         amount_bifurcation_data = data["amount_bifurcation"]
         for item in amount_bifurcation_data:
@@ -1243,23 +1227,6 @@ def edit(user_id, user_role):
                     existing_terms.approval_token = new_token
                     existing_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
                     existing_terms.status = "Pending"
-                    
-                    frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
-                    approval_link = f"{frontend_base}/vendor-terms/{new_token}"
-                    mr_obj = MR.get_by_id(mrid)
-                    if mr_obj:
-                        vendor_user = User.get_by_id(mr_obj.vendor_code)
-                        if vendor_user and vendor_user.phone_number:
-                            print(f"[QualityTermsWA] Triggering WA re-send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                            send_quality_terms_approval_link(
-                                vendor_name=vendor_user.name,
-                                phone_number=vendor_user.phone_number,
-                                approval_link=approval_link,
-                                mrid=mrid,
-                                po_number=mr_obj.po_number,
-                            )
-                        else:
-                            print(f"[QualityTermsWA] SKIPPED re-send for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
             else:
                 token = secrets.token_urlsafe(32)
                 expires_at = get_ist_now_datetime() + timedelta(days=7)
@@ -1278,23 +1245,6 @@ def edit(user_id, user_role):
                     token_expires_at=expires_at,
                 )
                 db.session.add(q_terms)
-                
-                frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
-                approval_link = f"{frontend_base}/vendor-terms/{token}"
-                mr_obj = MR.get_by_id(mrid)
-                if mr_obj:
-                    vendor_user = User.get_by_id(mr_obj.vendor_code)
-                    if vendor_user and vendor_user.phone_number:
-                        print(f"[QualityTermsWA] Triggering WA send (new terms) for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                        send_quality_terms_approval_link(
-                            vendor_name=vendor_user.name,
-                            phone_number=vendor_user.phone_number,
-                            approval_link=approval_link,
-                            mrid=mrid,
-                            po_number=mr_obj.po_number,
-                        )
-                    else:
-                        print(f"[QualityTermsWA] SKIPPED (new terms) for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
         else:
             QualityReturnTerms.query.filter(QualityReturnTerms.mrid == mrid).delete()
 
