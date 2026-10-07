@@ -166,6 +166,7 @@ class HeroSKUPlan(db.Model):
         db.String(100), nullable=False, index=True
     )  # e.g. JUN_JULY_AUG_2026
     months = db.Column(db.JSON, nullable=False)  # e.g. ["2026-06", "2026-07"]
+    revisions = db.Column(db.JSON, nullable=True)  # e.g. {"2026-06": 0, "2026-07": 1}
 
     status = db.Column(
         db.Enum(HeroSKUPlanStatusEnum),
@@ -209,6 +210,7 @@ class HeroSKUPlanItem(db.Model):
 
     # Snapshot fields captured at the time of plan draft/lock
     snapshot_available_stock = db.Column(db.Float, nullable=False, default=0.0)
+    snapshot_in_assemble_qty = db.Column(db.Float, nullable=False, default=0.0)
     snapshot_open_po_qty = db.Column(db.Float, nullable=False, default=0.0)
     snapshot_pr_pending_qty = db.Column(db.Float, nullable=False, default=0.0)
     snapshot_prior_target_deduction = db.Column(db.Float, nullable=False, default=0.0)

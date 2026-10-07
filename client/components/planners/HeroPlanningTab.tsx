@@ -162,9 +162,14 @@ interface PlanData {
   name: string;
   image_url: string;
   total_target: number;
+  current_total_target?: number;
+  snapshot_total_target?: number;
   sold_qty?: number;
   available_stock: number;
   current_available_stock?: number;
+  in_assemble_qty?: number;
+  current_in_assemble_qty?: number;
+  snapshot_in_assemble_qty?: number;
   open_po_qty: number;
   current_open_po_qty?: number;
   pr_pending_qty: number;
@@ -749,12 +754,13 @@ export default function HeroPlanningTab() {
           calculated_net_required: item.net_required,
           planned_qty: procuredEdits[item.sku] ?? 0,
           snapshot_available_stock: item.available_stock,
+          snapshot_in_assemble_qty: item.in_assemble_qty ?? 0,
           snapshot_open_po_qty: item.open_po_qty,
           snapshot_pr_pending_qty: item.pr_pending_qty,
           snapshot_prior_target_deduction: item.prior_target_deduction,
           snapshot_ticket_requested_qty: item.ticket_requested_qty ?? 0,
           snapshot_ticket_completion_qty: item.ticket_completion_qty ?? 0,
-          snapshot_total_target: item.total_target,
+          snapshot_total_target: item.current_total_target ?? item.total_target,
         });
       });
       inhouseItems.forEach((item) => {
@@ -763,12 +769,13 @@ export default function HeroPlanningTab() {
           calculated_net_required: item.net_required,
           planned_qty: inhouseEdits[item.sku] ?? 0,
           snapshot_available_stock: item.available_stock,
+          snapshot_in_assemble_qty: item.in_assemble_qty ?? 0,
           snapshot_open_po_qty: item.open_po_qty,
           snapshot_pr_pending_qty: item.pr_pending_qty,
           snapshot_prior_target_deduction: item.prior_target_deduction,
           snapshot_ticket_requested_qty: item.ticket_requested_qty ?? 0,
           snapshot_ticket_completion_qty: item.ticket_completion_qty ?? 0,
-          snapshot_total_target: item.total_target,
+          snapshot_total_target: item.current_total_target ?? item.total_target,
         });
       });
 
@@ -1746,6 +1753,7 @@ export default function HeroPlanningTab() {
                         <TableHead>SKU</TableHead>
                         <TableHead className="text-right">Target</TableHead>
                         <TableHead className="text-right">Live Stock</TableHead>
+                        <TableHead className="text-right">In Assemble</TableHead>
                         <TableHead className="text-right">Open PO</TableHead>
                         <TableHead className="text-right">Pending PR</TableHead>
                         <TableHead className="text-right">
@@ -1818,9 +1826,48 @@ export default function HeroPlanningTab() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex flex-col items-end gap-0.5">
-                              <span>
-                                {item.total_target.toLocaleString("en-IN")}
+                              <span className="font-medium">
+                                {(
+                                  item.current_total_target ?? item.total_target
+                                ).toLocaleString("en-IN")}
                               </span>
+                              {isLockedView &&
+                                item.snapshot_total_target !== undefined &&
+                                item.snapshot_total_target !==
+                                  (item.current_total_target ??
+                                    item.total_target) && (
+                                  <span
+                                    className={cn(
+                                      "text-[10px] font-semibold whitespace-nowrap",
+                                      item.snapshot_total_target === 0
+                                        ? "text-blue-600 dark:text-blue-400"
+                                        : (item.current_total_target ??
+                                              item.total_target) >
+                                            item.snapshot_total_target
+                                          ? "text-emerald-600 dark:text-emerald-400"
+                                          : "text-rose-600 dark:text-rose-400",
+                                    )}
+                                    title={`Snapshot baseline: ${item.snapshot_total_target.toLocaleString(
+                                      "en-IN",
+                                    )}`}
+                                  >
+                                    {item.snapshot_total_target === 0
+                                      ? "(NEW)"
+                                      : (item.current_total_target ??
+                                            item.total_target) >
+                                          item.snapshot_total_target
+                                        ? `(+${(
+                                            (item.current_total_target ??
+                                              item.total_target) -
+                                            item.snapshot_total_target
+                                          ).toLocaleString("en-IN")} Rev)`
+                                        : `(-${(
+                                            item.snapshot_total_target -
+                                            (item.current_total_target ??
+                                              item.total_target)
+                                          ).toLocaleString("en-IN")} Rev)`}
+                                  </span>
+                                )}
                               {(item.sold_qty ?? 0) > 0 && (
                                 <span
                                   className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
@@ -1846,6 +1893,29 @@ export default function HeroPlanningTab() {
                                   >
                                     Live:{" "}
                                     {item.current_available_stock.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {(item.in_assemble_qty || 0).toLocaleString(
+                                  "en-IN",
+                                )}
+                              </span>
+                              {isLockedView &&
+                                item.current_in_assemble_qty !== undefined &&
+                                item.current_in_assemble_qty !==
+                                  item.in_assemble_qty && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live:{" "}
+                                    {item.current_in_assemble_qty.toLocaleString(
                                       "en-IN",
                                     )}
                                   </span>
@@ -2124,6 +2194,7 @@ export default function HeroPlanningTab() {
                         <TableHead>SKU</TableHead>
                         <TableHead className="text-right">Target</TableHead>
                         <TableHead className="text-right">Live Stock</TableHead>
+                        <TableHead className="text-right">In Assemble</TableHead>
                         <TableHead className="text-right">Ticket Req.</TableHead>
                         <TableHead className="text-right">Ticket Comp.</TableHead>
                         <TableHead className="text-right">
@@ -2234,9 +2305,48 @@ export default function HeroPlanningTab() {
                             </TableCell>
                             <TableCell className="text-right">
                               <div className="flex flex-col items-end gap-0.5">
-                                <span>
-                                  {item.total_target.toLocaleString("en-IN")}
+                                <span className="font-medium">
+                                  {(
+                                    item.current_total_target ?? item.total_target
+                                  ).toLocaleString("en-IN")}
                                 </span>
+                                {isLockedView &&
+                                  item.snapshot_total_target !== undefined &&
+                                  item.snapshot_total_target !==
+                                    (item.current_total_target ??
+                                      item.total_target) && (
+                                    <span
+                                      className={cn(
+                                        "text-[10px] font-semibold whitespace-nowrap",
+                                        item.snapshot_total_target === 0
+                                          ? "text-blue-600 dark:text-blue-400"
+                                          : (item.current_total_target ??
+                                                item.total_target) >
+                                              item.snapshot_total_target
+                                            ? "text-emerald-600 dark:text-emerald-400"
+                                            : "text-rose-600 dark:text-rose-400",
+                                      )}
+                                      title={`Snapshot baseline: ${item.snapshot_total_target.toLocaleString(
+                                        "en-IN",
+                                      )}`}
+                                    >
+                                      {item.snapshot_total_target === 0
+                                        ? "(NEW)"
+                                        : (item.current_total_target ??
+                                              item.total_target) >
+                                            item.snapshot_total_target
+                                          ? `(+${(
+                                              (item.current_total_target ??
+                                                item.total_target) -
+                                              item.snapshot_total_target
+                                            ).toLocaleString("en-IN")} Rev)`
+                                          : `(-${(
+                                              item.snapshot_total_target -
+                                              (item.current_total_target ??
+                                                item.total_target)
+                                            ).toLocaleString("en-IN")} Rev)`}
+                                    </span>
+                                  )}
                                 {(item.sold_qty ?? 0) > 0 && (
                                   <span
                                     className="text-[10px] text-rose-500 font-medium whitespace-nowrap"
@@ -2262,6 +2372,29 @@ export default function HeroPlanningTab() {
                                     >
                                       Live:{" "}
                                       {item.current_available_stock.toLocaleString(
+                                        "en-IN",
+                                      )}
+                                    </span>
+                                  )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span>
+                                  {(item.in_assemble_qty || 0).toLocaleString(
+                                    "en-IN",
+                                  )}
+                                </span>
+                                {isLockedView &&
+                                  item.current_in_assemble_qty !== undefined &&
+                                  item.current_in_assemble_qty !==
+                                    item.in_assemble_qty && (
+                                    <span
+                                      className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                      title="Live snapshot comparison"
+                                    >
+                                      Live:{" "}
+                                      {item.current_in_assemble_qty.toLocaleString(
                                         "en-IN",
                                       )}
                                     </span>
@@ -2561,6 +2694,9 @@ export default function HeroPlanningTab() {
                         <TableHead className="text-right">Total Required</TableHead>
                         <TableHead className="text-right">Live Stock</TableHead>
                         <TableHead className="text-right">
+                          In Production Area
+                        </TableHead>
+                        <TableHead className="text-right">
                           Open Purchase Lists
                         </TableHead>
                         <TableHead className="text-right font-bold">
@@ -2594,6 +2730,29 @@ export default function HeroPlanningTab() {
                           </TableCell>
                           <TableCell className="text-right">
                             {item.available_stock.toLocaleString("en-IN")}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span>
+                                {(item.in_production_qty || 0).toLocaleString(
+                                  "en-IN",
+                                )}
+                              </span>
+                              {isLockedView &&
+                                item.current_in_production_qty !== undefined &&
+                                item.current_in_production_qty !==
+                                  item.in_production_qty && (
+                                  <span
+                                    className="text-[10px] text-amber-600 font-medium whitespace-nowrap"
+                                    title="Live snapshot comparison"
+                                  >
+                                    Live:{" "}
+                                    {item.current_in_production_qty.toLocaleString(
+                                      "en-IN",
+                                    )}
+                                  </span>
+                                )}
+                            </div>
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex flex-col items-end gap-1">

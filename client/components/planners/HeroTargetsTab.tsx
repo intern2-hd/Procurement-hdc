@@ -1505,24 +1505,17 @@ export default function HeroTargetsTab() {
       .catch(() => console.error("Failed to load inventory details"));
   }, []);
 
-  // ── Load targets whenever month or revision changes ──
-  useEffect(() => {
-    HeroPlannerService.getRevisions(selectedMonth)
-      .then((res) => {
-        setRevisions(res.revisions || []);
-        setSelectedRevision(res.latest_revision ?? 0);
-      })
-      .catch(() => {
-        setRevisions([{ revision: 0, locked: false, is_latest: true }]);
-        setSelectedRevision(0);
-      });
-  }, [selectedMonth]);
+  // ── Request tracking to prevent out-of-order race conditions ──
+  const activeRequestIdRef = useRef(0);
 
   const loadTargets = useCallback(async (month: string, rev?: number) => {
+    const reqId = ++activeRequestIdRef.current;
     setIsLoading(true);
     try {
       const res = await HeroPlannerService.getTargets(month, rev);
-      setRows(res.skus);
+      if (reqId !== activeRequestIdRef.current) return;
+
+      setRows(res.skus || []);
       // Prefill edit state from loaded data
       const initEdits: Record<
         string,
@@ -1536,7 +1529,7 @@ export default function HeroTargetsTab() {
           }
         >
       > = {};
-      res.skus.forEach((row) => {
+      (res.skus || []).forEach((row) => {
         initEdits[row.sku] = {};
         HERO_CHANNELS.forEach((ch) => {
           initEdits[row.sku][ch] = {
@@ -1556,15 +1549,48 @@ export default function HeroTargetsTab() {
       else setProgressDate(undefined);
       setAllocations(res.allocations || {});
     } catch {
-      toast.error("Failed to load hero targets");
+      if (reqId === activeRequestIdRef.current) {
+        toast.error("Failed to load hero targets");
+      }
     } finally {
-      setIsLoading(false);
+      if (reqId === activeRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
   }, []);
 
+  // ── Load revisions and targets whenever selectedMonth changes (or on initial load) ──
   useEffect(() => {
-    loadTargets(selectedMonth, selectedRevision);
-  }, [selectedMonth, selectedRevision, loadTargets]);
+    let isCancelled = false;
+    const initMonth = async () => {
+      try {
+        const res = await HeroPlannerService.getRevisions(selectedMonth);
+        if (isCancelled) return;
+        const revList = res.revisions || [
+          { revision: 0, locked: false, is_latest: true },
+        ];
+        setRevisions(revList);
+        const targetRev = res.latest_revision ?? 0;
+        setSelectedRevision(targetRev);
+        loadTargets(selectedMonth, targetRev);
+      } catch {
+        if (isCancelled) return;
+        setRevisions([{ revision: 0, locked: false, is_latest: true }]);
+        setSelectedRevision(0);
+        loadTargets(selectedMonth, 0);
+      }
+    };
+    initMonth();
+    return () => {
+      isCancelled = true;
+    };
+  }, [selectedMonth, loadTargets]);
+
+  const handleRevisionChange = (val: string) => {
+    const revNum = Number(val);
+    setSelectedRevision(revNum);
+    loadTargets(selectedMonth, revNum);
+  };
 
   // ── Already added SKUs set ──
   const addedSkus = useMemo(() => new Set(rows.map((r) => r.sku)), [rows]);
@@ -1751,9 +1777,8 @@ export default function HeroTargetsTab() {
         selectedRevision,
       );
       setIsMonthLocked(res.locked);
-      HeroPlannerService.getRevisions(selectedMonth).then((r) =>
-        setRevisions(r.revisions || []),
-      );
+      const revData = await HeroPlannerService.getRevisions(selectedMonth);
+      setRevisions(revData.revisions || []);
       toast.success(
         `Month ${selectedMonth} Revision ${res.revision ?? selectedRevision} ${
           res.locked ? "locked" : "unlocked"
@@ -1765,6 +1790,7 @@ export default function HeroTargetsTab() {
       } else {
         setAllocations({});
       }
+      await loadTargets(selectedMonth, selectedRevision);
     } catch (err: any) {
       toast.error(
         err?.body?.data?.error || err?.body?.error || "Failed to toggle lock",
@@ -1856,7 +1882,11 @@ export default function HeroTargetsTab() {
           : ""
       }`;
       toast.success(msg, { duration: 5000 });
-      await loadTargets(selectedMonth);
+      const revRes = await HeroPlannerService.getRevisions(selectedMonth);
+      setRevisions(revRes.revisions || []);
+      const targetRev = revRes.latest_revision ?? selectedRevision;
+      setSelectedRevision(targetRev);
+      await loadTargets(selectedMonth, targetRev);
     } catch (err: any) {
       toast.error(
         err?.body?.data?.error || err?.body?.error || "Bulk upload failed",
@@ -2482,7 +2512,7 @@ export default function HeroTargetsTab() {
           <div className="flex items-center gap-1">
             <Select
               value={String(selectedRevision)}
-              onValueChange={(val) => setSelectedRevision(Number(val))}
+              onValueChange={handleRevisionChange}
             >
               <SelectTrigger className="w-[110px] h-9 font-semibold text-xs shadow-sm">
                 <SelectValue placeholder="Rev 0" />
