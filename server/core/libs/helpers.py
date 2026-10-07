@@ -6115,26 +6115,23 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
             # ── Build SKU rows ────────────────────────────────────────────
             sku_rows_html = ""
             for sku in skus:
-                completion_qty = sku.get("completion_qty", 0)
-                if not completion_qty or completion_qty <= 0:
-                    continue
-
-                sku_code       = sku.get("sku", "—")
-                assigned_qty   = sku.get("assigned_qty", 0)
                 daily          = sku.get("daily_breakdown", {})
                 today_qty      = daily.get(today_iso, 0)
+
+                # Strictly filter: ONLY include SKUs that had completion qty added TODAY (> 0)
+                if not today_qty or today_qty <= 0:
+                    continue
+
+                completion_qty = sku.get("completion_qty", 0)
+                sku_code       = sku.get("sku", "—")
+                assigned_qty   = sku.get("assigned_qty", 0)
 
                 # Progress percentage (cap at 100%)
                 pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
                 bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
 
                 # Today's completed qty badge
-                if today_qty > 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
-                elif today_qty < 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
-                else:
-                    today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
+                today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
 
                 sku_rows_html += f"""
                 <tr bgcolor="#ffffff" style="background-color:#ffffff;">
@@ -6221,6 +6218,10 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                     </td>
                 </tr>
             </table>"""
+
+        if not ticket_cards_html:
+            logging.info("[Daily Completion Report] No tickets had completion quantity added today. Skipping email.")
+            return False
 
         # ── Full email HTML ────────────────────────────────────────────────
         html_body = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
@@ -6409,26 +6410,23 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         # ── Build SKU rows ────────────────────────────────────────────
         sku_rows_html = ""
         for sku in skus:
-            completion_qty = sku.get("completion_qty", 0)
-            if not completion_qty or completion_qty <= 0:
-                continue
-
-            sku_code       = sku.get("sku", "—")
-            assigned_qty   = sku.get("assigned_qty", 0)
             daily          = sku.get("daily_breakdown", {})
             today_qty      = daily.get(today_iso, 0)
+
+            # Strictly filter: ONLY include SKUs that had completion qty added TODAY (> 0)
+            if not today_qty or today_qty <= 0:
+                continue
+
+            completion_qty = sku.get("completion_qty", 0)
+            sku_code       = sku.get("sku", "—")
+            assigned_qty   = sku.get("assigned_qty", 0)
 
             # Progress percentage (cap at 100%)
             pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
             bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
 
             # Today's completed qty badge
-            if today_qty > 0:
-                today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
-            elif today_qty < 0:
-                today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
-            else:
-                today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
+            today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
 
             sku_rows_html += f"""
             <tr bgcolor="#ffffff" style="background-color:#ffffff;">
@@ -6515,6 +6513,10 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
                 </td>
             </tr>
         </table>"""
+
+    if not ticket_cards_html:
+        logging.info("[Daily Completion Screenshot] No tickets had completion quantity added today. Skipping screenshot.")
+        return None
 
     # ── Full email HTML ────────────────────────────────────────────────
     html_body = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
