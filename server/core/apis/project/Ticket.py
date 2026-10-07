@@ -4657,6 +4657,14 @@ def cron_completion_progress_summary():
                 product = db.session.get(Product, ts.sku_id)
                 sku_code = product.sku if product else f"SKU#{ts.sku_id}"
 
+                today_iso = helpers.get_today_date()
+                today_delta = daily_map.get(today_iso, 0)
+
+                # Filter: ONLY send SKUs that had completion quantity added TODAY (> 0)
+                # If no completion quantity was added today (0 today), do NOT include this SKU
+                if today_delta <= 0:
+                    continue
+
                 sku_progress.append(
                     {
                         "sku": sku_code,
@@ -4696,7 +4704,7 @@ def cron_completion_progress_summary():
             )
 
         if not tickets_with_progress:
-            return {"message": "No active tickets with completion history found."}, 200
+            return {"message": "No active tickets with completion progress added today. Skipping email and WhatsApp."}, 200
 
         # Send the summary email
         recipients = [
