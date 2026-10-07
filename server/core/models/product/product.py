@@ -317,7 +317,7 @@ class Product(db.Model):
     width_dimension = db.Column(db.Float, nullable=True)
     length_dimension = db.Column(db.Float, nullable=True)
 
-    vendor_lead_time = db.Column(db.Integer, nullable=True)
+    vendor_lead_time = db.Column(db.Float, nullable=True)
     moq = db.Column(db.Integer, nullable=True)
     min_batch_qty = db.Column(db.Integer, nullable=True, server_default=text("1"))
 
@@ -507,7 +507,9 @@ class Product(db.Model):
                 "type": r.type.value if r.type else None,
                 "is_bundle": r.is_bundle,
                 "has_bom": r.has_bom,
-                "is_bom_approved": bool(r.is_bom_approved) if r.is_bom_approved is not None else False,
+                "is_bom_approved": (
+                    bool(r.is_bom_approved) if r.is_bom_approved is not None else False
+                ),
                 "status": r.status.value if r.status else None,
             }
             for r in rows

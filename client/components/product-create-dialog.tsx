@@ -833,11 +833,14 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                               <Label>Vendor Lead Time (Days)</Label>
                               <Input
                                 type="number"
+                                step="any"
                                 value={formState.vendor_lead_time ?? ""}
                                 onChange={(e) =>
                                   handleFormChange(
                                     "vendor_lead_time",
-                                    e.target.value,
+                                    e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value),
                                   )
                                 }
                               />
