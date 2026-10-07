@@ -2154,20 +2154,24 @@ def po_upload(user_id, user_role, mrid):
             frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
 
-        # 3. Send email with terms link only (no PO PDF attachment in new flow)
-        #    The PO PDF + accepted-terms will be sent together after vendor accepts.
+        # Resolve public SAS URL for PO PDF
+        sas_po_url = get_sas_url(public_url, is_image=False) if public_url else None
+
+        # 3. Send email:
+        #    If terms flow: send terms link only (no PO attachment; PO + terms sent after vendor accepts).
+        #    If standard flow: attach PO PDF directly.
         email_args = {
             "mrid": mrid,
             "po_number": mr.po_number,
             "mremail": User.get_by_id(mr.owner).email,
             "vendor_code": vendor_name,
-            "public_url": None,        # PO PDF not sent at this stage
+            "public_url": None if q_terms else sas_po_url,
             "challan_url": (
                 get_sas_url(challan_url, is_image=False) if challan_url else None
             ),
             "is_job_work": (mr.type == job_work_type.id),
             "vendor_email": vendor_data.email,
-            "po_filepath": None,       # No PO attachment at this stage
+            "po_filepath": None if q_terms else po_filepath,
             "challan_path": challan_path,
             "quality_terms_link": approval_link,
         }
@@ -2177,8 +2181,7 @@ def po_upload(user_id, user_role, mrid):
             kwargs=email_args,
         ).start()
 
-        # 4. Send Quality & Return Terms approval link on WhatsApp
-        #    (PO PDF WhatsApp removed — will be sent after vendor accepts)
+        # 4. Send WhatsApp notification
         if q_terms and approval_link:
             print(f"[QualityTermsWA] Sending terms link for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
             print(f"[QualityTermsWA] Approval link: {approval_link}")
@@ -2190,7 +2193,14 @@ def po_upload(user_id, user_role, mrid):
                 po_number=mr.po_number,
             )
         else:
-            print(f"[QualityTermsWA] MR {mrid} — No quality_return_terms row found. Skipping quality terms WA.")
+            # Standard flow (no terms): Send the PO document message directly
+            print(f"[PO Release WA] Sending PO document for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            po_release_sms(
+                name=vendor_name,
+                phone_number=vendor_phone_number,
+                public_url=sas_po_url or public_url,
+                mrid=mrid,
+            )
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
 
