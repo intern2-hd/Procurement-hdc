@@ -1737,8 +1737,12 @@ def po_upload(user_id, user_role, mrid):
 
     # Get vendor data to use for WhatsApp and email
     vendor_data = User.get_by_id(mr.vendor_code)
-    vendor_name = vendor_data.name
-    vendor_phone_number = str(vendor_data.phone_number).strip()
+    vendor_name = vendor_data.name if vendor_data else "Vendor"
+    vendor_phone_number = (
+        str(vendor_data.phone_number).strip()
+        if (vendor_data and vendor_data.phone_number)
+        else None
+    )
 
     po_number = mr.po_number.replace("/", "_") or "NA"
     descriptive_filename = f"{po_number}.pdf"

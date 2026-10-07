@@ -492,13 +492,28 @@ def send_accepted_terms_pdf(
             f"{res_text}"
         )
         if response.status_code != 200 or "error" in res_text.lower() or "fail" in res_text.lower():
+            # If the custom template is rejected or pending approval, retry with standard approved document template
+            print(f"[AcceptedTermsWA] ⚠️ Primary template returned error ({res_text}). Retrying with 'po_release_with_pdf_to_vendor'...")
+            fallback_payload = dict(payload)
+            fallback_payload["text"] = "po_release_with_pdf_to_vendor"
+            try:
+                fb_resp = requests.get(api_url, params=fallback_payload, timeout=30)
+                fb_text = fb_resp.text.strip()
+                print(f"[AcceptedTermsWA] Fallback template response: HTTP {fb_resp.status_code} | BhashSMS: {fb_text}")
+                if fb_resp.status_code == 200 and not ("error" in fb_text.lower() or "fail" in fb_text.lower()):
+                    logging.info(f"MR {mrid} - Fallback template po_release_with_pdf_to_vendor succeeded: {fb_text}")
+                    return fb_text
+                res_text = f"Primary error: {res_text} | Fallback error: {fb_text}"
+            except Exception as fb_err:
+                res_text = f"Primary error: {res_text} | Fallback exception: {fb_err}"
+
             try:
                 from core.libs.mr_email import send_whatsapp_failure_alert
                 send_whatsapp_failure_alert(
                     mrid=mrid,
                     po_number=filename or f"MR #{mrid}",
                     action_name="Final Accepted Terms Combined PDF WhatsApp",
-                    error_reason=f"BhashSMS returned HTTP {response.status_code}: {res_text}",
+                    error_reason=f"BhashSMS returned: {res_text}",
                     phone_number=phone_str,
                     vendor_name=name,
                 )
