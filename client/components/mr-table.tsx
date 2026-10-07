@@ -75,29 +75,165 @@ const renderVendorInformedCell = (
   setIsDialogOpen: (state: boolean) => void,
   setSelectedMR: (mr: MR) => void,
 ) => {
-  const isReleased = !!row.original.po_drive_id;
-  const isVendorInformed = row.original.vendor_informed;
-  const prevDate = row.original.po_released_date;
-  const doneDate = row.original.vendor_informed_date;
+  const mr = row.original;
+  const isReleased = !!mr.po_drive_id;
+  const isVendorInformed = mr.vendor_informed;
+  const prevDate = mr.po_released_date;
+  const doneDate = mr.vendor_informed_date;
 
   const sla = getSLA(prevDate, doneDate);
 
-  // 1. Success State: Vendor has been informed
+  // Extract terms status if applicable
+  const qTerms = Array.isArray(mr.quality_return_terms)
+    ? mr.quality_return_terms[0]
+    : mr.quality_return_terms;
+  const hasTerms = !!mr.apply_quality_return_terms || !!qTerms;
+  const rawStatus = qTerms?.status;
+  const isAccepted = rawStatus === "Vendor Accepted" || rawStatus === "Accepted";
+  const isRejected = rawStatus === "Vendor Rejected" || rawStatus === "Rejected";
+  const isPending = hasTerms && !isAccepted && !isRejected;
+
+  // 1. Success State: Vendor has already been confirmed informed
   if (isVendorInformed) {
     return (
       <div className="flex flex-col items-center justify-center gap-0.5">
-        <div className="text-green-600">
-          <CheckCircle2 className="h-5 w-5" />
+        <div className="flex items-center gap-1 text-green-600">
+          <CheckCircle2 className="h-4 w-4" />
+          <span className="text-[11px] font-semibold text-green-700 dark:text-green-400">
+            {hasTerms ? (isAccepted ? "Accepted" : isRejected ? "Not Accepted" : "Informed") : "Informed"}
+          </span>
         </div>
         {prevDate && (
           <span className="text-[9px] text-gray-500 font-medium">{sla}</span>
+        )}
+        {qTerms?.approval_token && (
+          <a
+            href={`/vendor-terms/${qTerms.approval_token}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+            title="View Terms"
+          >
+            Terms <ExternalLink className="h-2.5 w-2.5" />
+          </a>
         )}
       </div>
     );
   }
 
-  // 2. Actionable State: PO is released, but vendor not informed yet
+  // 2. Actionable State: PO is released, awaiting vendor action / confirmation
   if (isReleased && !isVendorInformed) {
+    if (hasTerms) {
+      if (isAccepted) {
+        return (
+          <div className="flex flex-col items-center justify-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2.5 text-xs font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-800 gap-1.5 rounded-full shadow-xs"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedMR(row.original);
+                setIsDialogOpen(true);
+              }}
+              title="Terms Accepted - Click to Confirm Vendor Informed"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              Accepted
+            </Button>
+            {prevDate && (
+              <span className="text-[9px] text-emerald-600 font-medium">pending {sla}</span>
+            )}
+            {qTerms?.approval_token && (
+              <a
+                href={`/vendor-terms/${qTerms.approval_token}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+                title="View Terms"
+              >
+                View <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
+          </div>
+        );
+      }
+
+      if (isRejected) {
+        return (
+          <div className="flex flex-col items-center justify-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 hover:text-rose-800 dark:bg-rose-950/40 dark:text-rose-400 border border-rose-300 dark:border-rose-800 gap-1.5 rounded-full shadow-xs"
+              onClick={(e) => {
+                e.stopPropagation();
+                setSelectedMR(row.original);
+                setIsDialogOpen(true);
+              }}
+              title="Terms Not Accepted / Rejected - Click to view dialog"
+            >
+              <XCircle className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+              Not Accepted
+            </Button>
+            {prevDate && (
+              <span className="text-[9px] text-rose-600 font-medium">pending {sla}</span>
+            )}
+            {qTerms?.approval_token && (
+              <a
+                href={`/vendor-terms/${qTerms.approval_token}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+                title="View Terms"
+              >
+                View <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
+          </div>
+        );
+      }
+
+      // Pending state
+      return (
+        <div className="flex flex-col items-center justify-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2.5 text-xs font-semibold text-amber-700 bg-amber-50 hover:bg-amber-100 hover:text-amber-800 dark:bg-amber-950/40 dark:text-amber-400 border border-amber-300 dark:border-amber-800 gap-1.5 rounded-full shadow-xs"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedMR(row.original);
+              setIsDialogOpen(true);
+            }}
+            title="Pending Terms Acceptance - Click to check status"
+          >
+            <Clock className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+            Pending
+          </Button>
+          {prevDate && (
+            <span className="text-[9px] text-amber-600 font-medium">pending {sla}</span>
+          )}
+          {qTerms?.approval_token && (
+            <a
+              href={`/vendor-terms/${qTerms.approval_token}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+              title="Open Vendor Approval Page"
+            >
+              View <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          )}
+        </div>
+      );
+    }
+
+    // Standard PO without terms
     return (
       <div className="flex flex-col items-center justify-center gap-1">
         <Button

@@ -181,6 +181,93 @@ def po_release_mail(
         print(f"[PO Release Email] ⚠️ Vendor email SKIPPED for MR {mrid}: No vendor_email address on record for '{vendor_code}'!")
 
 
+def send_accepted_terms_email(
+    mrid,
+    po_number,
+    vendor_name,
+    vendor_email,
+    mremail,
+    merged_pdf_path,
+):
+    """
+    Sends the merged PO + accepted-terms PDF to the vendor and internal team
+    after the vendor has accepted Quality & Return Terms.
+
+    Args:
+        mrid            : MR database id
+        po_number       : PO number string
+        vendor_name     : Vendor display name
+        vendor_email    : Vendor email address (can be None — skips vendor send)
+        mremail         : MR owner email (CC'd on internal mail)
+        merged_pdf_path : Absolute path to the merged PDF file (local)
+    """
+    mail = setup_mail()
+    safe_po = (po_number or str(mrid)).replace("/", "_")
+
+    # --- Internal notification ---
+    internal_body = f"""
+    <h2>MR {mrid} | PO {po_number} — Terms Accepted by Vendor</h2>
+    <p><b>Vendor:</b> {vendor_name}</p>
+    <p>The vendor has accepted the Quality &amp; Return Terms.
+       The merged PO + accepted-terms document is attached.</p>
+    """
+    recipients = list(filter(None, [os.getenv("MAIL_RECIPIENT")]))
+    cc_list = list(filter(None, [
+        e.strip() for e in (os.getenv("CC") or "").split(",") if e.strip()
+    ] + [mremail]))
+
+    internal_msg = Message(
+        subject=f"#MR-{mrid} | PO-{po_number} — Vendor Accepted Terms",
+        recipients=recipients,
+        cc=list(set(cc_list)),
+        html=internal_body,
+    )
+    if merged_pdf_path and os.path.exists(merged_pdf_path):
+        with open(merged_pdf_path, "rb") as f:
+            internal_msg.attach(
+                f"{safe_po}_accepted_terms.pdf", "application/pdf", f.read()
+            )
+    try:
+        mail.send(internal_msg)
+        print(f"[AcceptedTermsEmail] [SUCCESS] Internal mail sent for MR {mrid}")
+    except Exception as e:
+        print(f"[AcceptedTermsEmail] [ERROR] Internal mail failed for MR {mrid}: {e}")
+
+    # --- Vendor email ---
+    if not vendor_email:
+        print(f"[AcceptedTermsEmail] [WARN] No vendor email for MR {mrid} - skipping vendor send")
+        return
+
+    vendor_body = f"""
+    <p>Dear {vendor_name},</p>
+    <p>Thank you for accepting the Quality &amp; Return Terms for Purchase Order
+       <b>{po_number}</b>.</p>
+    <p>Please find the Purchase Order along with your accepted Quality &amp; Return Terms
+       attached to this email for your records.</p>
+    <br>
+    <p>Best Regards,</p>
+    <p><b>Hair Drama Company</b></p>
+    """
+    vendor_msg = Message(
+        subject=f"Purchase Order &amp; Accepted Terms: {po_number}",
+        recipients=[vendor_email],
+        html=vendor_body,
+    )
+    if merged_pdf_path and os.path.exists(merged_pdf_path):
+        with open(merged_pdf_path, "rb") as f:
+            vendor_msg.attach(
+                f"{safe_po}_accepted_terms.pdf", "application/pdf", f.read()
+            )
+    try:
+        mail.send(vendor_msg)
+        print(
+            f"[AcceptedTermsEmail] [SUCCESS] Vendor email sent for MR {mrid} -> {vendor_email}"
+        )
+    except Exception as e:
+        print(
+            f"[AcceptedTermsEmail] [ERROR] Vendor email failed for MR {mrid} -> {vendor_email}: {e}"
+        )
+
 
 def send_magic_link_email(email, magic_link_url):
     mail = setup_mail()

@@ -263,24 +263,120 @@ def send_quality_terms_approval_link(
         "pass": password,
         "sender": sender,
         "phone": phone_str,
-        "text": "hdc_quality_return_terms",  # ← APPROVED Utility template on BhashSMS
+        "text": "hdc_terms_acceptance",  # ← APPROVED Utility template on BhashSMS
         "priority": priority,
         "stype": stype,
         "params": f"{vendor_name},{po_number},{approval_link}",
     }
 
     try:
-        print(f"[QualityTerms WA] 📤 MR {mrid} → Sending Quality & Return Terms link to '{vendor_name}' at '{phone_str}'")
-        print(f"[QualityTerms WA] 🔗 Approval Link: {approval_link}")
         response = requests.get(api_url, params=payload, timeout=30)
-        print(f"[QualityTerms WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {response.text.strip()}")
+        # Log the full request URL so you can debug exactly what was sent
+        print(f"[QualityTermsWA] MR {mrid} -> Request URL: {response.url}")
+        print(f"[QualityTermsWA] MR {mrid} -> BhashSMS Response: {response.text}")
         logging.info(
-            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code} - {response.text.strip()}"
+            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code}"
         )
+        logging.info(f"MR {mrid} - BhashSMS Response: {response.text}")
         return response.text
     except Exception as e:
-        print(f"[QualityTerms WA] ❌ MR {mrid} → Error: {e}")
         logging.error(
             f"MR {mrid} - Error sending Quality Terms WhatsApp to {vendor_name}: {e}"
         )
+        return None
+
+
+def send_accepted_terms_pdf(
+    name, phone_number, public_url, mrid, filename=None, stype="normal"
+):
+    """
+    Sends the merged PO + accepted-terms PDF to the vendor via BhashSMS WhatsApp.
+
+    Template name : hdc_po_and_terms_pdf  (UTILITY — document type)
+    Header        : Document (htype=document)
+    Body suggested:
+        Hi {{1}}, your Purchase Order along with the accepted Quality & 
+        Terms is attached. Please review and proceed.Return
+        — Hair Drama Company
+    Params        : {{1}} vendor_name
+
+    Args:
+        name        : Vendor display name (used as {{1}} template param)
+        phone_number: Vendor phone (raw, any format — cleaned internally)
+        public_url  : Publicly accessible URL of the merged PDF
+        mrid        : MR id (for logging only)
+        filename    : Optional display filename for the document
+    """
+    import os
+    import urllib.parse
+
+    if not name:
+        name = "Vendor"
+
+    # Clean phone number — BhashSMS requires 10-digit Indian number without 91/0
+    raw_digits = "".join(filter(str.isdigit, str(phone_number or "")))
+    if len(raw_digits) == 12 and raw_digits.startswith("91"):
+        phone_str = raw_digits[2:]
+    elif len(raw_digits) == 11 and raw_digits.startswith("0"):
+        phone_str = raw_digits[1:]
+    else:
+        phone_str = raw_digits
+
+    if not phone_str or len(phone_str) != 10:
+        print(
+            f"[AcceptedTermsWA] [ERROR] MR {mrid} -> SKIPPED: Invalid phone '{phone_number}' "
+            f"(cleaned: '{phone_str}')"
+        )
+        logging.warning(
+            f"MR {mrid} - Invalid phone number for accepted-terms WhatsApp: {phone_number}"
+        )
+        return False
+
+    if not public_url or not (
+        str(public_url).startswith("http://") or str(public_url).startswith("https://")
+    ):
+        print(
+            f"[AcceptedTermsWA] [ERROR] MR {mrid} -> SKIPPED: Invalid document URL: '{public_url}'"
+        )
+        logging.error(
+            f"MR {mrid} - Invalid document URL for accepted-terms WhatsApp: {public_url}"
+        )
+        return False
+
+    if not filename and public_url:
+        clean_url = str(public_url).split("?")[0]
+        filename = os.path.basename(urllib.parse.unquote(clean_url))
+
+    payload = {
+        "user": user,
+        "pass": password,
+        "sender": sender,
+        "phone": phone_str,
+        "text": "hdc_po_and_terms_pdf",
+        "priority": priority,
+        "stype": stype,
+        "params": name,
+        "htype": "document",
+        "url": public_url,
+    }
+    if filename:
+        payload["filename"] = filename
+    try:
+        print(
+            f"[AcceptedTermsWA] [SEND] MR {mrid} -> Sending merged PDF to '{name}' at '{phone_str}'"
+        )
+        print(f"[AcceptedTermsWA] Document URL: {public_url}")
+        response = requests.get(api_url, params=payload, timeout=30)
+        print(
+            f"[AcceptedTermsWA] [RESPONSE] MR {mrid} -> HTTP {response.status_code} | "
+            f"BhashSMS: {response.text.strip()}"
+        )
+        logging.info(
+            f"MR {mrid} - Accepted Terms WA sent: {response.status_code} - "
+            f"{response.text.strip()}"
+        )
+        return response.text
+    except requests.exceptions.RequestException as e:
+        print(f"[AcceptedTermsWA] [ERROR] MR {mrid} -> Request Error: {e}")
+        logging.error(f"MR {mrid} - Error sending accepted-terms WhatsApp: {e}")
         return None
