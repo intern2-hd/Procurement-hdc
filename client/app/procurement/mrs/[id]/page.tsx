@@ -21,6 +21,10 @@ import { AmountBifurcationService } from "@/middleware/services/procurement/Amou
 import { AmountBifurcation } from "@/middleware/models/procurement/AmountBifurcation";
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { ExtraChargesBifurcationService } from "@/middleware/services/procurement/ExtraChargesBifurcationService";
+import { MRDeliveryTimelineService } from "@/middleware/services/procurement/MRDeliveryTimelineService";
+import { MRDeliveryTimeline } from "@/middleware/models/procurement/MRDeliveryTimeline";
+import { MRPaymentTimelineService } from "@/middleware/services/procurement/MRPaymentTimelineService";
+import { MRPaymentTimeline } from "@/middleware/models/procurement/MRPaymentTimeline";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { User } from "@/middleware/models/User";
@@ -47,6 +51,12 @@ function MRViewPage() {
   >([]);
   const [extraChargesBifucation, setExtraChargesBifurcation] = useState<
     Array<ExtraChargesBifurcation>
+  >([]);
+  const [deliveryTimeline, setDeliveryTimeline] = useState<
+    Array<MRDeliveryTimeline>
+  >([]);
+  const [paymentTimeline, setPaymentTimeline] = useState<
+    Array<MRPaymentTimeline>
   >([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -94,6 +104,8 @@ function MRViewPage() {
         skuBifurcationRes,
         amountBifurcationRes,
         extraChargesBifurcationRes,
+        deliveryTimelineRes,
+        paymentTimelineRes,
       ] = await Promise.all([
         fetchIfEmpty(vendors, UsersService.getAllVendors),
         fetchIfEmpty(skus, ProductsService.getAllProducts),
@@ -106,6 +118,8 @@ function MRViewPage() {
         SkuBifurcationService.getByMR(mrid),
         AmountBifurcationService.getByMR(mrid),
         ExtraChargesBifurcationService.getByMR(mrid),
+        MRDeliveryTimelineService.getByMR(mrid).catch(() => []),
+        MRPaymentTimelineService.getByMR(mrid).catch(() => []),
       ]);
 
       // Assign updated values
@@ -218,6 +232,16 @@ function MRViewPage() {
       setSkuBifurcation(updatedSkuBifurcation);
       setAmountBifurcation(amountBifurcationRes);
       setExtraChargesBifurcation(extraChargesBifurcationRes);
+      setDeliveryTimeline(
+        mrRes?.delivery_timeline && mrRes.delivery_timeline.length > 0
+          ? mrRes.delivery_timeline
+          : deliveryTimelineRes || [],
+      );
+      setPaymentTimeline(
+        mrRes?.payment_timeline && mrRes.payment_timeline.length > 0
+          ? mrRes.payment_timeline
+          : paymentTimelineRes || [],
+      );
       setAllInventory(inventory);
     } catch (error) {
       console.error("Error loading MR Data:", error);
@@ -321,6 +345,8 @@ function MRViewPage() {
           skuBifurcation={skuBifurcation}
           amountBifurcation={amountBifurcaiton}
           extraChargesBifurcation={extraChargesBifucation}
+          deliveryTimeline={deliveryTimeline}
+          paymentTimeline={paymentTimeline}
           userRole={role}
           allInventory={allInventory}
         />

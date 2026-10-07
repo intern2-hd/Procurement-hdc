@@ -32,6 +32,12 @@ class MR(db.Model):
     quality_return_terms = db.relationship(
         "QualityReturnTerms", backref="mr", uselist=False, cascade="all, delete-orphan"
     )
+    delivery_timeline = db.relationship(
+        "MRDeliveryTimeline", backref="mr", cascade="all, delete-orphan"
+    )
+    payment_timeline = db.relationship(
+        "MRPaymentTimeline", backref="mr", cascade="all, delete-orphan"
+    )
 
     purchase_state = db.Column(db.String(100), nullable=False)
     total_amount = db.Column(db.Float, nullable=False)
@@ -78,6 +84,7 @@ class MR(db.Model):
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
     po_drive_id = db.Column(db.String(1000), nullable=True)
+    accepted_terms_drive_id = db.Column(db.String(1000), nullable=True)
     jobwork_out_order_no = db.Column(db.String(100), nullable=True)
     material_out_challan_no = db.Column(db.String(100), nullable=True)
     material_out_challan_drive_id = db.Column(db.String(1000), nullable=True)
@@ -102,6 +109,12 @@ class MR(db.Model):
     # Quality and Return Terms
     apply_quality_return_terms = db.Column(db.Boolean, nullable=False, default=False)
 
+    # Logistic Details (First Delivery Transportation)
+    logistic_cost_bearer = db.Column(db.String(20), nullable=True)  # VENDOR / COMPANY / SPLIT
+    logistic_vendor_percentage = db.Column(db.Numeric(5, 2), nullable=True)
+    logistic_company_percentage = db.Column(db.Numeric(5, 2), nullable=True)
+    logistic_mode_of_transport = db.Column(db.String(100), nullable=True)
+
     @classmethod
     def get_by_id(cls, id):
         return (
@@ -109,6 +122,8 @@ class MR(db.Model):
                 selectinload(cls.advances),
                 selectinload(cls.amount_bifurcations),
                 selectinload(cls.quality_return_terms),
+                selectinload(cls.delivery_timeline),
+                selectinload(cls.payment_timeline),
                 selectinload(cls.vendor),
             )
             .filter(cls.id == id)
