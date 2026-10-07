@@ -6727,6 +6727,159 @@ def generate_terms_images(q_terms, mr, vendor_name, skus_data=None, **extra_cont
     )
     if not wkhtmltoimage_bin and shutil.which("wkhtmltoimage"):
         wkhtmltoimage_bin = shutil.which("wkhtmltoimage")
+
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin
+        and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        else None
+    )
+
+    options = {
+        "format": "png",
+        "width": 750,
+        "quiet": "",
+        "enable-local-file-access": "",
+    }
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    token = uuid.uuid4().hex
+    full_png_path = os.path.abspath(
+        os.path.join(upload_dir, f"terms_{token}_full.png")
+    )
+
+    imgkit.from_string(html, full_png_path, options=options, config=config)
+
+    with Image.open(full_png_path) as img:
+        w, h = img.size
+
+    # A4 proportion threshold: split only when height > 1.41 × width
+    slice_height = int(w * 1.41)
+    if h <= slice_height:
+        logging.info(
+            f"[TermsImages] Single PNG generated for MR {mr.id}: {full_png_path}"
+        )
+        return [full_png_path]
+
+    # Split into up to 3 equal vertical slices
+    n_parts = min(3, -(-h // slice_height))  # ceiling division
+    part_paths = []
+    with Image.open(full_png_path) as img:
+        actual_slice = h // n_parts
+        for i in range(n_parts):
+            top = i * actual_slice
+            bottom = top + actual_slice if i < n_parts - 1 else h
+            part_img = img.crop((0, top, w, bottom))
+            part_path = os.path.abspath(
+                os.path.join(upload_dir, f"terms_{token}_part{i + 1}.png")
+            )
+            part_img.save(part_path, "PNG")
+            part_paths.append(part_path)
+
+    try:
+        os.remove(full_png_path)
+    except OSError:
+        pass
+
+    logging.info(
+        f"[TermsImages] {len(part_paths)} PNG part(s) generated for MR {mr.id}"
+    )
+    return part_paths
+
+
+def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
+    """
+    Downloads the original PO PDF from Azure (direct SDK or SAS URL fallback),
+    converts each terms PNG to a PDF page using Pillow, appends those pages after
+    the original PO pages, and writes the merged PDF to upload/.
+
+    Args:
+        po_drive_id (str)       : Azure blob path stored in mr.po_drive_id
+        terms_image_paths       : list[str] — local PNG paths from generate_terms_images
+        po_number (str)         : Used to derive the output filename
+
+    Returns:
+        str: Absolute path to the merged PDF file in upload/.
+    """
+    import requests
+    import logging
+    from io import BytesIO
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+    from core.libs.azure_blob import download_blob_bytes, get_sas_url
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    # 1. Fetch the original PO PDF (try direct Azure SDK download first, then SAS URL, then local file)
+    po_pdf_bytes = None
+    if po_drive_id:
+        if os.path.isabs(str(po_drive_id)) and os.path.exists(str(po_drive_id)):
+            try:
+                with open(po_drive_id, "rb") as f:
+                    po_pdf_bytes = BytesIO(f.read())
+            except Exception as read_local_err:
+                logging.warning(f"[TermsPDF] Reading local PO file failed: {read_local_err}")
+        else:
+            try:
+                raw_bytes = download_blob_bytes(str(po_drive_id))
+                po_pdf_bytes = BytesIO(raw_bytes)
+                logging.info(f"[TermsPDF] Successfully downloaded PO PDF directly via Azure SDK ({len(raw_bytes)} bytes)")
+            except Exception as direct_err:
+                logging.warning(f"[TermsPDF] Direct Azure SDK download failed: {direct_err}. Attempting SAS URL download...")
+                try:
+                    po_sas_url = get_sas_url(po_drive_id, expiry_hours=1)
+                    resp = requests.get(
+                        po_sas_url,
+                        timeout=60,
+                        headers={"ngrok-skip-browser-warning": "true"}
+                    )
+                    resp.raise_for_status()
+                    po_pdf_bytes = BytesIO(resp.content)
+                except Exception as sas_err:
+                    logging.error(f"[TermsPDF] Failed to fetch PO PDF via SAS URL: {sas_err}")
+
+    # 2. Setup writer
+    writer = PdfWriter()
+    original_pages_count = 0
+    if po_pdf_bytes:
+        try:
+            reader = PdfReader(po_pdf_bytes)
+            for page in reader.pages:
+                writer.add_page(page)
+            original_pages_count = len(reader.pages)
+        except Exception as read_err:
+            logging.error(f"[TermsPDF] Failed to read PO PDF pages: {read_err}")
+
+    # 3. Convert each terms PNG → PDF page and append
+    for png_path in terms_image_paths:
+        if not os.path.exists(png_path):
+            continue
+        with Image.open(png_path) as img:
+            rgb_img = img.convert("RGB")
+            png_pdf_bytes = BytesIO()
+            rgb_img.save(png_pdf_bytes, format="PDF", resolution=150)
+            png_pdf_bytes.seek(0)
+            terms_reader = PdfReader(png_pdf_bytes)
+            for page in terms_reader.pages:
+                writer.add_page(page)
+
+    # 4. Write merged PDF to upload/
+    safe_po = (po_number or "unknown").replace("/", "_").replace("\\", "_")
+    merged_filename = f"{safe_po}_accepted_terms.pdf"
+    merged_path = os.path.abspath(os.path.join(upload_dir, merged_filename))
+
+    with open(merged_path, "wb") as f:
+        writer.write(f)
+
+    logging.info(
+        f"[TermsPDF] Merged PDF -> {merged_path} "
+        f"({original_pages_count} PO page(s) + {len(terms_image_paths)} terms page(s))"
+    )
+    return merged_path
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Ticket Completion Progress Summary Email  (used by cron)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -6825,15 +6978,12 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
             # ── Build SKU rows ────────────────────────────────────────────
             sku_rows_html = ""
             for sku in skus:
-<<<<<<< HEAD
                 completion_qty = sku.get("completion_qty", 0)
                 if not completion_qty or completion_qty <= 0:
                     continue
 
                 sku_code       = sku.get("sku", "—")
                 assigned_qty   = sku.get("assigned_qty", 0)
-=======
->>>>>>> NF-Local_B1_Task
                 daily          = sku.get("daily_breakdown", {})
                 today_qty      = daily.get(today_iso, 0)
 
@@ -7335,143 +7485,7 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         "enable-local-file-access": "",
     }
 
-    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
-    os.makedirs(upload_dir, exist_ok=True)
 
-    token = uuid.uuid4().hex
-    full_png_path = os.path.abspath(
-        os.path.join(upload_dir, f"terms_{token}_full.png")
-    )
-
-    imgkit.from_string(html, full_png_path, options=options, config=config)
-
-    with Image.open(full_png_path) as img:
-        w, h = img.size
-
-    # A4 proportion threshold: split only when height > 1.41 × width
-    slice_height = int(w * 1.41)
-    if h <= slice_height:
-        logging.info(
-            f"[TermsImages] Single PNG generated for MR {mr.id}: {full_png_path}"
-        )
-        return [full_png_path]
-
-    # Split into up to 3 equal vertical slices
-    n_parts = min(3, -(-h // slice_height))  # ceiling division
-    part_paths = []
-    with Image.open(full_png_path) as img:
-        actual_slice = h // n_parts
-        for i in range(n_parts):
-            top = i * actual_slice
-            bottom = top + actual_slice if i < n_parts - 1 else h
-            part_img = img.crop((0, top, w, bottom))
-            part_path = os.path.abspath(
-                os.path.join(upload_dir, f"terms_{token}_part{i + 1}.png")
-            )
-            part_img.save(part_path, "PNG")
-            part_paths.append(part_path)
-
-    try:
-        os.remove(full_png_path)
-    except OSError:
-        pass
-
-    logging.info(
-        f"[TermsImages] {len(part_paths)} PNG part(s) generated for MR {mr.id}"
-    )
-    return part_paths
-
-
-def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
-    """
-    Downloads the original PO PDF from Azure (direct SDK or SAS URL fallback),
-    converts each terms PNG to a PDF page using Pillow, appends those pages after
-    the original PO pages, and writes the merged PDF to upload/.
-
-    Args:
-        po_drive_id (str)       : Azure blob path stored in mr.po_drive_id
-        terms_image_paths       : list[str] — local PNG paths from generate_terms_images
-        po_number (str)         : Used to derive the output filename
-
-    Returns:
-        str: Absolute path to the merged PDF file in upload/.
-    """
-    import requests
-    import logging
-    from io import BytesIO
-    from PIL import Image
-    from pypdf import PdfReader, PdfWriter
-    from core.libs.azure_blob import download_blob_bytes, get_sas_url
-
-    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
-    os.makedirs(upload_dir, exist_ok=True)
-
-    # 1. Fetch the original PO PDF (try direct Azure SDK download first, then SAS URL, then local file)
-    po_pdf_bytes = None
-    if po_drive_id:
-        if os.path.isabs(str(po_drive_id)) and os.path.exists(str(po_drive_id)):
-            try:
-                with open(po_drive_id, "rb") as f:
-                    po_pdf_bytes = BytesIO(f.read())
-            except Exception as read_local_err:
-                logging.warning(f"[TermsPDF] Reading local PO file failed: {read_local_err}")
-        else:
-            try:
-                raw_bytes = download_blob_bytes(str(po_drive_id))
-                po_pdf_bytes = BytesIO(raw_bytes)
-                logging.info(f"[TermsPDF] Successfully downloaded PO PDF directly via Azure SDK ({len(raw_bytes)} bytes)")
-            except Exception as direct_err:
-                logging.warning(f"[TermsPDF] Direct Azure SDK download failed: {direct_err}. Attempting SAS URL download...")
-                try:
-                    po_sas_url = get_sas_url(po_drive_id, expiry_hours=1)
-                    resp = requests.get(
-                        po_sas_url,
-                        timeout=60,
-                        headers={"ngrok-skip-browser-warning": "true"}
-                    )
-                    resp.raise_for_status()
-                    po_pdf_bytes = BytesIO(resp.content)
-                except Exception as sas_err:
-                    logging.error(f"[TermsPDF] Failed to fetch PO PDF via SAS URL: {sas_err}")
-
-    # 2. Setup writer
-    writer = PdfWriter()
-    original_pages_count = 0
-    if po_pdf_bytes:
-        try:
-            reader = PdfReader(po_pdf_bytes)
-            for page in reader.pages:
-                writer.add_page(page)
-            original_pages_count = len(reader.pages)
-        except Exception as read_err:
-            logging.error(f"[TermsPDF] Failed to read PO PDF pages: {read_err}")
-
-    # 3. Convert each terms PNG → PDF page and append
-    for png_path in terms_image_paths:
-        if not os.path.exists(png_path):
-            continue
-        with Image.open(png_path) as img:
-            rgb_img = img.convert("RGB")
-            png_pdf_bytes = BytesIO()
-            rgb_img.save(png_pdf_bytes, format="PDF", resolution=150)
-            png_pdf_bytes.seek(0)
-            terms_reader = PdfReader(png_pdf_bytes)
-            for page in terms_reader.pages:
-                writer.add_page(page)
-
-    # 4. Write merged PDF to upload/
-    safe_po = (po_number or "unknown").replace("/", "_").replace("\\", "_")
-    merged_filename = f"{safe_po}_accepted_terms.pdf"
-    merged_path = os.path.abspath(os.path.join(upload_dir, merged_filename))
-
-    with open(merged_path, "wb") as f:
-        writer.write(f)
-
-    logging.info(
-        f"[TermsPDF] Merged PDF -> {merged_path} "
-        f"({original_pages_count} PO page(s) + {len(terms_image_paths)} terms page(s))"
-    )
-    return merged_path
     # ── Save into server/upload/ (served by the existing /upload/<filename> route) ──
     upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
     os.makedirs(upload_dir, exist_ok=True)
