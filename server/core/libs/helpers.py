@@ -6884,7 +6884,7 @@ def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
 #  Ticket Completion Progress Summary Email  (used by cron)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data):
+def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data, report_date=None):
     """
     Sends a rich HTML daily summary email showing cumulative SKU completion
     progress for every active ticket that has at least one SKU with history.
@@ -6909,10 +6909,15 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
 
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         IST = _tz(_td(hours=5, minutes=30))
-        now_ist = _dt.now(IST)
-        today_str = now_ist.strftime("%d %b %Y")
-        today_iso = now_ist.strftime("%Y-%m-%d")
-        today_date = now_ist.date()
+        if report_date:
+            today_iso = str(report_date)[:10]
+            today_date = _dt.strptime(today_iso, "%Y-%m-%d").date()
+            today_str = today_date.strftime("%d %b %Y")
+        else:
+            now_ist = _dt.now(IST)
+            today_str = now_ist.strftime("%d %b %Y")
+            today_iso = now_ist.strftime("%Y-%m-%d")
+            today_date = now_ist.date()
 
         # ── Build one "ticket card" per ticket ──────────────────────────────
         ticket_cards_html = ""
@@ -7186,7 +7191,7 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
 #  Ticket Completion Progress Summary Screenshot  (used by cron OpenWA WhatsApp)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
+def save_ticket_completion_summary_screenshot(tickets_data, url_root=None, report_date=None):
     """
     Renders the ticket completion summary email HTML and saves it as a temporary JPEG
     inside server/upload/. The image is served via /upload/<filename> and automatically
@@ -7210,10 +7215,15 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         return None
 
     IST = _tz(_td(hours=5, minutes=30))
-    now_ist = _dt.now(IST)
-    today_str = now_ist.strftime("%d %b %Y")
-    today_iso = now_ist.strftime("%Y-%m-%d")
-    today_date = now_ist.date()
+    if report_date:
+        today_iso = str(report_date)[:10]
+        today_date = _dt.strptime(today_iso, "%Y-%m-%d").date()
+        today_str = today_date.strftime("%d %b %Y")
+    else:
+        now_ist = _dt.now(IST)
+        today_str = now_ist.strftime("%d %b %Y")
+        today_iso = now_ist.strftime("%Y-%m-%d")
+        today_date = now_ist.date()
 
     # ── Build one "ticket card" per ticket ──────────────────────────────
     ticket_cards_html = ""

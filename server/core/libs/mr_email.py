@@ -756,7 +756,7 @@ def send_whatsapp_failure_alert(
         import os
         from flask_mail import Message
         mail = setup_mail()
-        recipient = os.getenv("MAIL_RECIPIENT", "modiutsav2003@gmail.com")
+        recipient = os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
         subject = f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
         body = f"""
         <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; background-color: #f8fafc; border-radius: 8px;">
