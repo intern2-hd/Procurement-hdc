@@ -739,3 +739,41 @@ def mrsendMail(
     msg.subject = f"#MR - {mrid} - {vendorcode} - {grossTotal} - Created!!!"
     mail.send(msg)
     print(f"{mrid} - Email Sent!!!")
+
+
+def send_whatsapp_failure_alert(
+    mrid,
+    po_number,
+    action_name,
+    error_reason,
+    phone_number,
+    vendor_name,
+):
+    """
+    Sends an immediate failure alert email to admin/owner when WhatsApp sending fails.
+    """
+    try:
+        import os
+        from flask_mail import Message
+        mail = setup_mail()
+        recipient = os.getenv("MAIL_RECIPIENT", "modiutsav2003@gmail.com")
+        subject = f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
+        body = f"""
+        <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; background-color: #f8fafc; border-radius: 8px;">
+            <h2 style="color: #dc2626; margin-top: 0;">⚠️ WhatsApp Delivery Failed</h2>
+            <p>The system failed to deliver a WhatsApp notification to the vendor.</p>
+            <table style="border-collapse: collapse; width: 100%; max-width: 550px; background-color: #ffffff; border-radius: 6px; overflow: hidden; border: 1px solid #e2e8f0;">
+                <tr style="background: #f1f5f9;"><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Action</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{action_name}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">PO Number</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{po_number or 'N/A'}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">MR ID</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{mrid}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Vendor</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{vendor_name} ({phone_number or 'No phone'})</td></tr>
+                <tr style="background: #fef2f2;"><td style="padding: 10px; border-bottom: 1px solid #fecaca; font-weight: bold; color: #b91c1c;">Error / Reason</td><td style="padding: 10px; border-bottom: 1px solid #fecaca; color: #b91c1c; font-weight: 600;">{error_reason}</td></tr>
+            </table>
+            <p style="color: #64748b; font-size: 12px; margin-top: 15px;">Automated error notification from Hair Drama Procurement System.</p>
+        </div>
+        """
+        msg = Message(subject=subject, recipients=[recipient], html=body)
+        mail.send(msg)
+        print(f"[AlertEmail] WhatsApp failure alert sent to {recipient} for MR {mrid} (Reason: {error_reason})")
+    except Exception as e:
+        print(f"[AlertEmail] Failed to send alert email: {e}")
