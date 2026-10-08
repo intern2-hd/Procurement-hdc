@@ -19,7 +19,7 @@ jobs:
         run: |
           echo "📡 Calling Backup API..."
            response=$(curl -s -o /tmp/result.json -w "%{http_code}" \
-             -X POST "https://hairdrama-internal-pbdh.onrender.com/api/backup/run" \
+             -X POST "https://com/api/backup/run" \
              -H "X-API-KEY: ${{ secrets.BACKUP_API_KEY }}")
 
            echo "Backup API Status Code: $response"

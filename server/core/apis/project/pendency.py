@@ -1,4 +1,4 @@
-from core import db, cache
+﻿from core import db, cache
 from core.libs.azure_blob import get_sas_url
 
 
@@ -36,7 +36,7 @@ from core.libs.helpers import send_pendency_update_email
 from dotenv import load_dotenv
 
 load_dotenv()
-VINCULUM_API_KEY = os.getenv("VINCULUM_API_KEY")
+VINCULUM_API_KEY = os.getenv("VINCULUMAPIKEY")
 
 
 pendency_resources = Blueprint("pendency_resources", __name__)

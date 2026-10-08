@@ -19,43 +19,43 @@ NEXT_PUBLIC_API_BASE_URL=your_api_base_url
 
 ```
 # Flask App Config
-FLASK_ENV=production
-FLASK_SECRET_KEY=your_secret_key
-UPLOAD_FOLDER=uploads/
+FLASKENV=production
+FLASKSECRETKEY=your_secret_key
+UPLOADFOLDER=uploads/
 
 # Database Variant: Set to ‘postgres’
-DB_VARIANT=postgres
+DBVARIANT=postgres
 
-# PostgreSQL Credentials (used when DB_VARIANT=postgres)
-PG_HOST=localhost
-PG_PORT=5432
-PG_DATABASE=your_postgres_db
-PG_USER=your_postgres_user
-PG_PASSWORD=your_postgres_password
+# PostgreSQL Credentials (used when DBVARIANT=postgres)
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=your_postgres_db
+PGUSER=your_postgres_user
+PGPASSWORD=your_postgres_password
 
 # Redis Configuration
-REDIS_URL=your_redis_url_of_redis_db
+REDISURL=your_redis_url_of_redis_db
 
 # API Key to access Product Bulk Export API
-OUTBOUND_API_KEY=your_api_key_to_access_product_bulk_export_api
+OUTBOUNDAPIKEY=your_api_key_to_access_product_bulk_export_api
 
 # OneDrive App Configuration
-ONEDRIVE_TENANT_ID=tenat_id_of_your_onedrive_app
-ONEDRIVE_CLIENT_ID=client_id_of_your_onedrive_app
-ONEDRIVE_CLIENT_SECRET=client_secret_key_of_your_onedrive_app
-ONEDRIVE_USER_ID=your_onedrive_user_id
+ONEDRIVETENANTID=tenat_id_of_your_onedrive_app
+ONEDRIVECLIENTID=client_id_of_your_onedrive_app
+ONEDRIVECLIENTSECRET=client_secret_key_of_your_onedrive_app
+ONEDRIVEUSERID=your_onedrive_user_id
 
 # OneDrive Folders Unique ID
-ONEDRIVE_PRODUCT_IMAGES_FOLDER_ID=unique_id_of_onedrive_product_images_folder
-ONEDRIVE_PURCHASE_ORDERS_FOLDER_ID=unique_id_of_onedrive_purchase_orders_folder
+ONEDRIVEPRODUCTIMAGESFOLDERID=unique_id_of_onedrive_product_images_folder
+ONEDRIVEPURCHASEORDERSFOLDERID=unique_id_of_onedrive_purchase_orders_folder
 
 # Email Configurations
 CC=emails_in_cc_in_comma_separated_format
-MAIL_DEFAULT_SENDER=mail_id_to_send_email
-MAIL_PASSWORD=app_password_of_sender_email
-MAIL_PORT=465
-MAIL_RECIPIENT=recipient_mail_id
-MAIL_USERNAME=mail_id_to_send_email
+MAILDEFAULTSENDER=mail_id_to_send_email
+MAILPASSWORD=app_password_of_sender_email
+MAILPORT=465
+MAILRECIPIENT=recipient_mail_id
+MAILUSERNAME=mail_id_to_send_email
 ```
 
 ## Installation
@@ -129,10 +129,10 @@ To avoid using the production Azure Blob Storage for local testing, we use the *
 Replace your Azure configuration in your local `.env` with the default Azurite credentials:
 
 ```env
-AZURE_STORAGE_CONNECTION_STRING="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
-AZURE_STORAGE_ACCOUNT_NAME="devstoreaccount1"
-AZURE_STORAGE_CONTAINER_NAME="hairdrama"
-AZURE_BLOB_BASE_URL="http://127.0.0.1:10000/devstoreaccount1/hairdrama"
+AZURESTORAGECONNECTIONSTRING="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
+AZURESTORAGEACCOUNTNAME="devstoreaccount1"
+AZURESTORAGECONTAINERNAME="hairdrama"
+AZUREBLOBBASEURL="http://127.0.0.1:10000/devstoreaccount1/hairdrama"
 ```
 
 ### 2. Start Azurite in Docker
@@ -163,17 +163,17 @@ Once this is done, you simply run your frontend and backend normally (`npm run d
 
 ### PostgreSQL:
 
-If using PostgreSQL (DB_VARIANT=postgres), ensure you have PostgreSQL installed and running.
+If using PostgreSQL (DBVARIANT=postgres), ensure you have PostgreSQL installed and running.
 
 ## Upload Directory
 
-The system uses an upload directory for storing files. Make sure the directory specified in `UPLOAD_FOLDER` exists and has appropriate write permissions.
+The system uses an upload directory for storing files. Make sure the directory specified in `UPLOADFOLDER` exists and has appropriate write permissions.
 
 ## Security Notes
 
 - Never commit the `.env` file to version control
 - Regularly rotate database credentials
-- Set a strong `FLASK_SECRET_KEY` for production environments
+- Set a strong `FLASKSECRETKEY` for production environments
 
 ### PostgreSQL Connection Issues
 

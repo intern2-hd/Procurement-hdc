@@ -1,4 +1,4 @@
-# File: server/core/apis/reports.py
+﻿# File: server/core/apis/reports.py
 #
 # Cron-safe procurement dashboard report endpoint.
 # Protected by X-API-KEY header (api_key_required).
@@ -1582,7 +1582,7 @@ GROUP BY
     }
 
 
-APP_BASE_URL = os.getenv("APP_BASE_URL", "https://internal.hairdramacompany.com")
+APP_BASE_URL = os.getenv("APPBASEURL", "https://internal.hairdramacompany.com")
 
 
 @reports_bp.route("/operations-report", methods=["POST"], strict_slashes=False)

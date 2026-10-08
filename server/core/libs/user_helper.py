@@ -1,4 +1,4 @@
-from core import bcrypt
+﻿from core import bcrypt
 from functools import wraps
 from core.libs.response import APIResponse
 from flask import request
@@ -6,7 +6,7 @@ import os
 from dotenv import load_dotenv
 
 load_dotenv()
-API_KEY = os.getenv("API_KEY")
+API_KEY = os.getenv("APIKEY")
 
 
 def hash_password(password: str):

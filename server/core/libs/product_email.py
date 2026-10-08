@@ -1,4 +1,4 @@
-from flask import current_app
+﻿from flask import current_app
 from flask_mail import Mail, Message
 import os
 import threading
@@ -1096,7 +1096,7 @@ def send_product_approval_notification(product_id):
                     return
 
                 # Recipient lists from environment variables
-                recipients_env = os.getenv("PRODUCT_APPROVAL_RECIPIENTS")
+                recipients_env = os.getenv("PRODUCTAPPROVALRECIPIENTS")
                 if recipients_env:
                     recipients = [
                         email.strip()
@@ -1109,7 +1109,7 @@ def send_product_approval_notification(product_id):
                         "shiva@hairdramacompany.com",
                     ]
 
-                cc_env = os.getenv("PRODUCT_APPROVAL_CC")
+                cc_env = os.getenv("PRODUCTAPPROVALCC")
                 if cc_env:
                     cc_list = [
                         email.strip() for email in cc_env.split(",") if email.strip()

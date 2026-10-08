@@ -81,7 +81,7 @@ The frontend follows a highly modular structure based on the Next.js App Router 
 - `migrations/`: Alembic directory for database schema versioning.
 - `requirements.txt`: Python dependencies.
 - `Dockerfile` & `gunicorn_config.py`: Configuration for containerizing and running the production WSGI server.
-- `.env`: Holds database connection strings (PostgreSQL/MSSQL switchable via `DB_VARIANT`), secret keys, and OneDrive API credentials.
+- `.env`: Holds database connection strings (PostgreSQL/MSSQL switchable via `DBVARIANT`), secret keys, and OneDrive API credentials.
 
 ### Root Level
 

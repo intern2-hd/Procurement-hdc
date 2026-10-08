@@ -1,4 +1,4 @@
-import io
+﻿import io
 import os
 import secrets
 from datetime import timedelta, datetime
@@ -182,7 +182,7 @@ def extract_po_and_vendor_from_pdf(filepath):
 
             # 2b. Fallback to pdf2image if pypdfium2 is not available
             if img is None:
-                poppler_path = os.getenv("POPPLER_PATH")
+                poppler_path = os.getenv("POPPLERPATH")
                 if poppler_path:
                     poppler_path = os.path.normpath(poppler_path.strip('"\''))
                 images = convert_from_path(
@@ -203,7 +203,7 @@ def extract_po_and_vendor_from_pdf(filepath):
                 )
 
                 # Configure pytesseract command path if set in .env or in default Windows locations
-                tesseract_cmd = os.getenv("TESSERACT_PATH")
+                tesseract_cmd = os.getenv("TESSERACTPATH")
                 if not tesseract_cmd:
                     possible_paths = [
                         os.path.expanduser(
@@ -414,7 +414,7 @@ def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
                 dict.fromkeys([r.strip() for r in recipients if r and "@" in r])
             )
 
-            app_base_url = os.getenv("APP_BASE_URL", "https://procure.hairdrama.in")
+            app_base_url = os.getenv("APPBASEURL", "https://procure.hairdrama.in")
             portal_url = f"{app_base_url}/procurement/mrs"
 
             logging.info(
@@ -649,7 +649,7 @@ def create(user_id, user_role):
             db.session.add(q_terms)
 
             # Send WhatsApp approval link notification to vendor
-            frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+            frontend_base = os.getenv("FRONTENDURL", "http://localhost:3000").rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{token}"
             vendor_user = User.get_by_id(vendor_code_db.id)
             if vendor_user and vendor_user.phone_number:
@@ -1091,7 +1091,7 @@ def edit(user_id, user_role):
                     existing_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
                     existing_terms.status = "Pending"
                     
-                    frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+                    frontend_base = os.getenv("FRONTENDURL", "http://localhost:3000").rstrip("/")
                     approval_link = f"{frontend_base}/vendor-terms/{new_token}"
                     mr_obj = MR.get_by_id(mrid)
                     if mr_obj:
@@ -1125,7 +1125,7 @@ def edit(user_id, user_role):
                 )
                 db.session.add(q_terms)
                 
-                frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+                frontend_base = os.getenv("FRONTENDURL", "http://localhost:3000").rstrip("/")
                 approval_link = f"{frontend_base}/vendor-terms/{token}"
                 mr_obj = MR.get_by_id(mrid)
                 if mr_obj:
@@ -1875,7 +1875,7 @@ def po_upload(user_id, user_role, mrid):
                 db.session.add(q_terms)
                 db.session.commit()
 
-            frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
+            frontend_base = os.getenv("FRONTENDURL", "https://procure.hairdrama.in").rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
 
         # Resolve public document URL for WhatsApp:

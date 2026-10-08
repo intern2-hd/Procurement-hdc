@@ -1,4 +1,4 @@
-from core.libs.azure_blob import get_sas_url
+﻿from core.libs.azure_blob import get_sas_url
 
 
 def safe_image_url(url):
@@ -6636,7 +6636,7 @@ def monthly_report_cron():
         wb.save(out)
         out.seek(0)
 
-        recipients_env = os.getenv("HERO_REPORT_RECIPIENTS", "")
+        recipients_env = os.getenv("HEROREPORTRECIPIENTS", "")
         recipients = [e.strip() for e in recipients_env.split(",") if e.strip()]
 
         if recipients:

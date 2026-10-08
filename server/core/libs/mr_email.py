@@ -7,12 +7,12 @@ import pandas as pd
 
 def setup_mail():
     current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
-    current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
+    current_app.config["MAIL_PORT"] = os.getenv("MAILPORT")
     current_app.config["MAIL_USE_TLS"] = False
     current_app.config["MAIL_USE_SSL"] = True
-    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
-    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
-    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+    current_app.config["MAIL_USERNAME"] = os.getenv("MAILUSERNAME")
+    current_app.config["MAIL_PASSWORD"] = os.getenv("MAILPASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAILDEFAULTSENDER")
     current_app.config["MAIL_DEBUG"] = False
     mail = Mail(current_app)
     return mail
@@ -29,7 +29,7 @@ def po_approval_mail(mrid, po_number, mremail, vendor_code):
     cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
     cc_list.append(mremail)
     msg = Message(
-        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+        "Done", recipients=[os.getenv("MAILRECIPIENT")], html=mail_body, cc=cc_list
     )
     msg.subject = f"#MR - {mrid} - {po_number} - Approved!!!"
     mail.send(msg)
@@ -80,7 +80,7 @@ def po_release_mail(
         """
 
     # --- recipients ---
-    recipients = [os.getenv("MAIL_RECIPIENT")]
+    recipients = [os.getenv("MAILRECIPIENT")]
     # recipients = ["shiva@hairdramacompany.com"]
 
     cc_list = []
@@ -642,7 +642,7 @@ def mrsendMail(
     cc_list = [email.strip() for email in cc_emails.split(",")] if cc_emails else []
     cc_list.append(mremail)
     msg = Message(
-        "Done", recipients=[os.getenv("MAIL_RECIPIENT")], html=mail_body, cc=cc_list
+        "Done", recipients=[os.getenv("MAILRECIPIENT")], html=mail_body, cc=cc_list
     )
     msg.attach(
         filename=f"{mrid}.xlsx",

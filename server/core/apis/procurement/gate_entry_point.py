@@ -1,4 +1,4 @@
-from unicodedata import name
+﻿from unicodedata import name
 
 from core.models.user.user import User
 from core import db
@@ -3535,15 +3535,15 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             db.session.commit()
 
             # Email notifications
-            It_Email = os.getenv("IT_EMAIL", "utsav@hairdramacompany.com")
+            It_Email = os.getenv("ITEMAIL", "utsav@hairdramacompany.com")
             qc_manager_email = os.getenv(
-                "QC_MANAGER_EMAIL", "warehouse.ahmd@hairdramacompany.com"
+                "QCMANAGEREMAIL", "warehouse.ahmd@hairdramacompany.com"
             )
             procurement_head_email = os.getenv(
-                "PROCUREMENT_HEAD_EMAIL", "bhavin.solanki@hairdramacompany.com"
+                "PROCUREMENTHEADEMAIL", "bhavin.solanki@hairdramacompany.com"
             )
             factory_manager_email = os.getenv(
-                "FACTORY_MANAGER_EMAIL", "vivek.pawar@hairdramacompany.com"
+                "FACTORYMANAGEREMAIL", "vivek.pawar@hairdramacompany.com"
             )
 
             recipients = [

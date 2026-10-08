@@ -76,7 +76,7 @@ def send_transfer_sent_email(transfer_id, items, updater_email):
             recipients=list(set(recipients)),
             cc=list(set(cc_list)),
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -969,7 +969,7 @@ def send_pending_mail(user_id, user_role, transfer_id):
             recipients=list(set(recipients)),
             cc=list(set(cc_list)),
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:

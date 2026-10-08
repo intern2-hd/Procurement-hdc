@@ -1,4 +1,4 @@
-import random
+﻿import random
 import string
 from datetime import datetime, timezone
 
@@ -37,12 +37,12 @@ from thefuzz import process, fuzz
 #     if not app.config.get("MAIL_SERVER"):
 #         app.config.update(
 #             MAIL_SERVER="smtp.gmail.com",
-#             MAIL_PORT=int(os.getenv("MAIL_PORT", 465)),
+#             MAIL_PORT=int(os.getenv("MAILPORT", 465)),
 #             MAIL_USE_TLS=False,
 #             MAIL_USE_SSL=True,
-#             MAIL_USERNAME=os.getenv("MAIL_USERNAME"),
-#             MAIL_PASSWORD=os.getenv("MAIL_PASSWORD"),
-#             MAIL_DEFAULT_SENDER=os.getenv("MAIL_DEFAULT_SENDER")
+#             MAIL_USERNAME=os.getenv("MAILUSERNAME"),
+#             MAIL_PASSWORD=os.getenv("MAILPASSWORD"),
+#             MAIL_DEFAULT_SENDER=os.getenv("MAILDEFAULTSENDER")
 #         )
 
 #     # Initialize Mail with the specific app instance
@@ -52,12 +52,12 @@ from thefuzz import process, fuzz
 
 def setup_mail():
     current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
-    current_app.config["MAIL_PORT"] = os.getenv("MAIL_PORT")
+    current_app.config["MAIL_PORT"] = os.getenv("MAILPORT")
     current_app.config["MAIL_USE_TLS"] = False
     current_app.config["MAIL_USE_SSL"] = True
-    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
-    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
-    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+    current_app.config["MAIL_USERNAME"] = os.getenv("MAILUSERNAME")
+    current_app.config["MAIL_PASSWORD"] = os.getenv("MAILPASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAILDEFAULTSENDER")
 
     current_app.config["MAIL_DEBUG"] = False
     mail = Mail(current_app)
@@ -202,7 +202,7 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
     try:
         mail = setup_mail()  # ✅ get configured Mail instance
 
-        permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
+        permanent = os.getenv("MAILPERMANENTRECIPIENT")
         if permanent:
             if isinstance(recipients, list):
                 recipients.append(permanent)
@@ -236,7 +236,7 @@ def send_warehouse_email(subject, recipients, html=None, body=None, attachments=
     try:
         mail = setup_mail()  # Reuse your existing config logic
 
-        # Create message without looking at os.getenv("MAIL_PERMANENT_RECIPIENT")
+        # Create message without looking at os.getenv("MAILPERMANENTRECIPIENT")
         msg = Message(
             subject=subject,
             recipients=recipients if isinstance(recipients, list) else [recipients],
@@ -292,12 +292,12 @@ def send_email_on_invoice_creation(subject, recipients, invoice_data):
     """
     try:
         mail = setup_mail()
-        permanent = os.getenv("MAIL_PERMANENT_RECIPIENT")
+        permanent = os.getenv("MAILPERMANENTRECIPIENT")
 
         msg = Message(
             subject=subject,
             recipients=recipients,
-            sender=os.getenv("MAIL_SENDER") or None,
+            sender=os.getenv("MAILSENDER") or None,
         )
         msg.body = (
             f"A new PO Invoice has been uploaded.\n\n"
@@ -326,7 +326,7 @@ def send_email_on_Grn_creation(subject, recipients, invoice_data):
         msg = Message(
             subject=subject,
             recipients=recipients,
-            sender=os.getenv("MAIL_SENDER") or None,
+            sender=os.getenv("MAILSENDER") or None,
         )
         msg.body = (
             f"A new PO Invoice GRN has been uploaded.\n\n"
@@ -491,7 +491,7 @@ def build_reminder_html(tickets_list):
 #             recipients=[main_recipient],
 #             cc=cc_recipients,
 #             html=html_body,
-#             sender=os.getenv("MAIL_DEFAULT_SENDER"),
+#             sender=os.getenv("MAILDEFAULTSENDER"),
 #         )
 
 #         with mail.connect() as conn:
@@ -672,7 +672,7 @@ using the button below.
             recipients=[main_recipient],
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -738,7 +738,7 @@ def send_sent_sku_info_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -810,7 +810,7 @@ def send_packaging_stock_journal_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -896,7 +896,7 @@ def send_assembling_vinculum_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
         msg.attach(
             filename=attachment_filename,
@@ -967,7 +967,7 @@ def send_assembling_packaging_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -1029,7 +1029,7 @@ def send_assembling_production_issue_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -1101,7 +1101,7 @@ def send_assembling_bundle_inventory_increase_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
         msg.attach(
             filename=attachment_filename,
@@ -1176,7 +1176,7 @@ def send_assembling_bundle_production_entry_email(
             recipients=main_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -1225,7 +1225,7 @@ def send_assembling_unlock_notification_email(
             recipients=to_recipients,
             cc=cc_recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -1264,7 +1264,7 @@ def send_status_update_email(
             subject=subject,
             recipients=recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -2908,7 +2908,7 @@ def send_pendency_update_email(
                 recipients=list(set(recipients)),  # Use set to avoid duplicates
                 cc=list(set(cc_list)),
                 html=html_body,
-                sender=os.getenv("MAIL_DEFAULT_SENDER"),
+                sender=os.getenv("MAILDEFAULTSENDER"),
             )
 
             with mail.connect() as conn:
@@ -3351,7 +3351,7 @@ def send_rm_request_email(worker_name, tasks_payload):
             subject=subject,
             recipients=recipients,
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
         # Send directly using the mail object
         mail.send(msg)
@@ -5581,7 +5581,7 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
     import shutil
 
     wkhtmltoimage_bin = (
-        os.getenv("WKHTMLTOIMAGE_PATH")
+        os.getenv("WKHTMLTOIMAGEPATH")
         or shutil.which("wkhtmltoimage")
         or "/usr/bin/wkhtmltoimage"
     )
@@ -6205,7 +6205,7 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
             recipients=recipients,
             cc=cc_recipients or [],
             html=html_body,
-            sender=os.getenv("MAIL_DEFAULT_SENDER"),
+            sender=os.getenv("MAILDEFAULTSENDER"),
         )
 
         with mail.connect() as conn:
@@ -6488,7 +6488,7 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
 
     # ── Locate wkhtmltoimage binary ──────────────────────────────────────────
     wkhtmltoimage_bin = (
-        os.getenv("WKHTMLTOIMAGE_PATH")
+        os.getenv("WKHTMLTOIMAGEPATH")
         or shutil.which("wkhtmltoimage")
         or "/usr/bin/wkhtmltoimage"
     )
@@ -6811,7 +6811,7 @@ def send_warehouse_ticket_sku_email(
 
         # ── wkhtmltoimage binary ─────────────────────────────────────────────
         wkhtmltoimage_bin = (
-            os.getenv("WKHTMLTOIMAGE_PATH")
+            os.getenv("WKHTMLTOIMAGEPATH")
             or shutil.which("wkhtmltoimage")
             or "/usr/bin/wkhtmltoimage"
         )
@@ -6905,7 +6905,7 @@ def send_warehouse_ticket_sku_email(
                     subject=subject,
                     recipients=[WAREHOUSE_TICKET_SKU_RECIPIENT],
                     html=html_body,
-                    sender=os.getenv("MAIL_DEFAULT_SENDER"),
+                    sender=os.getenv("MAILDEFAULTSENDER"),
                 )
                 with mail.connect() as conn:
                     conn.send(msg)

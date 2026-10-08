@@ -826,7 +826,7 @@ def ensure_schema():
             "packing_list_filename": "VARCHAR(300) NULL",
             "packing_instruction_note": (
                 "TEXT NULL"
-                if os.getenv("DB_VARIANT", "").lower() == "postgres"
+                if os.getenv("DBVARIANT", "").lower() == "postgres"
                 else "NVARCHAR(MAX) NULL"
             ),
         }

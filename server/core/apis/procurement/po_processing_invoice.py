@@ -44,7 +44,7 @@ from core.models.procurement.gate_entry_point import GateEntry
 
 po_processing_invoice_resources = Blueprint("po_processing_invoice_resources", __name__)
 
-USER_ID = os.getenv("ONEDRIVE_USER_ID")
+USER_ID = os.getenv("ONEDRIVEUSERID")
 
 
 def allowed_file(filename):

@@ -1,4 +1,4 @@
-from flask import Blueprint, request
+﻿from flask import Blueprint, request
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
@@ -624,7 +624,7 @@ def get_sku_list(u_id, u_role):
 #     )
 
 #     # Check against API_KEY in .env or fallback to secret key
-#     internal_secret = os.getenv("API_KEY") or os.getenv("FLASK_SECRET_KEY")
+#     internal_secret = os.getenv("APIKEY") or os.getenv("FLASKSECRETKEY")
 
 #     if incoming_key and incoming_key == internal_secret:
 #         return _execute_sync()

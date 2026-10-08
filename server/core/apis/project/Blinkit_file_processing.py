@@ -1,4 +1,4 @@
-from core import db
+﻿from core import db
 import os
 from uuid import uuid4
 import requests
@@ -61,7 +61,7 @@ Blinkit_file_processing_resources = Blueprint(
     "Blinkit_file_processing_resources", __name__
 )
 
-USER_ID = os.getenv("ONEDRIVE_USER_ID")
+USER_ID = os.getenv("ONEDRIVEUSERID")
 
 
 def allowed_file(filename):
@@ -1705,7 +1705,7 @@ def get_courier_allocation_report():
     """
     try:
         api_key = request.headers.get("X-API-KEY")
-        expected_key = os.environ.get("DATA_SCIENTIST_API_KEY", "HD_DATA_2026_SECRET")
+        expected_key = os.environ.get("DATASCIENTISTAPIKEY", "HD_DATA_2026_SECRET")
 
         if not api_key or api_key != expected_key:
             return APIResponse.respond({"message": "Unauthorized API Key"}, 401)

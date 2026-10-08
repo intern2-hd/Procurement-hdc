@@ -216,20 +216,20 @@ docker-compose up --build
 
 ```ini
 # Core Flask
-FLASK_ENV=development          # "production" on Render
-FLASK_SECRET_KEY=<your_secret_key>
-UPLOAD_FOLDER=uploads
+FLASKENV=development          # "production" on Render
+FLASKSECRETKEY=<your_secret_key>
+UPLOADFOLDER=uploads
 
 # Database (use "postgres" for Supabase)
-DB_VARIANT=postgres
-PG_HOST=aws-0-ap-southeast-1.pooler.supabase.com
-PG_PORT=6543
-PG_DATABASE=postgres
-PG_USER=postgres
-PG_PASSWORD=<your_supabase_password>
+DBVARIANT=postgres
+PGHOST=aws-0-ap-southeast-1.pooler.supabase.com
+PGPORT=6543
+PGDATABASE=postgres
+PGUSER=postgres
+PGPASSWORD=<your_supabase_password>
 
 # Redis
-REDIS_URL=redis://localhost:6379/0
+REDISURL=redis://localhost:6379/0
 ```
 
 ### Frontend (`client/.env.local`)

@@ -134,6 +134,12 @@ def after_request_logging(response):
     return response
 
 
+@app.route("/healthz", methods=["GET", "HEAD"])
+def healthz():
+    """Return a minimal liveness response for platform health probes."""
+    return jsonify({"status": "healthy"}), 200
+
+
 @app.route("/", methods=["GET"])
 def ready():
     """Health check endpoint."""

@@ -1,4 +1,4 @@
-import logging
+﻿import logging
 import hmac
 import json
 import os
@@ -99,9 +99,9 @@ def login():
 
 # Redirects to the client with a one-time login code or access result.
 def _entra_frontend_redirect(**params):
-    callback_url = os.getenv("ENTRA_FRONTEND_CALLBACK_URL")
+    callback_url = os.getenv("ENTRAFRONTENDCALLBACKURL")
     if not callback_url:
-        raise RuntimeError("ENTRA_FRONTEND_CALLBACK_URL is not configured")
+        raise RuntimeError("ENTRAFRONTENDCALLBACKURL is not configured")
 
     separator = "&" if "?" in callback_url else "?"
     response = redirect(f"{callback_url}{separator}{urlencode(params)}")
@@ -110,7 +110,7 @@ def _entra_frontend_redirect(**params):
         path="/user/microsoft",
         httponly=True,
         samesite="Lax",
-        secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+        secure=os.getenv("COOKIESECURE", "false").lower() == "true",
     )
     return response
 
@@ -134,7 +134,7 @@ def microsoft_login():
             browser_state,
             max_age=600,
             httponly=True,
-            secure=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+            secure=os.getenv("COOKIESECURE", "false").lower() == "true",
             samesite="Lax",
             path="/user/microsoft",
         )
@@ -201,7 +201,7 @@ def microsoft_callback():
         
         # Get tenant ID from ENTRA config, not from untrusted profile data
         import os
-        tenant_id = os.getenv("ENTRA_TENANT_ID", "")
+        tenant_id = os.getenv("ENTRATENANTID", "")
 
         if not email or not object_id or not tenant_id:
             return _entra_frontend_redirect(error="microsoft_sign_in_failed")

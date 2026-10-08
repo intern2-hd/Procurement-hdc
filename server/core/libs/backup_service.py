@@ -16,18 +16,18 @@ from core.libs import one_drive
 load_dotenv()
 
 # DB Credentials from environment variables
-PG_HOST = os.getenv("PG_HOST")
-PG_PORT = os.getenv("PG_PORT")
-PG_DATABASE = os.getenv("PG_DATABASE")
-PG_USER = os.getenv("PG_USER")
-PG_PASSWORD = os.getenv("PG_PASSWORD")
+PG_HOST = os.getenv("PGHOST")
+PG_PORT = os.getenv("PGPORT")
+PG_DATABASE = os.getenv("PGDATABASE")
+PG_USER = os.getenv("PGUSER")
+PG_PASSWORD = os.getenv("PGPASSWORD")
 
 
 # OneDrive App Credentials from environment variables
-ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVE_TENANT_ID")
-ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVE_CLIENT_ID")
-ONEDRIVE_CLIENT_SECRET = os.getenv("ONEDRIVE_CLIENT_SECRET")
-ONEDRIVE_USER_ID = os.getenv("ONEDRIVE_USER_ID")
+ONEDRIVE_TENANT_ID = os.getenv("ONEDRIVETENANTID")
+ONEDRIVE_CLIENT_ID = os.getenv("ONEDRIVECLIENTID")
+ONEDRIVE_CLIENT_SECRET = os.getenv("ONEDRIVECLIENTSECRET")
+ONEDRIVE_USER_ID = os.getenv("ONEDRIVEUSERID")
 
 
 def get_tool_path(tool_name):
@@ -335,8 +335,8 @@ def restore_from_azure():
     # Since this is a specialized backup restore, we use the BlobServiceClient directly.
     from azure.storage.blob import BlobServiceClient
 
-    conn_str = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-    container_name = os.getenv("AZURE_STORAGE_CONTAINER_NAME", "hairdrama")
+    conn_str = os.getenv("AZURESTORAGECONNECTIONSTRING")
+    container_name = os.getenv("AZURESTORAGECONTAINERNAME", "hairdrama")
 
     if not conn_str:
         return {"status": "error", "message": "Azure connection string not found."}

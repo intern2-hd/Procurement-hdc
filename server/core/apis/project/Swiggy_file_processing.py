@@ -77,7 +77,7 @@ Swiggy_file_processing_resources = Blueprint(
 )
 
 
-USER_ID = os.getenv("ONEDRIVE_USER_ID")
+USER_ID = os.getenv("ONEDRIVEUSERID")
 
 
 def allowed_file(filename):

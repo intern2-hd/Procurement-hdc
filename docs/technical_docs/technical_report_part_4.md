@@ -45,7 +45,7 @@
 
 ### Environment Variables & Deployment
 
-- The `.env` setup heavily favors "12-Factor App" methodology. The application behaves entirely differently based on `DB_VARIANT` (MSSQL vs Postgres) and `FLASK_ENV`.
+- The `.env` setup heavily favors "12-Factor App" methodology. The application behaves entirely differently based on `DBVARIANT` (MSSQL vs Postgres) and `FLASKENV`.
 - **Production Readiness:** The current `docker-compose.yml` mounts local folders (`context: ./server`). For true production (e.g., AWS ECS or Kubernetes), a CI/CD pipeline (like GitHub Actions) must build immutable images and push them to an ECR/Docker Hub registry.
 
 ### Monitoring & Logging
@@ -79,7 +79,7 @@
 
 ### 2. Security Improvements
 
-- **Move to AWS S3 / Azure Blob:** Currently, files are uploaded directly to the local file system (`UPLOAD_FOLDER=uploads/`) or OneDrive. Local uploads in Docker containers are ephemeral and will be lost on restart. Moving to S3 ensures persistent, secure, scalable storage.
+- **Move to AWS S3 / Azure Blob:** Currently, files are uploaded directly to the local file system (`UPLOADFOLDER=uploads/`) or OneDrive. Local uploads in Docker containers are ephemeral and will be lost on restart. Moving to S3 ensures persistent, secure, scalable storage.
 - **Rate Limiting:** Implement `Flask-Limiter` to protect auth routes from brute force.
 
 ### 3. Developer Experience (DX)

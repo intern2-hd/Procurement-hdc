@@ -779,20 +779,20 @@
       <h2 id="5-environment-variables">5. Environment Variables</h2>
       <h3 id="backend-serverenv">Backend (<code>server/.env</code>)</h3>
       <pre><code class="language-ini"># Core Flask
-FLASK_ENV=development          # &quot;production&quot; on Render
-FLASK_SECRET_KEY=&lt;your_secret_key&gt;
-UPLOAD_FOLDER=uploads
+FLASKENV=development          # &quot;production&quot; on Render
+FLASKSECRETKEY=&lt;your_secret_key&gt;
+UPLOADFOLDER=uploads
 
 # Database (use &quot;postgres&quot; for Supabase)
-DB_VARIANT=postgres
-PG_HOST=aws-0-ap-southeast-1.pooler.supabase.com
-PG_PORT=6543
-PG_DATABASE=postgres
-PG_USER=postgres
-PG_PASSWORD=&lt;your_supabase_password&gt;
+DBVARIANT=postgres
+PGHOST=aws-0-ap-southeast-1.pooler.supabase.com
+PGPORT=6543
+PGDATABASE=postgres
+PGUSER=postgres
+PGPASSWORD=&lt;your_supabase_password&gt;
 
 # Redis
-REDIS_URL=redis://localhost:6379/0
+REDISURL=redis://localhost:6379/0
 </code></pre>
       <h3 id="frontend-clientenvlocal">
         Frontend (<code>client/.env.local</code>)

@@ -20,9 +20,9 @@ def _required_setting(name: str) -> str:
 
 
 def _create_msal_app() -> msal.ConfidentialClientApplication:
-    tenant_id = _required_setting("ENTRA_TENANT_ID")
-    client_id = _required_setting("ENTRA_CLIENT_ID")
-    client_secret = _required_setting("ENTRA_CLIENT_SECRET")
+    tenant_id = _required_setting("ENTRATENANTID")
+    client_id = _required_setting("ENTRACLIENTID")
+    client_secret = _required_setting("ENTRACLIENTSECRET")
 
     return msal.ConfidentialClientApplication(
         client_id=client_id,
@@ -33,7 +33,7 @@ def _create_msal_app() -> msal.ConfidentialClientApplication:
 
 def start_entra_auth_flow() -> dict:
     """Create the Microsoft sign-in URL and the flow data needed for its callback."""
-    redirect_uri = _required_setting("ENTRA_REDIRECT_URI")
+    redirect_uri = _required_setting("ENTRAREDIRECTURI")
 
     flow = _create_msal_app().initiate_auth_code_flow(
         scopes=["User.Read"],

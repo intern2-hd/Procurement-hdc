@@ -1,4 +1,4 @@
-import os
+﻿import os
 from datetime import datetime, timedelta
 from azure.storage.blob import (
     BlobServiceClient,
@@ -12,9 +12,9 @@ from PIL import Image
 from pypdf import PdfReader, PdfWriter
 
 # Load settings from env (fallback for testing if env not loaded yet)
-CONN_STR = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
-CONTAINER_NAME = os.getenv("AZURE_STORAGE_CONTAINER_NAME", "hairdrama")
-ACCOUNT_NAME = os.getenv("AZURE_STORAGE_ACCOUNT_NAME", "hairdramastorageaccount")
+CONN_STR = os.getenv("AZURESTORAGECONNECTIONSTRING")
+CONTAINER_NAME = os.getenv("AZURESTORAGECONTAINERNAME", "hairdrama")
+ACCOUNT_NAME = os.getenv("AZURESTORAGEACCOUNTNAME", "hairdramastorageaccount")
 # Note: To generate SAS without making network calls, we need the account key.
 # It is present in the connection string, we can parse it out.
 import re
@@ -39,7 +39,7 @@ def get_blob_service_client():
     if not _blob_service_client:
         if not CONN_STR:
             raise ValueError(
-                "AZURE_STORAGE_CONNECTION_STRING is not set in environment."
+                "AZURESTORAGECONNECTIONSTRING is not set in environment."
             )
         kwargs = {}
         if "127.0.0.1" in CONN_STR or "UseDevelopmentStorage" in CONN_STR:
@@ -246,7 +246,7 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
             return ""
         # Extract blob path if it's a full Azure URL
         prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
-        base_url = os.getenv("AZURE_BLOB_BASE_URL")
+        base_url = os.getenv("AZUREBLOBBASEURL")
         active_prefix = (
             (base_url if base_url.endswith("/") else base_url + "/")
             if base_url

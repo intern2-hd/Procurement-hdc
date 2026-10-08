@@ -40,7 +40,7 @@ def create_jwt(user_id: int, role: int) -> str:
 
     token: str = jwt.encode(
         payload=payload,
-        key=os.getenv("FLASK_SECRET_KEY"),
+        key=os.getenv("FLASKSECRETKEY"),
         algorithm="HS256",
     )
 
@@ -77,7 +77,7 @@ def check_jwt(f: Callable) -> Callable:
         try:
             data = jwt.decode(
                 token,
-                os.getenv("FLASK_SECRET_KEY"),
+                os.getenv("FLASKSECRETKEY"),
                 algorithms=["HS256"],
             )
         except jwt.ExpiredSignatureError:

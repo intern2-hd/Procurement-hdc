@@ -3,7 +3,7 @@ FROM python:3.11-slim-bookworm
 
 # Environment variables
 ENV FLASK_APP=core/server.py
-ENV FLASK_ENV=production
+ENV FLASKENV=production
 ENV PYTHONUNBUFFERED=1
 
 # ------------------------------
