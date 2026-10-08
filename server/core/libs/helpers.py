@@ -6479,7 +6479,7 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
 
   <!-- Acceptance Box -->
   <div class="accept-box">
-    <div class="accept-title">&#10003; Formally Accepted &amp; Verified by Vendor</div>
+    <div class="accept-title">[VERIFIED] Formally Accepted &amp; Verified by Vendor</div>
     <div class="accept-desc">
       The vendor <strong>{{ vendor_name }}</strong> has reviewed, verified, and officially accepted all Purchase Order details, item specifications, delivery timelines, payment schedules, and Quality &amp; Return terms for <strong>{{ po_number or ("MR #" ~ mrid) }}</strong> on <strong>{{ accepted_at }}</strong>.
     </div>
