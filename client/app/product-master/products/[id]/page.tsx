@@ -2119,6 +2119,7 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
                     ) : (
                       <Input
                         type={field.type}
+                        step={field.type === "number" ? "any" : undefined}
                         value={formState?.[field.name as keyof ProductForm] ?? ""}
                         onChange={(e) =>
                           handleChange(
