@@ -138,16 +138,27 @@ def extract_supplier_name(text):
     return None
 
 
+def is_valid_printable_text(s):
+    if not s or len(s.strip()) < 2:
+        return False
+    # Reject strings filled with unmapped font glyphs or control characters
+    clean_chars = [c for c in s if ord(c) >= 32 and (c.isascii() or c.isalnum())]
+    return (len(clean_chars) / len(s)) >= 0.75
+
+
 def extract_po_number(text):
-    # First try full PO
+    if not text:
+        return None
+    # First try full PO, e.g. PO/G/26-27/OCT011
     match = re.search(r"PO\/[A-Z0-9\-\/]+", text)
     if match:
-        return match.group(0)
+        return match.group(0).rstrip(".,- ")
 
-    # Fallback: missing PO/
-    match = re.search(r"G\/\d{2}-\d{2}\/[A-Z]{3}\/\d+", text)
+    # Fallback: missing PO/ prefix, e.g. G/26-27/OCT011 or G/26-27/OCT/011
+    match = re.search(r"G\/\d{2}-\d{2}\/[A-Z0-9\-\/]+", text)
     if match:
-        return "PO/" + match.group(0)
+        val = match.group(0).rstrip(".,- ")
+        return "PO/" + val
 
     return None
 
@@ -196,72 +207,85 @@ def extract_po_and_vendor_from_pdf(filepath):
                 full_text += t + "\n"
         if full_text:
             po = extract_po_number(full_text)
-            vendor = extract_supplier_name(full_text)
+            candidate_vendor = extract_supplier_name(full_text)
+            if candidate_vendor and is_valid_printable_text(candidate_vendor):
+                vendor = candidate_vendor
     except Exception as e:
         logging.warning(f"pypdf extraction failed: {e}")
 
-    # 2. If pypdf didn't extract both fields, try OCR via pdf2image and pytesseract
+    # 2. If pypdf didn't extract both fields, perform OCR via Tesseract
     if not po or not vendor:
         try:
-            poppler_path = os.getenv("POPPLER_PATH")
-            if poppler_path:
-                poppler_path = os.path.normpath(poppler_path.strip('"\''))
-                logging.info(
-                    f"Using POPPLER_PATH: {poppler_path} (exists: {os.path.exists(poppler_path)})"
+            img = None
+            # 2a. Convert PDF page to image natively with pypdfium2 (zero Poppler binary requirement)
+            try:
+                import pypdfium2 as pdfium
+                pdf_doc = pdfium.PdfDocument(filepath)
+                if len(pdf_doc) > 0:
+                    img = pdf_doc[0].render(scale=200/72).to_pil().convert("L")
+            except Exception as pdfium_err:
+                logging.warning(f"pypdfium2 rendering failed, falling back to pdf2image: {pdfium_err}")
+
+            # 2b. Fallback to pdf2image if pypdfium2 is not available
+            if img is None:
+                poppler_path = os.getenv("POPPLER_PATH")
+                if poppler_path:
+                    poppler_path = os.path.normpath(poppler_path.strip('"\''))
+                images = convert_from_path(
+                    filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
                 )
-            images = convert_from_path(
-                filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
-            )
-            img = images[0].convert("L")
-            width, height = img.size
+                if images:
+                    img = images[0].convert("L")
 
-            voucher_crop = img.crop(
-                (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
-            )
+            if img is not None:
+                width, height = img.size
 
-            supplier_crop = img.crop(
-                (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
-            )
+                voucher_crop = img.crop(
+                    (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
+                )
 
-            # Configure pytesseract command path if set in .env or in default Windows locations
-            tesseract_cmd = os.getenv("TESSERACT_PATH")
-            if not tesseract_cmd:
-                possible_paths = [
-                    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-                    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-                    os.path.expanduser(
-                        r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
-                    ),
-                ]
-                for p in possible_paths:
-                    if os.path.exists(p):
-                        tesseract_cmd = p
-                        break
-            if tesseract_cmd:
-                tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
-                pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
+                supplier_crop = img.crop(
+                    (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
+                )
 
-            voucher_text = pytesseract.image_to_string(
-                voucher_crop, lang="eng", config="--psm 6"
-            )
+                # Configure pytesseract command path (checking user's AppData and standard locations)
+                tesseract_cmd = os.getenv("TESSERACT_PATH")
+                if not tesseract_cmd:
+                    possible_paths = [
+                        os.path.expanduser(r"~\AppData\Local\Tesseract-OCR\tesseract.exe"),
+                        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+                        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+                        os.path.expanduser(r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"),
+                    ]
+                    for p in possible_paths:
+                        if os.path.exists(p):
+                            tesseract_cmd = p
+                            break
+                if tesseract_cmd:
+                    tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
+                    pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
-            supplier_text = pytesseract.image_to_string(
-                supplier_crop, lang="eng", config="--psm 6"
-            )
+                if not po:
+                    voucher_text = pytesseract.image_to_string(
+                        voucher_crop, lang="eng", config="--psm 6"
+                    )
+                    po = extract_po_number(voucher_text)
 
-            if not po:
-                po = extract_po_number(voucher_text)
-            if not vendor:
-                vendor = extract_supplier_name(supplier_text)
+                if not vendor:
+                    supplier_text = pytesseract.image_to_string(
+                        supplier_crop, lang="eng", config="--psm 6"
+                    )
+                    ocr_vendor = extract_supplier_name(supplier_text)
+                    if ocr_vendor and is_valid_printable_text(ocr_vendor):
+                        vendor = ocr_vendor
 
-            del images
-            del img
-            del voucher_crop
-            del supplier_crop
-            gc.collect()
+                del img
+                del voucher_crop
+                del supplier_crop
+                gc.collect()
         except Exception as e:
             logging.warning(
-                f"pdf2image/OCR extraction failed (Poppler or Tesseract not installed): {e}"
+                f"OCR extraction failed: {e}"
             )
 
     return po, vendor
