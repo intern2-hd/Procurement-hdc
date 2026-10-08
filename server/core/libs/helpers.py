@@ -6243,7 +6243,7 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="brand-subtitle">Purchase Order Review &amp; Official Terms Acceptance Record</div>
       </td>
       <td class="text-r">
-        <span class="badge-accepted">&#10003; Terms Officially Accepted</span>
+        <span class="badge-accepted">[ACCEPTED] Terms Officially Accepted</span>
       </td>
     </tr>
   </table>
@@ -6746,58 +6746,80 @@ def generate_terms_images(q_terms, mr, vendor_name, skus_data=None, **extra_cont
     os.makedirs(upload_dir, exist_ok=True)
 
     token = uuid.uuid4().hex
-    full_png_path = os.path.abspath(
-        os.path.join(upload_dir, f"terms_{token}_full.png")
-    )
 
-    imgkit.from_string(html, full_png_path, options=options, config=config)
-
-    with Image.open(full_png_path) as img:
-        w, h = img.size
-
-    # A4 proportion threshold: split only when height > 1.41 × width
-    slice_height = int(w * 1.41)
-    if h <= slice_height:
-        logging.info(
-            f"[TermsImages] Single PNG generated for MR {mr.id}: {full_png_path}"
-        )
-        return [full_png_path]
-
-    # Split into up to 3 equal vertical slices
-    n_parts = min(3, -(-h // slice_height))  # ceiling division
-    part_paths = []
-    with Image.open(full_png_path) as img:
-        actual_slice = h // n_parts
-        for i in range(n_parts):
-            top = i * actual_slice
-            bottom = top + actual_slice if i < n_parts - 1 else h
-            part_img = img.crop((0, top, w, bottom))
-            part_path = os.path.abspath(
-                os.path.join(upload_dir, f"terms_{token}_part{i + 1}.png")
+    # Try imgkit first if wkhtmltoimage binary is configured and available
+    if config:
+        try:
+            full_png_path = os.path.abspath(
+                os.path.join(upload_dir, f"terms_{token}_full.png")
             )
-            part_img.save(part_path, "PNG")
-            part_paths.append(part_path)
+            imgkit.from_string(html, full_png_path, options=options, config=config)
 
-    try:
-        os.remove(full_png_path)
-    except OSError:
-        pass
+            with Image.open(full_png_path) as img:
+                w, h = img.size
+
+            # A4 proportion threshold: split only when height > 1.41 × width
+            slice_height = int(w * 1.41)
+            if h <= slice_height:
+                logging.info(
+                    f"[TermsImages] Single PNG generated for MR {mr.id}: {full_png_path}"
+                )
+                return [full_png_path]
+
+            # Split into up to 3 equal vertical slices
+            n_parts = min(3, -(-h // slice_height))  # ceiling division
+            part_paths = []
+            with Image.open(full_png_path) as img:
+                actual_slice = h // n_parts
+                for i in range(n_parts):
+                    top = i * actual_slice
+                    bottom = top + actual_slice if i < n_parts - 1 else h
+                    part_img = img.crop((0, top, w, bottom))
+                    part_path = os.path.abspath(
+                        os.path.join(upload_dir, f"terms_{token}_part{i + 1}.png")
+                    )
+                    part_img.save(part_path, "PNG")
+                    part_paths.append(part_path)
+
+            try:
+                os.remove(full_png_path)
+            except OSError:
+                pass
+
+            logging.info(
+                f"[TermsImages] {len(part_paths)} PNG part(s) generated for MR {mr.id}"
+            )
+            return part_paths
+        except Exception as imgkit_err:
+            logging.warning(
+                f"[TermsImages] imgkit rendering failed: {imgkit_err}. Falling back to xhtml2pdf."
+            )
+
+    # Pure Python xhtml2pdf fallback (no external binaries needed, works everywhere)
+    from xhtml2pdf import pisa
+    terms_pdf_path = os.path.abspath(
+        os.path.join(upload_dir, f"terms_{token}.pdf")
+    )
+    with open(terms_pdf_path, "wb") as f_out:
+        pisa_status = pisa.CreatePDF(html, dest=f_out, encoding="utf-8")
+    if pisa_status.err:
+        logging.warning(f"[TermsImages] xhtml2pdf reported: {pisa_status.err}")
 
     logging.info(
-        f"[TermsImages] {len(part_paths)} PNG part(s) generated for MR {mr.id}"
+        f"[TermsImages] Terms PDF generated via xhtml2pdf for MR {mr.id}: {terms_pdf_path}"
     )
-    return part_paths
+    return [terms_pdf_path]
 
 
 def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
     """
     Downloads the original PO PDF from Azure (direct SDK or SAS URL fallback),
-    converts each terms PNG to a PDF page using Pillow, appends those pages after
+    converts each terms PNG (or PDF) to PDF pages, appends those pages after
     the original PO pages, and writes the merged PDF to upload/.
 
     Args:
         po_drive_id (str)       : Azure blob path stored in mr.po_drive_id
-        terms_image_paths       : list[str] — local PNG paths from generate_terms_images
+        terms_image_paths       : list[str] — local PNG or PDF paths from generate_terms_images
         po_number (str)         : Used to derive the output filename
 
     Returns:
@@ -6853,18 +6875,30 @@ def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
         except Exception as read_err:
             logging.error(f"[TermsPDF] Failed to read PO PDF pages: {read_err}")
 
-    # 3. Convert each terms PNG → PDF page and append
-    for png_path in terms_image_paths:
-        if not os.path.exists(png_path):
+    # 3. Convert each terms PNG or PDF → PDF page and append
+    for item_path in terms_image_paths:
+        if not item_path or not os.path.exists(item_path):
             continue
-        with Image.open(png_path) as img:
-            rgb_img = img.convert("RGB")
-            png_pdf_bytes = BytesIO()
-            rgb_img.save(png_pdf_bytes, format="PDF", resolution=150)
-            png_pdf_bytes.seek(0)
-            terms_reader = PdfReader(png_pdf_bytes)
-            for page in terms_reader.pages:
-                writer.add_page(page)
+        if str(item_path).lower().endswith(".pdf"):
+            try:
+                terms_pdf_reader = PdfReader(item_path)
+                for page in terms_pdf_reader.pages:
+                    writer.add_page(page)
+                logging.info(f"[TermsPDF] Appended {len(terms_pdf_reader.pages)} page(s) from terms PDF: {item_path}")
+            except Exception as pdf_err:
+                logging.error(f"[TermsPDF] Failed to read terms PDF {item_path}: {pdf_err}")
+        else:
+            try:
+                with Image.open(item_path) as img:
+                    rgb_img = img.convert("RGB")
+                    png_pdf_bytes = BytesIO()
+                    rgb_img.save(png_pdf_bytes, format="PDF", resolution=150)
+                    png_pdf_bytes.seek(0)
+                    terms_reader = PdfReader(png_pdf_bytes)
+                    for page in terms_reader.pages:
+                        writer.add_page(page)
+            except Exception as img_err:
+                logging.error(f"[TermsPDF] Failed to read terms image {item_path}: {img_err}")
 
     # 4. Write merged PDF to upload/
     safe_po = (po_number or "unknown").replace("/", "_").replace("\\", "_")
