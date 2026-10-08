@@ -155,15 +155,59 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
                 )
 
         # ---------------------------------------------------
-        # Extract Excel Rows LOCALLY
+        # Extract Excel Rows LOCALLY & Validate SKU Mapping
         # ---------------------------------------------------
         rows = []
+        product_map = {}
 
         if ext in ["xlsx", "xls"]:
 
             rows = extract_blinkit_rows(temp_path)
 
             print("ROWS EXTRACTED:", len(rows))
+
+            if not rows:
+                if temp_path and os.path.exists(temp_path):
+                    os.remove(temp_path)
+                return APIResponse.respond(
+                    {"message": "No valid rows found in the uploaded Excel file"}, 400
+                )
+
+            item_codes = list(
+                set([row.get("item_code") for row in rows if row.get("item_code")])
+            )
+
+            if not item_codes:
+                if temp_path and os.path.exists(temp_path):
+                    os.remove(temp_path)
+                return APIResponse.respond(
+                    {"message": "No item codes found in the uploaded Excel file"}, 400
+                )
+
+            products = Product.query.filter(
+                Product.blinkit_item_code.in_(item_codes)
+            ).all()
+            product_map = {p.blinkit_item_code: p.id for p in products}
+
+            unmapped_codes = [
+                code for code in item_codes if code not in product_map
+            ]
+
+            if unmapped_codes:
+                if temp_path and os.path.exists(temp_path):
+                    os.remove(temp_path)
+                unmapped_str = ", ".join(str(c) for c in unmapped_codes)
+                return APIResponse.respond(
+                    {
+                        "message": (
+                            f"This item code {unmapped_codes[0]} is not mapped with sku_id in product table"
+                            if len(unmapped_codes) == 1
+                            else f"This item code ({unmapped_str}) is not mapped with sku_id in product table"
+                        ),
+                        "unmapped_item_codes": unmapped_codes,
+                    },
+                    400,
+                )
 
         # ---------------------------------------------------
         # Upload To OneDrive
@@ -198,17 +242,6 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # ---------------------------------------------------
         # Save Excel Rows (BULK OPTIMIZED)
         # ---------------------------------------------------
-        item_codes = list(
-            set([row.get("item_code") for row in rows if row.get("item_code")])
-        )
-
-        product_map = {}
-        if item_codes:
-            products = Product.query.filter(
-                Product.blinkit_item_code.in_(item_codes)
-            ).all()
-            product_map = {p.blinkit_item_code: p.id for p in products}
-
         items_to_add = []
         for row in rows:
             item_code = row.get("item_code")
@@ -710,7 +743,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                     "",
                     "",
                     "",
-                    "Gujarat-Bulk",
+                    "",
                     "",
                     "",
                     "",
@@ -927,6 +960,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             invoice_data.ship_address = extracted.get("ship_address")
             invoice_data.net_amount = extracted.get("net_amount")
             invoice_data.gst_no = extracted.get("gst_no")
+            invoice_data.mrp = extracted.get("mrp")
             invoice_data.raw_extracted = extracted
         else:
             invoice_data = VinculumInvoiceData(
@@ -935,6 +969,7 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                 ship_address=extracted.get("ship_address"),
                 net_amount=extracted.get("net_amount"),
                 gst_no=extracted.get("gst_no"),
+                mrp=extracted.get("mrp"),
                 raw_extracted=extracted,
             )
             db.session.add(invoice_data)
@@ -963,6 +998,118 @@ def process_vinculum_invoice(user_id, user_role, file_id):
             )
 
         # The new invoice_data is already available, no need for VinculumInvoiceData.query
+        from sqlalchemy.orm import joinedload
+        blinkit_items = (
+            BlinkitFileItem.query.options(joinedload(BlinkitFileItem.product))
+            .filter_by(file_id=file_id)
+            .all()
+        )
+        blinkit_mrp = blinkit_item.mrp if blinkit_item else None
+        vinculum_mrp = invoice_data.mrp
+        v_items = extracted.get("items") or []
+
+        # ── Item-Level MRP Comparison ──
+        mrp_item_comparisons = []
+        used_v_indices = set()
+
+        for b_idx, b_item in enumerate(blinkit_items):
+            b_code = (b_item.item_code or "").strip().lower()
+            b_sku = (
+                b_item.product.sku.strip().lower()
+                if b_item.product and b_item.product.sku
+                else ""
+            )
+
+            b_pattern_m = re.search(r"([a-z]{2,5}-\d{3,5})", b_code) or (
+                re.search(r"([a-z]{2,5}-\d{3,5})", b_sku) if b_sku else None
+            )
+            b_pattern = b_pattern_m.group(1).lower() if b_pattern_m else None
+
+            matched_v = None
+            matched_v_idx = None
+
+            # 1. Exact match on clean SKU code pattern
+            for v_idx, v in enumerate(v_items):
+                if v_idx in used_v_indices:
+                    continue
+                v_sku = (v.get("sku") or "").strip().lower()
+                if b_pattern and v_sku and b_pattern == v_sku:
+                    matched_v = v
+                    matched_v_idx = v_idx
+                    break
+                if b_sku and v_sku and b_sku == v_sku:
+                    matched_v = v
+                    matched_v_idx = v_idx
+                    break
+                if b_code and v_sku and b_code == v_sku:
+                    matched_v = v
+                    matched_v_idx = v_idx
+                    break
+
+            # 2. Substring match
+            if not matched_v:
+                for v_idx, v in enumerate(v_items):
+                    if v_idx in used_v_indices:
+                        continue
+                    v_raw = (v.get("raw_code") or "").strip().lower()
+                    v_sku = (v.get("sku") or "").strip().lower()
+                    if b_pattern and b_pattern in v_raw:
+                        matched_v = v
+                        matched_v_idx = v_idx
+                        break
+                    if b_code and (b_code in v_raw or v_sku in b_code):
+                        matched_v = v
+                        matched_v_idx = v_idx
+                        break
+                    if b_sku and (b_sku in v_raw or v_sku in b_sku):
+                        matched_v = v
+                        matched_v_idx = v_idx
+                        break
+
+            # 3. Fallback: match by row index if positions align
+            if not matched_v and b_idx < len(v_items) and b_idx not in used_v_indices:
+                matched_v = v_items[b_idx]
+                matched_v_idx = b_idx
+
+            if matched_v_idx is not None:
+                used_v_indices.add(matched_v_idx)
+
+            v_item_mrp = matched_v.get("mrp") if matched_v else None
+            b_item_mrp = b_item.mrp
+
+            is_item_match = False
+            if b_item_mrp is not None and v_item_mrp is not None:
+                is_item_match = abs(float(b_item_mrp) - float(v_item_mrp)) < 0.01
+
+            mrp_item_comparisons.append(
+                {
+                    "item_code": b_item.item_code,
+                    "sku_name": (
+                        b_item.product.sku
+                        if b_item.product and b_item.product.sku
+                        else b_item.item_code
+                    ),
+                    "product_description": b_item.product_description,
+                    "qty": b_item.qty,
+                    "blinkit_mrp": b_item_mrp,
+                    "vinculum_mrp": v_item_mrp,
+                    "match": is_item_match,
+                }
+            )
+
+        if mrp_item_comparisons:
+            mrp_match = all(it["match"] for it in mrp_item_comparisons)
+        elif blinkit_mrp is not None and vinculum_mrp is not None:
+            mrp_match = abs((blinkit_mrp or 0) - (vinculum_mrp or 0)) < 0.01
+        else:
+            mrp_match = False
+
+        total_b_mrp = round(sum((b.mrp or 0) for b in blinkit_items), 2)
+        total_v_mrp = (
+            round(sum((v.get("mrp") or 0) for v in v_items), 2)
+            if v_items
+            else vinculum_mrp
+        )
 
         comparison = {
             "ro_number": {
@@ -984,6 +1131,20 @@ def process_vinculum_invoice(user_id, user_role, file_id):
                     (blinkit_item.net_amount or 0) - (invoice_data.net_amount or 0)
                 )
                 < 0.01,
+            },
+            "mrp": {
+                "blinkit": (
+                    blinkit_mrp
+                    if len(blinkit_items) <= 1
+                    else f"₹{total_b_mrp} (Total)"
+                ),
+                "vinculum": (
+                    vinculum_mrp
+                    if len(blinkit_items) <= 1
+                    else f"₹{total_v_mrp} (Total)"
+                ),
+                "match": mrp_match,
+                "items": mrp_item_comparisons,
             },
             "ship_address": {
                 "blinkit": blinkit_item.ship_address,
@@ -1471,6 +1632,8 @@ def approve_blinkit_dispatch(user_id, user_role, file_id):
             v_comp = vinc_data.comparison_result
             if v_comp.get("net_amount", {}).get("match") is False:
                 errors.append(f"Vinculum Amount Mismatch")
+            if v_comp.get("mrp", {}).get("match") is False:
+                errors.append(f"Vinculum MRP Mismatch")
             if v_comp.get("ship_address", {}).get("match") is False:
                 if not is_similar(
                     v_comp["ship_address"]["blinkit"],

@@ -32,6 +32,8 @@ from core.apis.procurement.mr_location import mr_location_resources
 from core.apis.procurement.mr_department import mr_department_resources
 from core.apis.procurement.sku_bifurcation import sku_bifurcation_resources
 from core.apis.procurement.amount_bifurcation import amount_bifurcation_resources
+from core.apis.procurement.mr_delivery_timeline import mr_delivery_timeline_resources
+from core.apis.procurement.mr_payment_timeline import mr_payment_timeline_resources
 from core.apis.procurement.extra_charges_bifurcation import (
     extra_charges_bifurcation_resources,
 )
@@ -131,6 +133,8 @@ ALL_API_ROUTES = [
     (mr_department_resources, "/procurement/mr-department"),
     (sku_bifurcation_resources, "/procurement/sku-bifurcation"),
     (amount_bifurcation_resources, "/procurement/amount-bifurcation"),
+    (mr_delivery_timeline_resources, "/procurement/mr-delivery-timeline"),
+    (mr_payment_timeline_resources, "/procurement/mr-payment-timeline"),
     (extra_charges_bifurcation_resources, "/procurement/extra-charges-bifurcation"),
     (invoice_resources, "/procurement/invoice"),
     (inventory_resources, "/procurement/inventory"),

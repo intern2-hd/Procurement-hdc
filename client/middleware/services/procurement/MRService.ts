@@ -90,6 +90,18 @@ export class MRService {
       amount: number;
       amount_month: string;
     }[];
+    delivery_timeline?: {
+      delivery_label?: string;
+      sku?: string;
+      delivery_date: string;
+      quantity: number;
+    }[];
+    logistic_details?: {
+      logistic_cost_bearer?: string;
+      logistic_vendor_percentage?: number;
+      logistic_company_percentage?: number;
+      logistic_mode_of_transport?: string;
+    };
     total_amount: number;
     type: string;
     department: string;

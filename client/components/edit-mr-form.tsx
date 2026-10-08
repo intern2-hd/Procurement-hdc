@@ -25,7 +25,7 @@ import { useRouter } from "next/navigation";
 import { Combobox } from "./ui/combobox";
 import { DatePicker } from "./ui/date-picker";
 import { toast } from "sonner";
-import { Plus, Minus, Pencil, Trash2, Eye, AlertTriangle, CheckCircle2, Calendar, ShieldAlert } from "lucide-react";
+import { Plus, Minus, Pencil, Trash2, Eye, AlertTriangle, CheckCircle2, Calendar, ShieldAlert, ShieldCheck } from "lucide-react";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { MRDepartment } from "@/middleware/models/procurement/MRDepartment";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
@@ -42,10 +42,17 @@ import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { useMemo, useState } from "react";
 import { POUploadDialog } from "./ui/po-upload";
 import { User } from "@/middleware/models/User";
-import { differenceInDays, set } from "date-fns";
+import { differenceInDays, format, isValid, parseISO } from "date-fns";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
 import { FaSpinner } from "react-icons/fa";
 import { Product } from "@/middleware";
+import { MRDeliveryTimeline } from "@/middleware/models/procurement/MRDeliveryTimeline";
+import { MRPaymentTimeline } from "@/middleware/models/procurement/MRPaymentTimeline";
+import {
+  DeliveryTimelineSection,
+  AvailableSkuInfo,
+} from "./procurement/DeliveryTimelineSection";
+import { PaymentTimelineSection } from "./procurement/PaymentTimelineSection";
 import { DeleteConfirmationDialog } from "./ui/confirm-delete";
 import { cn } from "@/lib/utils";
 import {
@@ -61,6 +68,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 
 const mrFormSchema = z
@@ -82,12 +97,44 @@ const mrFormSchema = z
         replacement_allowed: z.boolean().default(true),
         replacement_days_limit: z.coerce.number().optional(),
         fault_tolerance_percentage: z.coerce.number().optional(),
+        mode_of_transportation: z.string().optional(),
         transport_cost_responsibility: z
           .enum(["VENDOR", "COMPANY", "SPLIT"])
           .default("VENDOR"),
         vendor_transport_percentage: z.coerce.number().optional(),
         company_transport_percentage: z.coerce.number().optional(),
       })
+      .optional(),
+
+    // Logistic Details (First Delivery Transportation)
+    logistic_details: z
+      .object({
+        logistic_cost_bearer: z.enum(["VENDOR", "COMPANY", "SPLIT"]).default("VENDOR"),
+        logistic_vendor_percentage: z.coerce.number().min(0).max(100).optional(),
+        logistic_company_percentage: z.coerce.number().min(0).max(100).optional(),
+        logistic_mode_of_transport: z.string().optional(),
+      })
+      .optional(),
+    delivery_timeline: z
+      .array(
+        z.object({
+          id: z.number().optional(),
+          delivery_label: z.string().optional(),
+          sku: z.string().optional(),
+          delivery_date: z.string().optional(),
+          quantity: z.coerce.number().optional(),
+        }),
+      )
+      .optional(),
+    payment_timeline: z
+      .array(
+        z.object({
+          id: z.number().optional(),
+          payment_label: z.string().optional(),
+          payment_date: z.string().optional(),
+          amount: z.coerce.number().optional(),
+        }),
+      )
       .optional(),
     sku_bifurcation: z
       .array(
@@ -195,6 +242,8 @@ interface EditMRProps {
   skuBifurcation: Array<any>;
   amountBifurcation: Array<AmountBifurcation>;
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
+  deliveryTimeline?: Array<MRDeliveryTimeline>;
+  paymentTimeline?: Array<MRPaymentTimeline>;
   userRole: Number | undefined;
   allInventory: Array<Inventory>;
 }
@@ -217,6 +266,10 @@ const getStockStatus = (product: any) => {
         return {
           label: "Liquidation",
           color: "bg-red-600 border-red-400",
+          textColor: "text-white",
+          dotColor: "bg-white",
+          border: "border-red-500",
+          glow: "shadow-[0_0_8px_rgba(239,68,68,0.6)]",
         };
       }
     } else {
@@ -224,23 +277,51 @@ const getStockStatus = (product: any) => {
       return {
         label: "Liquidation",
         color: "bg-red-600 border-red-400",
+        textColor: "text-white",
+        dotColor: "bg-white",
+        border: "border-red-500",
+        glow: "shadow-[0_0_8px_rgba(239,68,68,0.6)]",
       };
     }
   }
 
-  // ---------- LOW STOCK ----------
+  // ---------- RUNOUT (CRITICAL) ----------
   if (drrVal > 0) {
     const daysLeft = avail / drrVal;
 
-    if (daysLeft <= ltVal + 3) {
+    if (daysLeft < ltVal) {
       return {
-        label: "Low Stock",
-        color: "bg-orange-500 border-orange-400",
+        label: "Critical",
+        color: "bg-red-500 border-red-400",
+        textColor: "text-white",
+        dotColor: "bg-white",
+        border: "border-red-400",
+        glow: "shadow-[0_0_8px_rgba(239,68,68,0.5)]",
       };
     }
   }
 
-  return null;
+  // ---------- OVERSTOCK ----------
+  if (maxVal > 0 && avail > maxVal) {
+    return {
+      label: "Overstock",
+      color: "bg-amber-400 border-amber-300",
+      textColor: "text-black",
+      dotColor: "bg-black",
+      border: "border-amber-300",
+      glow: "shadow-[0_0_8px_rgba(251,191,36,0.5)]",
+    };
+  }
+
+  // ---------- DEFAULT / NORMAL ----------
+  return {
+    label: "Optimal",
+    color: "bg-emerald-500 border-emerald-400",
+    textColor: "text-white",
+    dotColor: "bg-white",
+    border: "border-emerald-400",
+    glow: "shadow-[0_0_8px_rgba(16,185,129,0.5)]",
+  };
 };
 
 export default function EditMRForm({
@@ -255,6 +336,8 @@ export default function EditMRForm({
   skuBifurcation,
   amountBifurcation,
   extraChargesBifurcation,
+  deliveryTimeline,
+  paymentTimeline,
   userRole,
   allInventory,
 }: EditMRProps) {
@@ -270,6 +353,7 @@ export default function EditMRForm({
   const [revisedDates, setRevisedDates] = useState<Record<string, string>>({});
   const [tallyConfirmed, setTallyConfirmed] = useState<Record<string, boolean>>({});
   const [updatingPo, setUpdatingPo] = useState<string | null>(null);
+  const [showPOReviewTermsDialog, setShowPOReviewTermsDialog] = useState(false);
   const user = useStore((state) => state.user);
 
   // Previous purchase tracking
@@ -335,9 +419,16 @@ export default function EditMRForm({
       replacement_allowed: mrData.quality_return_terms?.replacement_allowed ?? mrData.replacement_allowed ?? true,
       replacement_days_limit: mrData.quality_return_terms?.replacement_days_limit ?? mrData.return_days_limit ?? undefined,
       fault_tolerance_percentage: mrData.quality_return_terms?.fault_tolerance_percentage ?? mrData.fault_tolerance_pct ?? undefined,
+      mode_of_transportation: (mrData.quality_return_terms as any)?.mode_of_transportation ?? "Road",
       transport_cost_responsibility: (mrData.quality_return_terms?.transport_cost_responsibility as any) || "VENDOR",
       vendor_transport_percentage: mrData.quality_return_terms?.vendor_transport_percentage ?? undefined,
       company_transport_percentage: mrData.quality_return_terms?.company_transport_percentage ?? undefined,
+    },
+    logistic_details: {
+      logistic_cost_bearer: ((mrData as any).logistic_cost_bearer as "VENDOR" | "COMPANY" | "SPLIT") || "VENDOR",
+      logistic_vendor_percentage: (mrData as any).logistic_vendor_percentage ?? undefined,
+      logistic_company_percentage: (mrData as any).logistic_company_percentage ?? undefined,
+      logistic_mode_of_transport: (mrData as any).logistic_mode_of_transport ?? "Road",
     },
     sku_bifurcation: skuBifurcation.length
       ? skuBifurcation.map((item) => ({
@@ -366,6 +457,19 @@ export default function EditMRForm({
         amount_month: new Date(item.month),
       }))
       : [{ ...defaultAmountBifurcationItem }],
+    delivery_timeline: (deliveryTimeline || mrData.delivery_timeline || []).map((item) => ({
+      id: item.id,
+      delivery_label: item.delivery_label,
+      sku: item.sku,
+      delivery_date: item.delivery_date,
+      quantity: item.quantity,
+    })),
+    payment_timeline: (paymentTimeline || mrData.payment_timeline || []).map((item) => ({
+      id: item.id,
+      payment_label: item.payment_label,
+      payment_date: item.payment_date,
+      amount: item.amount,
+    })),
     total_amount: mrData.total_amount,
     type: String(mrData.type),
     department: String(mrData.department),
@@ -446,6 +550,18 @@ export default function EditMRForm({
     [allSkus],
   );
 
+  const watchedSkuBifurcation = form.watch("sku_bifurcation") || [];
+  const availableSkus: AvailableSkuInfo[] = useMemo(() => {
+    return watchedSkuBifurcation
+      .filter((item) => !!item && !!item.sku)
+      .map((item) => ({
+        sku: item.sku,
+        name: skuLookup[item.sku]?.name || "",
+        totalQty: Number(item.qty) || 0,
+        skuid: skuLookup[item.sku]?.id,
+      }));
+  }, [watchedSkuBifurcation, skuLookup]);
+
   // Inventory Lookup for fast access
   const inventoryLookup = useMemo(
     () =>
@@ -513,6 +629,26 @@ export default function EditMRForm({
       })
       .finally(() => setIsSubmitting(false));
   }
+
+  // Handler for Delivery Timeline change: auto-sync last delivery date into PO Due Date
+  const handleDeliveryTimelineChange = (newTimeline: MRDeliveryTimeline[]) => {
+    form.setValue("delivery_timeline", newTimeline, { shouldDirty: true });
+
+    const validDates = newTimeline
+      .map((t) => t.delivery_date)
+      .filter((d): d is string => !!d);
+
+    if (validDates.length > 0) {
+      const lastEntryDate = validDates[validDates.length - 1];
+      const parsedDate = parseISO(lastEntryDate);
+      if (isValid(parsedDate)) {
+        form.setValue("po_due_date", parsedDate, {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+      }
+    }
+  };
 
   // PO Review Function
   async function onPOReview(force: boolean = false) {
@@ -877,7 +1013,22 @@ export default function EditMRForm({
                     <FormLabel className="required">PO Due Date</FormLabel>
                     <DatePicker
                       value={field.value}
-                      onChange={field.onChange}
+                      onChange={(selectedDate) => {
+                        field.onChange(selectedDate);
+                        if (selectedDate && isValid(selectedDate)) {
+                          const dateStr = format(selectedDate, "yyyy-MM-dd");
+                          const currentTimeline = form.getValues("delivery_timeline") || [];
+                          if (currentTimeline.length > 0) {
+                            const updatedTimeline = [...currentTimeline];
+                            const lastIdx = updatedTimeline.length - 1;
+                            updatedTimeline[lastIdx] = {
+                              ...updatedTimeline[lastIdx],
+                              delivery_date: dateStr,
+                            };
+                            form.setValue("delivery_timeline", updatedTimeline, { shouldDirty: true });
+                          }
+                        }
+                      }}
                       placeholder="Select PO Due Date"
                       disabled={!isEditable}
                     />
@@ -1047,11 +1198,11 @@ export default function EditMRForm({
                   />
                 </div>
 
-                {/* Replacement Conditions & Transport Cost */}
+                {/* Replacement Conditions & Transport Details */}
                 {form.watch("quality_return_terms.return_allowed") &&
                   form.watch("quality_return_terms.replacement_allowed") && (
                     <div className="space-y-4 pt-2 border-t border-gray-200 dark:border-gray-800">
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         {/* Replacement Days Limit */}
                         <FormField
                           control={form.control}
@@ -1105,6 +1256,36 @@ export default function EditMRForm({
                           )}
                         />
 
+                        {/* Mode of Transportation */}
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.mode_of_transportation"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium">Mode of Transportation</FormLabel>
+                              <Select
+                                disabled={!isEditable}
+                                onValueChange={field.onChange}
+                                value={field.value || "Road"}
+                              >
+                                <FormControl>
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select Transport Mode" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value="Road">Road</SelectItem>
+                                  <SelectItem value="Courier">Courier</SelectItem>
+                                  <SelectItem value="Self Pickup">Self Pickup</SelectItem>
+                                  <SelectItem value="Vendor Delivery">Vendor Delivery</SelectItem>
+                                  <SelectItem value="Other">Other</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
                         {/* Transport Cost Responsibility */}
                         <FormField
                           control={form.control}
@@ -1123,9 +1304,9 @@ export default function EditMRForm({
                                   </SelectTrigger>
                                 </FormControl>
                                 <SelectContent>
-                                  <SelectItem value="VENDOR">VENDOR</SelectItem>
-                                  <SelectItem value="COMPANY">COMPANY</SelectItem>
-                                  <SelectItem value="SPLIT">SPLIT</SelectItem>
+                                  <SelectItem value="VENDOR">Vendor (100%)</SelectItem>
+                                  <SelectItem value="COMPANY">Company (100%)</SelectItem>
+                                  <SelectItem value="SPLIT">Split / Shared %</SelectItem>
                                 </SelectContent>
                               </Select>
                               <FormMessage />
@@ -1134,62 +1315,100 @@ export default function EditMRForm({
                         />
                       </div>
 
-                      {/* SPLIT percentage options */}
-                      {form.watch("quality_return_terms.transport_cost_responsibility") === "SPLIT" && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3 bg-blue-50/50 dark:bg-blue-950/20 rounded border border-blue-200 dark:border-blue-800">
-                          <FormField
-                            control={form.control}
-                            name="quality_return_terms.vendor_transport_percentage"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel className="font-medium">Vendor Transport %</FormLabel>
-                                <FormControl>
+                      {/* Percentage breakdown for Shipping / Transport Cost */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3 bg-blue-50/50 dark:bg-blue-950/20 rounded-lg border border-blue-200 dark:border-blue-800">
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.vendor_transport_percentage"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium text-xs">
+                                Vendor Shipping %
+                              </FormLabel>
+                              <FormControl>
+                                <div className="relative flex items-center">
                                   <Input
                                     type="number"
-                                    step="0.1"
+                                    min={0}
+                                    max={100}
+                                    step="1"
                                     disabled={!isEditable}
-                                    placeholder="e.g. 50%"
+                                    placeholder="e.g. 50"
                                     {...field}
                                     value={field.value ?? ""}
-                                    onChange={(e) =>
-                                      field.onChange(
-                                        e.target.value ? Number(e.target.value) : undefined
-                                      )
-                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value === "" ? undefined : Number(e.target.value);
+                                      field.onChange(val);
+                                      if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                                        form.setValue(
+                                          "quality_return_terms.company_transport_percentage",
+                                          100 - val,
+                                          { shouldDirty: true }
+                                        );
+                                      } else if (val === undefined) {
+                                        form.setValue(
+                                          "quality_return_terms.company_transport_percentage",
+                                          undefined,
+                                          { shouldDirty: true }
+                                        );
+                                      }
+                                    }}
+                                    className="pr-7 text-xs font-semibold bg-white dark:bg-slate-900"
                                   />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
+                                  <span className="absolute right-2.5 text-xs text-gray-500 pointer-events-none">%</span>
+                                </div>
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                          <FormField
-                            control={form.control}
-                            name="quality_return_terms.company_transport_percentage"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel className="font-medium">Company Transport %</FormLabel>
-                                <FormControl>
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.company_transport_percentage"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium text-xs">
+                                Company Shipping %
+                              </FormLabel>
+                              <FormControl>
+                                <div className="relative flex items-center">
                                   <Input
                                     type="number"
-                                    step="0.1"
+                                    min={0}
+                                    max={100}
+                                    step="1"
                                     disabled={!isEditable}
-                                    placeholder="e.g. 50%"
+                                    placeholder="e.g. 50"
                                     {...field}
                                     value={field.value ?? ""}
-                                    onChange={(e) =>
-                                      field.onChange(
-                                        e.target.value ? Number(e.target.value) : undefined
-                                      )
-                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value === "" ? undefined : Number(e.target.value);
+                                      field.onChange(val);
+                                      if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                                        form.setValue(
+                                          "quality_return_terms.vendor_transport_percentage",
+                                          100 - val,
+                                          { shouldDirty: true }
+                                        );
+                                      } else if (val === undefined) {
+                                        form.setValue(
+                                          "quality_return_terms.vendor_transport_percentage",
+                                          undefined,
+                                          { shouldDirty: true }
+                                        );
+                                      }
+                                    }}
+                                    className="pr-7 text-xs font-semibold bg-white dark:bg-slate-900"
                                   />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                        </div>
-                      )}
+                                  <span className="absolute right-2.5 text-xs text-gray-500 pointer-events-none">%</span>
+                                </div>
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
                     </div>
                   )}
               </div>
@@ -1881,6 +2100,178 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
             ))}
           </div>
 
+          {/* Delivery Timeline Section */}
+          <DeliveryTimelineSection
+            timeline={form.watch("delivery_timeline") || []}
+            onChange={handleDeliveryTimelineChange}
+            availableSkus={availableSkus}
+            isEditable={isEditable}
+            defaultDate={form.watch("po_due_date")}
+          />
+
+          {/* Payment Timeline Section */}
+          <PaymentTimelineSection
+            timeline={form.watch("payment_timeline") || []}
+            onChange={(newTimeline) =>
+              form.setValue("payment_timeline", newTimeline, { shouldDirty: true })
+            }
+            isEditable={isEditable}
+            totalPOAmount={form.watch("total_amount")}
+            defaultDate={form.watch("po_due_date")}
+          />
+
+          {/* Logistic Details Section */}
+          <div className="space-y-4 p-4 border border-gray-300 rounded-lg bg-gray-50">
+            <h3 className="text-lg font-medium">Logistic Details</h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+              {/* Mode of Transport */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_mode_of_transport"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Mode of Transport</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value || ""} disabled={!isEditable}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select mode" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="Road">Road</SelectItem>
+                        <SelectItem value="Rail">Rail</SelectItem>
+                        <SelectItem value="Air">Air</SelectItem>
+                        <SelectItem value="Sea">Sea</SelectItem>
+                        <SelectItem value="Courier">Courier</SelectItem>
+                        <SelectItem value="Other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Cost Bearer */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_cost_bearer"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Transport Cost Bearer</FormLabel>
+                    <Select
+                      onValueChange={(val) => {
+                        field.onChange(val);
+                        if (val === "VENDOR") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 100);
+                          form.setValue("logistic_details.logistic_company_percentage", 0);
+                        } else if (val === "COMPANY") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 0);
+                          form.setValue("logistic_details.logistic_company_percentage", 100);
+                        } else if (val === "SPLIT") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 50);
+                          form.setValue("logistic_details.logistic_company_percentage", 50);
+                        }
+                      }}
+                      value={field.value || "VENDOR"}
+                      disabled={!isEditable}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Who bears cost?" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="VENDOR">Vendor</SelectItem>
+                        <SelectItem value="COMPANY">Company</SelectItem>
+                        <SelectItem value="SPLIT">Split</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Vendor % */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_vendor_percentage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Vendor %</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        placeholder="e.g. 50"
+                        disabled={!isEditable}
+                        {...field}
+                        value={field.value !== undefined && field.value !== null ? field.value : ""}
+                        onChange={(e) => {
+                          const valStr = e.target.value;
+                          const val = valStr === "" ? undefined : Number(valStr);
+                          field.onChange(val);
+                          if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                            form.setValue("logistic_details.logistic_company_percentage", parseFloat((100 - val).toFixed(2)));
+                            if (val === 100) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "VENDOR");
+                            } else if (val === 0) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "COMPANY");
+                            } else {
+                              form.setValue("logistic_details.logistic_cost_bearer", "SPLIT");
+                            }
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Company % */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_company_percentage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Company %</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        placeholder="e.g. 50"
+                        disabled={!isEditable}
+                        {...field}
+                        value={field.value !== undefined && field.value !== null ? field.value : ""}
+                        onChange={(e) => {
+                          const valStr = e.target.value;
+                          const val = valStr === "" ? undefined : Number(valStr);
+                          field.onChange(val);
+                          if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                            form.setValue("logistic_details.logistic_vendor_percentage", parseFloat((100 - val).toFixed(2)));
+                            if (val === 100) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "COMPANY");
+                            } else if (val === 0) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "VENDOR");
+                            } else {
+                              form.setValue("logistic_details.logistic_cost_bearer", "SPLIT");
+                            }
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </div>
+
           {/* Extra Charges Bifurcation Section */}
           <div className="space-y-4">
             <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>
@@ -2400,7 +2791,7 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                 <Button
                   type="button"
                   className="w-60 h-70 text-lg"
-                  onClick={() => onPOReview()}
+                  onClick={() => setShowPOReviewTermsDialog(true)}
                   disabled={isSubmitting}
                 >
                   {isSubmitting ? (
@@ -2567,7 +2958,9 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                         );
                       }}
                     >
-                      Force Submit
+                      {poUploadIssue.status === "blocked"
+                        ? "Force Submit (Dev Override)"
+                        : "Force Submit"}
                     </Button>
                   )}
                 </div>
@@ -2791,6 +3184,149 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
               </div>
             </div>
           )}
+
+          {/* PO Review Quality & Return Terms Summary Dialog */}
+          <Dialog
+            open={showPOReviewTermsDialog}
+            onOpenChange={setShowPOReviewTermsDialog}
+          >
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-lg font-semibold text-gray-900 dark:text-gray-100">
+                  <ShieldCheck className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
+                  Quality & Return Terms Review
+                </DialogTitle>
+                <DialogDescription className="text-xs text-gray-500">
+                  Please review the Quality & Return Terms configured for Purchase Order{" "}
+                  <strong>{mrData.po_number || `PO-REQ #${mrData.id}`}</strong> before confirming PO Review.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="py-2 space-y-3 text-xs">
+                {form.watch("apply_quality_return_terms") ?? mrData.apply_quality_return_terms ? (
+                  <div className="rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-900/40 p-3.5 space-y-3">
+                    {/* Policy Status Grid */}
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded border border-gray-200 dark:border-gray-800">
+                        <span className="text-[11px] text-gray-500 block">Return Policy</span>
+                        <span className="font-semibold text-gray-900 dark:text-gray-100 mt-0.5 inline-flex items-center gap-1.5">
+                          {(form.watch("quality_return_terms.return_allowed") ?? mrData.quality_return_terms?.return_allowed) ? (
+                            <span className="text-emerald-600 font-medium">✓ Return Allowed</span>
+                          ) : (
+                            <span className="text-amber-600 font-medium">✗ No Returns (Debit Note Only)</span>
+                          )}
+                        </span>
+                      </div>
+
+                      <div className="p-2.5 bg-white dark:bg-slate-900 rounded border border-gray-200 dark:border-gray-800">
+                        <span className="text-[11px] text-gray-500 block">Replacement Policy</span>
+                        <span className="font-semibold text-gray-900 dark:text-gray-100 mt-0.5 inline-flex items-center gap-1.5">
+                          {((form.watch("quality_return_terms.return_allowed") ?? mrData.quality_return_terms?.return_allowed) &&
+                            (form.watch("quality_return_terms.replacement_allowed") ?? mrData.quality_return_terms?.replacement_allowed)) ? (
+                            <span className="text-emerald-600 font-medium">✓ Replacement Allowed</span>
+                          ) : (
+                            <span className="text-gray-500 font-medium">✗ No Replacements</span>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Replacement Conditions */}
+                    {(form.watch("quality_return_terms.return_allowed") ?? mrData.quality_return_terms?.return_allowed) &&
+                      (form.watch("quality_return_terms.replacement_allowed") ?? mrData.quality_return_terms?.replacement_allowed) && (
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="p-2.5 bg-white dark:bg-slate-900 rounded border border-gray-200 dark:border-gray-800">
+                            <span className="text-[11px] text-gray-500 block">Replacement Window</span>
+                            <span className="font-semibold text-gray-900 dark:text-gray-100 mt-0.5 block">
+                              {(form.watch("quality_return_terms.replacement_days_limit") ?? mrData.quality_return_terms?.replacement_days_limit)
+                                ? `${form.watch("quality_return_terms.replacement_days_limit") ?? mrData.quality_return_terms?.replacement_days_limit} Days`
+                                : "Standard Policy"}
+                            </span>
+                          </div>
+
+                          <div className="p-2.5 bg-white dark:bg-slate-900 rounded border border-gray-200 dark:border-gray-800">
+                            <span className="text-[11px] text-gray-500 block">Fault Tolerance Threshold</span>
+                            <span className="font-semibold text-gray-900 dark:text-gray-100 mt-0.5 block">
+                              {(form.watch("quality_return_terms.fault_tolerance_percentage") ?? mrData.quality_return_terms?.fault_tolerance_percentage) !== undefined &&
+                              (form.watch("quality_return_terms.fault_tolerance_percentage") ?? mrData.quality_return_terms?.fault_tolerance_percentage) !== null
+                                ? `${form.watch("quality_return_terms.fault_tolerance_percentage") ?? mrData.quality_return_terms?.fault_tolerance_percentage}% Defect Limit`
+                                : "0% Tolerance"}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                    {/* Transport & Shipping Section */}
+                    <div className="p-2.5 bg-white dark:bg-slate-900 rounded border border-gray-200 dark:border-gray-800 space-y-2">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-[11px] text-gray-500">Mode of Transportation:</span>
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">
+                          {form.watch("quality_return_terms.mode_of_transportation") ||
+                            (mrData.quality_return_terms as any)?.mode_of_transportation ||
+                            "Road"}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between text-xs border-t border-gray-100 dark:border-gray-800 pt-1.5">
+                        <span className="text-[11px] text-gray-500">Transport Responsibility:</span>
+                        <span className="font-semibold text-indigo-600 dark:text-indigo-400">
+                          {(form.watch("quality_return_terms.transport_cost_responsibility") || mrData.quality_return_terms?.transport_cost_responsibility) === "VENDOR"
+                            ? "Vendor (100%)"
+                            : (form.watch("quality_return_terms.transport_cost_responsibility") || mrData.quality_return_terms?.transport_cost_responsibility) === "COMPANY"
+                            ? "Company (100%)"
+                            : "Split / Shared %"}
+                        </span>
+                      </div>
+
+                      {((form.watch("quality_return_terms.vendor_transport_percentage") ?? mrData.quality_return_terms?.vendor_transport_percentage) !== undefined ||
+                        (form.watch("quality_return_terms.company_transport_percentage") ?? mrData.quality_return_terms?.company_transport_percentage) !== undefined) && (
+                        <div className="flex items-center justify-between text-xs bg-blue-50/60 dark:bg-blue-950/30 p-2 rounded border border-blue-100 dark:border-blue-900">
+                          <span className="text-gray-700 dark:text-gray-300">
+                            Vendor Shipping: <strong>{form.watch("quality_return_terms.vendor_transport_percentage") ?? mrData.quality_return_terms?.vendor_transport_percentage ?? 0}%</strong>
+                          </span>
+                          <span className="text-gray-700 dark:text-gray-300">
+                            Company Shipping: <strong>{form.watch("quality_return_terms.company_transport_percentage") ?? mrData.quality_return_terms?.company_transport_percentage ?? 0}%</strong>
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg border border-amber-200 bg-amber-50/60 dark:bg-amber-950/20 text-center space-y-1">
+                    <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
+                      Quality & Return Terms Not Applied
+                    </p>
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      Standard company return & replacement conditions will apply for this purchase order.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter className="flex flex-row justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowPOReviewTermsDialog(false)}
+                  disabled={isSubmitting}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white"
+                  onClick={() => {
+                    setShowPOReviewTermsDialog(false);
+                    onPOReview();
+                  }}
+                  disabled={isSubmitting}
+                >
+                  {isSubmitting ? <FaSpinner className="animate-spin mr-2" /> : null}
+                  Proceed with PO Review
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </form>
       </Form>
     </TooltipProvider>

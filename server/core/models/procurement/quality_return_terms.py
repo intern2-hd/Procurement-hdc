@@ -23,6 +23,7 @@ class QualityReturnTerms(db.Model):
     )
     vendor_transport_percentage = db.Column(db.Numeric(5, 2), nullable=True)
     company_transport_percentage = db.Column(db.Numeric(5, 2), nullable=True)
+    mode_of_transportation = db.Column(db.String(100), nullable=True)
 
     # Vendor Approval Flow Fields
     status = db.Column(db.String(50), nullable=False, default="Pending")

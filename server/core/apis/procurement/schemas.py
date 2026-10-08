@@ -40,6 +40,56 @@ from core.models.procurement.job_work import JobWork
 
 
 from core.models.procurement.quality_return_terms import QualityReturnTerms
+from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
+
+
+class MRPaymentTimelineSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MRPaymentTimeline
+        load_instance = True
+        include_fk = True
+
+    payment_date_formatted = fields.Method("get_payment_date_formatted")
+
+    def get_payment_date_formatted(self, obj):
+        if obj and getattr(obj, "payment_date", None):
+            return obj.payment_date.strftime("%d %b %Y")
+        return None
+
+
+mr_payment_timeline_schema = MRPaymentTimelineSchema()
+mr_payment_timelines_schema = MRPaymentTimelineSchema(many=True)
+
+
+class MRDeliveryTimelineSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MRDeliveryTimeline
+        load_instance = True
+        include_fk = True
+
+    sku = fields.Method("get_sku")
+    product_name = fields.Method("get_product_name")
+    delivery_date_formatted = fields.Method("get_delivery_date_formatted")
+
+    def get_sku(self, obj):
+        if obj and getattr(obj, "product", None):
+            return obj.product.sku
+        return None
+
+    def get_product_name(self, obj):
+        if obj and getattr(obj, "product", None):
+            return obj.product.name
+        return None
+
+    def get_delivery_date_formatted(self, obj):
+        if obj and getattr(obj, "delivery_date", None):
+            return obj.delivery_date.strftime("%d %b %Y")
+        return None
+
+
+mr_delivery_timeline_schema = MRDeliveryTimelineSchema()
+mr_delivery_timelines_schema = MRDeliveryTimelineSchema(many=True)
 
 
 class QualityReturnTermsSchema(ma.SQLAlchemyAutoSchema):
@@ -80,6 +130,14 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
     apply_quality_return_terms = ma.auto_field()
     quality_return_terms = fields.Nested(QualityReturnTermsSchema)
+    delivery_timeline = fields.Nested(MRDeliveryTimelineSchema, many=True)
+    payment_timeline = fields.Nested(MRPaymentTimelineSchema, many=True)
+
+    # Logistic Details
+    logistic_cost_bearer = ma.auto_field()
+    logistic_vendor_percentage = ma.auto_field()
+    logistic_company_percentage = ma.auto_field()
+    logistic_mode_of_transport = ma.auto_field()
 
     po_number = ma.auto_field()
     jobwork_out_order_no = ma.auto_field()
@@ -202,6 +260,14 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     payment_terms = ma.auto_field()
     apply_quality_return_terms = ma.auto_field()
     quality_return_terms = fields.Nested(QualityReturnTermsSchema)
+    delivery_timeline = fields.Nested(MRDeliveryTimelineSchema, many=True)
+    payment_timeline = fields.Nested(MRPaymentTimelineSchema, many=True)
+
+    # Logistic Details
+    logistic_cost_bearer = ma.auto_field()
+    logistic_vendor_percentage = ma.auto_field()
+    logistic_company_percentage = ma.auto_field()
+    logistic_mode_of_transport = ma.auto_field()
     po_number = ma.auto_field()
     po_due_date = ma.auto_field()
     revised_po_due_date = ma.auto_field()
