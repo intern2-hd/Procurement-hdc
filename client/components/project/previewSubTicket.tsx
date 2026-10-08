@@ -884,9 +884,14 @@ export default function PreviewSubTicket({
       }
       setCompletionDialogOpen(false);
       return true;
-    } catch (error) {
+    } catch (error: any) {
       console.error("❌ Error saving completion SKUs:", error);
-      toast.error("Failed to save or print labels");
+      const errMsg =
+        error?.body?.data?.message ||
+        error?.body?.message ||
+        error?.message ||
+        "Failed to save or print labels";
+      toast.error(errMsg);
       return false;
     }
   };

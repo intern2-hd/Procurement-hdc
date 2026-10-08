@@ -1585,20 +1585,14 @@ def get_ready_for_security(user_id, user_role):
     try:
         from core.models.Project.Ticket_carton import TicketCarton
 
-        # Fetch all approved Blinkit files ready for security gate dispatch
+        # Fetch Blinkit files ready for security gate scanning & dispatch (after operations approval)
         files = (
             BlinkitFile.query.join(Ticket)
             .filter(
                 BlinkitFile.is_dispatched_approved == True,
-                Ticket.is_dispatched == False,
+                db.or_(Ticket.is_dispatched == False, Ticket.is_dispatched == None),
                 Ticket.status.notin_(
                     ["Completed", "Cancelled", "completed", "cancelled"]
-                ),
-                db.or_(
-                    BlinkitFile.generated_excel_url.isnot(None),
-                    BlinkitFile.ticket_id.in_(
-                        db.session.query(TicketCarton.ticket_id).distinct()
-                    ),
                 ),
             )
             .all()

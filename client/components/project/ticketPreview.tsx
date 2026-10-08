@@ -29,7 +29,11 @@ import {
   Filter,
   Sparkles,
   Building2,
+  Camera,
+  Send,
+  Loader2,
 } from "lucide-react";
+import { toJpeg } from "html-to-image";
 import { formatDistanceToNow } from "date-fns";
 import {
   Dialog,
@@ -500,6 +504,8 @@ export default function TicketPreview({
   const [whSearchQuery, setWhSearchQuery] = useState("");
   const [whSortBy, setWhSortBy] = useState<"qty" | "sku">("qty");
   const [whFilterView, setWhFilterView] = useState<"all" | "overdue" | "today" | "upcoming">("all");
+  const [isCapturingMatrix, setIsCapturingMatrix] = useState(false);
+  const matrixContainerRef = React.useRef<HTMLDivElement>(null);
   const [logTicketId, setLogTicketId] = useState<number | null>(null);
 
   const [deadlineUpdating, setDeadlineUpdating] = useState<number | null>(null);
@@ -979,9 +985,14 @@ export default function TicketPreview({
       }
       setCompletionDialogOpen(false);
       return true;
-    } catch (error) {
+    } catch (error: any) {
       console.error("❌ Error saving completion SKUs:", error);
-      toast.error("Failed to save or print labels");
+      const errMsg =
+        error?.body?.data?.message ||
+        error?.body?.message ||
+        error?.message ||
+        "Failed to save or print labels";
+      toast.error(errMsg);
       return false;
     }
   };
@@ -3370,8 +3381,77 @@ export default function TicketPreview({
               }
             };
 
+            const handleDownloadMatrixSnapshot = async () => {
+              if (!matrixContainerRef.current) return;
+              setIsCapturingMatrix(true);
+              toast.info("Generating high-resolution snapshot...");
+              try {
+                const dataUrl = await toJpeg(matrixContainerRef.current, {
+                  quality: 0.95,
+                  pixelRatio: 2,
+                  backgroundColor: "#020617",
+                });
+                const link = document.createElement("a");
+                link.download = `Warehouse_Planning_Matrix_${new Date().toISOString().slice(0, 10)}.jpeg`;
+                link.href = dataUrl;
+                link.click();
+                toast.success("📸 Planning Matrix snapshot downloaded!");
+              } catch (err) {
+                console.error("Failed to capture snapshot:", err);
+                toast.error("Failed to capture snapshot");
+              } finally {
+                setIsCapturingMatrix(false);
+              }
+            };
+
+            const handleSendMatrixWhatsApp = async () => {
+              if (!matrixContainerRef.current) return;
+              setIsCapturingMatrix(true);
+              toast.info("📸 Capturing and sending snapshot to WhatsApp...");
+              try {
+                const dataUrl = await toJpeg(matrixContainerRef.current, {
+                  quality: 0.92,
+                  pixelRatio: 2,
+                  backgroundColor: "#020617",
+                });
+
+                const todayFormatted = new Date().toLocaleDateString("en-GB", {
+                  day: "2-digit",
+                  month: "short",
+                  year: "numeric",
+                });
+
+                const caption =
+                  `@all 📊 *Warehouse SKU Planning Matrix Snapshot* (${todayFormatted})\n\n` +
+                  `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
+                  (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
+                  (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
+                  `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
+                  `_Generated from HDC Procurement System_`;
+
+                const res = await TicketServices.sendMatrixSnapshotWhatsApp({
+                  image_base64: dataUrl,
+                  caption: caption,
+                  targets: ["120363428680333033@g.us"],
+                });
+
+                if (res?.data?.openwa_success !== false) {
+                  toast.success("✅ Planning Matrix snapshot sent to WhatsApp group!");
+                } else {
+                  toast.warning("Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
+                }
+              } catch (err: any) {
+                console.error("Failed to send WhatsApp snapshot:", err);
+                toast.error(
+                  err?.body?.message || err?.message || "Failed to send snapshot to WhatsApp",
+                );
+              } finally {
+                setIsCapturingMatrix(false);
+              }
+            };
+
             return (
-              <div className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
+              <div ref={matrixContainerRef} className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
                 {/* ── Compact Header ── */}
                 <div className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
                   <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400" />
@@ -3402,6 +3482,32 @@ export default function TicketPreview({
                         <span className="w-px h-3 bg-slate-700" />
                         <span className="text-slate-400">{allSkuIds.length} SKUs · {whTickets.length} tickets</span>
                       </div>
+                      {/* Snapshot / Download */}
+                      <button
+                        onClick={handleDownloadMatrixSnapshot}
+                        disabled={isCapturingMatrix}
+                        title="Download high-resolution image snapshot"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <Camera className="w-3 h-3 text-slate-300" />
+                        Snapshot
+                      </button>
+
+                      {/* Send to WhatsApp */}
+                      <button
+                        onClick={handleSendMatrixWhatsApp}
+                        disabled={isCapturingMatrix}
+                        title="Send Planning Matrix snapshot directly to WhatsApp group"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-all cursor-pointer shadow-sm hover:shadow-emerald-500/20 disabled:opacity-50"
+                      >
+                        {isCapturingMatrix ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Send className="w-3 h-3" />
+                        )}
+                        Send to WhatsApp
+                      </button>
+
                       <button
                         onClick={handleExportCSV}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition-all cursor-pointer"
