@@ -27,11 +27,14 @@ from core.libs.helpers import (
     get_ist_now_datetime,
     get_view_timestamp,
     send_high_value_po_review_email,
+    generate_terms_images,
+    build_accepted_terms_pdf,
+    delete_file_later,
     generate_jobwork_material_html,
     append_jobwork_html_to_po_pdf,
 )
 from core.libs.jwt import check_jwt
-from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail
+from core.libs.mr_email import mrsendMail, po_approval_mail, po_release_mail, send_accepted_terms_email
 from core.libs.one_drive import (
     delete_folder,
     ensure_nested_folder,
@@ -41,11 +44,13 @@ from core.libs.one_drive import (
 )
 from flask import send_file
 from core.libs.response import APIResponse
-from core.libs.sms import po_release_sms, send_quality_terms_approval_link
+from core.libs.sms import po_release_sms, send_quality_terms_approval_link, send_accepted_terms_pdf
 from core.libs.user_helper import role_required
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.payment import POAdvance
 from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
 from core.models.procurement.mr import MR
 from core.models.procurement.quality_return_terms import (
     QualityReturnTerms,
@@ -80,6 +85,35 @@ try:
     with app.app_context():
         with db.engine.connect() as _conn:
             _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS apply_quality_return_terms BOOLEAN DEFAULT FALSE;"))
+            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_cost_bearer VARCHAR(20);"))
+            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_vendor_percentage NUMERIC(5,2);"))
+            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_company_percentage NUMERIC(5,2);"))
+            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_mode_of_transport VARCHAR(100);"))
+            _conn.execute(text("""
+                CREATE TABLE IF NOT EXISTS mr_delivery_timeline (
+                    id SERIAL PRIMARY KEY,
+                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
+                    skuid INTEGER NOT NULL REFERENCES products(id),
+                    delivery_label VARCHAR(100),
+                    delivery_date DATE NOT NULL,
+                    quantity FLOAT NOT NULL,
+                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+                );
+                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_mrid ON mr_delivery_timeline(mrid);
+                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_skuid ON mr_delivery_timeline(skuid);
+
+                CREATE TABLE IF NOT EXISTS mr_payment_timeline (
+                    id SERIAL PRIMARY KEY,
+                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
+                    payment_label VARCHAR(100),
+                    payment_date DATE NOT NULL,
+                    amount FLOAT NOT NULL,
+                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+                );
+                CREATE INDEX IF NOT EXISTS ix_mr_payment_timeline_mrid ON mr_payment_timeline(mrid);
+            """))
             _conn.commit()
 except Exception as _db_err:
     logging.warning(f"Auto-migration notice for mr table: {_db_err}")
@@ -104,16 +138,27 @@ def extract_supplier_name(text):
     return None
 
 
+def is_valid_printable_text(s):
+    if not s or len(s.strip()) < 2:
+        return False
+    # Reject strings filled with unmapped font glyphs or control characters
+    clean_chars = [c for c in s if ord(c) >= 32 and (c.isascii() or c.isalnum())]
+    return (len(clean_chars) / len(s)) >= 0.75
+
+
 def extract_po_number(text):
-    # First try full PO
+    if not text:
+        return None
+    # First try full PO, e.g. PO/G/26-27/OCT011
     match = re.search(r"PO\/[A-Z0-9\-\/]+", text)
     if match:
-        return match.group(0)
+        return match.group(0).rstrip(".,- ")
 
-    # Fallback: missing PO/
-    match = re.search(r"G\/\d{2}-\d{2}\/[A-Z]{3}\/\d+", text)
+    # Fallback: missing PO/ prefix, e.g. G/26-27/OCT011 or G/26-27/OCT/011
+    match = re.search(r"G\/\d{2}-\d{2}\/[A-Z0-9\-\/]+", text)
     if match:
-        return "PO/" + match.group(0)
+        val = match.group(0).rstrip(".,- ")
+        return "PO/" + val
 
     return None
 
@@ -163,8 +208,7 @@ def extract_po_and_vendor_from_pdf(filepath):
         if full_text:
             po = extract_po_number(full_text)
             candidate_vendor = extract_supplier_name(full_text)
-            # Only accept vendor from digital text if it contains regular printable characters (not unmapped font glyphs)
-            if candidate_vendor and not any(ord(c) < 32 and c not in "\r\n\t" for c in candidate_vendor):
+            if candidate_vendor and is_valid_printable_text(candidate_vendor):
                 vendor = candidate_vendor
     except Exception as e:
         logging.warning(f"pypdf extraction failed: {e}")
@@ -204,18 +248,14 @@ def extract_po_and_vendor_from_pdf(filepath):
                     (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
                 )
 
-                # Configure pytesseract command path if set in .env or in default Windows locations
+                # Configure pytesseract command path (checking user's AppData and standard locations)
                 tesseract_cmd = os.getenv("TESSERACT_PATH")
                 if not tesseract_cmd:
                     possible_paths = [
-                        os.path.expanduser(
-                            r"~\AppData\Local\Tesseract-OCR\tesseract.exe"
-                        ),
+                        os.path.expanduser(r"~\AppData\Local\Tesseract-OCR\tesseract.exe"),
                         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-                        os.path.expanduser(
-                            r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
-                        ),
+                        os.path.expanduser(r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"),
                     ]
                     for p in possible_paths:
                         if os.path.exists(p):
@@ -225,18 +265,19 @@ def extract_po_and_vendor_from_pdf(filepath):
                     tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
                     pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
-                voucher_text = pytesseract.image_to_string(
-                    voucher_crop, lang="eng", config="--psm 6"
-                )
-
-                supplier_text = pytesseract.image_to_string(
-                    supplier_crop, lang="eng", config="--psm 6"
-                )
-
                 if not po:
+                    voucher_text = pytesseract.image_to_string(
+                        voucher_crop, lang="eng", config="--psm 6"
+                    )
                     po = extract_po_number(voucher_text)
+
                 if not vendor:
-                    vendor = extract_supplier_name(supplier_text)
+                    supplier_text = pytesseract.image_to_string(
+                        supplier_crop, lang="eng", config="--psm 6"
+                    )
+                    ocr_vendor = extract_supplier_name(supplier_text)
+                    if ocr_vendor and is_valid_printable_text(ocr_vendor):
+                        vendor = ocr_vendor
 
                 del img
                 del voucher_crop
@@ -591,6 +632,18 @@ def create(user_id, user_role):
         )
 
     try:
+        # Validate Payment Timeline total against Total PO Amount
+        payment_timeline_data = data.get("payment_timeline") or data.get("payment_timelines") or []
+        if payment_timeline_data and total_amount > 0:
+            total_payment_scheduled = sum(float(item.get("amount") or 0) for item in payment_timeline_data)
+            if round(total_payment_scheduled, 2) > round(total_amount, 2) + 0.01:
+                return APIResponse.respond(
+                    {
+                        "message": f"Total scheduled payment (₹{total_payment_scheduled:,.2f}) cannot exceed the total PO amount (₹{total_amount:,.2f})."
+                    },
+                    400,
+                )
+
         # Getting owner name
         mremail = User.get_by_id(user_id).email
         mrowner = mremail.split("@")[0].split(".")[0]
@@ -598,6 +651,14 @@ def create(user_id, user_role):
         apply_quality_return_terms = data.get("apply_quality_return_terms")
         if apply_quality_return_terms is None:
             apply_quality_return_terms = data.get("has_quality_return_terms", False)
+
+        # Extract Logistic Details
+        logistic_data = data.get("logistic_details") or {}
+        logistic_cost_bearer_raw = (logistic_data.get("logistic_cost_bearer") or "").upper()
+        logistic_cost_bearer = logistic_cost_bearer_raw if logistic_cost_bearer_raw in ["VENDOR", "COMPANY", "SPLIT"] else None
+        logistic_vendor_pct = logistic_data.get("logistic_vendor_percentage")
+        logistic_company_pct = logistic_data.get("logistic_company_percentage")
+        logistic_mode = logistic_data.get("logistic_mode_of_transport")
 
         # Adding entry to MR Table
         mr = MR(
@@ -619,6 +680,10 @@ def create(user_id, user_role):
             mr_review_by=user_id,
             mr_review_date=get_ist_now_datetime(),
             grn=grn,
+            logistic_cost_bearer=logistic_cost_bearer,
+            logistic_vendor_percentage=float(logistic_vendor_pct) if logistic_vendor_pct is not None else None,
+            logistic_company_percentage=float(logistic_company_pct) if logistic_company_pct is not None else None,
+            logistic_mode_of_transport=logistic_mode,
         )
         db.session.add(mr)
         db.session.flush()
@@ -644,27 +709,12 @@ def create(user_id, user_role):
                 transport_cost_responsibility=resp_enum,
                 vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
                 company_transport_percentage=terms_data.get("company_transport_percentage"),
+                mode_of_transportation=terms_data.get("mode_of_transportation") or data.get("mode_of_transportation"),
                 status="Pending",
                 approval_token=token,
                 token_expires_at=expires_at,
             )
             db.session.add(q_terms)
-
-            # Send WhatsApp approval link notification to vendor
-            frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-            approval_link = f"{frontend_base}/vendor-terms/{token}"
-            vendor_user = User.get_by_id(vendor_code_db.id)
-            if vendor_user and vendor_user.phone_number:
-                print(f"[QualityTermsWA] Triggering WA send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                send_quality_terms_approval_link(
-                    vendor_name=vendor_user.name,
-                    phone_number=vendor_user.phone_number,
-                    approval_link=approval_link,
-                    mrid=mrid,
-                    po_number=data.get("po_number"),
-                )
-            else:
-                print(f"[QualityTermsWA] SKIPPED for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
 
         # Adding entry to Amount Bifurcation Table
         amount_bifurcation_data = data["amount_bifurcation"]
@@ -673,6 +723,39 @@ def create(user_id, user_role):
                 mrid=mrid, amount=item["amount"], month=item["amount_month"]
             )
             db.session.add(amount_bifurcation)
+
+        # Adding entry to Delivery Timeline Table
+        delivery_timeline_data = data.get("delivery_timeline") or []
+        for idx, item in enumerate(delivery_timeline_data):
+            tl_sku = item.get("sku")
+            tl_skuid = sku_lookup_map.get(tl_sku) or item.get("skuid")
+            if not tl_skuid and tl_sku:
+                prod = Product.query.filter_by(sku=tl_sku).first()
+                if prod:
+                    tl_skuid = prod.id
+            if tl_skuid and item.get("delivery_date") and item.get("quantity") is not None:
+                db.session.add(
+                    MRDeliveryTimeline(
+                        mrid=mrid,
+                        skuid=tl_skuid,
+                        delivery_label=item.get("delivery_label") or f"Delivery {idx + 1}",
+                        delivery_date=item.get("delivery_date"),
+                        quantity=float(item.get("quantity") or 0),
+                    )
+                )
+
+        # Adding entry to Payment Timeline Table
+        payment_timeline_data = data.get("payment_timeline") or data.get("payment_timelines") or []
+        for idx, item in enumerate(payment_timeline_data):
+            if item.get("payment_date") and item.get("amount") is not None:
+                db.session.add(
+                    MRPaymentTimeline(
+                        mrid=mrid,
+                        payment_label=item.get("payment_label") or f"Payment {idx + 1}",
+                        payment_date=item.get("payment_date"),
+                        amount=float(item.get("amount") or 0),
+                    )
+                )
 
         # Prepare email data while processing SKU Bifurcation
         email_sku_data = {
@@ -1053,6 +1136,36 @@ def edit(user_id, user_role):
     data["location"] = location_db.id
 
     terms_data = data.pop("quality_return_terms", None)
+    delivery_timeline_data = data.pop("delivery_timeline", None)
+    if "delivery_timelines" in data:
+        if delivery_timeline_data is None:
+            delivery_timeline_data = data.pop("delivery_timelines")
+        else:
+            data.pop("delivery_timelines")
+
+    payment_timeline_data = data.pop("payment_timeline", None)
+    if "payment_timelines" in data:
+        if payment_timeline_data is None:
+            payment_timeline_data = data.pop("payment_timelines")
+        else:
+            data.pop("payment_timelines")
+
+    # Extract and flatten logistic_details into top-level MR columns
+    logistic_data = data.pop("logistic_details", None)
+    if logistic_data:
+        lcb_raw = (logistic_data.get("logistic_cost_bearer") or "").upper()
+        if lcb_raw in ["VENDOR", "COMPANY", "SPLIT"]:
+            data["logistic_cost_bearer"] = lcb_raw
+        lvp = logistic_data.get("logistic_vendor_percentage")
+        lcp = logistic_data.get("logistic_company_percentage")
+        lmt = logistic_data.get("logistic_mode_of_transport")
+        if lvp is not None:
+            data["logistic_vendor_percentage"] = float(lvp)
+        if lcp is not None:
+            data["logistic_company_percentage"] = float(lcp)
+        if lmt is not None:
+            data["logistic_mode_of_transport"] = lmt
+
     apply_quality_terms = data.get("apply_quality_return_terms")
     if apply_quality_terms is None and "has_quality_return_terms" in data:
         apply_quality_terms = data.get("has_quality_return_terms")
@@ -1066,6 +1179,51 @@ def edit(user_id, user_role):
     try:
         mr_update = update(MR).where(MR.id == mrid).values(data)
         db.session.execute(mr_update)
+
+        if delivery_timeline_data is not None:
+            MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete()
+            for idx, item in enumerate(delivery_timeline_data):
+                tl_sku = item.get("sku")
+                tl_skuid = item.get("skuid")
+                if not tl_skuid and tl_sku:
+                    prod = Product.query.filter_by(sku=tl_sku).first()
+                    if prod:
+                        tl_skuid = prod.id
+                if tl_skuid and item.get("delivery_date") and item.get("quantity") is not None:
+                    db.session.add(
+                        MRDeliveryTimeline(
+                            mrid=mrid,
+                            skuid=tl_skuid,
+                            delivery_label=item.get("delivery_label") or f"Delivery {idx + 1}",
+                            delivery_date=item.get("delivery_date"),
+                            quantity=float(item.get("quantity") or 0),
+                        )
+                    )
+
+        if payment_timeline_data is not None:
+            # Validate Payment Timeline total against Total PO Amount
+            target_total = mr.total_amount
+            if payment_timeline_data and target_total and float(target_total) > 0:
+                total_payment_scheduled = sum(float(item.get("amount") or 0) for item in payment_timeline_data)
+                if round(total_payment_scheduled, 2) > round(float(target_total), 2) + 0.01:
+                    return APIResponse.respond(
+                        {
+                            "message": f"Total scheduled payment (₹{total_payment_scheduled:,.2f}) cannot exceed the total PO amount (₹{float(target_total):,.2f})."
+                        },
+                        400,
+                    )
+
+            MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete()
+            for idx, item in enumerate(payment_timeline_data):
+                if item.get("payment_date") and item.get("amount") is not None:
+                    db.session.add(
+                        MRPaymentTimeline(
+                            mrid=mrid,
+                            payment_label=item.get("payment_label") or f"Payment {idx + 1}",
+                            payment_date=item.get("payment_date"),
+                            amount=float(item.get("amount") or 0),
+                        )
+                    )
 
         if apply_quality_terms:
             if terms_data is None:
@@ -1086,29 +1244,13 @@ def edit(user_id, user_role):
                     existing_terms.transport_cost_responsibility = resp_enum
                 existing_terms.vendor_transport_percentage = terms_data.get("vendor_transport_percentage", existing_terms.vendor_transport_percentage)
                 existing_terms.company_transport_percentage = terms_data.get("company_transport_percentage", existing_terms.company_transport_percentage)
+                existing_terms.mode_of_transportation = terms_data.get("mode_of_transportation", getattr(existing_terms, "mode_of_transportation", None))
 
                 if not existing_terms.approval_token or renew_requested:
                     new_token = secrets.token_urlsafe(32)
                     existing_terms.approval_token = new_token
                     existing_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
                     existing_terms.status = "Pending"
-                    
-                    frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-                    approval_link = f"{frontend_base}/vendor-terms/{new_token}"
-                    mr_obj = MR.get_by_id(mrid)
-                    if mr_obj:
-                        vendor_user = User.get_by_id(mr_obj.vendor_code)
-                        if vendor_user and vendor_user.phone_number:
-                            print(f"[QualityTermsWA] Triggering WA re-send for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                            send_quality_terms_approval_link(
-                                vendor_name=vendor_user.name,
-                                phone_number=vendor_user.phone_number,
-                                approval_link=approval_link,
-                                mrid=mrid,
-                                po_number=mr_obj.po_number,
-                            )
-                        else:
-                            print(f"[QualityTermsWA] SKIPPED re-send for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
             else:
                 token = secrets.token_urlsafe(32)
                 expires_at = get_ist_now_datetime() + timedelta(days=7)
@@ -1121,28 +1263,12 @@ def edit(user_id, user_role):
                     transport_cost_responsibility=resp_enum,
                     vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
                     company_transport_percentage=terms_data.get("company_transport_percentage"),
+                    mode_of_transportation=terms_data.get("mode_of_transportation"),
                     status="Pending",
                     approval_token=token,
                     token_expires_at=expires_at,
                 )
                 db.session.add(q_terms)
-                
-                frontend_base = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-                approval_link = f"{frontend_base}/vendor-terms/{token}"
-                mr_obj = MR.get_by_id(mrid)
-                if mr_obj:
-                    vendor_user = User.get_by_id(mr_obj.vendor_code)
-                    if vendor_user and vendor_user.phone_number:
-                        print(f"[QualityTermsWA] Triggering WA send (new terms) for MR {mrid} → vendor: {vendor_user.name}, phone: {vendor_user.phone_number}")
-                        send_quality_terms_approval_link(
-                            vendor_name=vendor_user.name,
-                            phone_number=vendor_user.phone_number,
-                            approval_link=approval_link,
-                            mrid=mrid,
-                            po_number=mr_obj.po_number,
-                        )
-                    else:
-                        print(f"[QualityTermsWA] SKIPPED (new terms) for MR {mrid} — vendor_user={vendor_user}, phone={getattr(vendor_user, 'phone_number', 'N/A')}")
         else:
             QualityReturnTerms.query.filter(QualityReturnTerms.mrid == mrid).delete()
 
@@ -1633,11 +1759,14 @@ def po_upload(user_id, user_role, mrid):
     # Material Out Challan is no longer required for Job Work MRs.
     # The material-issue annex is appended to the PO PDF automatically from the JobWorkPlan.
 
-    # Get vendor data safely to use for WhatsApp and email
-    vendor_data = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
-    vendor_name = vendor_data.name if (vendor_data and vendor_data.name) else f"Vendor #{mr.vendor_code}"
-    vendor_phone_number = str(vendor_data.phone_number).strip() if (vendor_data and vendor_data.phone_number) else None
-    vendor_email = vendor_data.email if (vendor_data and vendor_data.email) else None
+    # Get vendor data to use for WhatsApp and email
+    vendor_data = User.get_by_id(mr.vendor_code)
+    vendor_name = vendor_data.name if vendor_data else "Vendor"
+    vendor_phone_number = (
+        str(vendor_data.phone_number).strip()
+        if (vendor_data and vendor_data.phone_number)
+        else None
+    )
 
     po_number = mr.po_number.replace("/", "_") or "NA"
     descriptive_filename = f"{po_number}.pdf"
@@ -1708,7 +1837,7 @@ def po_upload(user_id, user_role, mrid):
             pass  # continue to upload immediately
 
         # -------------------------
-        # 4. Confident + complete mismatch → HARD BLOCK (with Force Submit for role 1, 7)
+        # 4. Confident + complete mismatch → HARD BLOCK (Dev / Admin role override allowed)
         # -------------------------
         if (
             confidence
@@ -1716,37 +1845,23 @@ def po_upload(user_id, user_role, mrid):
             and not partial_vendor_match
         ):
             if not force_submit:
-                errors = []
-                if not po_match:
-                    errors.append(
-                        {
-                            "field": "po_number",
-                            "expected": mr.po_number,
-                            "found": pdf_po,
-                            "source": "Voucher No in PDF",
-                        }
-                    )
-                if not vendor_match and not partial_vendor_match:
-                    errors.append(
-                        {
-                            "field": "vendor_name",
-                            "expected": vendor_name,
-                            "found": pdf_vendor,
-                            "source": "Supplier (Bill from) in PDF",
-                        }
-                    )
-
                 return APIResponse.respond(
                     {
                         "status": "blocked",
                         "message": "PO validation failed. Uploaded PO does not match MR.",
-                        "errors": errors if errors else [
+                        "errors": [
+                            {
+                                "field": "po_number",
+                                "expected": mr.po_number,
+                                "found": pdf_po,
+                                "source": "Voucher No in PDF",
+                            },
                             {
                                 "field": "vendor_name",
                                 "expected": vendor_name,
                                 "found": pdf_vendor,
                                 "source": "Supplier (Bill from) in PDF",
-                            }
+                            },
                         ],
                         "can_force_submit": user_role in [1, 7],
                     },
@@ -2008,73 +2123,41 @@ def po_upload(user_id, user_role, mrid):
         challan_url = None
         # Challan no longer uploaded — challan_url stays None for all MR types.
 
-        # 3. If Quality & Return Terms are enabled for this MR, resolve approval link
-        has_quality_terms = bool(getattr(mr, "apply_quality_return_terms", False))
+        # 3. If Quality & Return Terms were set for this MR, resolve approval link
         approval_link = None
-        q_terms = None
-
-        if has_quality_terms:
-            q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
-            if not q_terms:
-                print(f"[QualityTermsWA] MR #{mrid}: apply_quality_return_terms is TRUE but no row found. Initializing...")
-                q_terms = QualityReturnTerms(
-                    mrid=mrid,
-                    return_allowed=True,
-                    replacement_allowed=True,
-                    approval_token=secrets.token_urlsafe(32),
-                    token_expires_at=get_ist_now_datetime() + timedelta(days=7),
-                    status="Pending",
-                )
-                db.session.add(q_terms)
-                db.session.commit()
-            elif not q_terms.approval_token:
-                print(f"[QualityTermsWA] MR #{mrid}: q_terms token is NULL. Generating token now...")
-                q_terms.approval_token = secrets.token_urlsafe(32)
+        q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
+        if q_terms:
+            # If token is missing (MR created before token generation was added), generate now
+            if not q_terms.approval_token:
+                print(f"[QualityTermsWA] MR {mrid} — q_terms exists but token is NULL. Generating token now...")
+                new_token = secrets.token_urlsafe(32)
+                q_terms.approval_token = new_token
                 q_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
                 db.session.add(q_terms)
                 db.session.commit()
+                print(f"[QualityTermsWA] MR {mrid} — Token generated and saved.")
 
             frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
 
-        # Resolve public document URL for WhatsApp:
-        # 1. Generate full authenticated Azure Blob SAS URL
+        # Resolve public SAS URL for PO PDF
         sas_po_url = get_sas_url(public_url, is_image=False) if public_url else None
-        # 2. Prefer Azure SAS URL if public HTTPS, or fallback to backend_public_url if not localhost
-        wa_document_url = None
-        if sas_po_url and "127.0.0.1" not in sas_po_url and "localhost" not in sas_po_url:
-            wa_document_url = sas_po_url
-        elif "127.0.0.1" not in request.url_root and "localhost" not in request.url_root:
-            wa_document_url = backend_public_url
-        else:
-            # Localhost dev fallback: pass whatever URL is available
-            wa_document_url = sas_po_url or backend_public_url
 
-        owner_user = User.get_by_id(mr.owner) if mr.owner else None
-        owner_email = owner_user.email if (owner_user and owner_user.email) else None
-
-        print("\n" + "=" * 65)
-        print(f"[PO Upload Debug] MR ID: {mrid} | PO Number: {mr.po_number}")
-        print(f"[PO Upload Debug] Vendor: '{vendor_name}' (ID: {mr.vendor_code})")
-        print(f"[PO Upload Debug] Vendor Phone: '{vendor_phone_number}' | Email: '{vendor_email}'")
-        print(f"[PO Upload Debug] Quality & Return Terms: {has_quality_terms}")
-        print(f"[PO Upload Debug] WhatsApp Document URL: {wa_document_url}")
-        if approval_link:
-            print(f"[PO Upload Debug] Approval Link: {approval_link}")
-        print("-" * 65)
-
+        # 3. Send email:
+        #    If terms flow: send terms link only (no PO attachment; PO + terms sent after vendor accepts).
+        #    If standard flow: attach PO PDF directly.
         email_args = {
             "mrid": mrid,
             "po_number": mr.po_number,
-            "mremail": owner_email,
+            "mremail": User.get_by_id(mr.owner).email,
             "vendor_code": vendor_name,
-            "public_url": sas_po_url,
+            "public_url": None if q_terms else sas_po_url,
             "challan_url": (
                 get_sas_url(challan_url, is_image=False) if challan_url else None
             ),
             "is_job_work": (mr.type == job_work_type.id),
-            "vendor_email": vendor_email,
-            "po_filepath": po_filepath,
+            "vendor_email": vendor_data.email,
+            "po_filepath": None if q_terms else po_filepath,
             "challan_path": challan_path,
             "quality_terms_link": approval_link,
         }
@@ -2084,16 +2167,10 @@ def po_upload(user_id, user_role, mrid):
             kwargs=email_args,
         ).start()
 
-        # 4. Send the WA PO document message
-        po_release_sms(
-            name=vendor_name,
-            phone_number=vendor_phone_number,
-            public_url=wa_document_url,
-            mrid=mrid,
-        )
-
-        # 5. Send Quality & Return Terms approval link on WhatsApp (ONLY if has_quality_terms is True)
-        if has_quality_terms and approval_link:
+        # 4. Send WhatsApp notification
+        if q_terms and approval_link:
+            print(f"[QualityTermsWA] Sending terms link for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            print(f"[QualityTermsWA] Approval link: {approval_link}")
             send_quality_terms_approval_link(
                 vendor_name=vendor_name,
                 phone_number=vendor_phone_number,
@@ -2102,11 +2179,17 @@ def po_upload(user_id, user_role, mrid):
                 po_number=mr.po_number,
             )
         else:
-            print(f"[QualityTerms WA] ⏭️ Skipping Quality Terms WhatsApp (apply_quality_return_terms={has_quality_terms})")
-
-        print("=" * 65 + "\n")
+            # Standard flow (no terms): Send the PO document message directly
+            print(f"[PO Release WA] Sending PO document for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            po_release_sms(
+                name=vendor_name,
+                phone_number=vendor_phone_number,
+                public_url=sas_po_url or public_url,
+                mrid=mrid,
+            )
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
+
 
     except Exception as e:
         # If any error occurs in the 'try' block, roll back the database changes
@@ -2555,6 +2638,12 @@ def delete(user_id, user_role, mrid):
         for item in amount_bifurcation:
             db.session.delete(item)
 
+        # Delete Delivery Timeline
+        MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete()
+
+        # Delete Payment Timeline
+        MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete()
+
         # Delete SKU Bifurcation
         sku_bifurcation = SkuBifurcation.get_by_mrid(mrid)
         for item in sku_bifurcation:
@@ -2757,12 +2846,16 @@ def get_vendor_terms_by_token(token):
         # Step 5: Fetch SKUs
         print(f"[VendorTermsGET] Step 5: Fetching SKU bifurcations for mrid={mr.id}...")
         from core.models.procurement.sku_bifurcation import SkuBifurcation
+        from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+        from core.models.procurement.payment import POAdvance
+        from core.models.procurement.amount_bifurcation import AmountBifurcation
         from core.models.product.product import Product
         from core.libs.azure_blob import get_sas_url
 
         sku_bifurcations = SkuBifurcation.get_by_mrid(mr.id)
         print(f"[VendorTermsGET] Step 5 result: {len(sku_bifurcations) if sku_bifurcations else 0} SKU bifurcations found")
         skus_data = []
+        prod_map = {}
 
         if sku_bifurcations:
             skuid_list = [sku.skuid for sku in sku_bifurcations]
@@ -2778,27 +2871,153 @@ def get_vendor_terms_by_token(token):
                 ) if prod else None
                 sas_image = get_sas_url(raw_image, is_image=True) if raw_image else None
 
+                rate_val = float(sb.rate) if sb.rate is not None else 0.0
+                qty_val = float(sb.qty) if sb.qty is not None else 0.0
+                tax_val = float(sb.tax) if sb.tax is not None else 0.0
+
+                amount_before_tax = round(rate_val * qty_val, 2)
+                amount_after_tax = round(amount_before_tax * (1 + (tax_val / 100.0)), 2)
+
+                uom_val = (
+                    getattr(prod, "unit_of_measure", None)
+                    or getattr(prod, "uom", None)
+                    or "Units"
+                ) if prod else "Units"
+
                 skus_data.append(
                     {
                         "skuid": sb.skuid,
                         "sku": prod.sku if prod else f"SKU-{sb.skuid}",
                         "name": getattr(prod, "name", None) or (prod.sku if prod else f"Product {sb.skuid}"),
-                        "qty": sb.qty,
-                        "uom": getattr(prod, "uom", None) or "Units",
+                        "qty": qty_val,
+                        "rate": rate_val,
+                        "tax": tax_val,
+                        "uom": uom_val,
+                        "amount_before_tax": amount_before_tax,
+                        "amount_after_tax": amount_after_tax,
                         "image_url": sas_image,
                     }
                 )
         print(f"[VendorTermsGET] Step 5 complete: {len(skus_data)} SKUs built")
 
+        # Step 5c: Fetch Delivery Timelines / Delivery Date
+        timelines = MRDeliveryTimeline.get_by_mrid(mr.id)
+        delivery_timelines_data = []
+        delivery_date_display = None
+
+        if timelines and len(timelines) > 0:
+            for tl in timelines:
+                tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
+                delivery_timelines_data.append(
+                    {
+                        "id": tl.id,
+                        "delivery_label": tl.delivery_label or "Delivery",
+                        "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
+                        "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
+                        "skuid": tl.skuid,
+                        "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
+                    }
+                )
+            valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
+            if valid_dates:
+                min_date = min(valid_dates)
+                max_date = max(valid_dates)
+                if min_date == max_date:
+                    delivery_date_display = min_date.strftime("%b %d, %Y")
+                else:
+                    delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')} ({len(timelines)} deliveries)"
+
+        if not delivery_date_display:
+            if getattr(mr, "po_due_date", None):
+                delivery_date_display = mr.po_due_date.strftime("%b %d, %Y")
+            elif getattr(mr, "revised_po_due_date", None):
+                delivery_date_display = mr.revised_po_due_date.strftime("%b %d, %Y")
+            else:
+                delivery_date_display = "To be scheduled"
+
+        # Step 5d: Payment details (MR Payment Timeline, PO Advances & Amount Bifurcations)
+        from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+        from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
+
+        payment_timelines = MRPaymentTimeline.get_by_mrid(mr.id) or []
+        payment_timelines_data = [
+            {
+                "id": pt.id,
+                "payment_label": pt.payment_label or "Payment",
+                "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
+                "amount": float(pt.amount) if pt.amount is not None else 0.0,
+            }
+            for pt in payment_timelines
+        ]
+
+        extra_charges = ExtraChargesBifurcation.get_by_mrid(mr.id) or []
+        extra_charges_data = [
+            {
+                "id": ec.id,
+                "remarks": ec.remarks or "Extra Charge",
+                "amount": float(ec.amount) if ec.amount is not None else 0.0,
+                "tax": float(ec.tax) if ec.tax is not None else 0.0,
+                "amount_after_tax": round(float(ec.amount) * (1 + (float(ec.tax) / 100.0)), 2),
+            }
+            for ec in extra_charges
+        ]
+
+        advances = POAdvance.query.filter_by(mr_id=mr.id).all() if hasattr(POAdvance, "mr_id") else []
+        advances_data = [
+            {
+                "id": adv.id,
+                "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
+                "value": float(adv.value) if adv.value is not None else 0.0,
+                "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
+                "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+            }
+            for adv in advances
+        ]
+
+        amount_bifs = AmountBifurcation.get_by_mrid(mr.id) or []
+        amount_bifs_data = [
+            {
+                "id": ab.id,
+                "amount": float(ab.amount) if ab.amount is not None else 0.0,
+                "month": ab.month.strftime("%b %Y") if ab.month else None,
+            }
+            for ab in amount_bifs
+        ]
+
         # Step 6: Build response
         print(f"[VendorTermsGET] Step 6: Building response dict...")
         print(f"[VendorTermsGET]   transport_cost_responsibility={q_terms.transport_cost_responsibility!r}")
+
+        logistic_mode = getattr(mr, "logistic_mode_of_transport", None) or getattr(q_terms, "mode_of_transportation", None)
+        logistic_cost_bearer = getattr(mr, "logistic_cost_bearer", None) or (
+            q_terms.transport_cost_responsibility.value
+            if hasattr(q_terms.transport_cost_responsibility, "value")
+            else str(q_terms.transport_cost_responsibility or "")
+        )
+        logistic_vendor_pct = getattr(mr, "logistic_vendor_percentage", None) if getattr(mr, "logistic_vendor_percentage", None) is not None else q_terms.vendor_transport_percentage
+        logistic_company_pct = getattr(mr, "logistic_company_percentage", None) if getattr(mr, "logistic_company_percentage", None) is not None else q_terms.company_transport_percentage
+
         resp_data = {
             "mrid": mr.id,
             "po_number": mr.po_number or f"PO-REQ #{mr.id}",
             "vendor_name": vendor_name,
             "vendor_code": mr.vendor_code,
             "date_issued": mr.date.strftime("%b %d, %Y") if mr.date else None,
+            "delivery_date": delivery_date_display,
+            "delivery_timelines": delivery_timelines_data,
+            "payment_timelines": payment_timelines_data,
+            "extra_charges": extra_charges_data,
+            "logistic_details": {
+                "logistic_mode_of_transport": logistic_mode,
+                "logistic_cost_bearer": logistic_cost_bearer,
+                "logistic_vendor_percentage": float(logistic_vendor_pct) if logistic_vendor_pct is not None else None,
+                "logistic_company_percentage": float(logistic_company_pct) if logistic_company_pct is not None else None,
+            },
+            "total_amount": float(mr.total_amount) if mr.total_amount is not None else 0.0,
+            "payment_terms": mr.payment_terms or "Standard",
+            "advances": advances_data,
+            "has_advance": len(advances_data) > 0,
+            "amount_bifurcations": amount_bifs_data,
             "status": q_terms.status or "Pending",
             "return_allowed": q_terms.return_allowed,
             "replacement_allowed": q_terms.replacement_allowed,
@@ -2823,6 +3042,7 @@ def get_vendor_terms_by_token(token):
                 if q_terms.company_transport_percentage is not None
                 else None
             ),
+            "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None),
             "vendor_response_at": (
                 q_terms.vendor_response_at.strftime("%b %d, %Y %I:%M %p")
                 if q_terms.vendor_response_at
@@ -2891,6 +3111,267 @@ def respond_vendor_terms_by_token(token):
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{q_terms.mrid}")
+
+        # ── If vendor ACCEPTED — kick off the PDF merge & delivery pipeline ────
+        if action == "ACCEPT":
+            mrid_for_bg = q_terms.mrid
+
+            def _accepted_terms_pipeline(mrid_bg):
+                """
+                Background: generate terms PNG(s) → merge with PO PDF →
+                upload to Azure → save path → send via WhatsApp & email.
+                """
+                temp_files = []
+                try:
+                    with app.app_context():
+                        from core.models.procurement.mr import MR
+                        from core.models.procurement.quality_return_terms import QualityReturnTerms
+                        from core.models.procurement.sku_bifurcation import SkuBifurcation
+                        from core.models.product.product import Product
+                        from core.models.user.user import User
+                        from core.libs.azure_blob import upload_file, get_sas_url as az_sas
+                        from sqlalchemy import update as sa_update
+
+                        mr_bg = MR.get_by_id(mrid_bg)
+                        if not mr_bg:
+                            logging.error(f"[TermsAccept] MR {mrid_bg} not found in background.")
+                            return
+
+                        if not mr_bg.po_drive_id:
+                            logging.error(
+                                f"[TermsAccept] MR {mrid_bg} has no po_drive_id — cannot build merged PDF."
+                            )
+                            return
+
+                        q_terms_bg = QualityReturnTerms.get_by_mrid(mrid_bg)
+                        if not q_terms_bg:
+                            logging.error(f"[TermsAccept] No q_terms found for MR {mrid_bg}.")
+                            return
+
+                        vendor_bg = User.get_by_id(mr_bg.vendor_code)
+                        vendor_name_bg = vendor_bg.name if vendor_bg else "Vendor"
+                        vendor_phone_bg = str(vendor_bg.phone_number).strip() if vendor_bg and vendor_bg.phone_number else None
+                        vendor_email_bg = vendor_bg.email if vendor_bg else None
+                        owner_email_bg = User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
+
+                        # Build comprehensive context for the terms page
+                        from core.models.procurement.sku_bifurcation import SkuBifurcation
+                        from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+                        from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
+                        from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+                        from core.models.procurement.payment import POAdvance
+                        from core.models.product.product import Product
+
+                        skus_data_bg = []
+                        prod_map = {}
+                        try:
+                            sku_bifs = SkuBifurcation.get_by_mrid(mrid_bg)
+                            if sku_bifs:
+                                sku_ids = [s.skuid for s in sku_bifs]
+                                products = Product.query.filter(Product.id.in_(sku_ids)).all()
+                                prod_map = {p.id: p for p in products}
+                                for sb in sku_bifs:
+                                    prod = prod_map.get(sb.skuid)
+                                    rate_val = float(sb.rate) if sb.rate is not None else 0.0
+                                    qty_val = float(sb.qty) if sb.qty is not None else 0.0
+                                    tax_val = float(sb.tax) if sb.tax is not None else 0.0
+                                    amt_before = round(rate_val * qty_val, 2)
+                                    amt_after = round(amt_before * (1 + (tax_val / 100.0)), 2)
+                                    uom_val = (
+                                        getattr(prod, "unit_of_measure", None)
+                                        or getattr(prod, "uom", None)
+                                        or "Units"
+                                    ) if prod else "Units"
+                                    skus_data_bg.append({
+                                        "skuid": sb.skuid,
+                                        "sku": prod.sku if prod else f"SKU-{sb.skuid}",
+                                        "name": getattr(prod, "name", None) or (prod.sku if prod else f"Product {sb.skuid}"),
+                                        "qty": qty_val,
+                                        "rate": rate_val,
+                                        "tax": tax_val,
+                                        "uom": uom_val,
+                                        "amount_before_tax": amt_before,
+                                        "amount_after_tax": amt_after,
+                                    })
+                        except Exception as sku_err:
+                            logging.warning(f"[TermsAccept] SKU fetch failed for MR {mrid_bg}: {sku_err}")
+
+                        # Delivery timelines & date
+                        delivery_timelines_data = []
+                        delivery_date_display = None
+                        try:
+                            timelines = MRDeliveryTimeline.get_by_mrid(mrid_bg) or []
+                            for tl in timelines:
+                                tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
+                                delivery_timelines_data.append({
+                                    "id": tl.id,
+                                    "delivery_label": tl.delivery_label or "Delivery",
+                                    "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
+                                    "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
+                                    "skuid": tl.skuid,
+                                    "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
+                                })
+                            valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
+                            if valid_dates:
+                                min_date = min(valid_dates)
+                                max_date = max(valid_dates)
+                                if min_date == max_date:
+                                    delivery_date_display = min_date.strftime("%b %d, %Y")
+                                else:
+                                    delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
+                        except Exception as dt_err:
+                            logging.warning(f"[TermsAccept] Delivery timelines fetch failed for MR {mrid_bg}: {dt_err}")
+
+                        if not delivery_date_display:
+                            if getattr(mr_bg, "po_due_date", None):
+                                delivery_date_display = mr_bg.po_due_date.strftime("%b %d, %Y")
+                            elif getattr(mr_bg, "revised_po_due_date", None):
+                                delivery_date_display = mr_bg.revised_po_due_date.strftime("%b %d, %Y")
+                            else:
+                                delivery_date_display = "To be scheduled"
+
+                        # Payment timelines & Extra charges & Advances
+                        payment_timelines_data = []
+                        try:
+                            pts = MRPaymentTimeline.get_by_mrid(mrid_bg) or []
+                            payment_timelines_data = [
+                                {
+                                    "id": pt.id,
+                                    "payment_label": pt.payment_label or "Payment",
+                                    "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
+                                    "amount": float(pt.amount) if pt.amount is not None else 0.0,
+                                }
+                                for pt in pts
+                            ]
+                        except Exception as pt_err:
+                            logging.warning(f"[TermsAccept] Payment timelines fetch failed for MR {mrid_bg}: {pt_err}")
+
+                        extra_charges_data = []
+                        try:
+                            ecs = ExtraChargesBifurcation.get_by_mrid(mrid_bg) or []
+                            extra_charges_data = [
+                                {
+                                    "id": ec.id,
+                                    "remarks": ec.remarks or "Extra Charge",
+                                    "amount": float(ec.amount) if ec.amount is not None else 0.0,
+                                    "tax": float(ec.tax) if ec.tax is not None else 0.0,
+                                    "amount_after_tax": round(float(ec.amount) * (1 + (float(ec.tax) / 100.0)), 2),
+                                }
+                                for ec in ecs
+                            ]
+                        except Exception as ec_err:
+                            logging.warning(f"[TermsAccept] Extra charges fetch failed for MR {mrid_bg}: {ec_err}")
+
+                        advances_data = []
+                        try:
+                            advs = POAdvance.query.filter_by(mr_id=mrid_bg).all() if hasattr(POAdvance, "mr_id") else []
+                            advances_data = [
+                                {
+                                    "id": adv.id,
+                                    "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
+                                    "value": float(adv.value) if adv.value is not None else 0.0,
+                                    "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
+                                    "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+                                }
+                                for adv in advs
+                            ]
+                        except Exception as adv_err:
+                            logging.warning(f"[TermsAccept] Advances fetch failed for MR {mrid_bg}: {adv_err}")
+
+                        date_issued = mr_bg.date.strftime("%b %d, %Y") if getattr(mr_bg, "date", None) else None
+
+                        extra_context_bg = {
+                            "vendor_code": mr_bg.vendor_code,
+                            "date_issued": date_issued,
+                            "delivery_date": delivery_date_display,
+                            "delivery_timelines": delivery_timelines_data,
+                            "payment_timelines": payment_timelines_data,
+                            "extra_charges": extra_charges_data,
+                            "advances": advances_data,
+                            "payment_terms": mr_bg.payment_terms or "Standard",
+                            "total_amount": float(mr_bg.total_amount) if mr_bg.total_amount is not None else 0.0,
+                        }
+
+                        # 1. Generate terms PNG(s)
+                        logging.info(f"[TermsAccept] Generating terms images for MR {mrid_bg}...")
+                        image_paths = generate_terms_images(
+                            q_terms_bg, mr_bg, vendor_name_bg, skus_data_bg, **extra_context_bg
+                        )
+                        temp_files.extend(image_paths)
+
+                        # 2. Merge with original PO PDF
+                        logging.info(f"[TermsAccept] Building merged PDF for MR {mrid_bg}...")
+                        merged_pdf_path = build_accepted_terms_pdf(
+                            mr_bg.po_drive_id,
+                            image_paths,
+                            mr_bg.po_number,
+                        )
+                        temp_files.append(merged_pdf_path)
+
+                        # 3. Upload merged PDF to Azure
+                        safe_po = (mr_bg.po_number or str(mrid_bg)).replace("/", "_").replace("\\", "_")
+                        blob_name = f"mr/po_files/{safe_po}_accepted_terms.pdf"
+                        upload_file(blob_name, merged_pdf_path)
+                        logging.info(f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}")
+
+                        # 4. Save blob path to mr.accepted_terms_drive_id
+                        db.session.execute(
+                            sa_update(MR)
+                            .where(MR.id == mrid_bg)
+                            .values(accepted_terms_drive_id=blob_name)
+                        )
+                        db.session.commit()
+                        cache.delete(f"mr_{mrid_bg}")
+                        logging.info(f"[TermsAccept] Saved accepted_terms_drive_id for MR {mrid_bg}")
+
+                        # 5. Generate public SAS URL for WhatsApp
+                        public_sas = az_sas(blob_name, expiry_hours=24 * 365)  # 1-year URL
+
+                        # 6. Send merged PDF via WhatsApp
+                        if vendor_phone_bg:
+                            send_accepted_terms_pdf(
+                                name=vendor_name_bg,
+                                phone_number=vendor_phone_bg,
+                                public_url=public_sas,
+                                mrid=mrid_bg,
+                                filename=f"{safe_po}_accepted_terms.pdf",
+                            )
+                        else:
+                            logging.warning(f"[TermsAccept] No phone for MR {mrid_bg} vendor — skipping WhatsApp.")
+
+                        # 7. Send merged PDF via Email
+                        send_accepted_terms_email(
+                            mrid=mrid_bg,
+                            po_number=mr_bg.po_number,
+                            vendor_name=vendor_name_bg,
+                            vendor_email=vendor_email_bg,
+                            mremail=owner_email_bg,
+                            merged_pdf_path=merged_pdf_path,
+                        )
+
+                except Exception as bg_err:
+                    logging.error(
+                        f"[TermsAccept] Background pipeline failed for MR {mrid_for_bg}: {bg_err}",
+                        exc_info=True,
+                    )
+                    try:
+                        db.session.rollback()
+                    except Exception:
+                        pass
+                finally:
+                    # Clean up all temp PNG/PDF files
+                    for fpath in temp_files:
+                        try:
+                            if fpath and os.path.exists(fpath):
+                                os.remove(fpath)
+                        except OSError:
+                            pass
+
+            threading.Thread(
+                target=_accepted_terms_pipeline,
+                args=(mrid_for_bg,),
+                daemon=True,
+            ).start()
 
         return APIResponse.respond(
             {

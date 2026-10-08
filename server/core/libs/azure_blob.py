@@ -217,7 +217,36 @@ def delete_folder(prefix):
         container_client.delete_blob(blob.name)
         deleted_count += 1
 
-    return deleted_count
+def download_blob_bytes(blob_name):
+    """
+    Downloads blob bytes directly from Azure Blob Storage using SDK.
+    Extracts the relative blob name if a full URL or SAS URL is passed.
+    """
+    if not blob_name:
+        raise ValueError("blob_name is required for download.")
+
+    name = blob_name.strip()
+    prod_prefix = "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/"
+    base_url = os.getenv("AZURE_BLOB_BASE_URL")
+    active_prefix = (
+        (base_url if base_url.endswith("/") else base_url + "/")
+        if base_url
+        else f"https://{ACCOUNT_NAME}.blob.core.windows.net/{CONTAINER_NAME}/"
+    )
+
+    if name.startswith(prod_prefix):
+        name = name[len(prod_prefix):]
+    if name.startswith(active_prefix):
+        name = name[len(active_prefix):]
+    if "?" in name:
+        name = name.split("?")[0]
+    import urllib.parse
+    name = urllib.parse.unquote(name)
+
+    container_client = get_container_client()
+    blob_client = container_client.get_blob_client(name)
+    download_stream = blob_client.download_blob()
+    return download_stream.readall()
 
 
 def get_sas_url(blob_name, expiry_hours=10, is_image=False):
@@ -288,6 +317,11 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
             else:
                 guessed_type = "application/octet-stream"
 
+        filename = os.path.basename(name)
+        content_disposition = (
+            f'inline; filename="{filename}"' if filename else "inline"
+        )
+
         sas_token = generate_blob_sas(
             account_name=ACCOUNT_NAME,
             container_name=CONTAINER_NAME,
@@ -295,7 +329,7 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
             account_key=ACCOUNT_KEY,
             permission=BlobSasPermissions(read=True),
             expiry=expiry_time,
-            content_disposition="inline",
+            content_disposition=content_disposition,
             content_type=guessed_type,
         )
 

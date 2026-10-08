@@ -39,11 +39,18 @@ import { FaSpinner } from "react-icons/fa";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { InventoryInfo } from "./ui/inventory-info";
 import { User } from "@/middleware/models/User";
-import { differenceInDays } from "date-fns";
+import { differenceInDays, format, isValid, parseISO } from "date-fns";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { Product, UsersService } from "@/middleware";
 import { MrSkuBifurcationRow } from "./MrSkuBifurcationRow";
 import { TooltipProvider } from "./ui/tooltip";
+import {
+  DeliveryTimelineSection,
+  AvailableSkuInfo,
+} from "./procurement/DeliveryTimelineSection";
+import { MRDeliveryTimeline } from "@/middleware/models/procurement/MRDeliveryTimeline";
+import { PaymentTimelineSection } from "./procurement/PaymentTimelineSection";
+import { MRPaymentTimeline } from "@/middleware/models/procurement/MRPaymentTimeline";
 import {
   getClipboard,
   useClipboard,
@@ -120,10 +127,43 @@ const mrFormSchema = z
           .default("VENDOR"),
         vendor_transport_percentage: z.coerce.number().optional(),
         company_transport_percentage: z.coerce.number().optional(),
+        mode_of_transportation: z.string().optional(),
+      })
+      .optional(),
+
+    // Logistic Details (First Delivery Transportation)
+    logistic_details: z
+      .object({
+        logistic_cost_bearer: z.enum(["VENDOR", "COMPANY", "SPLIT"]).default("VENDOR"),
+        logistic_vendor_percentage: z.coerce.number().min(0).max(100).optional(),
+        logistic_company_percentage: z.coerce.number().min(0).max(100).optional(),
+        logistic_mode_of_transport: z.string().optional(),
       })
       .optional(),
 
     grn: z.boolean().optional(),
+    delivery_timeline: z
+      .array(
+        z.object({
+          id: z.number().optional(),
+          delivery_label: z.string().optional(),
+          sku: z.string().optional(),
+          delivery_date: z.string().optional(),
+          quantity: z.coerce.number().optional(),
+        }),
+      )
+      .optional(),
+
+    payment_timeline: z
+      .array(
+        z.object({
+          id: z.number().optional(),
+          payment_label: z.string().optional(),
+          payment_date: z.string().optional(),
+          amount: z.coerce.number().optional(),
+        }),
+      )
+      .optional(),
 
     sku_bifurcation: z
       .array(
@@ -408,12 +448,21 @@ export default function AddMRForm({
       transport_cost_responsibility: "VENDOR",
       vendor_transport_percentage: undefined,
       company_transport_percentage: undefined,
+      mode_of_transportation: "Road",
+    },
+    logistic_details: {
+      logistic_cost_bearer: "VENDOR",
+      logistic_vendor_percentage: undefined,
+      logistic_company_percentage: undefined,
+      logistic_mode_of_transport: "Road",
     },
     is_advance: "",
     advance_bifurcation: [defaultAdvanceItem],
     sku_bifurcation: [defaultSkuItem],
     extra_charges_bifurcation: [defaultExtraChargeItem],
     amount_bifurcation: [defaultAmountBifurcationItem],
+    delivery_timeline: [],
+    payment_timeline: [],
     total_amount: 0,
     type: "",
     department: "",
@@ -478,9 +527,205 @@ export default function AddMRForm({
     name: "advance_bifurcation",
   });
 
+  // Sku Lookup for fast access
+  const skuLookup = useMemo(
+    () =>
+      allSkus.reduce((acc: Record<string, any>, sku: any) => {
+        acc[sku.sku] = sku;
+        return acc;
+      }, {}),
+    [allSkus],
+  );
+
+  // Memoized available SKUs for Delivery Timeline from sku_bifurcation
+  const watchedSkuBifurcation = form.watch("sku_bifurcation") || [];
+  const availableSkus: AvailableSkuInfo[] = useMemo(() => {
+    return watchedSkuBifurcation
+      .filter((item) => !!item && !!item.sku)
+      .map((item) => ({
+        sku: item.sku,
+        name: skuLookup[item.sku]?.name || "",
+        totalQty: Number(item.qty) || 0,
+        skuid: skuLookup[item.sku]?.id,
+      }));
+  }, [watchedSkuBifurcation, skuLookup]);
+
+  // Auto-sync initial delivery timeline when SKUs are added
+  useEffect(() => {
+    const currentTimeline = form.getValues("delivery_timeline") || [];
+    const validSkus = availableSkus.filter((s) => s.sku);
+    if (validSkus.length === 0) return;
+
+    let updated = false;
+    const newTimeline = [...currentTimeline];
+
+    validSkus.forEach((skuInfo) => {
+      const exists = newTimeline.some((r) => r.sku === skuInfo.sku);
+      if (!exists && skuInfo.totalQty > 0) {
+        const poDate = form.getValues("po_due_date");
+        const defaultDateStr = poDate
+          ? convertDBDateFormat(poDate)
+          : format(new Date(), "yyyy-MM-dd");
+        newTimeline.push({
+          delivery_label: `Delivery 1`,
+          sku: skuInfo.sku,
+          delivery_date: defaultDateStr,
+          quantity: skuInfo.totalQty,
+        });
+        updated = true;
+      }
+    });
+
+    if (updated) {
+      form.setValue("delivery_timeline", newTimeline, { shouldDirty: true });
+    }
+  }, [availableSkus]);
+
+  // Handler for Delivery Timeline change: auto-sync last delivery date into PO Due Date
+  const handleDeliveryTimelineChange = (newTimeline: MRDeliveryTimeline[]) => {
+    form.setValue("delivery_timeline", newTimeline, { shouldDirty: true });
+
+    const validDates = newTimeline
+      .map((t) => t.delivery_date)
+      .filter((d): d is string => !!d);
+
+    if (validDates.length > 0) {
+      const lastEntryDate = validDates[validDates.length - 1];
+      const parsedDate = parseISO(lastEntryDate);
+      if (isValid(parsedDate)) {
+        form.setValue("po_due_date", parsedDate, {
+          shouldValidate: true,
+          shouldDirty: true,
+        });
+      }
+    }
+  };
+
+  // Handler for Payment Timeline change with two-way sync to Advance Payment terms
+  const handlePaymentTimelineChange = (newTimeline: MRPaymentTimeline[]) => {
+    form.setValue("payment_timeline", newTimeline, { shouldDirty: true });
+
+    const advanceRows = newTimeline.filter((row) => row.payment_label === "Advance");
+    if (advanceRows.length > 0) {
+      form.setValue("is_advance", "true", { shouldValidate: true, shouldDirty: true });
+
+      const newAdvanceBifurcation = advanceRows.map((adv) => {
+        let advDueDate = new Date();
+        if (adv.payment_date) {
+          try {
+            const parsed = parseISO(adv.payment_date);
+            if (isValid(parsed)) advDueDate = parsed;
+          } catch {
+            // fallback
+          }
+        }
+        return {
+          unit_type: "Amount",
+          value: Number(adv.amount) || 0,
+          due_date: advDueDate,
+          calculated_amount: Number(adv.amount) || 0,
+        };
+      });
+
+      form.setValue("advance_bifurcation", newAdvanceBifurcation, {
+        shouldValidate: true,
+        shouldDirty: true,
+      });
+    } else {
+      // If no row is marked as Advance, auto-switch advance off
+      if (form.getValues("is_advance") === "true") {
+        form.setValue("is_advance", "false", { shouldValidate: true, shouldDirty: true });
+        form.setValue("advance_bifurcation", [], { shouldValidate: true, shouldDirty: true });
+      }
+    }
+  };
+
   // Submit Handler
   const router = useRouter();
   async function onSubmit(values: mrForm) {
+    // 1. Recalculate and validate fresh PO Total Amount (SKUs After Tax + Extra Charges After Tax)
+    const freshSkuTotal = (values.sku_bifurcation || []).reduce((sum, item) => {
+      const rate = Number(item.rate) || 0;
+      const qty = Number(item.qty) || 0;
+      const tax = Number(item.tax) || 0;
+      const afterTax = item.amount_after_tax !== undefined && item.amount_after_tax > 0
+        ? Number(item.amount_after_tax)
+        : Number(((rate * qty) * (1 + tax / 100)).toFixed(2));
+      return sum + afterTax;
+    }, 0);
+
+    const freshExtraChargesTotal = (values.extra_charges_bifurcation || []).reduce((sum, item) => {
+      const extra = Number(item.extra_charges) || 0;
+      const tax = Number(item.tax) || 0;
+      const afterTax = item.extra_charges_amount !== undefined && item.extra_charges_amount > 0
+        ? Number(item.extra_charges_amount)
+        : Number((extra * (1 + tax / 100)).toFixed(2));
+      return sum + afterTax;
+    }, 0);
+
+    const calculatedTotalPO = Number((freshSkuTotal + freshExtraChargesTotal).toFixed(2));
+    const totalPO = calculatedTotalPO > 0 ? calculatedTotalPO : (values.total_amount || 0);
+
+    // 2. Validate Payment Timeline vs Total PO Amount
+    const paymentTimelineItems = values.payment_timeline || [];
+    if (paymentTimelineItems.length > 0 && totalPO > 0) {
+      const totalScheduled = paymentTimelineItems.reduce(
+        (sum, item) => sum + (Number(item.amount) || 0),
+        0
+      );
+      const diff = Math.abs(Math.round(totalScheduled * 100) - Math.round(totalPO * 100)) / 100;
+      if (diff > 1) {
+        toast.error(
+          `Total scheduled payment (₹${totalScheduled.toLocaleString("en-IN")}) must match the Total PO Amount (₹${totalPO.toLocaleString("en-IN")})! Current difference: ₹${diff.toLocaleString("en-IN")}`
+        );
+        return;
+      }
+    }
+
+    // 3. Validate Delivery Timeline Quantity vs PO Total Quantity
+    const deliveryTimelineItems = values.delivery_timeline || [];
+    if (deliveryTimelineItems.length > 0) {
+      const totalPOQty = (values.sku_bifurcation || []).reduce(
+        (sum, item) => sum + (Number(item.qty) || 0),
+        0
+      );
+      const totalScheduledQty = deliveryTimelineItems.reduce(
+        (sum, item) => sum + (Number(item.quantity) || 0),
+        0
+      );
+
+      if (Math.abs(totalScheduledQty - totalPOQty) > 0.001) {
+        toast.error(
+          `Delivery schedule total quantity (${totalScheduledQty.toLocaleString()} units) must match the Total PO quantity (${totalPOQty.toLocaleString()} units)!`
+        );
+        return;
+      }
+
+      // Validate per-SKU scheduled quantities
+      const skuOrderedMap: Record<string, number> = {};
+      (values.sku_bifurcation || []).forEach((item) => {
+        if (item.sku) {
+          skuOrderedMap[item.sku] = (skuOrderedMap[item.sku] || 0) + (Number(item.qty) || 0);
+        }
+      });
+      const skuScheduledMap: Record<string, number> = {};
+      deliveryTimelineItems.forEach((item) => {
+        if (item.sku) {
+          skuScheduledMap[item.sku] = (skuScheduledMap[item.sku] || 0) + (Number(item.quantity) || 0);
+        }
+      });
+
+      for (const [sku, orderedQty] of Object.entries(skuOrderedMap)) {
+        const scheduled = skuScheduledMap[sku] || 0;
+        if (Math.abs(scheduled - orderedQty) > 0.001) {
+          toast.error(
+            `Delivery quantity for SKU "${sku}" (${scheduled} scheduled) must match ordered quantity (${orderedQty} units)!`
+          );
+          return;
+        }
+      }
+    }
+
     // Set loading true
     setSubmitting(true);
 
@@ -494,6 +739,17 @@ export default function AddMRForm({
       amount_bifurcation: values.amount_bifurcation.map((amount) => ({
         ...amount,
         amount_month: convertDBDateFormat(amount.amount_month),
+      })),
+      delivery_timeline: (values.delivery_timeline ?? []).map((tl) => ({
+        delivery_label: tl.delivery_label || undefined,
+        sku: tl.sku || undefined,
+        delivery_date: tl.delivery_date || convertDBDateFormat(values.po_due_date),
+        quantity: Number((Number(tl.quantity) || 0).toFixed(2)),
+      })),
+      payment_timeline: (values.payment_timeline ?? []).map((pt) => ({
+        payment_label: pt.payment_label || undefined,
+        payment_date: pt.payment_date || convertDBDateFormat(values.po_due_date),
+        amount: Number((Number(pt.amount) || 0).toFixed(2)),
       })),
       is_advance: values.is_advance === "true",
       advance_bifurcation:
@@ -641,15 +897,6 @@ export default function AddMRForm({
     [allSkus],
   );
 
-  // Sku Lookup for fast access
-  const skuLookup = useMemo(
-    () =>
-      allSkus.reduce((acc: Record<string, any>, sku: any) => {
-        acc[sku.sku] = sku;
-        return acc;
-      }, {}),
-    [allSkus],
-  );
 
   // Inventory Lookup for fast access
   const inventoryLookup = useMemo(
@@ -927,7 +1174,22 @@ export default function AddMRForm({
                     <FormLabel className="required">PO Due Date</FormLabel>
                     <DatePicker
                       value={field.value}
-                      onChange={field.onChange}
+                      onChange={(selectedDate) => {
+                        field.onChange(selectedDate);
+                        if (selectedDate && isValid(selectedDate)) {
+                          const dateStr = format(selectedDate, "yyyy-MM-dd");
+                          const currentTimeline = form.getValues("delivery_timeline") || [];
+                          if (currentTimeline.length > 0) {
+                            const updatedTimeline = [...currentTimeline];
+                            const lastIdx = updatedTimeline.length - 1;
+                            updatedTimeline[lastIdx] = {
+                              ...updatedTimeline[lastIdx],
+                              delivery_date: dateStr,
+                            };
+                            form.setValue("delivery_timeline", updatedTimeline, { shouldDirty: true });
+                          }
+                        }
+                      }}
                       placeholder="Select PO Due Date"
                     />
                     <FormMessage />
@@ -989,13 +1251,27 @@ export default function AddMRForm({
                       onValueChange={(val: "true" | "false") => {
                         field.onChange(val);
 
-                        // Logic to clear/add advance bifurcation based on selection
+                        // Logic to clear/add advance bifurcation and sync payment timeline
                         if (val === "false") {
                           form.setValue("advance_bifurcation", []);
+                          const currentPaymentTimeline = form.getValues("payment_timeline") || [];
+                          if (currentPaymentTimeline.some((p) => p.payment_label === "Advance")) {
+                            const updatedPT = currentPaymentTimeline.map((p) => ({
+                              ...p,
+                              payment_label: p.payment_label === "Advance" ? "Post-paid" : p.payment_label,
+                            }));
+                            form.setValue("payment_timeline", updatedPT, { shouldDirty: true });
+                          }
                         } else {
                           form.setValue("advance_bifurcation", [
                             defaultAdvanceItem,
                           ]);
+                          const currentPaymentTimeline = form.getValues("payment_timeline") || [];
+                          if (currentPaymentTimeline.length > 0 && !currentPaymentTimeline.some((p) => p.payment_label === "Advance")) {
+                            const updatedPT = [...currentPaymentTimeline];
+                            updatedPT[0] = { ...updatedPT[0], payment_label: "Advance" };
+                            form.setValue("payment_timeline", updatedPT, { shouldDirty: true });
+                          }
                         }
                       }}
                       value={field.value}
@@ -1311,11 +1587,11 @@ export default function AddMRForm({
                   />
                 </div>
 
-                {/* Replacement Conditions & Transport Cost */}
+                {/* Replacement Conditions & Transport Details */}
                 {form.watch("quality_return_terms.return_allowed") &&
                   form.watch("quality_return_terms.replacement_allowed") && (
                     <div className="space-y-4 pt-2 border-t border-gray-200 dark:border-gray-800">
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                         {/* Replacement Days Limit */}
                         <FormField
                           control={form.control}
@@ -1367,6 +1643,35 @@ export default function AddMRForm({
                           )}
                         />
 
+                        {/* Mode of Transportation */}
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.mode_of_transportation"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium">Mode of Transportation</FormLabel>
+                              <Select
+                                onValueChange={field.onChange}
+                                value={field.value || "Road"}
+                              >
+                                <FormControl>
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select Transport Mode" />
+                                  </SelectTrigger>
+                                </FormControl>
+                                <SelectContent>
+                                  <SelectItem value="Road">Road</SelectItem>
+                                  <SelectItem value="Courier">Courier</SelectItem>
+                                  <SelectItem value="Self Pickup">Self Pickup</SelectItem>
+                                  <SelectItem value="Vendor Delivery">Vendor Delivery</SelectItem>
+                                  <SelectItem value="Other">Other</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+
                         {/* Transport Cost Responsibility */}
                         <FormField
                           control={form.control}
@@ -1384,9 +1689,9 @@ export default function AddMRForm({
                                   </SelectTrigger>
                                 </FormControl>
                                 <SelectContent>
-                                  <SelectItem value="VENDOR">VENDOR</SelectItem>
-                                  <SelectItem value="COMPANY">COMPANY</SelectItem>
-                                  <SelectItem value="SPLIT">SPLIT</SelectItem>
+                                  <SelectItem value="VENDOR">Vendor (100%)</SelectItem>
+                                  <SelectItem value="COMPANY">Company (100%)</SelectItem>
+                                  <SelectItem value="SPLIT">Split / Shared %</SelectItem>
                                 </SelectContent>
                               </Select>
                               <FormMessage />
@@ -1395,60 +1700,98 @@ export default function AddMRForm({
                         />
                       </div>
 
-                      {/* SPLIT percentage options */}
-                      {form.watch("quality_return_terms.transport_cost_responsibility") === "SPLIT" && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3 bg-blue-50/50 dark:bg-blue-950/20 rounded border border-blue-200 dark:border-blue-800">
-                          <FormField
-                            control={form.control}
-                            name="quality_return_terms.vendor_transport_percentage"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel className="font-medium">Vendor Transport %</FormLabel>
-                                <FormControl>
+                      {/* Percentage breakdown for Shipping / Transport Cost */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-3 bg-blue-50/50 dark:bg-blue-950/20 rounded-lg border border-blue-200 dark:border-blue-800">
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.vendor_transport_percentage"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium text-xs">
+                                Vendor Shipping %
+                              </FormLabel>
+                              <FormControl>
+                                <div className="relative flex items-center">
                                   <Input
                                     type="number"
-                                    step="0.1"
-                                    placeholder="e.g. 50%"
+                                    min={0}
+                                    max={100}
+                                    step="1"
+                                    placeholder="e.g. 50"
                                     {...field}
                                     value={field.value ?? ""}
-                                    onChange={(e) =>
-                                      field.onChange(
-                                        e.target.value ? Number(e.target.value) : undefined
-                                      )
-                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value === "" ? undefined : Number(e.target.value);
+                                      field.onChange(val);
+                                      if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                                        form.setValue(
+                                          "quality_return_terms.company_transport_percentage",
+                                          100 - val,
+                                          { shouldDirty: true }
+                                        );
+                                      } else if (val === undefined) {
+                                        form.setValue(
+                                          "quality_return_terms.company_transport_percentage",
+                                          undefined,
+                                          { shouldDirty: true }
+                                        );
+                                      }
+                                    }}
+                                    className="pr-7 text-xs font-semibold bg-white dark:bg-slate-900"
                                   />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
+                                  <span className="absolute right-2.5 text-xs text-gray-500 pointer-events-none">%</span>
+                                </div>
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
 
-                          <FormField
-                            control={form.control}
-                            name="quality_return_terms.company_transport_percentage"
-                            render={({ field }) => (
-                              <FormItem>
-                                <FormLabel className="font-medium">Company Transport %</FormLabel>
-                                <FormControl>
+                        <FormField
+                          control={form.control}
+                          name="quality_return_terms.company_transport_percentage"
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel className="font-medium text-xs">
+                                Company Shipping %
+                              </FormLabel>
+                              <FormControl>
+                                <div className="relative flex items-center">
                                   <Input
                                     type="number"
-                                    step="0.1"
-                                    placeholder="e.g. 50%"
+                                    min={0}
+                                    max={100}
+                                    step="1"
+                                    placeholder="e.g. 50"
                                     {...field}
                                     value={field.value ?? ""}
-                                    onChange={(e) =>
-                                      field.onChange(
-                                        e.target.value ? Number(e.target.value) : undefined
-                                      )
-                                    }
+                                    onChange={(e) => {
+                                      const val = e.target.value === "" ? undefined : Number(e.target.value);
+                                      field.onChange(val);
+                                      if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                                        form.setValue(
+                                          "quality_return_terms.vendor_transport_percentage",
+                                          100 - val,
+                                          { shouldDirty: true }
+                                        );
+                                      } else if (val === undefined) {
+                                        form.setValue(
+                                          "quality_return_terms.vendor_transport_percentage",
+                                          undefined,
+                                          { shouldDirty: true }
+                                        );
+                                      }
+                                    }}
+                                    className="pr-7 text-xs font-semibold bg-white dark:bg-slate-900"
                                   />
-                                </FormControl>
-                                <FormMessage />
-                              </FormItem>
-                            )}
-                          />
-                        </div>
-                      )}
+                                  <span className="absolute right-2.5 text-xs text-gray-500 pointer-events-none">%</span>
+                                </div>
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
                     </div>
                   )}
               </div>
@@ -1574,8 +1917,177 @@ export default function AddMRForm({
                 setOpenDialogIndex={setOpenDialogIndex}
               />
             ))}
-                   {" "}
           </div>
+
+          {/* Delivery Timeline Section */}
+          <DeliveryTimelineSection
+            timeline={form.watch("delivery_timeline") || []}
+            onChange={handleDeliveryTimelineChange}
+            availableSkus={availableSkus}
+            isEditable={true}
+            defaultDate={form.watch("po_due_date")}
+          />
+
+          {/* Payment Timeline Section */}
+          <PaymentTimelineSection
+            timeline={form.watch("payment_timeline") || []}
+            onChange={handlePaymentTimelineChange}
+            isEditable={true}
+            totalPOAmount={form.watch("total_amount")}
+            defaultDate={form.watch("po_due_date")}
+          />
+
+          {/* Logistic Details Section */}
+          <div className="space-y-4 p-4 border border-gray-300 rounded-lg bg-gray-50">
+            <h3 className="text-lg font-medium">Logistic Details</h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+              {/* Mode of Transport */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_mode_of_transport"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Mode of Transport</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value || ""}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select mode" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="Road">Road</SelectItem>
+                        <SelectItem value="Rail">Rail</SelectItem>
+                        <SelectItem value="Air">Air</SelectItem>
+                        <SelectItem value="Sea">Sea</SelectItem>
+                        <SelectItem value="Courier">Courier</SelectItem>
+                        <SelectItem value="Other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Cost Bearer */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_cost_bearer"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Transport Cost Bearer</FormLabel>
+                    <Select
+                      onValueChange={(val) => {
+                        field.onChange(val);
+                        if (val === "VENDOR") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 100);
+                          form.setValue("logistic_details.logistic_company_percentage", 0);
+                        } else if (val === "COMPANY") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 0);
+                          form.setValue("logistic_details.logistic_company_percentage", 100);
+                        } else if (val === "SPLIT") {
+                          form.setValue("logistic_details.logistic_vendor_percentage", 50);
+                          form.setValue("logistic_details.logistic_company_percentage", 50);
+                        }
+                      }}
+                      value={field.value || "VENDOR"}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Who bears cost?" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="VENDOR">Vendor</SelectItem>
+                        <SelectItem value="COMPANY">Company</SelectItem>
+                        <SelectItem value="SPLIT">Split</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Vendor % */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_vendor_percentage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Vendor %</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        placeholder="e.g. 50"
+                        {...field}
+                        value={field.value !== undefined && field.value !== null ? field.value : ""}
+                        onChange={(e) => {
+                          const valStr = e.target.value;
+                          const val = valStr === "" ? undefined : Number(valStr);
+                          field.onChange(val);
+                          // auto-calculate company %
+                          if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                            form.setValue("logistic_details.logistic_company_percentage", parseFloat((100 - val).toFixed(2)));
+                            if (val === 100) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "VENDOR");
+                            } else if (val === 0) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "COMPANY");
+                            } else {
+                              form.setValue("logistic_details.logistic_cost_bearer", "SPLIT");
+                            }
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              {/* Company % */}
+              <FormField
+                control={form.control}
+                name="logistic_details.logistic_company_percentage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Company %</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step="any"
+                        placeholder="e.g. 50"
+                        {...field}
+                        value={field.value !== undefined && field.value !== null ? field.value : ""}
+                        onChange={(e) => {
+                          const valStr = e.target.value;
+                          const val = valStr === "" ? undefined : Number(valStr);
+                          field.onChange(val);
+                          // auto-calculate vendor %
+                          if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                            form.setValue("logistic_details.logistic_vendor_percentage", parseFloat((100 - val).toFixed(2)));
+                            if (val === 100) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "COMPANY");
+                            } else if (val === 0) {
+                              form.setValue("logistic_details.logistic_cost_bearer", "VENDOR");
+                            } else {
+                              form.setValue("logistic_details.logistic_cost_bearer", "SPLIT");
+                            }
+                          }
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </div>
+
           {/* Extra Charges Bifurcation Section */}
           <div className="space-y-4">
             <h3 className="text-lg font-medium">Extra Charges Bifurcation</h3>

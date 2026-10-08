@@ -181,6 +181,93 @@ def po_release_mail(
         print(f"[PO Release Email] ⚠️ Vendor email SKIPPED for MR {mrid}: No vendor_email address on record for '{vendor_code}'!")
 
 
+def send_accepted_terms_email(
+    mrid,
+    po_number,
+    vendor_name,
+    vendor_email,
+    mremail,
+    merged_pdf_path,
+):
+    """
+    Sends the merged PO + accepted-terms PDF to the vendor and internal team
+    after the vendor has accepted Quality & Return Terms.
+
+    Args:
+        mrid            : MR database id
+        po_number       : PO number string
+        vendor_name     : Vendor display name
+        vendor_email    : Vendor email address (can be None — skips vendor send)
+        mremail         : MR owner email (CC'd on internal mail)
+        merged_pdf_path : Absolute path to the merged PDF file (local)
+    """
+    mail = setup_mail()
+    safe_po = (po_number or str(mrid)).replace("/", "_")
+
+    # --- Internal notification ---
+    internal_body = f"""
+    <h2>MR {mrid} | PO {po_number} — Terms Accepted by Vendor</h2>
+    <p><b>Vendor:</b> {vendor_name}</p>
+    <p>The vendor has accepted the Quality &amp; Return Terms.
+       The merged PO + accepted-terms document is attached.</p>
+    """
+    recipients = list(filter(None, [os.getenv("MAIL_RECIPIENT")]))
+    cc_list = list(filter(None, [
+        e.strip() for e in (os.getenv("CC") or "").split(",") if e.strip()
+    ] + [mremail]))
+
+    internal_msg = Message(
+        subject=f"#MR-{mrid} | PO-{po_number} — Vendor Accepted Terms",
+        recipients=recipients,
+        cc=list(set(cc_list)),
+        html=internal_body,
+    )
+    if merged_pdf_path and os.path.exists(merged_pdf_path):
+        with open(merged_pdf_path, "rb") as f:
+            internal_msg.attach(
+                f"{safe_po}_accepted_terms.pdf", "application/pdf", f.read()
+            )
+    try:
+        mail.send(internal_msg)
+        print(f"[AcceptedTermsEmail] [SUCCESS] Internal mail sent for MR {mrid}")
+    except Exception as e:
+        print(f"[AcceptedTermsEmail] [ERROR] Internal mail failed for MR {mrid}: {e}")
+
+    # --- Vendor email ---
+    if not vendor_email:
+        print(f"[AcceptedTermsEmail] [WARN] No vendor email for MR {mrid} - skipping vendor send")
+        return
+
+    vendor_body = f"""
+    <p>Dear {vendor_name},</p>
+    <p>Thank you for accepting the Quality &amp; Return Terms for Purchase Order
+       <b>{po_number}</b>.</p>
+    <p>Please find the Purchase Order along with your accepted Quality &amp; Return Terms
+       attached to this email for your records.</p>
+    <br>
+    <p>Best Regards,</p>
+    <p><b>Hair Drama Company</b></p>
+    """
+    vendor_msg = Message(
+        subject=f"Purchase Order &amp; Accepted Terms: {po_number}",
+        recipients=[vendor_email],
+        html=vendor_body,
+    )
+    if merged_pdf_path and os.path.exists(merged_pdf_path):
+        with open(merged_pdf_path, "rb") as f:
+            vendor_msg.attach(
+                f"{safe_po}_accepted_terms.pdf", "application/pdf", f.read()
+            )
+    try:
+        mail.send(vendor_msg)
+        print(
+            f"[AcceptedTermsEmail] [SUCCESS] Vendor email sent for MR {mrid} -> {vendor_email}"
+        )
+    except Exception as e:
+        print(
+            f"[AcceptedTermsEmail] [ERROR] Vendor email failed for MR {mrid} -> {vendor_email}: {e}"
+        )
+
 
 def send_magic_link_email(email, magic_link_url):
     mail = setup_mail()
@@ -652,3 +739,41 @@ def mrsendMail(
     msg.subject = f"#MR - {mrid} - {vendorcode} - {grossTotal} - Created!!!"
     mail.send(msg)
     print(f"{mrid} - Email Sent!!!")
+
+
+def send_whatsapp_failure_alert(
+    mrid,
+    po_number,
+    action_name,
+    error_reason,
+    phone_number,
+    vendor_name,
+):
+    """
+    Sends an immediate failure alert email to admin/owner when WhatsApp sending fails.
+    """
+    try:
+        import os
+        from flask_mail import Message
+        mail = setup_mail()
+        recipient = os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")
+        subject = f"⚠️ [ALERT] WhatsApp Delivery Failed — PO {po_number or mrid} (MR #{mrid})"
+        body = f"""
+        <div style="font-family: Arial, sans-serif; padding: 20px; color: #1e293b; background-color: #f8fafc; border-radius: 8px;">
+            <h2 style="color: #dc2626; margin-top: 0;">⚠️ WhatsApp Delivery Failed</h2>
+            <p>The system failed to deliver a WhatsApp notification to the vendor.</p>
+            <table style="border-collapse: collapse; width: 100%; max-width: 550px; background-color: #ffffff; border-radius: 6px; overflow: hidden; border: 1px solid #e2e8f0;">
+                <tr style="background: #f1f5f9;"><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Action</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{action_name}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">PO Number</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{po_number or 'N/A'}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">MR ID</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{mrid}</td></tr>
+                <tr><td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-weight: bold;">Vendor</td><td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">{vendor_name} ({phone_number or 'No phone'})</td></tr>
+                <tr style="background: #fef2f2;"><td style="padding: 10px; border-bottom: 1px solid #fecaca; font-weight: bold; color: #b91c1c;">Error / Reason</td><td style="padding: 10px; border-bottom: 1px solid #fecaca; color: #b91c1c; font-weight: 600;">{error_reason}</td></tr>
+            </table>
+            <p style="color: #64748b; font-size: 12px; margin-top: 15px;">Automated error notification from Hair Drama Procurement System.</p>
+        </div>
+        """
+        msg = Message(subject=subject, recipients=[recipient], html=body)
+        mail.send(msg)
+        print(f"[AlertEmail] WhatsApp failure alert sent to {recipient} for MR {mrid} (Reason: {error_reason})")
+    except Exception as e:
+        print(f"[AlertEmail] Failed to send alert email: {e}")
