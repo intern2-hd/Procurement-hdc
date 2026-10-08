@@ -51,6 +51,7 @@ class VinculumInvoiceData(db.Model):
     ship_address = db.Column(db.Text, nullable=True)
     net_amount = db.Column(db.Float, nullable=True)
     gst_no = db.Column(db.String(50), nullable=True)
+    mrp = db.Column(db.Float, nullable=True)
 
     # -------- raw extracted data (optional but VERY useful) --------
     raw_extracted = db.Column(db.JSON, nullable=True)

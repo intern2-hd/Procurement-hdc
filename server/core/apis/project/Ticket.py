@@ -4598,6 +4598,13 @@ def cron_completion_progress_summary():
     Secured with @api_key_required (X-API-KEY header).
     """
     try:
+        req_json = request.get_json(silent=True) or {}
+        target_date_str = (
+            request.args.get("date")
+            or req_json.get("date")
+            or helpers.get_today_date()
+        )
+
         # Fetch active Bulk-Ond tickets only (not Completed / Cancelled)
         active_tickets = (
             db.session.query(Ticket)
@@ -4657,6 +4664,14 @@ def cron_completion_progress_summary():
                 product = db.session.get(Product, ts.sku_id)
                 sku_code = product.sku if product else f"SKU#{ts.sku_id}"
 
+                today_iso = target_date_str
+                today_delta = daily_map.get(today_iso, 0)
+
+                # Filter: ONLY send SKUs that had completion quantity added on target date (> 0)
+                # If no completion quantity was added (0 today), do NOT include this SKU
+                if today_delta <= 0:
+                    continue
+
                 sku_progress.append(
                     {
                         "sku": sku_code,
@@ -4696,7 +4711,7 @@ def cron_completion_progress_summary():
             )
 
         if not tickets_with_progress:
-            return {"message": "No active tickets with completion history found."}, 200
+            return {"message": f"No active tickets with completion progress added on {target_date_str}. Skipping email and WhatsApp."}, 200
 
         # Send the summary email
         recipients = [
@@ -4719,6 +4734,7 @@ def cron_completion_progress_summary():
             recipients=recipients,
             cc_recipients=cc_recipients,
             tickets_data=tickets_with_progress,
+            report_date=target_date_str,
         )
 
         # ── OpenWA: Send email screenshot to WhatsApp group ──
@@ -4731,6 +4747,7 @@ def cron_completion_progress_summary():
                     screenshot_info = helpers.save_ticket_completion_summary_screenshot(
                         tickets_data=tickets_with_progress,
                         url_root=_url_root,
+                        report_date=target_date_str,
                     )
                     image_url = (
                         screenshot_info.get("public_url")

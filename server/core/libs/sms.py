@@ -69,13 +69,39 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         phone_str = raw_digits
 
     if not phone_str or len(phone_str) != 10:
-        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')")
-        logging.warning(f"MR {mrid} - Invalid phone number for WhatsApp: {phone_number}")
+        err_msg = f"Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')"
+        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: {err_msg}")
+        logging.warning(f"MR {mrid} - {err_msg}")
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=f"MR #{mrid}",
+                action_name="PO Release WhatsApp Document",
+                error_reason=err_msg,
+                phone_number=phone_number,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
         return False
 
     if not public_url or not (str(public_url).startswith("http://") or str(public_url).startswith("https://")):
-        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: Invalid document URL (must be full http/https link): '{public_url}'")
-        logging.error(f"MR {mrid} - Invalid document URL for WhatsApp: {public_url}")
+        err_msg = f"Invalid document URL (must be full http/https link): '{public_url}'"
+        print(f"[PO Release WA] ❌ MR {mrid} → SKIPPED: {err_msg}")
+        logging.error(f"MR {mrid} - {err_msg}")
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=f"MR #{mrid}",
+                action_name="PO Release WhatsApp Document",
+                error_reason=err_msg,
+                phone_number=phone_str,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
         return False
 
     payload = {
@@ -94,12 +120,38 @@ def po_release_sms(name, phone_number, public_url, mrid, stype="normal"):
         print(f"[PO Release WA] 📤 MR {mrid} → Sending PO PDF to '{name}' at '{phone_str}'")
         print(f"[PO Release WA] 📄 Document URL: {public_url}")
         response = requests.get(api_url, params=payload, timeout=30)
-        print(f"[PO Release WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {response.text.strip()}")
-        logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code} - {response.text.strip()}")
-        return response.text
+        res_text = response.text.strip()
+        print(f"[PO Release WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {res_text}")
+        logging.info(f"{mrid} - PO Release SMS Sent: {response.status_code} - {res_text}")
+        if response.status_code != 200 or "error" in res_text.lower() or "fail" in res_text.lower():
+            try:
+                from core.libs.mr_email import send_whatsapp_failure_alert
+                send_whatsapp_failure_alert(
+                    mrid=mrid,
+                    po_number=f"MR #{mrid}",
+                    action_name="PO Release WhatsApp Document",
+                    error_reason=f"BhashSMS returned HTTP {response.status_code}: {res_text}",
+                    phone_number=phone_str,
+                    vendor_name=name,
+                )
+            except Exception:
+                pass
+        return res_text
     except requests.exceptions.RequestException as e:
         print(f"[PO Release WA] ❌ MR {mrid} → Request Error: {e}")
         logging.error(f"{mrid} - Error sending PO Release SMS: {e}")
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=f"MR #{mrid}",
+                action_name="PO Release WhatsApp Document",
+                error_reason=f"Request/Network Error: {e}",
+                phone_number=phone_str,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
         return None
 
 
@@ -254,8 +306,21 @@ def send_quality_terms_approval_link(
         phone_str = raw_digits
 
     if not phone_str or len(phone_str) != 10:
-        print(f"[QualityTerms WA] ❌ MR {mrid} → SKIPPED: Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')")
-        logging.warning(f"MR {mrid} - Invalid phone number for Quality Terms WhatsApp: {phone_number}")
+        err_msg = f"Invalid 10-digit phone number: '{phone_number}' (cleaned: '{phone_str}')"
+        print(f"[QualityTerms WA] ❌ MR {mrid} → SKIPPED: {err_msg}")
+        logging.warning(f"MR {mrid} - {err_msg}")
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=po_number,
+                action_name="Quality Terms Review Link WhatsApp",
+                error_reason=err_msg,
+                phone_number=phone_number,
+                vendor_name=vendor_name,
+            )
+        except Exception:
+            pass
         return False
 
     payload = {
@@ -263,24 +328,211 @@ def send_quality_terms_approval_link(
         "pass": password,
         "sender": sender,
         "phone": phone_str,
-        "text": "hdc_quality_return_terms",  # ← APPROVED Utility template on BhashSMS
+        "text": "hdc_terms_acceptance",  # ← APPROVED Utility template on BhashSMS
         "priority": priority,
         "stype": stype,
         "params": f"{vendor_name},{po_number},{approval_link}",
     }
 
     try:
-        print(f"[QualityTerms WA] 📤 MR {mrid} → Sending Quality & Return Terms link to '{vendor_name}' at '{phone_str}'")
-        print(f"[QualityTerms WA] 🔗 Approval Link: {approval_link}")
         response = requests.get(api_url, params=payload, timeout=30)
-        print(f"[QualityTerms WA] 📥 MR {mrid} → HTTP {response.status_code} | BhashSMS Response: {response.text.strip()}")
+        res_text = response.text.strip()
+        print(f"[QualityTermsWA] MR {mrid} -> Request URL: {response.url}")
+        print(f"[QualityTermsWA] MR {mrid} -> BhashSMS Response: {res_text}")
         logging.info(
-            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code} - {response.text.strip()}"
+            f"MR {mrid} - Quality Terms WA sent to {vendor_name} ({phone_str}): HTTP {response.status_code}"
         )
-        return response.text
+        logging.info(f"MR {mrid} - BhashSMS Response: {res_text}")
+        if response.status_code != 200 or "error" in res_text.lower() or "fail" in res_text.lower():
+            try:
+                from core.libs.mr_email import send_whatsapp_failure_alert
+                send_whatsapp_failure_alert(
+                    mrid=mrid,
+                    po_number=po_number,
+                    action_name="Quality Terms Review Link WhatsApp",
+                    error_reason=f"BhashSMS returned HTTP {response.status_code}: {res_text}",
+                    phone_number=phone_str,
+                    vendor_name=vendor_name,
+                )
+            except Exception:
+                pass
+        return res_text
     except Exception as e:
-        print(f"[QualityTerms WA] ❌ MR {mrid} → Error: {e}")
         logging.error(
             f"MR {mrid} - Error sending Quality Terms WhatsApp to {vendor_name}: {e}"
         )
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=po_number,
+                action_name="Quality Terms Review Link WhatsApp",
+                error_reason=f"Request/Network Error: {e}",
+                phone_number=phone_str,
+                vendor_name=vendor_name,
+            )
+        except Exception:
+            pass
+        return None
+
+
+def send_accepted_terms_pdf(
+    name, phone_number, public_url, mrid, filename=None, stype="normal"
+):
+    """
+    Sends the merged PO + accepted-terms PDF to the vendor via BhashSMS WhatsApp.
+
+    Template name : hdc_po_and_terms_pdf  (UTILITY — document type)
+    Header        : Document (htype=document)
+    Body suggested:
+        Hi {{1}}, your Purchase Order along with the accepted Quality & 
+        Terms is attached. Please review and proceed.Return
+        — Hair Drama Company
+    Params        : {{1}} vendor_name
+
+    Args:
+        name        : Vendor display name (used as {{1}} template param)
+        phone_number: Vendor phone (raw, any format — cleaned internally)
+        public_url  : Publicly accessible URL of the merged PDF
+        mrid        : MR id (for logging only)
+        filename    : Optional display filename for the document
+    """
+    import os
+    import urllib.parse
+
+    if not name:
+        name = "Vendor"
+
+    # Clean phone number — BhashSMS requires 10-digit Indian number without 91/0
+    raw_digits = "".join(filter(str.isdigit, str(phone_number or "")))
+    if len(raw_digits) == 12 and raw_digits.startswith("91"):
+        phone_str = raw_digits[2:]
+    elif len(raw_digits) == 11 and raw_digits.startswith("0"):
+        phone_str = raw_digits[1:]
+    else:
+        phone_str = raw_digits
+
+    if not phone_str or len(phone_str) != 10:
+        err_msg = f"Invalid phone '{phone_number}' (cleaned: '{phone_str}')"
+        print(
+            f"[AcceptedTermsWA] [ERROR] MR {mrid} -> SKIPPED: {err_msg}"
+        )
+        logging.warning(
+            f"MR {mrid} - Invalid phone number for accepted-terms WhatsApp: {phone_number}"
+        )
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=filename or f"MR #{mrid}",
+                action_name="Final Accepted Terms Combined PDF WhatsApp",
+                error_reason=err_msg,
+                phone_number=phone_number,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
+        return False
+
+    if not public_url or not (
+        str(public_url).startswith("http://") or str(public_url).startswith("https://")
+    ):
+        err_msg = f"Invalid document URL: '{public_url}'"
+        print(
+            f"[AcceptedTermsWA] [ERROR] MR {mrid} -> SKIPPED: {err_msg}"
+        )
+        logging.error(
+            f"MR {mrid} - Invalid document URL for accepted-terms WhatsApp: {public_url}"
+        )
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=filename or f"MR #{mrid}",
+                action_name="Final Accepted Terms Combined PDF WhatsApp",
+                error_reason=err_msg,
+                phone_number=phone_str,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
+        return False
+
+    if not filename and public_url:
+        clean_url = str(public_url).split("?")[0]
+        filename = os.path.basename(urllib.parse.unquote(clean_url))
+
+    payload = {
+        "user": user,
+        "pass": password,
+        "sender": sender,
+        "phone": phone_str,
+        "text": "hdc_po_and_terms_pdf",
+        "priority": priority,
+        "stype": stype,
+        "params": name,
+        "htype": "document",
+        "url": public_url,
+    }
+    if filename:
+        payload["filename"] = filename
+    try:
+        print(
+            f"[AcceptedTermsWA] [SEND] MR {mrid} -> Sending merged PDF to '{name}' at '{phone_str}'"
+        )
+        print(f"[AcceptedTermsWA] Document URL: {public_url}")
+        response = requests.get(api_url, params=payload, timeout=30)
+        res_text = response.text.strip()
+        print(
+            f"[AcceptedTermsWA] [RESPONSE] MR {mrid} -> HTTP {response.status_code} | "
+            f"BhashSMS: {res_text}"
+        )
+        logging.info(
+            f"MR {mrid} - Accepted Terms WA sent: {response.status_code} - "
+            f"{res_text}"
+        )
+        if response.status_code != 200 or "error" in res_text.lower() or "fail" in res_text.lower():
+            # If the custom template is rejected or pending approval, retry with standard approved document template
+            print(f"[AcceptedTermsWA] ⚠️ Primary template returned error ({res_text}). Retrying with 'po_release_with_pdf_to_vendor'...")
+            fallback_payload = dict(payload)
+            fallback_payload["text"] = "po_release_with_pdf_to_vendor"
+            try:
+                fb_resp = requests.get(api_url, params=fallback_payload, timeout=30)
+                fb_text = fb_resp.text.strip()
+                print(f"[AcceptedTermsWA] Fallback template response: HTTP {fb_resp.status_code} | BhashSMS: {fb_text}")
+                if fb_resp.status_code == 200 and not ("error" in fb_text.lower() or "fail" in fb_text.lower()):
+                    logging.info(f"MR {mrid} - Fallback template po_release_with_pdf_to_vendor succeeded: {fb_text}")
+                    return fb_text
+                res_text = f"Primary error: {res_text} | Fallback error: {fb_text}"
+            except Exception as fb_err:
+                res_text = f"Primary error: {res_text} | Fallback exception: {fb_err}"
+
+            try:
+                from core.libs.mr_email import send_whatsapp_failure_alert
+                send_whatsapp_failure_alert(
+                    mrid=mrid,
+                    po_number=filename or f"MR #{mrid}",
+                    action_name="Final Accepted Terms Combined PDF WhatsApp",
+                    error_reason=f"BhashSMS returned: {res_text}",
+                    phone_number=phone_str,
+                    vendor_name=name,
+                )
+            except Exception:
+                pass
+        return res_text
+    except requests.exceptions.RequestException as e:
+        print(f"[AcceptedTermsWA] [ERROR] MR {mrid} -> Request Error: {e}")
+        logging.error(f"MR {mrid} - Error sending accepted-terms WhatsApp: {e}")
+        try:
+            from core.libs.mr_email import send_whatsapp_failure_alert
+            send_whatsapp_failure_alert(
+                mrid=mrid,
+                po_number=filename or f"MR #{mrid}",
+                action_name="Final Accepted Terms Combined PDF WhatsApp",
+                error_reason=f"Request/Network Error: {e}",
+                phone_number=phone_str,
+                vendor_name=name,
+            )
+        except Exception:
+            pass
         return None

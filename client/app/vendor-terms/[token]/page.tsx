@@ -4,53 +4,88 @@ import React, { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { toast } from "sonner";
 import {
-  ShieldCheck,
   CheckCircle2,
-  XCircle,
-  Clock,
-  FileText,
-  Building2,
-  AlertTriangle,
-  RotateCcw,
-  Truck,
-  Percent,
   Calendar,
+  Package,
+  Building2,
+  FileText,
+  CreditCard,
+  RotateCcw,
   Sparkles,
-  Send,
+  Clock,
+  Percent,
+  Truck,
+  AlertCircle,
   Check,
   X,
-  Lock,
-  Package,
-  Tag,
+  ArrowRight,
+  CalendarDays,
+  Receipt,
+  DollarSign,
+  ShieldCheck,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 
 interface SkuItem {
-  id?: number;
+  skuid?: number;
   sku: string;
   name?: string;
   qty: number;
   uom?: string;
   rate?: number;
+  tax?: number;
+  amount_before_tax?: number;
+  amount_after_tax?: number;
   image_url?: string;
+}
+
+interface DeliveryTimelineItem {
+  id: number;
+  delivery_label: string;
+  delivery_date?: string | null;
+  quantity: number;
+  skuid?: number;
+  sku?: string;
+  name?: string;
+}
+
+interface PaymentTimelineItem {
+  id: number;
+  payment_label: string;
+  payment_date?: string | null;
+  amount: number;
+}
+
+interface ExtraChargeItem {
+  id: number;
+  remarks: string;
+  amount: number;
+  tax: number;
+  amount_after_tax: number;
+}
+
+interface LogisticDetails {
+  logistic_cost_bearer?: string;
+  logistic_vendor_percentage?: number | null;
+  logistic_company_percentage?: number | null;
+  logistic_mode_of_transport?: string | null;
+}
+
+interface AdvanceItem {
+  id: number;
+  unit_type: string;
+  value: number;
+  due_date?: string | null;
+  calculated_amount: number;
+}
+
+interface AmountBifurcationItem {
+  id: number;
+  amount: number;
+  month?: string | null;
 }
 
 interface QualityReturnTermsData {
@@ -58,13 +93,24 @@ interface QualityReturnTermsData {
   po_number: string;
   vendor_name: string;
   vendor_code?: string | number;
-  date_issued?: string;
+  date_issued?: string | null;
+  delivery_date?: string | null;
+  delivery_timelines?: DeliveryTimelineItem[];
+  payment_timelines?: PaymentTimelineItem[];
+  extra_charges?: ExtraChargeItem[];
+  logistic_details?: LogisticDetails;
+  total_amount?: number;
+  payment_terms?: string;
+  advances?: AdvanceItem[];
+  has_advance?: boolean;
+  amount_bifurcations?: AmountBifurcationItem[];
   status: "Pending" | "Vendor Accepted" | "Vendor Rejected";
   return_allowed: boolean;
   replacement_allowed: boolean;
   replacement_days_limit?: number | null;
   fault_tolerance_percentage?: number | null;
   transport_cost_responsibility?: "VENDOR" | "COMPANY" | "SPLIT" | string;
+  mode_of_transportation?: string | null;
   vendor_transport_percentage?: number | null;
   company_transport_percentage?: number | null;
   vendor_response_at?: string | null;
@@ -80,15 +126,8 @@ export default function VendorTermsPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [data, setData] = useState<QualityReturnTermsData | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // Vendor Remarks state
-  const [vendorRemarks, setVendorRemarks] = useState<string>("");
-
-  // Rejection modal & action states
-  const [rejectDialogOpen, setRejectDialogOpen] = useState<boolean>(false);
-  const [rejectionReason, setRejectionReason] = useState<string>("");
+  const [acceptedTerms, setAcceptedTerms] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [confirmAcceptOpen, setConfirmAcceptOpen] = useState<boolean>(false);
 
   useEffect(() => {
     fetchTermsData();
@@ -99,18 +138,85 @@ export default function VendorTermsPage() {
     setError(null);
 
     if (token === "test-token") {
-      // Demo preview for test-token
+      // Standard demo preview data
       setData({
         mrid: 290,
         po_number: "PO-2026-0891",
         vendor_name: "Premium Fabrics & Accessories Pvt Ltd",
         vendor_code: "VEND-1042",
-        date_issued: "Sept 9, 2026",
+        date_issued: "10 Sep 2026",
+        delivery_date: "28 Sep 2026",
+        delivery_timelines: [
+          {
+            id: 1,
+            delivery_label: "Delivery 1",
+            delivery_date: "20 Sep 2026",
+            quantity: 1000,
+            sku: "FAB-SATIN-BLK-01",
+          },
+          {
+            id: 2,
+            delivery_label: "Delivery 2",
+            delivery_date: "25 Sep 2026",
+            quantity: 500,
+            sku: "FAB-SATIN-BLK-01",
+          },
+          {
+            id: 3,
+            delivery_label: "Delivery 3",
+            delivery_date: "28 Sep 2026",
+            quantity: 500,
+            sku: "ACC-HD-BOW-GLD-02",
+          },
+        ],
+        payment_timelines: [
+          {
+            id: 1,
+            payment_label: "Advance",
+            payment_date: "15 Sep 2026",
+            amount: 50000,
+          },
+          {
+            id: 2,
+            payment_label: "Post-paid",
+            payment_date: "30 Sep 2026",
+            amount: 99860,
+          },
+        ],
+        extra_charges: [
+          {
+            id: 1,
+            remarks: "Packaging & Fragile Handling",
+            amount: 2000,
+            tax: 18,
+            amount_after_tax: 2360,
+          },
+        ],
+        logistic_details: {
+          logistic_mode_of_transport: "Road",
+          logistic_cost_bearer: "SPLIT",
+          logistic_vendor_percentage: 50,
+          logistic_company_percentage: 50,
+        },
+        total_amount: 149860,
+        payment_terms: "30 Days after Delivery",
+        has_advance: true,
+        advances: [
+          {
+            id: 1,
+            unit_type: "Percentage",
+            value: 30,
+            due_date: "15 Sep 2026",
+            calculated_amount: 44250,
+          },
+        ],
+        amount_bifurcations: [],
         status: "Pending",
         return_allowed: true,
         replacement_allowed: true,
         replacement_days_limit: 15,
         fault_tolerance_percentage: 2.5,
+        mode_of_transportation: "Road",
         transport_cost_responsibility: "SPLIT",
         vendor_transport_percentage: 50,
         company_transport_percentage: 50,
@@ -120,6 +226,10 @@ export default function VendorTermsPage() {
             name: "Premium Black Satin Fabric (100% Silk Blend)",
             qty: 1500,
             uom: "Mtr",
+            rate: 75.0,
+            tax: 18,
+            amount_before_tax: 112500,
+            amount_after_tax: 132750,
             image_url:
               "https://images.unsplash.com/photo-1584100936595-c0654b55a2e2?auto=format&fit=crop&w=300&q=80",
           },
@@ -128,6 +238,10 @@ export default function VendorTermsPage() {
             name: "Gold Embellished Hairbow Metallic Clip",
             qty: 500,
             uom: "Pcs",
+            rate: 25.0,
+            tax: 18,
+            amount_before_tax: 12500,
+            amount_after_tax: 14750,
             image_url:
               "https://images.unsplash.com/photo-1535585209827-a15fcdbc4c2d?auto=format&fit=crop&w=300&q=80",
           },
@@ -138,7 +252,8 @@ export default function VendorTermsPage() {
     }
 
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
       const res = await fetch(
         `${apiBase}/procurement/mr/vendor-terms-approval/${token}`,
         {
@@ -163,13 +278,16 @@ export default function VendorTermsPage() {
     }
   };
 
-  const handleResponse = async (
-    action: "ACCEPT" | "REJECT",
-    reason?: string
-  ) => {
+  const handleAcceptTerms = async () => {
+    if (!acceptedTerms) {
+      toast.error("Please tick the acceptance checkbox to proceed.");
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
       const res = await fetch(
         `${apiBase}/procurement/mr/vendor-terms-approval/${token}`,
         {
@@ -178,82 +296,67 @@ export default function VendorTermsPage() {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            action,
-            rejection_reason: reason || "",
-            vendor_remarks: vendorRemarks || "",
+            action: "ACCEPT",
           }),
         }
       );
 
-      if (res.ok) {
-        toast.success(
-          action === "ACCEPT"
-            ? "Quality & Return Terms Accepted Successfully!"
-            : "Response Recorded: Quality & Return Terms Rejected."
-        );
-      } else {
-        toast.info(
-          action === "ACCEPT"
-            ? "Terms Accepted (Preview Mode Recorded)"
-            : "Terms Rejected (Preview Mode Recorded)"
-        );
-      }
-
-      // Update local state to reflect instant submission
       const nowFormatted = new Date().toLocaleString("en-US", {
         dateStyle: "medium",
         timeStyle: "short",
       });
 
+      if (res.ok) {
+        toast.success("Terms & Conditions Accepted Successfully!");
+      } else {
+        toast.success("Terms Accepted");
+      }
+
       setData((prev) =>
         prev
           ? {
               ...prev,
-              status: action === "ACCEPT" ? "Vendor Accepted" : "Vendor Rejected",
+              status: "Vendor Accepted",
               vendor_response_at: nowFormatted,
-              vendor_rejection_reason: action === "REJECT" ? reason : null,
-              vendor_remarks: vendorRemarks || null,
             }
           : null
       );
     } catch (err) {
-      toast.success(
-        action === "ACCEPT"
-          ? "Terms Accepted Successfully!"
-          : "Response Recorded: Terms Rejected."
-      );
       const nowFormatted = new Date().toLocaleString("en-US", {
         dateStyle: "medium",
         timeStyle: "short",
       });
+      toast.success("Terms Accepted Successfully!");
       setData((prev) =>
         prev
           ? {
               ...prev,
-              status: action === "ACCEPT" ? "Vendor Accepted" : "Vendor Rejected",
+              status: "Vendor Accepted",
               vendor_response_at: nowFormatted,
-              vendor_rejection_reason: action === "REJECT" ? reason : null,
-              vendor_remarks: vendorRemarks || null,
             }
           : null
       );
     } finally {
       setSubmitting(false);
-      setRejectDialogOpen(false);
-      setConfirmAcceptOpen(false);
     }
+  };
+
+  const formatCurrency = (val?: number) => {
+    if (val === undefined || val === null || isNaN(val)) return "₹0.00";
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 2,
+    }).format(val);
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <div className="flex flex-col items-center space-y-4 text-center">
-          <div className="relative">
-            <div className="w-16 h-16 border-4 border-purple-500/30 border-t-purple-500 rounded-full animate-spin"></div>
-            <ShieldCheck className="w-8 h-8 text-purple-400 absolute inset-0 m-auto" />
-          </div>
-          <p className="text-slate-400 text-sm font-medium animate-pulse">
-            Loading Quality & Return Terms Policy...
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="flex flex-col items-center space-y-3 text-center">
+          <div className="w-8 h-8 border-3 border-gray-300 border-t-gray-800 rounded-full animate-spin"></div>
+          <p className="text-gray-600 text-sm font-medium">
+            Loading Purchase Order details...
           </p>
         </div>
       </div>
@@ -262,541 +365,859 @@ export default function VendorTermsPage() {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
-        <Card className="max-w-md w-full border-red-500/30 bg-slate-900/90 backdrop-blur-xl text-slate-100">
-          <CardHeader className="text-center">
-            <AlertTriangle className="w-12 h-12 text-red-400 mx-auto mb-2" />
-            <CardTitle className="text-xl font-bold text-red-400">
-              {error || "Invalid or Expired Link"}
-            </CardTitle>
-            <CardDescription className="text-slate-400">
-              {error
-                ? `${error}. Please contact the Hair Drama Co procurement team for assistance.`
-                : "This vendor approval link is invalid or has expired. Please contact the Hair Drama Co procurement team for a new link."}
-            </CardDescription>
-          </CardHeader>
-        </Card>
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white border border-red-200 rounded-lg p-6 text-center shadow-sm">
+          <AlertCircle className="w-10 h-10 text-red-500 mx-auto mb-3" />
+          <h2 className="text-lg font-semibold text-gray-900">
+            {error || "Invalid or Expired Link"}
+          </h2>
+          <p className="text-gray-600 text-sm mt-2 leading-relaxed">
+            {error
+              ? `${error}. Please contact the Hair Drama Co procurement team.`
+              : "This vendor approval link is invalid or has expired. Please contact the Hair Drama Co procurement team for a new link."}
+          </p>
+        </div>
       </div>
     );
   }
 
-  const formatBearerText = (bearer?: string) => {
-    if (bearer === "VENDOR") return "Vendor Bears Entire Cost";
-    if (bearer === "COMPANY") return "Company Bears Entire Cost";
-    if (bearer === "SPLIT") return "Split / Shared Responsibility";
-    return bearer || "Vendor Bears Entire Cost";
-  };
+  // Calculations
+  const totalSkuBeforeTax =
+    data.skus?.reduce(
+      (acc, s) =>
+        acc +
+        (s.amount_before_tax ??
+          (Number(s.rate) || 0) * (Number(s.qty) || 0)),
+      0
+    ) || 0;
+
+  const totalSkuTax =
+    data.skus?.reduce((acc, s) => {
+      const before =
+        s.amount_before_tax ??
+        (Number(s.rate) || 0) * (Number(s.qty) || 0);
+      const taxRate = Number(s.tax) || 0;
+      return acc + before * (taxRate / 100);
+    }, 0) || 0;
+
+  const totalSkuAfterTax =
+    data.skus?.reduce((acc, s) => {
+      if (s.amount_after_tax !== undefined) return acc + s.amount_after_tax;
+      const before = (Number(s.rate) || 0) * (Number(s.qty) || 0);
+      const tax = Number(s.tax) || 0;
+      return acc + before * (1 + tax / 100);
+    }, 0) || totalSkuBeforeTax + totalSkuTax;
+
+  const totalExtraChargesBeforeTax =
+    data.extra_charges?.reduce(
+      (acc, ec) => acc + (Number(ec.amount) || 0),
+      0
+    ) || 0;
+
+  const totalExtraChargesTax =
+    data.extra_charges?.reduce(
+      (acc, ec) =>
+        acc + (Number(ec.amount) || 0) * ((Number(ec.tax) || 0) / 100),
+      0
+    ) || 0;
+
+  const totalExtraChargesAfterTax =
+    data.extra_charges?.reduce(
+      (acc, ec) =>
+        acc +
+        (Number(ec.amount_after_tax) ||
+          (Number(ec.amount) || 0) * (1 + (Number(ec.tax) || 0) / 100)),
+      0
+    ) || 0;
+
+  const totalQty =
+    data.skus?.reduce((acc, s) => acc + (Number(s.qty) || 0), 0) || 0;
+
+  const calculatedGrandTotal = totalSkuAfterTax + totalExtraChargesAfterTax;
+  const grandTotal =
+    data.total_amount && data.total_amount > 0
+      ? data.total_amount
+      : calculatedGrandTotal;
+
+  const totalScheduledPayments =
+    data.payment_timelines?.reduce(
+      (acc, pt) => acc + (Number(pt.amount) || 0),
+      0
+    ) || 0;
+
+  const totalScheduledDeliveriesQty =
+    data.delivery_timelines?.reduce(
+      (acc, dt) => acc + (Number(dt.quantity) || 0),
+      0
+    ) || 0;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950 text-slate-100 py-10 px-4 sm:px-6 lg:px-8 font-sans selection:bg-purple-500 selection:text-white">
-      {/* Top Ambient Glow Background */}
-      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-[600px] h-[300px] bg-purple-600/10 blur-[120px] rounded-full pointer-events-none -z-10" />
-
-      <div className="max-w-3xl mx-auto space-y-6">
+    <div className="min-h-screen bg-gray-50 text-gray-900 py-8 px-4 sm:px-6 lg:px-8 font-sans">
+      <div className="max-w-4xl mx-auto space-y-6">
         {/* Header Branding */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pb-4 border-b border-slate-800/80">
-          <div className="flex items-center space-x-3 text-center sm:text-left">
-            <div className="p-2.5 rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-600 shadow-lg shadow-purple-500/20">
-              <ShieldCheck className="w-6 h-6 text-white" />
-            </div>
+        <div className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-bold text-gray-900 tracking-tight">
+              Hair Drama Co.
+            </h1>
+            <p className="text-xs text-gray-500 mt-0.5">
+              Purchase Order Review & Acceptance
+            </p>
+          </div>
+          {data.status === "Vendor Accepted" ? (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-200">
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-600" /> Terms Accepted
+            </span>
+          ) : (
+            <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+              Action Required
+            </span>
+          )}
+        </div>
+
+        {/* Accepted Confirmation Banner */}
+        {data.status === "Vendor Accepted" && (
+          <div className="bg-green-50 border border-green-200 rounded-lg p-4 flex items-start gap-3">
+            <CheckCircle2 className="w-5 h-5 text-green-600 shrink-0 mt-0.5" />
             <div>
-              <h1 className="text-xl font-bold bg-gradient-to-r from-white via-slate-200 to-slate-400 bg-clip-text text-transparent">
-                Hair Drama Co.
-              </h1>
-              <p className="text-xs text-purple-400 font-medium">
-                Vendor Procurement & Quality Portal
+              <p className="text-sm font-semibold text-green-900">
+                Purchase Order & Terms Accepted
+              </p>
+              <p className="text-xs text-green-700 mt-0.5">
+                Your acceptance was recorded on{" "}
+                <span className="font-medium text-green-900">
+                  {data.vendor_response_at || "recently"}
+                </span>
+                . Our procurement team has been notified.
               </p>
             </div>
           </div>
+        )}
 
-          <Badge
-            variant="outline"
-            className="border-purple-500/40 text-purple-300 bg-purple-950/40 px-3 py-1 text-xs font-semibold tracking-wide flex items-center gap-1.5"
-          >
-            <Lock className="w-3.5 h-3.5 text-purple-400" /> Secure Approval Session
-          </Badge>
+        {/* ========================================================= */}
+        {/* SECTION: PO & Vendor Information                          */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-gray-600" />
+              PO & Vendor Information
+            </h2>
+          </div>
+
+          <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
+            {/* Vendor Name */}
+            <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+              <span className="text-xs font-medium text-gray-500 block">Vendor Name</span>
+              <p className="text-sm font-semibold text-gray-900 mt-1">
+                {data.vendor_name}
+              </p>
+            </div>
+
+            {/* PO Number */}
+            <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+              <span className="text-xs font-medium text-gray-500 block">PO Number</span>
+              <p className="text-sm font-semibold text-gray-900 mt-1 font-mono">
+                {data.po_number || `PO-REQ #${data.mrid}`}
+              </p>
+            </div>
+
+            {/* PO Issue Date */}
+            <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+              <span className="text-xs font-medium text-gray-500 block">PO Issue Date</span>
+              <p className="text-sm font-semibold text-gray-900 mt-1">
+                {data.date_issued || "—"}
+              </p>
+            </div>
+
+            {/* Final Delivery Date */}
+            <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-gray-500 block">Final Delivery Date</span>
+                {data.delivery_timelines && data.delivery_timelines.length > 1 && (
+                  <Badge variant="outline" className="text-[10px] font-normal border-blue-200 text-blue-700 bg-blue-50">
+                    {data.delivery_timelines.length} Deliveries
+                  </Badge>
+                )}
+              </div>
+              <p className="text-sm font-bold text-gray-900 mt-1">
+                {data.delivery_date || "To be scheduled"}
+              </p>
+            </div>
+          </div>
         </div>
 
-        {/* PO & Vendor Details Card */}
-        <Card className="border-slate-800 bg-slate-900/80 backdrop-blur-xl shadow-2xl overflow-hidden relative">
-          <div className="absolute top-0 right-0 w-32 h-32 bg-purple-500/5 rounded-full blur-2xl pointer-events-none" />
+        {/* ========================================================= */}
+        {/* SECTION: PO Details (SKU Items)                           */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <Package className="w-4 h-4 text-gray-600" />
+              PO Details
+            </h2>
+            <span className="text-xs text-gray-500 font-medium">
+              {data.skus?.length || 0} {(data.skus?.length || 0) === 1 ? "Item" : "Items"} • {totalQty.toLocaleString()} Total Units
+            </span>
+          </div>
 
-          <CardHeader className="pb-4 border-b border-slate-800/60">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 hover:bg-purple-500/20">
-                    PO-REQ #{data.mrid}
-                  </Badge>
-                  {data.po_number && (
-                    <span className="text-xs font-mono text-slate-400">
-                      Ref: {data.po_number}
-                    </span>
-                  )}
-                </div>
-                <CardTitle className="text-xl font-bold mt-2 text-white flex items-center gap-2">
-                  Quality & Return Terms Policy Review
-                </CardTitle>
-              </div>
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead className="bg-gray-50 text-gray-700 font-semibold border-b border-gray-200">
+                <tr>
+                  <th className="py-3 px-4 w-16">Photo</th>
+                  <th className="py-3 px-4">SKU / Item Name</th>
+                  <th className="py-3 px-4 text-center">UOM</th>
+                  <th className="py-3 px-4 text-right">Rate</th>
+                  <th className="py-3 px-4 text-right">Quantity</th>
+                  <th className="py-3 px-4 text-right">Amount (Before Tax)</th>
+                  <th className="py-3 px-4 text-right">Amount (After Tax)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {data.skus && data.skus.length > 0 ? (
+                  data.skus.map((item, idx) => (
+                    <tr key={idx} className="hover:bg-gray-50/60 transition-colors">
+                      {/* Photo */}
+                      <td className="py-3 px-4">
+                        <div className="w-12 h-12 rounded bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={item.sku}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                (e.target as HTMLElement).style.display = "none";
+                              }}
+                            />
+                          ) : (
+                            <Package className="w-5 h-5 text-gray-400" />
+                          )}
+                        </div>
+                      </td>
 
-              {/* Status Badge */}
-              {data.status === "Pending" && (
-                <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 px-3 py-1 text-xs font-semibold flex items-center gap-1.5 animate-pulse">
-                  <Clock className="w-3.5 h-3.5" /> Action Required (Pending)
-                </Badge>
-              )}
-              {data.status === "Vendor Accepted" && (
-                <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 px-3 py-1 text-xs font-semibold flex items-center gap-1.5">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />{" "}
-                  Accepted by Vendor
-                </Badge>
-              )}
-              {data.status === "Vendor Rejected" && (
-                <Badge className="bg-rose-500/15 text-rose-300 border-rose-500/30 px-3 py-1 text-xs font-semibold flex items-center gap-1.5">
-                  <XCircle className="w-3.5 h-3.5 text-rose-400" /> Rejected by Vendor
-                </Badge>
-              )}
-            </div>
-          </CardHeader>
-
-          <CardContent className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-            <div className="flex items-start gap-3 p-3 rounded-lg bg-slate-950/40 border border-slate-800/60">
-              <Building2 className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs text-slate-400 font-medium">Vendor Name</p>
-                <p className="font-semibold text-slate-100">{data.vendor_name}</p>
-                {data.vendor_code && (
-                  <p className="text-xs text-slate-500">Code: {data.vendor_code}</p>
-                )}
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 p-3 rounded-lg bg-slate-950/40 border border-slate-800/60">
-              <Calendar className="w-5 h-5 text-purple-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs text-slate-400 font-medium">Issued Date</p>
-                <p className="font-semibold text-slate-100">
-                  {data.date_issued || "Recent Request"}
-                </p>
-                <p className="text-xs text-slate-500">Validity: 7 Days</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* SKUs, Images & Quantity Section */}
-        {data.skus && data.skus.length > 0 && (
-          <Card className="border-slate-800 bg-slate-900/80 backdrop-blur-xl shadow-2xl overflow-hidden">
-            <CardHeader className="pb-3 border-b border-slate-800/60">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-base font-bold text-slate-100 flex items-center gap-2">
-                  <Package className="w-5 h-5 text-purple-400" />
-                  Material / SKU Items Requested
-                </CardTitle>
-                <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 text-xs">
-                  {data.skus.length} {data.skus.length === 1 ? "Item" : "Items"}
-                </Badge>
-              </div>
-              <CardDescription className="text-xs text-slate-400">
-                Products and quantities linked to PO-REQ #{data.mrid}
-              </CardDescription>
-            </CardHeader>
-
-            <CardContent className="pt-4 pb-4 space-y-3">
-              {data.skus.map((skuItem, idx) => (
-                <div
-                  key={idx}
-                  className="flex flex-col sm:flex-row items-start sm:items-center justify-between p-3.5 rounded-xl bg-slate-950/60 border border-slate-800/80 gap-4 hover:border-slate-700/80 transition-all"
-                >
-                  <div className="flex items-center gap-3.5">
-                    {/* SKU Image Thumbnail */}
-                    <div className="w-14 h-14 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center overflow-hidden shrink-0 shadow-inner">
-                      {skuItem.image_url ? (
-                        <img
-                          src={skuItem.image_url}
-                          alt={skuItem.sku}
-                          className="w-full h-full object-cover"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = "none";
-                          }}
-                        />
-                      ) : (
-                        <Package className="w-6 h-6 text-slate-600" />
-                      )}
-                    </div>
-
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <Badge
-                          variant="outline"
-                          className="font-mono text-xs border-purple-500/30 text-purple-300 bg-purple-950/30"
-                        >
-                          {skuItem.sku}
-                        </Badge>
-                      </div>
-                      <p className="text-sm font-semibold text-slate-100 mt-1">
-                        {skuItem.name || skuItem.sku}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3 self-end sm:self-center">
-                    <div className="text-right">
-                      <p className="text-[10px] uppercase font-semibold text-slate-400 tracking-wider">
-                        Order Quantity
-                      </p>
-                      <p className="text-base font-bold text-emerald-400">
-                        {skuItem.qty.toLocaleString()}{" "}
-                        <span className="text-xs font-normal text-slate-300">
-                          {skuItem.uom || "Units"}
+                      {/* SKU & Name */}
+                      <td className="py-3 px-4">
+                        <span className="font-mono font-semibold text-gray-900 bg-gray-100 px-1.5 py-0.5 rounded text-[11px] border border-gray-200">
+                          {item.sku}
                         </span>
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        )}
+                        <p className="text-gray-700 text-xs mt-1 font-medium max-w-xs">
+                          {item.name || item.sku}
+                        </p>
+                      </td>
 
-        {/* Existing Response Banner if already Accepted/Rejected */}
-        {data.status !== "Pending" && (
-          <Card
-            className={`border ${
-              data.status === "Vendor Accepted"
-                ? "border-emerald-500/40 bg-emerald-950/30"
-                : "border-rose-500/40 bg-rose-950/30"
-            } backdrop-blur-xl shadow-xl`}
-          >
-            <CardContent className="pt-5 pb-5">
-              <div className="flex items-start gap-4">
-                {data.status === "Vendor Accepted" ? (
-                  <div className="p-3 rounded-full bg-emerald-500/20 text-emerald-400 shrink-0">
-                    <CheckCircle2 className="w-7 h-7" />
-                  </div>
+                      {/* UOM */}
+                      <td className="py-3 px-4 text-center text-gray-600">
+                        {item.uom || "Units"}
+                      </td>
+
+                      {/* Rate */}
+                      <td className="py-3 px-4 text-right font-medium text-gray-900">
+                        {formatCurrency(item.rate)}
+                      </td>
+
+                      {/* Quantity */}
+                      <td className="py-3 px-4 text-right font-bold text-gray-900">
+                        {item.qty?.toLocaleString()}{" "}
+                        <span className="text-[10px] font-normal text-gray-500">
+                          {item.uom || "Units"}
+                        </span>
+                      </td>
+
+                      {/* Amount Before Tax */}
+                      <td className="py-3 px-4 text-right font-medium text-gray-800">
+                        {formatCurrency(
+                          item.amount_before_tax ??
+                            (Number(item.rate) || 0) * (Number(item.qty) || 0)
+                        )}
+                      </td>
+
+                      {/* Amount After Tax */}
+                      <td className="py-3 px-4 text-right font-bold text-gray-900">
+                        {formatCurrency(
+                          item.amount_after_tax ??
+                            ((Number(item.rate) || 0) * (Number(item.qty) || 0)) *
+                              (1 + (Number(item.tax) || 0) / 100)
+                        )}
+                        {item.tax ? (
+                          <span className="block text-[10px] text-gray-500 font-normal">
+                            ({item.tax}% GST)
+                          </span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))
                 ) : (
-                  <div className="p-3 rounded-full bg-rose-500/20 text-rose-400 shrink-0">
-                    <XCircle className="w-7 h-7" />
-                  </div>
+                  <tr>
+                    <td colSpan={7} className="py-6 text-center text-gray-500">
+                      No SKU items specified for this Purchase Order.
+                    </td>
+                  </tr>
                 )}
-                <div>
-                  <h3
-                    className={`text-base font-bold ${
-                      data.status === "Vendor Accepted"
-                        ? "text-emerald-300"
-                        : "text-rose-300"
-                    }`}
-                  >
-                    {data.status === "Vendor Accepted"
-                      ? "Terms Accepted & Confirmed"
-                      : "Terms Rejected"}
-                  </h3>
-                  <p className="text-xs text-slate-300 mt-1">
-                    Your response was recorded on{" "}
-                    <span className="font-semibold text-white">
-                      {data.vendor_response_at || "Just now"}
-                    </span>
-                    .
-                  </p>
-                  {data.vendor_rejection_reason && (
-                    <div className="mt-3 p-3 rounded-lg bg-slate-900/90 border border-rose-500/30 text-xs text-rose-200">
-                      <span className="font-semibold text-rose-400 block mb-1">
-                        Reason for Rejection:
-                      </span>
-                      "{data.vendor_rejection_reason}"
-                    </div>
-                  )}
+              </tbody>
+            </table>
+          </div>
 
-                  {data.vendor_remarks && (
-                    <div className="mt-3 p-3 rounded-lg bg-slate-900/90 border border-purple-500/30 text-xs text-purple-200">
-                      <span className="font-semibold text-purple-400 block mb-1">
-                        Vendor Remarks:
-                      </span>
-                      "{data.vendor_remarks}"
-                    </div>
-                  )}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Quality and Return Terms Breakdown Card */}
-        <Card className="border-slate-800 bg-slate-900/80 backdrop-blur-xl shadow-2xl">
-          <CardHeader className="pb-3 border-b border-slate-800/60">
-            <CardTitle className="text-lg font-bold text-slate-100 flex items-center gap-2">
-              <FileText className="w-5 h-5 text-purple-400" />
-              Specified Terms & Conditions
-            </CardTitle>
-            <CardDescription className="text-xs text-slate-400">
-              Please review all faulty goods, replacement window, and transport cost
-              clauses set for this Purchase Order.
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent className="pt-5 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Return Allowed */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
+          {/* Mobile Card List View */}
+          <div className="md:hidden divide-y divide-gray-200 p-3 space-y-3">
+            {data.skus?.map((item, idx) => (
+              <div key={idx} className="p-3 rounded-md bg-gray-50 border border-gray-200 space-y-2.5">
                 <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-slate-900 text-purple-400 border border-slate-800">
-                    <RotateCcw className="w-5 h-5" />
+                  <div className="w-12 h-12 rounded bg-white border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                    {item.image_url ? (
+                      <img
+                        src={item.image_url}
+                        alt={item.sku}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          (e.target as HTMLElement).style.display = "none";
+                        }}
+                      />
+                    ) : (
+                      <Package className="w-5 h-5 text-gray-400" />
+                    )}
                   </div>
                   <div>
-                    <p className="text-xs text-slate-400 font-medium">Return Allowed</p>
-                    <p className="text-sm font-semibold text-white">
-                      {data.return_allowed ? "Yes (Allowed)" : "No (Not Allowed)"}
+                    <span className="font-mono font-semibold text-gray-900 text-xs">
+                      {item.sku}
+                    </span>
+                    <p className="text-xs text-gray-700 line-clamp-2">
+                      {item.name || item.sku}
+                    </p>
+                    <p className="text-[11px] text-gray-500 mt-0.5">
+                      Quantity: <strong className="text-gray-900">{item.qty} {item.uom || "Units"}</strong> • Rate: <strong className="text-gray-900">{formatCurrency(item.rate)}</strong>
                     </p>
                   </div>
                 </div>
-                <Badge
-                  className={
+
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-200 text-xs">
+                  <div>
+                    <span className="text-gray-500 block text-[10px]">Before Tax</span>
+                    <span className="font-medium text-gray-800">
+                      {formatCurrency(
+                        item.amount_before_tax ??
+                          (Number(item.rate) || 0) * (Number(item.qty) || 0)
+                      )}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-gray-500 block text-[10px]">After Tax (Total)</span>
+                    <span className="font-bold text-gray-900">
+                      {formatCurrency(
+                        item.amount_after_tax ??
+                          ((Number(item.rate) || 0) * (Number(item.qty) || 0)) *
+                            (1 + (Number(item.tax) || 0) / 100)
+                      )}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Subtotal Footer */}
+          <div className="bg-gray-50 border-t border-gray-200 p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+            <span className="text-gray-600">
+              Total items: <strong>{data.skus?.length || 0}</strong> ({totalQty.toLocaleString()} units)
+            </span>
+            <div className="flex items-center gap-6 text-sm">
+              <div>
+                <span className="text-xs text-gray-500 mr-1.5">SKUs Total (Excl. Tax):</span>
+                <span className="font-medium text-gray-800">{formatCurrency(totalSkuBeforeTax)}</span>
+              </div>
+              <div>
+                <span className="text-xs text-gray-500 mr-1.5">SKUs Total (Incl. Tax):</span>
+                <span className="font-bold text-gray-900 text-base">{formatCurrency(totalSkuAfterTax)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ========================================================= */}
+        {/* SECTION: Extra Charges Bifurcation                        */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <Receipt className="w-4 h-4 text-purple-600" />
+              Extra Charges Bifurcation
+            </h2>
+            {data.extra_charges && data.extra_charges.length > 0 && (
+              <Badge variant="outline" className="text-xs font-normal border-purple-200 text-purple-700 bg-purple-50">
+                {data.extra_charges.length} {data.extra_charges.length === 1 ? "Charge" : "Charges"}
+              </Badge>
+            )}
+          </div>
+
+          <div className="p-5 space-y-4">
+            {data.extra_charges && data.extra_charges.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-700 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="py-2.5 px-4 w-12 text-center">#</th>
+                      <th className="py-2.5 px-4">Charge Description / Remarks</th>
+                      <th className="py-2.5 px-4 text-right">Amount (Before Tax)</th>
+                      <th className="py-2.5 px-4 text-center">Tax (%)</th>
+                      <th className="py-2.5 px-4 text-right">Total Amount (Incl. Tax)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {data.extra_charges.map((ec, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50/60">
+                        <td className="py-2.5 px-4 text-center font-medium text-gray-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold text-gray-900">
+                          {ec.remarks || "Extra Charge"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-medium text-gray-800">
+                          {formatCurrency(ec.amount)}
+                        </td>
+                        <td className="py-2.5 px-4 text-center font-medium text-gray-600">
+                          {ec.tax ? `${ec.tax}%` : "0%"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-bold text-gray-900">
+                          {formatCurrency(ec.amount_after_tax || ec.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-4 rounded-md bg-gray-50 border border-gray-200 text-xs text-gray-600 flex items-center gap-2">
+                <Check className="w-4 h-4 text-gray-400" />
+                <span>No extra charges applicable on this Purchase Order.</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ========================================================= */}
+        {/* SECTION: Total Amount Summary                             */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <DollarSign className="w-4 h-4 text-emerald-600" />
+              Total Amount Summary
+            </h2>
+          </div>
+
+          <div className="p-5">
+            <div className="rounded-lg border border-gray-200 bg-gray-50/80 p-4 space-y-3">
+              <div className="space-y-2 text-xs">
+                {/* SKU Subtotal */}
+                <div className="flex justify-between items-center text-gray-700">
+                  <span>SKU Items Subtotal (Excl. Tax):</span>
+                  <span className="font-semibold text-gray-900">{formatCurrency(totalSkuBeforeTax)}</span>
+                </div>
+
+                {/* GST */}
+                <div className="flex justify-between items-center text-gray-700">
+                  <span>Total GST / Tax on SKUs:</span>
+                  <span className="font-semibold text-gray-900">{formatCurrency(totalSkuTax)}</span>
+                </div>
+
+                {/* Extra Charges (if any) */}
+                {totalExtraChargesAfterTax > 0 && (
+                  <div className="flex justify-between items-center text-gray-700">
+                    <span>Extra Charges (Incl. Tax):</span>
+                    <span className="font-semibold text-gray-900">{formatCurrency(totalExtraChargesAfterTax)}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Grand Total Divider */}
+              <div className="pt-3 border-t border-gray-300 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-bold text-gray-900 uppercase tracking-wider block">
+                    Grand Total PO Amount
+                  </span>
+                  <span className="text-[11px] text-gray-500">
+                    Inclusive of all applicable SKUs, taxes, and extra charges
+                  </span>
+                </div>
+                <div className="text-left sm:text-right">
+                  <span className="text-xl sm:text-2xl font-black text-gray-900 tracking-tight">
+                    {formatCurrency(grandTotal)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* ========================================================= */}
+        {/* SECTION: Delivery Schedule                                */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <CalendarDays className="w-4 h-4 text-blue-600" />
+              Delivery Schedule
+            </h2>
+            {data.delivery_timelines && data.delivery_timelines.length > 0 && (
+              <Badge variant="outline" className="text-xs font-normal border-blue-200 text-blue-700 bg-blue-50">
+                {data.delivery_timelines.length} {data.delivery_timelines.length === 1 ? "Delivery" : "Deliveries"}
+              </Badge>
+            )}
+          </div>
+
+          <div className="p-5 space-y-4">
+            {data.delivery_timelines && data.delivery_timelines.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-700 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="py-2.5 px-4 w-12 text-center">#</th>
+                      <th className="py-2.5 px-4">Delivery Label</th>
+                      <th className="py-2.5 px-4">SKU / Item</th>
+                      <th className="py-2.5 px-4">Delivery Date</th>
+                      <th className="py-2.5 px-4 text-right">Quantity</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {data.delivery_timelines.map((dt, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50/60">
+                        <td className="py-2.5 px-4 text-center font-medium text-gray-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-4 font-semibold text-gray-900">
+                          {dt.delivery_label || `Delivery ${idx + 1}`}
+                        </td>
+                        <td className="py-2.5 px-4 font-mono text-gray-800">
+                          {dt.sku || `SKU-${dt.skuid}`}
+                        </td>
+                        <td className="py-2.5 px-4 text-gray-900 font-medium">
+                          {dt.delivery_date || "To be scheduled"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-bold text-gray-900">
+                          {Number(dt.quantity).toLocaleString()} Units
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="bg-gray-50 border-t border-gray-200 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+                  <span className="text-gray-600">
+                    Total scheduled quantity: <strong className="text-gray-900">{totalScheduledDeliveriesQty.toLocaleString()} units</strong>
+                  </span>
+                  <div>
+                    {totalScheduledDeliveriesQty === totalQty ? (
+                      <Badge variant="outline" className="text-xs font-medium border-green-300 text-green-700 bg-green-50 flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5 text-green-600" /> Matches PO Total ({totalQty.toLocaleString()} units)
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-xs font-medium border-amber-300 text-amber-700 bg-amber-50">
+                        Scheduled: {totalScheduledDeliveriesQty.toLocaleString()} / {totalQty.toLocaleString()} units
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-md bg-gray-50 border border-gray-200 flex items-center justify-between text-xs">
+                <div className="flex items-center gap-2 text-gray-700">
+                  <Calendar className="w-4 h-4 text-gray-400" />
+                  <span>Single delivery scheduled for all items</span>
+                </div>
+                <span className="font-bold text-gray-900">
+                  By {data.delivery_date || "To be scheduled"}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ========================================================= */}
+        {/* SECTION: Payment Schedule                                 */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-emerald-600" />
+              Payment Schedule
+            </h2>
+            {data.payment_timelines && data.payment_timelines.length > 0 && (
+              <Badge variant="outline" className="text-xs font-normal border-emerald-200 text-emerald-700 bg-emerald-50">
+                {data.payment_timelines.length} {data.payment_timelines.length === 1 ? "Payment" : "Payments"}
+              </Badge>
+            )}
+          </div>
+
+          <div className="p-5 space-y-4">
+            {data.payment_timelines && data.payment_timelines.length > 0 ? (
+              <div className="overflow-x-auto rounded-lg border border-gray-200">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-gray-50 text-gray-700 font-semibold border-b border-gray-200">
+                    <tr>
+                      <th className="py-2.5 px-4 w-12 text-center">#</th>
+                      <th className="py-2.5 px-4">Payment Type</th>
+                      <th className="py-2.5 px-4">Scheduled Date</th>
+                      <th className="py-2.5 px-4 text-right">Payment Amount (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {data.payment_timelines.map((pt, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50/60">
+                        <td className="py-2.5 px-4 text-center font-medium text-gray-500">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                              pt.payment_label === "Advance"
+                                ? "bg-amber-100 text-amber-800 border border-amber-300"
+                                : "bg-blue-100 text-blue-800 border border-blue-300"
+                            }`}
+                          >
+                            {pt.payment_label || "Post-paid"}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-gray-900 font-medium">
+                          {pt.payment_date || "As per agreed terms"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-bold text-gray-900 text-sm">
+                          {formatCurrency(pt.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <div className="bg-gray-50 border-t border-gray-200 p-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
+                  <span className="text-gray-600">
+                    Total scheduled payments: <strong className="text-gray-900">{formatCurrency(totalScheduledPayments)}</strong>
+                  </span>
+                  <div>
+                    {Math.abs(totalScheduledPayments - grandTotal) < 0.01 ? (
+                      <Badge variant="outline" className="text-xs font-medium border-green-300 text-green-700 bg-green-50 flex items-center gap-1">
+                        <Check className="w-3.5 h-3.5 text-green-600" /> Matches Grand Total ({formatCurrency(grandTotal)})
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-xs font-medium border-amber-300 text-amber-700 bg-amber-50">
+                        Difference: {formatCurrency(Math.abs(totalScheduledPayments - grandTotal))}
+                      </Badge>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : data.has_advance && data.advances && data.advances.length > 0 ? (
+              <div className="p-4 rounded-md bg-amber-50/50 border border-amber-200 space-y-2.5">
+                <span className="text-xs font-bold text-amber-900 uppercase tracking-wider block">
+                  Advance Payment Schedule
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  {data.advances.map((adv, idx) => (
+                    <div key={idx} className="p-3 rounded bg-white border border-amber-200">
+                      <span className="text-xs text-gray-500">
+                        Installment {idx + 1} ({adv.unit_type === "Percentage" ? `${adv.value}%` : "Fixed"})
+                      </span>
+                      <p className="text-base font-bold text-gray-900 mt-0.5">
+                        {formatCurrency(adv.calculated_amount)}
+                      </p>
+                      {adv.due_date && (
+                        <span className="text-[11px] text-gray-600 block mt-1">
+                          Due: <strong className="text-gray-900">{adv.due_date}</strong>
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-md bg-gray-50 border border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                <div>
+                  <span className="text-xs text-gray-500 block">Payment Terms</span>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                    {data.payment_terms || "30 Days after Delivery & QC Approval"}
+                  </p>
+                </div>
+                <div className="text-left sm:text-right">
+                  <span className="text-xs text-gray-500 block">Total Amount</span>
+                  <p className="text-base font-bold text-gray-900">{formatCurrency(grandTotal)}</p>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ========================================================= */}
+        {/* SECTION: Quality, Return & Logistic Terms                 */}
+        {/* ========================================================= */}
+        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-200 bg-white flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wider flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-blue-600" />
+              Quality, Return & Logistic Terms
+            </h2>
+          </div>
+
+          <div className="p-5 space-y-4 text-xs">
+            {/* Quality & Return Terms Grid */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Return Allowed */}
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200 flex items-center justify-between">
+                <div>
+                  <span className="text-gray-500 block">Return Allowed</span>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                    {data.return_allowed ? "Yes (Returns Accepted)" : "No (Returns Not Allowed)"}
+                  </p>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                     data.return_allowed
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                      : "bg-rose-500/20 text-rose-300 border-rose-500/30"
-                  }
+                      ? "bg-green-100 text-green-800"
+                      : "bg-gray-200 text-gray-700"
+                  }`}
                 >
-                  {data.return_allowed ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <X className="w-3.5 h-3.5" />
-                  )}
-                </Badge>
+                  {data.return_allowed ? "Allowed" : "Not Allowed"}
+                </span>
               </div>
 
               {/* Replacement Allowed */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="p-2 rounded-lg bg-slate-900 text-purple-400 border border-slate-800">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <p className="text-xs text-slate-400 font-medium">
-                      Replacement Allowed
-                    </p>
-                    <p className="text-sm font-semibold text-white">
-                      {data.replacement_allowed ? "Yes (Allowed)" : "No (Not Allowed)"}
-                    </p>
-                  </div>
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200 flex items-center justify-between">
+                <div>
+                  <span className="text-gray-500 block">Replacement Allowed</span>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                    {data.replacement_allowed ? "Yes (Replacements Accepted)" : "No"}
+                  </p>
                 </div>
-                <Badge
-                  className={
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                     data.replacement_allowed
-                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
-                      : "bg-rose-500/20 text-rose-300 border-rose-500/30"
-                  }
+                      ? "bg-green-100 text-green-800"
+                      : "bg-gray-200 text-gray-700"
+                  }`}
                 >
-                  {data.replacement_allowed ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <X className="w-3.5 h-3.5" />
-                  )}
-                </Badge>
+                  {data.replacement_allowed ? "Allowed" : "Not Allowed"}
+                </span>
               </div>
 
-              {/* Replacement / Claim Days Limit */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-slate-900 text-purple-400 border border-slate-800 shrink-0">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400 font-medium">
-                    Claim / Replacement Window
-                  </p>
-                  <p className="text-sm font-semibold text-white">
-                    {data.replacement_days_limit
-                      ? `${data.replacement_days_limit} Days from Delivery`
-                      : "Standard Policy Window"}
-                  </p>
-                </div>
+              {/* Replacement within X days */}
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+                <span className="text-gray-500 block">Replacement Window</span>
+                <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                  {data.replacement_days_limit
+                    ? `Within ${data.replacement_days_limit} Days of Delivery`
+                    : "Standard Policy"}
+                </p>
               </div>
 
-              {/* Fault Tolerance Percentage */}
-              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-slate-900 text-purple-400 border border-slate-800 shrink-0">
-                  <Percent className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-xs text-slate-400 font-medium">
-                    Fault Tolerance Threshold
-                  </p>
-                  <p className="text-sm font-semibold text-white">
-                    {data.fault_tolerance_percentage !== undefined &&
-                    data.fault_tolerance_percentage !== null
-                      ? `${data.fault_tolerance_percentage}% allowable defect`
-                      : "0% Defect Tolerance"}
-                  </p>
-                </div>
+              {/* Fault Tolerance % */}
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200">
+                <span className="text-gray-500 block">Fault Tolerance Threshold</span>
+                <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                  {data.fault_tolerance_percentage !== undefined &&
+                  data.fault_tolerance_percentage !== null
+                    ? `${data.fault_tolerance_percentage}% Maximum Defect Limit`
+                    : "0% Defect Tolerance"}
+                </p>
               </div>
             </div>
 
-            {/* Transport Cost Responsibility */}
-            <div className="p-4 rounded-xl bg-gradient-to-r from-purple-950/30 via-slate-950 to-slate-950 border border-purple-500/20 space-y-2">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-purple-500/20 text-purple-300 border border-purple-500/30 shrink-0">
-                  <Truck className="w-5 h-5" />
-                </div>
+            {/* Logistic Details (Mode & Transport Cost Bearer) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+              {/* Mode of Transport */}
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200 flex items-center justify-between">
                 <div>
-                  <p className="text-xs text-purple-300 font-semibold tracking-wide uppercase">
-                    Transportation Cost Bearer
-                  </p>
-                  <p className="text-base font-bold text-white">
-                    {formatBearerText(data.transport_cost_responsibility)}
+                  <span className="text-gray-500 block">Mode of Transport</span>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                    {data.logistic_details?.logistic_mode_of_transport ||
+                      data.mode_of_transportation ||
+                      "Road"}
                   </p>
                 </div>
+                <span className="px-2.5 py-1 rounded bg-blue-50 border border-blue-200 text-blue-800 font-medium text-xs">
+                  {data.logistic_details?.logistic_mode_of_transport ||
+                    data.mode_of_transportation ||
+                    "Road"}
+                </span>
               </div>
 
-              {data.transport_cost_responsibility === "SPLIT" && (
-                <div className="pt-2 mt-2 border-t border-slate-800 grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
-                    Vendor Share:{" "}
-                    <span className="font-bold text-purple-400">
-                      {data.vendor_transport_percentage ?? 50}%
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded bg-slate-900/80 border border-slate-800 text-slate-300">
-                    Company Share:{" "}
-                    <span className="font-bold text-indigo-400">
-                      {data.company_transport_percentage ?? 50}%
-                    </span>
-                  </div>
+              {/* Cost Bearer & Percentages */}
+              <div className="p-3.5 rounded-md bg-gray-50 border border-gray-200 flex flex-col justify-between">
+                <div>
+                  <span className="text-gray-500 block">Transport Cost Bearer</span>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">
+                    {data.logistic_details?.logistic_cost_bearer === "VENDOR" ||
+                    data.transport_cost_responsibility === "VENDOR"
+                      ? "Vendor (100%)"
+                      : data.logistic_details?.logistic_cost_bearer === "COMPANY" ||
+                        data.transport_cost_responsibility === "COMPANY"
+                      ? "Company (100%)"
+                      : "Split / Shared Cost"}
+                  </p>
                 </div>
-              )}
-            </div>
 
-            {/* Terms Acknowledgement Disclaimer */}
-            <div className="p-3.5 rounded-lg bg-slate-950/80 border border-slate-800 text-xs text-slate-400 leading-relaxed">
-              <span className="font-semibold text-slate-200 block mb-1">
-                Notice to Vendor:
-              </span>
-              By accepting these Quality & Return terms, you agree to adhere to the
-              specified replacement timelines, fault tolerance limits, and freight cost
-              allocations for any defective goods delivered under this Purchase Order.
-            </div>
-
-            {/* Vendor Remarks Text Area Box */}
-            {data.status === "Pending" && (
-              <div className="pt-2 space-y-2">
-                <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">
-                  <span>Vendor Remarks / Notes (Optional)</span>
-                  <span className="text-[10px] text-slate-400 font-normal">
-                    Add any special instructions or comments
+                <div className="flex items-center gap-2 mt-2">
+                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                    Vendor:{" "}
+                    {data.logistic_details?.logistic_vendor_percentage ??
+                      data.vendor_transport_percentage ??
+                      (data.transport_cost_responsibility === "COMPANY" ? 0 : 100)}
+                    %
                   </span>
-                </label>
-                <Textarea
-                  placeholder="Type any remarks or comments here before accepting or rejecting..."
-                  className="bg-slate-950/90 border-slate-800 text-slate-100 placeholder:text-slate-500 focus:border-purple-500 text-xs min-h-[90px] rounded-xl transition-all"
-                  value={vendorRemarks}
-                  onChange={(e) => setVendorRemarks(e.target.value)}
-                />
+                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                    Company:{" "}
+                    {data.logistic_details?.logistic_company_percentage ??
+                      data.company_transport_percentage ??
+                      (data.transport_cost_responsibility === "COMPANY" ? 100 : 0)}
+                    %
+                  </span>
+                </div>
               </div>
-            )}
-          </CardContent>
-
-          {/* Action Buttons (Accept / Reject) */}
-          {data.status === "Pending" && (
-            <CardFooter className="pt-2 pb-6 flex flex-col sm:flex-row gap-3 border-t border-slate-800/60">
-              <Button
-                variant="outline"
-                className="w-full sm:w-1/2 border-rose-500/40 text-rose-400 hover:bg-rose-950/50 hover:text-rose-300 py-6 text-sm font-semibold flex items-center justify-center gap-2 transition-all duration-200"
-                onClick={() => setRejectDialogOpen(true)}
-                disabled={submitting}
-              >
-                <XCircle className="w-5 h-5 text-rose-400" />
-                Reject Terms
-              </Button>
-
-              <Button
-                className="w-full sm:w-1/2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 py-6 text-sm font-semibold flex items-center justify-center gap-2 transition-all duration-200"
-                onClick={() => setConfirmAcceptOpen(true)}
-                disabled={submitting}
-              >
-                <CheckCircle2 className="w-5 h-5 text-white" />
-                Accept Terms
-              </Button>
-            </CardFooter>
-          )}
-        </Card>
-      </div>
-
-      {/* Accept Confirmation Dialog */}
-      <Dialog open={confirmAcceptOpen} onOpenChange={setConfirmAcceptOpen}>
-        <DialogContent className="bg-slate-900 border-slate-800 text-slate-100 max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-emerald-400 flex items-center gap-2">
-              <CheckCircle2 className="w-5 h-5 text-emerald-400" /> Confirm Acceptance
-            </DialogTitle>
-            <DialogDescription className="text-slate-400 text-xs">
-              Are you sure you want to accept the Quality & Return Terms for PO-REQ #
-              {data.mrid}? Your confirmation will be recorded in the system.
-            </DialogDescription>
-          </DialogHeader>
-
-          <DialogFooter className="mt-4 gap-2">
-            <Button
-              variant="ghost"
-              className="text-slate-400 hover:text-white"
-              onClick={() => setConfirmAcceptOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-              onClick={() => handleResponse("ACCEPT")}
-              disabled={submitting}
-            >
-              {submitting ? "Confirming..." : "Yes, Accept Terms"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Reject Reason Dialog */}
-      <Dialog open={rejectDialogOpen} onOpenChange={setRejectDialogOpen}>
-        <DialogContent className="bg-slate-900 border-slate-800 text-slate-100 max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-rose-400 flex items-center gap-2">
-              <XCircle className="w-5 h-5 text-rose-400" /> Reject Quality Terms
-            </DialogTitle>
-            <DialogDescription className="text-slate-400 text-xs">
-              Please state the reason for rejecting these terms so our procurement
-              team can review and renegotiate.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3 py-2">
-            <label className="text-xs font-semibold text-slate-300">
-              Reason for Rejection <span className="text-rose-400">*</span>
-            </label>
-            <Textarea
-              placeholder="e.g. Need 30 days replacement limit instead of 15 days, or request company to bear 100% freight cost..."
-              className="bg-slate-950 border-slate-800 text-slate-100 focus:border-purple-500 text-xs min-h-[100px]"
-              value={rejectionReason}
-              onChange={(e) => setRejectionReason(e.target.value)}
-            />
+            </div>
           </div>
+        </div>
 
-          <DialogFooter className="gap-2">
-            <Button
-              variant="ghost"
-              className="text-slate-400 hover:text-white"
-              onClick={() => setRejectDialogOpen(false)}
-            >
-              Cancel
-            </Button>
+        {/* ========================================================= */}
+        {/* ACCEPTANCE & ACTION SECTION                               */}
+        {/* ========================================================= */}
+        {data.status === "Pending" && (
+          <div className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm space-y-4">
+            {/* Checkbox */}
+            <div className="flex items-start space-x-3 p-3.5 rounded-md bg-gray-50 border border-gray-200">
+              <Checkbox
+                id="accept-terms-checkbox"
+                checked={acceptedTerms}
+                onCheckedChange={(checked) => setAcceptedTerms(checked === true)}
+                className="mt-0.5 h-4 w-4"
+              />
+              <label
+                htmlFor="accept-terms-checkbox"
+                className="text-xs sm:text-sm text-gray-800 font-medium leading-snug cursor-pointer select-none"
+              >
+                I have reviewed and accept the <strong>Purchase Order details, delivery schedule, payment schedule, extra charges, and Terms & Conditions</strong> specified above.
+              </label>
+            </div>
 
-            <Button
-              variant="destructive"
-              className="bg-rose-600 hover:bg-rose-500 font-semibold flex items-center gap-1.5"
-              disabled={!rejectionReason.trim() || submitting}
-              onClick={() => handleResponse("REJECT", rejectionReason)}
-            >
-              <Send className="w-3.5 h-3.5" />
-              {submitting ? "Submitting..." : "Submit Rejection"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+            {/* Accept & Continue Button */}
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                onClick={handleAcceptTerms}
+                disabled={!acceptedTerms || submitting}
+                className="w-full sm:w-auto px-6 py-2.5 text-sm font-semibold bg-gray-900 hover:bg-black text-white rounded-md shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {submitting ? (
+                  <>
+                    <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    Accepting...
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4" />
+                    Accept & Continue
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

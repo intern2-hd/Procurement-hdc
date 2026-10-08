@@ -1930,12 +1930,122 @@ def _extract_billing_address(text: str):
     return address.strip()
 
 
+def extract_vinculum_table_items(pdf_path: str) -> List[Dict]:
+    """
+    Extract line items and their corresponding MRP from Vinculum Invoice PDF table.
+    Columns: S.No | Item Code | HSN | Qty | MRP | Unit Price | ...
+    """
+    items = []
+    if not pdf_path or not os.path.exists(pdf_path):
+        return items
+
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                tables = page.extract_tables() or []
+                for table in tables:
+                    if not table or len(table) < 2:
+                        continue
+
+                    header_idx = None
+                    col_code = None
+                    col_mrp = None
+                    col_qty = None
+                    col_hsn = None
+
+                    # Locate the table header containing 'MRP' and 'Item Code'
+                    for r_idx, row in enumerate(table):
+                        row_str = " ".join(str(c or "").lower() for c in row)
+                        if "mrp" in row_str and any(k in row_str for k in ["item", "code", "s.no"]):
+                            header_idx = r_idx
+                            for c_idx, cell in enumerate(row):
+                                cell_text = str(cell or "").strip().lower().replace("\n", " ")
+                                if any(k in cell_text for k in ["item code", "item", "description"]):
+                                    col_code = c_idx
+                                elif cell_text == "mrp" or "mrp" in cell_text:
+                                    col_mrp = c_idx
+                                elif "qty" in cell_text or "quantity" in cell_text:
+                                    col_qty = c_idx
+                                elif "hsn" in cell_text:
+                                    col_hsn = c_idx
+                            break
+
+                    if header_idx is not None and col_code is not None and col_mrp is not None:
+                        for row in table[header_idx + 1:]:
+                            if not row or len(row) <= max(col_code, col_mrp):
+                                continue
+
+                            code_val = str(row[col_code] or "").strip()
+                            mrp_val_str = str(row[col_mrp] or "").strip()
+
+                            # Skip header repeats, totals, empty or charge rows
+                            if not code_val or code_val.lower() in ["total", "none", "rate", "amt", "subtotal"] or "charge" in code_val.lower():
+                                continue
+                            if "item code" in code_val.lower() or "mrp" in code_val.lower():
+                                continue
+
+                            mrp_clean = re.sub(r"[^\d.]", "", mrp_val_str)
+                            try:
+                                mrp_float = float(mrp_clean) if mrp_clean else None
+                            except ValueError:
+                                mrp_float = None
+
+                            if mrp_float is None or mrp_float <= 0:
+                                continue
+
+                            qty_val_str = str(row[col_qty] or "").strip() if col_qty is not None and len(row) > col_qty else ""
+                            qty_clean = re.sub(r"[^\d]", "", qty_val_str)
+                            qty_int = int(qty_clean) if qty_clean else None
+
+                            sku_match = re.search(r"([A-Za-z]{2,5}-\d{3,5})", code_val)
+                            sku_code = sku_match.group(1).upper() if sku_match else code_val.split("\n")[0].strip()
+
+                            hsn_val = str(row[col_hsn] or "").strip() if col_hsn is not None and len(row) > col_hsn else None
+
+                            items.append({
+                                "raw_code": code_val.replace("\n", " "),
+                                "sku": sku_code,
+                                "mrp": mrp_float,
+                                "qty": qty_int,
+                                "hsn": hsn_val,
+                            })
+    except Exception as e:
+        print(f"⚠️ extract_vinculum_table_items error: {e}")
+
+    return items
+
+
+def _extract_mrp(text: str) -> Optional[float]:
+    if not text:
+        return None
+
+    # Direct labeled patterns (e.g. "Total MRP : 499.00", "MRP: 499", "M.R.P. - 499.00")
+    mrp_patterns = [
+        r"(?:Total\s*MRP|Total\s*M\.R\.P\.?)\s*[:\-]?\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"Max(?:imum)?\s*Retail\s*Price\s*[:\-]?\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"\bMRP\s*[:\-]\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"\bM\.R\.P\.?\s*[:\-]\s*₹?\s*([\d,]+(?:\.\d+)?)",
+    ]
+
+    for pat in mrp_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            try:
+                val = float(m.group(1).replace(",", "").strip())
+                if val > 0:
+                    return val
+            except (ValueError, TypeError):
+                continue
+
+    return None
+
+
 def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     """
     Extract required fields from Vinculum invoice PDF
     """
 
-    our_gst = our_gst = "24AAGCH4798B1ZK"
+    our_gst = "24AAGCH4798B1ZK"
 
     reader = PdfReader(pdf_path)
     text = ""
@@ -1947,14 +2057,27 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[A-Z0-9]\b"
     all_gst_matches = re.findall(gst_pattern, text)
 
-    # 2. Filter out our_gst and take the first different one found
+    # Filter out our_gst and take the first different one found
     client_gst = next((g for g in all_gst_matches if g != our_gst), None)
+
+    # Extract items directly from the table
+    table_items = extract_vinculum_table_items(pdf_path)
+
+    if table_items:
+        extracted_mrp = table_items[0].get("mrp")
+        total_mrp = round(sum((it.get("mrp") or 0) for it in table_items), 2)
+    else:
+        extracted_mrp = _extract_mrp(text)
+        total_mrp = extracted_mrp
 
     extracted = {
         "ro_number": _extract_ro_number(text),
         "gst_no": client_gst,
         "net_amount": _extract_amount(text),
         "ship_address": _extract_billing_address(text),
+        "mrp": extracted_mrp,
+        "total_mrp": total_mrp,
+        "items": table_items,
         "raw_text": text[:5000],  # optional debug
     }
 
@@ -5672,6 +5795,8 @@ def save_procurement_report_screenshot(template_type="kpi", url_root=None, **con
         or shutil.which("wkhtmltoimage")
         or "/usr/bin/wkhtmltoimage"
     )
+    if not wkhtmltoimage_bin and shutil.which("wkhtmltoimage"):
+        wkhtmltoimage_bin = shutil.which("wkhtmltoimage")
 
     config = (
         imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
@@ -6017,11 +6142,906 @@ def send_high_value_po_review_email(recipients, **context):
     return True
 
 
+# ---------------------------------------------------------------------------
+# Vendor Terms Acceptance — Screenshot & PDF Merge Helpers
+# ---------------------------------------------------------------------------
+
+VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Purchase Order &amp; Quality Terms Acceptance</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: #ffffff;
+      color: #0f172a;
+      padding: 28px 32px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    .brand-bar {
+      height: 4px;
+      background: linear-gradient(90deg, #0f172a 0%, #3b82f6 50%, #10b981 100%);
+      border-radius: 2px;
+      margin-bottom: 18px;
+    }
+    table.header-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 18px;
+    }
+    .brand-title {
+      font-size: 20px;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: -0.5px;
+    }
+    .brand-subtitle {
+      font-size: 11px;
+      color: #64748b;
+      margin-top: 2px;
+      font-weight: 500;
+    }
+    .badge-accepted {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 700;
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .meta-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 8px 0;
+      margin-bottom: 16px;
+    }
+    .meta-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 9px 12px;
+      vertical-align: top;
+    }
+    .meta-lbl {
+      font-size: 9px;
+      color: #64748b;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 3px;
+    }
+    .meta-txt {
+      font-size: 12px;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .meta-txt.mono {
+      font-family: 'Consolas', 'Courier New', monospace;
+      color: #1e40af;
+    }
+    .card {
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      overflow: hidden;
+      margin-bottom: 15px;
+    }
+    .card-hdr {
+      background: #f8fafc;
+      padding: 7px 12px;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #0f172a;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .card-body {
+      padding: 12px;
+    }
+    table.data-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    table.data-tbl th {
+      background: #f1f5f9;
+      color: #334155;
+      font-weight: 700;
+      font-size: 9.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      padding: 6px 8px;
+      border-bottom: 1px solid #cbd5e1;
+      text-align: left;
+    }
+    table.data-tbl td {
+      padding: 6.5px 8px;
+      border-bottom: 1px solid #f1f5f9;
+      color: #1e293b;
+    }
+    table.data-tbl tr:nth-child(even) td { background: #fafafa; }
+    table.data-tbl tr.tot-row td {
+      background: #f8fafc;
+      border-top: 1.5px solid #cbd5e1;
+      font-weight: 700;
+      color: #0f172a;
+    }
+    .text-r { text-align: right; }
+    .text-c { text-align: center; }
+    .badge-pill {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .pill-green { background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; }
+    .pill-red { background: #fee2e2; color: #b91c1c; border: 1px solid #fecaca; }
+    .pill-blue { background: #e0e7ff; color: #3730a3; border: 1px solid #c7d2fe; }
+    .pill-amber { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
+    .pill-gray { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+    .summary-tbl {
+      width: 100%;
+    }
+    .gt-box {
+      background: #f8fafc;
+      border: 1.5px solid #0f172a;
+      border-radius: 6px;
+      padding: 8px 16px;
+      display: inline-block;
+      text-align: right;
+    }
+    .gt-lbl { font-size: 9.5px; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.5px; }
+    .gt-val { font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 1px; }
+    .policy-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11px;
+    }
+    .policy-tbl td {
+      padding: 8px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      border-right: 1px solid #f1f5f9;
+      vertical-align: middle;
+    }
+    .policy-tbl td:last-child { border-right: none; }
+    .policy-tbl tr:last-child td { border-bottom: none; }
+    .policy-lbl {
+      font-weight: 600;
+      color: #475569;
+      background: #f8fafc;
+      width: 25%;
+    }
+    .policy-val {
+      width: 25%;
+    }
+    .accept-box {
+      background: #f0fdf4;
+      border: 1.5px solid #86efac;
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-top: 16px;
+    }
+    .accept-title { font-size: 12px; font-weight: 700; color: #166534; margin-bottom: 4px; }
+    .accept-desc { font-size: 11px; color: #1e293b; line-height: 1.5; }
+    .remarks-card {
+      margin-top: 8px;
+      background: #ffffff;
+      border: 1px solid #bbf7d0;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 11px;
+      color: #334155;
+    }
+    .ftr {
+      margin-top: 18px;
+      text-align: center;
+      font-size: 9px;
+      color: #94a3b8;
+      border-top: 1px solid #e2e8f0;
+      padding-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="brand-bar"></div>
+
+  <!-- Header -->
+  <table class="header-table">
+    <tr>
+      <td>
+        <div class="brand-title">HAIR DRAMA CO.</div>
+        <div class="brand-subtitle">Purchase Order Review &amp; Official Terms Acceptance Record</div>
+      </td>
+      <td class="text-r">
+        <span class="badge-accepted">[ACCEPTED] Terms Officially Accepted</span>
+      </td>
+    </tr>
+  </table>
+
+  <!-- Meta Grid -->
+  <table class="meta-table">
+    <tr>
+      <td class="meta-box" style="width:25%;">
+        <div class="meta-lbl">Purchase Order No.</div>
+        <div class="meta-txt mono">{{ po_number or "N/A" }}</div>
+      </td>
+      <td class="meta-box" style="width:30%;">
+        <div class="meta-lbl">Vendor Name</div>
+        <div class="meta-txt">{{ vendor_name }} {% if vendor_code %}<span style="font-size:10px;color:#64748b;font-weight:normal;">(#{{ vendor_code }})</span>{% endif %}</div>
+      </td>
+      <td class="meta-box" style="width:22%;">
+        <div class="meta-lbl">PO Issue Date</div>
+        <div class="meta-txt">{{ date_issued or "—" }}</div>
+      </td>
+      <td class="meta-box" style="width:23%;">
+        <div class="meta-lbl">Delivery Date</div>
+        <div class="meta-txt">{{ delivery_date or "To be scheduled" }}</div>
+      </td>
+    </tr>
+  </table>
+
+  <!-- Section: SKUs -->
+  <div class="card">
+    <div class="card-hdr">1. Purchase Order Item Details (SKUs)</div>
+    <div style="padding:0;">
+      <table class="data-tbl">
+        <thead>
+          <tr>
+            <th class="text-c" style="width:28px;">#</th>
+            <th style="width:140px;">SKU Code</th>
+            <th>Item Name / Description</th>
+            <th class="text-c" style="width:45px;">UOM</th>
+            <th class="text-r" style="width:75px;">Unit Rate</th>
+            <th class="text-r" style="width:60px;">Quantity</th>
+            <th class="text-c" style="width:50px;">GST (%)</th>
+            <th class="text-r" style="width:90px;">Excl. Tax (Rs.)</th>
+            <th class="text-r" style="width:95px;">Total Incl. Tax</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in skus %}
+          <tr>
+            <td class="text-c" style="color:#64748b;">{{ loop.index }}</td>
+            <td style="font-family:'Consolas','Courier New',monospace;font-weight:700;white-space:nowrap;">{{ item.sku }}</td>
+            <td>{{ item.name or item.sku }}</td>
+            <td class="text-c">{{ item.uom or "Units" }}</td>
+            <td class="text-r">Rs. {{ item.rate_formatted }}</td>
+            <td class="text-r" style="font-weight:700;">{{ item.qty_formatted }}</td>
+            <td class="text-c">{{ item.tax_formatted }}</td>
+            <td class="text-r">Rs. {{ item.amount_before_tax_formatted }}</td>
+            <td class="text-r" style="font-weight:700;">Rs. {{ item.amount_after_tax_formatted }}</td>
+          </tr>
+          {% endfor %}
+          <tr class="tot-row">
+            <td colspan="5" class="text-r">Total SKU Units &amp; Amounts:</td>
+            <td class="text-r">{{ total_qty }}</td>
+            <td class="text-c">—</td>
+            <td class="text-r">Rs. {{ total_sku_before_tax }}</td>
+            <td class="text-r">Rs. {{ total_sku_after_tax }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Section: Extra Charges (if any) -->
+  {% if extra_charges and extra_charges|length > 0 %}
+  <div class="card">
+    <div class="card-hdr">2. Extra Charges Bifurcation</div>
+    <div style="padding:0;">
+      <table class="data-tbl">
+        <thead>
+          <tr>
+            <th class="text-c" style="width:28px;">#</th>
+            <th>Charge Description / Remarks</th>
+            <th class="text-r" style="width:110px;">Amount (Excl. Tax)</th>
+            <th class="text-c" style="width:65px;">Tax (%)</th>
+            <th class="text-r" style="width:120px;">Total (Incl. Tax)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ec in extra_charges %}
+          <tr>
+            <td class="text-c" style="color:#64748b;">{{ loop.index }}</td>
+            <td style="font-weight:600;">{{ ec.remarks }}</td>
+            <td class="text-r">Rs. {{ ec.amount_formatted }}</td>
+            <td class="text-c">{{ ec.tax_formatted }}</td>
+            <td class="text-r" style="font-weight:700;">Rs. {{ ec.amount_after_tax_formatted }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Section: Total Financial Summary -->
+  <div class="card">
+    <div class="card-hdr">{{ "3" if (extra_charges and extra_charges|length > 0) else "2" }}. Total Amount &amp; Financial Summary</div>
+    <div class="card-body">
+      <table class="summary-tbl">
+        <tr>
+          <td style="vertical-align:top;width:55%;font-size:11px;color:#475569;">
+            <div style="margin-bottom:4px;"><strong>Payment Terms:</strong> {{ payment_terms or "Standard / As per agreed terms" }}</div>
+            {% if advances and advances|length > 0 %}
+            <div style="margin-top:6px;"><strong>Advance Payments:</strong>
+              {% for adv in advances %}
+              <span class="badge-pill pill-amber" style="margin-right:4px;margin-bottom:3px;">{{ adv.unit_type }}: Rs. {{ adv.calculated_amount_formatted }} {% if adv.due_date %}(Due: {{ adv.due_date }}){% endif %}</span>
+              {% endfor %}
+            </div>
+            {% endif %}
+            <div style="margin-top:6px;font-size:10px;color:#64748b;">
+              SKU Subtotal (Excl. Tax): <strong>Rs. {{ total_sku_before_tax }}</strong> &middot; Total SKU Tax: <strong>Rs. {{ total_sku_tax_formatted }}</strong>
+              {% if total_extra_after_tax and total_extra_after_tax != '0.00' %}
+              &middot; Extra Charges: <strong>Rs. {{ total_extra_after_tax }}</strong>
+              {% endif %}
+            </div>
+          </td>
+          <td style="vertical-align:top;width:45%;" class="text-r">
+            <div class="gt-box">
+              <div class="gt-lbl">Grand Total PO Amount</div>
+              <div class="gt-val">Rs. {{ grand_total }}</div>
+              <div style="font-size:9.5px;color:#64748b;margin-top:2px;">Inclusive of all SKUs, Taxes &amp; Extra Charges</div>
+            </div>
+          </td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- Section: Delivery Timelines (if multi-delivery) -->
+  {% if delivery_timelines and delivery_timelines|length > 1 %}
+  <div class="card">
+    <div class="card-hdr">{{ "4" if (extra_charges and extra_charges|length > 0) else "3" }}. Delivery Schedule Breakdown</div>
+    <div style="padding:0;">
+      <table class="data-tbl">
+        <thead>
+          <tr>
+            <th class="text-c" style="width:28px;">#</th>
+            <th>Delivery Milestone</th>
+            <th>SKU / Item</th>
+            <th>Scheduled Date</th>
+            <th class="text-r" style="width:90px;">Quantity</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for dt in delivery_timelines %}
+          <tr>
+            <td class="text-c" style="color:#64748b;">{{ loop.index }}</td>
+            <td style="font-weight:600;">{{ dt.delivery_label }}</td>
+            <td style="font-family:'Consolas','Courier New',monospace;">{{ dt.sku }}</td>
+            <td>{{ dt.delivery_date }}</td>
+            <td class="text-r" style="font-weight:700;">{{ dt.quantity_formatted }} Units</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Section: Payment Schedule Breakdown (if payment timelines exist) -->
+  {% if payment_timelines and payment_timelines|length > 0 %}
+  <div class="card">
+    <div class="card-hdr">Payment Schedule Breakdown</div>
+    <div style="padding:0;">
+      <table class="data-tbl">
+        <thead>
+          <tr>
+            <th class="text-c" style="width:28px;">#</th>
+            <th>Payment Milestone / Type</th>
+            <th>Scheduled Payment Date</th>
+            <th class="text-r" style="width:130px;">Amount (Rs.)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for pt in payment_timelines %}
+          <tr>
+            <td class="text-c" style="color:#64748b;">{{ loop.index }}</td>
+            <td>
+              <span class="badge-pill {% if 'Advance' in (pt.payment_label or '') %}pill-amber{% else %}pill-blue{% endif %}">{{ pt.payment_label or "Post-paid" }}</span>
+            </td>
+            <td>{{ pt.payment_date }}</td>
+            <td class="text-r" style="font-weight:700;">Rs. {{ pt.amount_formatted }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Section: Quality, Return & Logistic Terms -->
+  <div class="card">
+    <div class="card-hdr">Quality, Return &amp; Transportation Policy</div>
+    <div style="padding:0;">
+      <table class="policy-tbl">
+        <tr>
+          <td class="policy-lbl">Return Allowed</td>
+          <td class="policy-val">
+            <span class="badge-pill {% if return_allowed %}pill-green{% else %}pill-red{% endif %}">{{ "Yes (Returns Accepted)" if return_allowed else "No (Returns Not Allowed)" }}</span>
+          </td>
+          <td class="policy-lbl">Replacement Policy</td>
+          <td class="policy-val">
+            <span class="badge-pill {% if replacement_allowed %}pill-green{% else %}pill-red{% endif %}">{{ "Yes (Replacements Allowed)" if replacement_allowed else "No" }}</span>
+          </td>
+        </tr>
+        <tr>
+          <td class="policy-lbl">Replacement Window</td>
+          <td class="policy-val">{{ (replacement_days_limit ~ " Days from Delivery") if replacement_days_limit else "Standard Policy" }}</td>
+          <td class="policy-lbl">Fault Tolerance Defect Limit</td>
+          <td class="policy-val">{{ (fault_tolerance_percentage_formatted) if fault_tolerance_percentage_formatted else "0% (Zero Tolerance)" }}</td>
+        </tr>
+        <tr>
+          <td class="policy-lbl">Mode of Transportation</td>
+          <td class="policy-val"><span class="badge-pill pill-blue">{{ mode_of_transportation or "Road" }}</span></td>
+          <td class="policy-lbl">Transport Cost Responsibility</td>
+          <td class="policy-val">
+            <strong>{{ transport_cost_responsibility or "Standard" }}</strong>
+            {% if vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none %}
+            <span style="font-size:10px;color:#64748b;">(Vendor: {{ vendor_transport_percentage_formatted }} / Company: {{ company_transport_percentage_formatted }})</span>
+            {% endif %}
+          </td>
+        </tr>
+      </table>
+    </div>
+  </div>
+
+  <!-- Acceptance Box -->
+  <div class="accept-box">
+    <div class="accept-title">[VERIFIED] Formally Accepted &amp; Verified by Vendor</div>
+    <div class="accept-desc">
+      The vendor <strong>{{ vendor_name }}</strong> has reviewed, verified, and officially accepted all Purchase Order details, item specifications, delivery timelines, payment schedules, and Quality &amp; Return terms for <strong>{{ po_number or ("MR #" ~ mrid) }}</strong> on <strong>{{ accepted_at }}</strong>.
+    </div>
+    {% if vendor_remarks %}
+    <div class="remarks-card">
+      <strong>Vendor Remarks / Notes:</strong> {{ vendor_remarks }}
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Footer -->
+  <div class="ftr">
+    Hair Drama Company &middot; Official Procurement &amp; Vendor Acceptance Record &middot; Generated on {{ accepted_at }}
+  </div>
+</body>
+</html>"""
+
+
+def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_context):
+    """
+    Renders a comprehensive, professional HTML page summarising the complete
+    accepted Purchase Order details and Quality & Return Terms for PDF generation.
+
+    Args:
+        q_terms       : QualityReturnTerms ORM instance
+        mr            : MR ORM instance
+        vendor_name   : str — vendor display name
+        skus_data     : list[dict] — itemized SKU data
+        **extra_context: optional additional context (delivery_timelines, payment_timelines, etc.)
+
+    Returns:
+        str: Rendered HTML string
+    """
+    from jinja2 import Template
+    import datetime
+
+    def _fmt_money(v):
+        try:
+            return f"{float(v):,.2f}"
+        except (ValueError, TypeError):
+            return "0.00"
+
+    def _fmt_qty(v):
+        try:
+            val = float(v)
+            return f"{int(val):,}" if val == int(val) else f"{val:,.2f}"
+        except (ValueError, TypeError):
+            return "0"
+
+    def _fmt_pct(v):
+        if v is None:
+            return None
+        try:
+            val = float(v)
+            return f"{int(val)}%" if val == int(val) else f"{val}%"
+        except (ValueError, TypeError):
+            return f"{v}%"
+
+    accepted_at = (
+        q_terms.vendor_response_at.strftime("%d %b %Y, %I:%M %p")
+        if getattr(q_terms, "vendor_response_at", None)
+        else datetime.datetime.now().strftime("%d %b %Y, %I:%M %p")
+    )
+    transport_responsibility = None
+    if getattr(q_terms, "transport_cost_responsibility", None):
+        raw = q_terms.transport_cost_responsibility
+        transport_responsibility = raw.value if hasattr(raw, "value") else str(raw)
+
+    # Process and format SKUs
+    raw_skus = skus_data or []
+    formatted_skus = []
+    tot_qty_val = 0.0
+    tot_sku_before_val = 0.0
+    tot_sku_after_val = 0.0
+
+    for s in raw_skus:
+        rate = float(s.get("rate") or 0.0)
+        qty = float(s.get("qty") or 0.0)
+        tax = float(s.get("tax") or 0.0)
+        amt_before = s.get("amount_before_tax")
+        if amt_before is None:
+            amt_before = round(rate * qty, 2)
+        else:
+            amt_before = float(amt_before)
+
+        amt_after = s.get("amount_after_tax")
+        if amt_after is None:
+            amt_after = round(amt_before * (1 + (tax / 100.0)), 2)
+        else:
+            amt_after = float(amt_after)
+
+        tot_qty_val += qty
+        tot_sku_before_val += amt_before
+        tot_sku_after_val += amt_after
+
+        formatted_skus.append({
+            "sku": s.get("sku") or f"SKU-{s.get('skuid', '')}",
+            "name": s.get("name") or s.get("sku") or "Item",
+            "uom": s.get("uom") or "Units",
+            "rate": rate,
+            "rate_formatted": _fmt_money(rate),
+            "qty": qty,
+            "qty_formatted": _fmt_qty(qty),
+            "tax": tax,
+            "tax_formatted": _fmt_pct(tax),
+            "amount_before_tax": amt_before,
+            "amount_before_tax_formatted": _fmt_money(amt_before),
+            "amount_after_tax": amt_after,
+            "amount_after_tax_formatted": _fmt_money(amt_after),
+        })
+
+    # Extra charges formatting
+    raw_extra = extra_context.get("extra_charges") or []
+    formatted_extra = []
+    tot_extra_val = 0.0
+    for ec in raw_extra:
+        amt = float(ec.get("amount") or 0.0)
+        tax = float(ec.get("tax") or 0.0)
+        amt_after = ec.get("amount_after_tax") or round(amt * (1 + (tax / 100.0)), 2)
+        tot_extra_val += float(amt_after)
+        formatted_extra.append({
+            "remarks": ec.get("remarks") or "Extra Charge",
+            "amount": amt,
+            "amount_formatted": _fmt_money(amt),
+            "tax": tax,
+            "tax_formatted": _fmt_pct(tax),
+            "amount_after_tax": amt_after,
+            "amount_after_tax_formatted": _fmt_money(amt_after),
+        })
+
+    # Delivery timelines formatting
+    raw_delivery = extra_context.get("delivery_timelines") or []
+    formatted_delivery = []
+    for dt in raw_delivery:
+        qty = float(dt.get("quantity") or 0.0)
+        formatted_delivery.append({
+            "delivery_label": dt.get("delivery_label") or "Delivery",
+            "sku": dt.get("sku") or "Item",
+            "delivery_date": dt.get("delivery_date") or "Scheduled",
+            "quantity": qty,
+            "quantity_formatted": _fmt_qty(qty),
+        })
+
+    # Payment timelines formatting
+    raw_payments = extra_context.get("payment_timelines") or []
+    formatted_payments = []
+    for pt in raw_payments:
+        amt = float(pt.get("amount") or 0.0)
+        formatted_payments.append({
+            "payment_label": pt.get("payment_label") or "Payment",
+            "payment_date": pt.get("payment_date") or "As per agreed terms",
+            "amount": amt,
+            "amount_formatted": _fmt_money(amt),
+        })
+
+    # Advances formatting
+    raw_advances = extra_context.get("advances") or []
+    formatted_advances = []
+    for adv in raw_advances:
+        calc_amt = float(adv.get("calculated_amount") or 0.0)
+        formatted_advances.append({
+            "unit_type": adv.get("unit_type") or "Amount",
+            "value": adv.get("value") or 0.0,
+            "due_date": adv.get("due_date"),
+            "calculated_amount": calc_amt,
+            "calculated_amount_formatted": _fmt_money(calc_amt),
+        })
+
+    # Grand total calculation
+    mr_total = extra_context.get("total_amount") or (getattr(mr, "total_amount", None) if mr else None)
+    grand_total_val = float(mr_total) if mr_total else (tot_sku_after_val + tot_extra_val)
+
+    tot_sku_tax_val = max(0.0, tot_sku_after_val - tot_sku_before_val)
+
+    context = {
+        "mrid": getattr(mr, "id", "") if mr else "",
+        "po_number": getattr(mr, "po_number", "") if mr else "",
+        "vendor_name": vendor_name,
+        "vendor_code": extra_context.get("vendor_code") or getattr(mr, "vendor_code", None),
+        "date_issued": extra_context.get("date_issued"),
+        "delivery_date": extra_context.get("delivery_date"),
+        "accepted_at": accepted_at,
+        "skus": formatted_skus,
+        "total_qty": _fmt_qty(tot_qty_val),
+        "total_sku_before_tax": _fmt_money(tot_sku_before_val),
+        "total_sku_tax_formatted": _fmt_money(tot_sku_tax_val),
+        "total_sku_after_tax": _fmt_money(tot_sku_after_val),
+        "extra_charges": formatted_extra,
+        "total_extra_after_tax": _fmt_money(tot_extra_val),
+        "grand_total": _fmt_money(grand_total_val),
+        "delivery_timelines": formatted_delivery,
+        "payment_timelines": formatted_payments,
+        "payment_terms": extra_context.get("payment_terms") or getattr(mr, "payment_terms", "Standard"),
+        "advances": formatted_advances,
+        "return_allowed": getattr(q_terms, "return_allowed", True),
+        "replacement_allowed": getattr(q_terms, "replacement_allowed", True),
+        "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None),
+        "fault_tolerance_percentage_formatted": (
+            _fmt_pct(q_terms.fault_tolerance_percentage)
+            if getattr(q_terms, "fault_tolerance_percentage", None) is not None else None
+        ),
+        "transport_cost_responsibility": transport_responsibility,
+        "vendor_transport_percentage_formatted": (
+            _fmt_pct(q_terms.vendor_transport_percentage)
+            if getattr(q_terms, "vendor_transport_percentage", None) is not None else None
+        ),
+        "company_transport_percentage_formatted": (
+            _fmt_pct(q_terms.company_transport_percentage)
+            if getattr(q_terms, "company_transport_percentage", None) is not None else None
+        ),
+        "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None),
+        "vendor_remarks": getattr(q_terms, "vendor_remarks", None),
+    }
+    return Template(VENDOR_TERMS_HTML_TEMPLATE).render(**context)
+
+
+def generate_terms_images(q_terms, mr, vendor_name, skus_data=None, **extra_context):
+    """
+    Renders the accepted-terms HTML and converts it to one or more PNG files.
+    Splits vertically into up to 3 equal parts if the rendered page is very tall
+    (height > 1.41 * width).  Uses the same imgkit/wkhtmltoimage pipeline as
+    save_procurement_report_screenshot().
+
+    Returns:
+        list[str]: Absolute paths to the generated PNG file(s) in upload/.
+    """
+    import imgkit
+    import shutil
+    import uuid
+    import logging
+    from PIL import Image
+
+    html = render_vendor_terms_html(q_terms, mr, vendor_name, skus_data, **extra_context)
+
+    possible_bins = [
+        os.getenv("WKHTMLTOIMAGE_PATH"),
+        shutil.which("wkhtmltoimage"),
+        r"C:\Program Files\wkhtmltopdf\bin\wkhtmltoimage.exe",
+        r"C:\Program Files (x86)\wkhtmltopdf\bin\wkhtmltoimage.exe",
+        "/usr/bin/wkhtmltoimage",
+        "/usr/local/bin/wkhtmltoimage",
+    ]
+    wkhtmltoimage_bin = next(
+        (b for b in possible_bins if b and os.path.exists(b)), None
+    )
+    if not wkhtmltoimage_bin and shutil.which("wkhtmltoimage"):
+        wkhtmltoimage_bin = shutil.which("wkhtmltoimage")
+
+    config = (
+        imgkit.config(wkhtmltoimage=wkhtmltoimage_bin)
+        if wkhtmltoimage_bin
+        and (os.path.exists(wkhtmltoimage_bin) or shutil.which(wkhtmltoimage_bin))
+        else None
+    )
+
+    options = {
+        "format": "png",
+        "width": 750,
+        "quiet": "",
+        "enable-local-file-access": "",
+    }
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    token = uuid.uuid4().hex
+
+    # Try imgkit first if wkhtmltoimage binary is configured and available
+    if config:
+        try:
+            full_png_path = os.path.abspath(
+                os.path.join(upload_dir, f"terms_{token}_full.png")
+            )
+            imgkit.from_string(html, full_png_path, options=options, config=config)
+
+            with Image.open(full_png_path) as img:
+                w, h = img.size
+
+            # A4 proportion threshold: split only when height > 1.41 × width
+            slice_height = int(w * 1.41)
+            if h <= slice_height:
+                logging.info(
+                    f"[TermsImages] Single PNG generated for MR {mr.id}: {full_png_path}"
+                )
+                return [full_png_path]
+
+            # Split into up to 3 equal vertical slices
+            n_parts = min(3, -(-h // slice_height))  # ceiling division
+            part_paths = []
+            with Image.open(full_png_path) as img:
+                actual_slice = h // n_parts
+                for i in range(n_parts):
+                    top = i * actual_slice
+                    bottom = top + actual_slice if i < n_parts - 1 else h
+                    part_img = img.crop((0, top, w, bottom))
+                    part_path = os.path.abspath(
+                        os.path.join(upload_dir, f"terms_{token}_part{i + 1}.png")
+                    )
+                    part_img.save(part_path, "PNG")
+                    part_paths.append(part_path)
+
+            try:
+                os.remove(full_png_path)
+            except OSError:
+                pass
+
+            logging.info(
+                f"[TermsImages] {len(part_paths)} PNG part(s) generated for MR {mr.id}"
+            )
+            return part_paths
+        except Exception as imgkit_err:
+            logging.warning(
+                f"[TermsImages] imgkit rendering failed: {imgkit_err}. Falling back to xhtml2pdf."
+            )
+
+    # Pure Python xhtml2pdf fallback (no external binaries needed, works everywhere)
+    from xhtml2pdf import pisa
+    terms_pdf_path = os.path.abspath(
+        os.path.join(upload_dir, f"terms_{token}.pdf")
+    )
+    with open(terms_pdf_path, "wb") as f_out:
+        pisa_status = pisa.CreatePDF(html, dest=f_out, encoding="utf-8")
+    if pisa_status.err:
+        logging.warning(f"[TermsImages] xhtml2pdf reported: {pisa_status.err}")
+
+    logging.info(
+        f"[TermsImages] Terms PDF generated via xhtml2pdf for MR {mr.id}: {terms_pdf_path}"
+    )
+    return [terms_pdf_path]
+
+
+def build_accepted_terms_pdf(po_drive_id, terms_image_paths, po_number):
+    """
+    Downloads the original PO PDF from Azure (direct SDK or SAS URL fallback),
+    converts each terms PNG (or PDF) to PDF pages, appends those pages after
+    the original PO pages, and writes the merged PDF to upload/.
+
+    Args:
+        po_drive_id (str)       : Azure blob path stored in mr.po_drive_id
+        terms_image_paths       : list[str] — local PNG or PDF paths from generate_terms_images
+        po_number (str)         : Used to derive the output filename
+
+    Returns:
+        str: Absolute path to the merged PDF file in upload/.
+    """
+    import requests
+    import logging
+    from io import BytesIO
+    from PIL import Image
+    from pypdf import PdfReader, PdfWriter
+    from core.libs.azure_blob import download_blob_bytes, get_sas_url
+
+    upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
+    os.makedirs(upload_dir, exist_ok=True)
+
+    # 1. Fetch the original PO PDF (try direct Azure SDK download first, then SAS URL, then local file)
+    po_pdf_bytes = None
+    if po_drive_id:
+        if os.path.isabs(str(po_drive_id)) and os.path.exists(str(po_drive_id)):
+            try:
+                with open(po_drive_id, "rb") as f:
+                    po_pdf_bytes = BytesIO(f.read())
+            except Exception as read_local_err:
+                logging.warning(f"[TermsPDF] Reading local PO file failed: {read_local_err}")
+        else:
+            try:
+                raw_bytes = download_blob_bytes(str(po_drive_id))
+                po_pdf_bytes = BytesIO(raw_bytes)
+                logging.info(f"[TermsPDF] Successfully downloaded PO PDF directly via Azure SDK ({len(raw_bytes)} bytes)")
+            except Exception as direct_err:
+                logging.warning(f"[TermsPDF] Direct Azure SDK download failed: {direct_err}. Attempting SAS URL download...")
+                try:
+                    po_sas_url = get_sas_url(po_drive_id, expiry_hours=1)
+                    resp = requests.get(
+                        po_sas_url,
+                        timeout=60,
+                        headers={"ngrok-skip-browser-warning": "true"}
+                    )
+                    resp.raise_for_status()
+                    po_pdf_bytes = BytesIO(resp.content)
+                except Exception as sas_err:
+                    logging.error(f"[TermsPDF] Failed to fetch PO PDF via SAS URL: {sas_err}")
+
+    # 2. Setup writer
+    writer = PdfWriter()
+    original_pages_count = 0
+    if po_pdf_bytes:
+        try:
+            reader = PdfReader(po_pdf_bytes)
+            for page in reader.pages:
+                writer.add_page(page)
+            original_pages_count = len(reader.pages)
+        except Exception as read_err:
+            logging.error(f"[TermsPDF] Failed to read PO PDF pages: {read_err}")
+
+    # 3. Convert each terms PNG or PDF → PDF page and append
+    for item_path in terms_image_paths:
+        if not item_path or not os.path.exists(item_path):
+            continue
+        if str(item_path).lower().endswith(".pdf"):
+            try:
+                terms_pdf_reader = PdfReader(item_path)
+                for page in terms_pdf_reader.pages:
+                    writer.add_page(page)
+                logging.info(f"[TermsPDF] Appended {len(terms_pdf_reader.pages)} page(s) from terms PDF: {item_path}")
+            except Exception as pdf_err:
+                logging.error(f"[TermsPDF] Failed to read terms PDF {item_path}: {pdf_err}")
+        else:
+            try:
+                with Image.open(item_path) as img:
+                    rgb_img = img.convert("RGB")
+                    png_pdf_bytes = BytesIO()
+                    rgb_img.save(png_pdf_bytes, format="PDF", resolution=150)
+                    png_pdf_bytes.seek(0)
+                    terms_reader = PdfReader(png_pdf_bytes)
+                    for page in terms_reader.pages:
+                        writer.add_page(page)
+            except Exception as img_err:
+                logging.error(f"[TermsPDF] Failed to read terms image {item_path}: {img_err}")
+
+    # 4. Write merged PDF to upload/
+    safe_po = (po_number or "unknown").replace("/", "_").replace("\\", "_")
+    merged_filename = f"{safe_po}_accepted_terms.pdf"
+    merged_path = os.path.abspath(os.path.join(upload_dir, merged_filename))
+
+    with open(merged_path, "wb") as f:
+        writer.write(f)
+
+    logging.info(
+        f"[TermsPDF] Merged PDF -> {merged_path} "
+        f"({original_pages_count} PO page(s) + {len(terms_image_paths)} terms page(s))"
+    )
+    return merged_path
+
 # ─────────────────────────────────────────────────────────────────────────────
 #  Ticket Completion Progress Summary Email  (used by cron)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data):
+def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data, report_date=None):
     """
     Sends a rich HTML daily summary email showing cumulative SKU completion
     progress for every active ticket that has at least one SKU with history.
@@ -6046,10 +7066,15 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
 
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         IST = _tz(_td(hours=5, minutes=30))
-        now_ist = _dt.now(IST)
-        today_str = now_ist.strftime("%d %b %Y")
-        today_iso = now_ist.strftime("%Y-%m-%d")
-        today_date = now_ist.date()
+        if report_date:
+            today_iso = str(report_date)[:10]
+            today_date = _dt.strptime(today_iso, "%Y-%m-%d").date()
+            today_str = today_date.strftime("%d %b %Y")
+        else:
+            now_ist = _dt.now(IST)
+            today_str = now_ist.strftime("%d %b %Y")
+            today_iso = now_ist.strftime("%Y-%m-%d")
+            today_date = now_ist.date()
 
         # ── Build one "ticket card" per ticket ──────────────────────────────
         ticket_cards_html = ""
@@ -6124,17 +7149,20 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                 daily          = sku.get("daily_breakdown", {})
                 today_qty      = daily.get(today_iso, 0)
 
+                # Strictly filter: ONLY include SKUs that had completion qty added TODAY (> 0)
+                if not today_qty or today_qty <= 0:
+                    continue
+
+                completion_qty = sku.get("completion_qty", 0)
+                sku_code       = sku.get("sku", "—")
+                assigned_qty   = sku.get("assigned_qty", 0)
+
                 # Progress percentage (cap at 100%)
                 pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
                 bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
 
                 # Today's completed qty badge
-                if today_qty > 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
-                elif today_qty < 0:
-                    today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
-                else:
-                    today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
+                today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
 
                 sku_rows_html += f"""
                 <tr bgcolor="#ffffff" style="background-color:#ffffff;">
@@ -6221,6 +7249,10 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
                     </td>
                 </tr>
             </table>"""
+
+        if not ticket_cards_html:
+            logging.info("[Daily Completion Report] No tickets had completion quantity added today. Skipping email.")
+            return False
 
         # ── Full email HTML ────────────────────────────────────────────────
         html_body = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
@@ -6316,7 +7348,7 @@ def send_ticket_completion_summary_email(recipients, cc_recipients, tickets_data
 #  Ticket Completion Progress Summary Screenshot  (used by cron OpenWA WhatsApp)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
+def save_ticket_completion_summary_screenshot(tickets_data, url_root=None, report_date=None):
     """
     Renders the ticket completion summary email HTML and saves it as a temporary JPEG
     inside server/upload/. The image is served via /upload/<filename> and automatically
@@ -6340,10 +7372,15 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         return None
 
     IST = _tz(_td(hours=5, minutes=30))
-    now_ist = _dt.now(IST)
-    today_str = now_ist.strftime("%d %b %Y")
-    today_iso = now_ist.strftime("%Y-%m-%d")
-    today_date = now_ist.date()
+    if report_date:
+        today_iso = str(report_date)[:10]
+        today_date = _dt.strptime(today_iso, "%Y-%m-%d").date()
+        today_str = today_date.strftime("%d %b %Y")
+    else:
+        now_ist = _dt.now(IST)
+        today_str = now_ist.strftime("%d %b %Y")
+        today_iso = now_ist.strftime("%Y-%m-%d")
+        today_date = now_ist.date()
 
     # ── Build one "ticket card" per ticket ──────────────────────────────
     ticket_cards_html = ""
@@ -6409,26 +7446,31 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         # ── Build SKU rows ────────────────────────────────────────────
         sku_rows_html = ""
         for sku in skus:
+
             completion_qty = sku.get("completion_qty", 0)
             if not completion_qty or completion_qty <= 0:
                 continue
 
             sku_code       = sku.get("sku", "—")
             assigned_qty   = sku.get("assigned_qty", 0)
+
             daily          = sku.get("daily_breakdown", {})
             today_qty      = daily.get(today_iso, 0)
+
+            # Strictly filter: ONLY include SKUs that had completion qty added TODAY (> 0)
+            if not today_qty or today_qty <= 0:
+                continue
+
+            completion_qty = sku.get("completion_qty", 0)
+            sku_code       = sku.get("sku", "—")
+            assigned_qty   = sku.get("assigned_qty", 0)
 
             # Progress percentage (cap at 100%)
             pct = min(int((completion_qty / assigned_qty) * 100), 100) if assigned_qty else 0
             bar_color = "#16a34a" if pct >= 100 else ("#d97706" if pct >= 50 else "#2563eb")
 
             # Today's completed qty badge
-            if today_qty > 0:
-                today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
-            elif today_qty < 0:
-                today_badge = f'''<span style="display:inline-block; background-color:#fee2e2; color:#b91c1c; border:1px solid #fecaca; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">{today_qty:,} today</span>'''
-            else:
-                today_badge = f'''<span style="display:inline-block; background-color:#f1f5f9; color:#94a3b8; border:1px solid #e2e8f0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:600;">0 today</span>'''
+            today_badge = f'''<span style="display:inline-block; background-color:#dcfce7; color:#15803d; border:1px solid #bbf7d0; padding:2px 8px; border-radius:10px; font-size:11px; font-weight:700;">+{today_qty:,} today</span>'''
 
             sku_rows_html += f"""
             <tr bgcolor="#ffffff" style="background-color:#ffffff;">
@@ -6515,6 +7557,10 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
                 </td>
             </tr>
         </table>"""
+
+    if not ticket_cards_html:
+        logging.info("[Daily Completion Screenshot] No tickets had completion quantity added today. Skipping screenshot.")
+        return None
 
     # ── Full email HTML ────────────────────────────────────────────────
     html_body = f"""<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
@@ -6605,6 +7651,7 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None):
         "quiet": "",
         "enable-local-file-access": "",
     }
+
 
     # ── Save into server/upload/ (served by the existing /upload/<filename> route) ──
     upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")

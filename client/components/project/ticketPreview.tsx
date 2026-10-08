@@ -1527,7 +1527,7 @@ export default function TicketPreview({
     window.open(url, "_blank");
   };
 
-  const handlePrintEanLabels = async () => {
+  const handlePrintLabels = async (type: "ean_code_label" | "general") => {
     if (!printTicket) return;
     const itemsToPrint = viewSkus.filter((item) =>
       selectedSkuIds.includes(item.sku_id),
@@ -1538,13 +1538,14 @@ export default function TicketPreview({
       return;
     }
 
-    toast.info("Generating EAN labels...");
+    const labelName = type === "ean_code_label" ? "EAN" : "General";
+    toast.info(`Generating ${labelName} labels...`);
 
     try {
       const payload = {
         sku: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          return product ? product.sku : `SKU-${item.sku_id}`;
+          return (product?.sku || `SKU-${item.sku_id}`) as string;
         }),
 
         price: itemsToPrint.map((item) => {
@@ -1571,7 +1572,7 @@ export default function TicketPreview({
 
         barcode: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          return product?.barcode || (product ? product.sku : `SKU-${item.sku_id}`);
+          return (product?.barcode || product?.sku || `SKU-${item.sku_id}`) as string;
         }),
 
         category: itemsToPrint.map((item) => {
@@ -1580,7 +1581,7 @@ export default function TicketPreview({
           return cat?.code || "General";
         }),
 
-        barcodetype: itemsToPrint.map(() => "ean_code_label"),
+        barcodetype: itemsToPrint.map(() => type as string),
         quantity: itemsToPrint.map((item) => item.qty || 1),
       };
 
@@ -1590,6 +1591,9 @@ export default function TicketPreview({
       toast.error(err.message || "Failed to generate labels.");
     }
   };
+
+  const handlePrintEanLabels = () => handlePrintLabels("ean_code_label");
+  const handlePrintGeneralLabels = () => handlePrintLabels("general");
 
   const canPrint = Boolean(
     printTicket &&
@@ -2535,9 +2539,9 @@ export default function TicketPreview({
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-xl max-w-lg">
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl sm:max-w-[850px] w-full p-6">
             {/* 🧾 Header */}
-            <DialogTitle className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center justify-between">
+            <DialogTitle className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center justify-between pr-8">
               <span>
                 Ticket #{viewTicketId} SKUs
                 <span className="ml-2 text-sm text-gray-500 font-normal">
@@ -2562,7 +2566,7 @@ export default function TicketPreview({
             </DialogTitle>
 
             {/* 📦 SKU LIST */}
-            <div className="max-h-72 overflow-y-auto mt-3 space-y-2 pr-1">
+            <div className="max-h-80 overflow-y-auto mt-4 space-y-2 pr-2">
               {viewSkus.map((s, i) => {
                 const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
                 const imageUrl = productDetails?.image_url;
@@ -2570,7 +2574,7 @@ export default function TicketPreview({
                 return (
                   <div
                     key={i}
-                    className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-3 py-2 rounded-md text-xs border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
+                    className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-4 py-2.5 rounded-lg text-sm border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
                       selectedSkuIds.includes(s.sku_id)
                         ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
                         : "opacity-60"
@@ -2719,13 +2723,13 @@ export default function TicketPreview({
             )}
 
             {/* 🔘 FOOTER */}
-            <DialogFooter className="pt-3 flex flex-col sm:flex-row gap-2">
+            <DialogFooter className="pt-4 border-t mt-4 flex flex-col sm:flex-row gap-2">
               {canPrintSkus && (
                 <>
                   <Button
                     onClick={handlePrintSkus}
                     disabled={!canPrint}
-                    className={`flex-1 ${
+                    className={`flex-1 min-w-[110px] ${
                       canPrint
                         ? "bg-blue-600 hover:bg-blue-700 text-white"
                         : "bg-gray-300 text-gray-600 cursor-not-allowed"
@@ -2736,9 +2740,16 @@ export default function TicketPreview({
                   <Button
                     onClick={handlePrintEanLabels}
                     disabled={selectedSkuIds.length === 0}
-                    className="flex-1 bg-purple-600 hover:bg-purple-700 text-white"
+                    className="flex-1 min-w-[130px] bg-purple-600 hover:bg-purple-700 text-white"
                   >
                     Print EAN Labels
+                  </Button>
+                  <Button
+                    onClick={handlePrintGeneralLabels}
+                    disabled={selectedSkuIds.length === 0}
+                    className="flex-1 min-w-[140px] bg-indigo-600 hover:bg-indigo-700 text-white"
+                  >
+                    Print General Labels
                   </Button>
                 </>
               )}
@@ -2752,7 +2763,7 @@ export default function TicketPreview({
                     (mode === "existing" && !selectedPlanId) ||
                     (mode === "new" && !newPlanName)
                   }
-                  className={`flex-1 ${
+                  className={`flex-1 min-w-[100px] ${
                     isSubmitting
                       ? "bg-gray-400"
                       : "bg-green-600 hover:bg-green-700 text-white"
@@ -2769,7 +2780,7 @@ export default function TicketPreview({
               <Button
                 variant="secondary"
                 onClick={() => setSkuViewDialogOpen(false)}
-                className="flex-1 bg-gray-100 dark:bg-gray-800"
+                className="px-5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
               >
                 Close
               </Button>
