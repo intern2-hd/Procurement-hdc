@@ -2958,7 +2958,9 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                         );
                       }}
                     >
-                      Force Submit
+                      {poUploadIssue.status === "blocked"
+                        ? "Force Submit (Dev Override)"
+                        : "Force Submit"}
                     </Button>
                   )}
                 </div>
