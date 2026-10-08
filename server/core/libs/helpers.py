@@ -1930,12 +1930,122 @@ def _extract_billing_address(text: str):
     return address.strip()
 
 
+def extract_vinculum_table_items(pdf_path: str) -> List[Dict]:
+    """
+    Extract line items and their corresponding MRP from Vinculum Invoice PDF table.
+    Columns: S.No | Item Code | HSN | Qty | MRP | Unit Price | ...
+    """
+    items = []
+    if not pdf_path or not os.path.exists(pdf_path):
+        return items
+
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                tables = page.extract_tables() or []
+                for table in tables:
+                    if not table or len(table) < 2:
+                        continue
+
+                    header_idx = None
+                    col_code = None
+                    col_mrp = None
+                    col_qty = None
+                    col_hsn = None
+
+                    # Locate the table header containing 'MRP' and 'Item Code'
+                    for r_idx, row in enumerate(table):
+                        row_str = " ".join(str(c or "").lower() for c in row)
+                        if "mrp" in row_str and any(k in row_str for k in ["item", "code", "s.no"]):
+                            header_idx = r_idx
+                            for c_idx, cell in enumerate(row):
+                                cell_text = str(cell or "").strip().lower().replace("\n", " ")
+                                if any(k in cell_text for k in ["item code", "item", "description"]):
+                                    col_code = c_idx
+                                elif cell_text == "mrp" or "mrp" in cell_text:
+                                    col_mrp = c_idx
+                                elif "qty" in cell_text or "quantity" in cell_text:
+                                    col_qty = c_idx
+                                elif "hsn" in cell_text:
+                                    col_hsn = c_idx
+                            break
+
+                    if header_idx is not None and col_code is not None and col_mrp is not None:
+                        for row in table[header_idx + 1:]:
+                            if not row or len(row) <= max(col_code, col_mrp):
+                                continue
+
+                            code_val = str(row[col_code] or "").strip()
+                            mrp_val_str = str(row[col_mrp] or "").strip()
+
+                            # Skip header repeats, totals, empty or charge rows
+                            if not code_val or code_val.lower() in ["total", "none", "rate", "amt", "subtotal"] or "charge" in code_val.lower():
+                                continue
+                            if "item code" in code_val.lower() or "mrp" in code_val.lower():
+                                continue
+
+                            mrp_clean = re.sub(r"[^\d.]", "", mrp_val_str)
+                            try:
+                                mrp_float = float(mrp_clean) if mrp_clean else None
+                            except ValueError:
+                                mrp_float = None
+
+                            if mrp_float is None or mrp_float <= 0:
+                                continue
+
+                            qty_val_str = str(row[col_qty] or "").strip() if col_qty is not None and len(row) > col_qty else ""
+                            qty_clean = re.sub(r"[^\d]", "", qty_val_str)
+                            qty_int = int(qty_clean) if qty_clean else None
+
+                            sku_match = re.search(r"([A-Za-z]{2,5}-\d{3,5})", code_val)
+                            sku_code = sku_match.group(1).upper() if sku_match else code_val.split("\n")[0].strip()
+
+                            hsn_val = str(row[col_hsn] or "").strip() if col_hsn is not None and len(row) > col_hsn else None
+
+                            items.append({
+                                "raw_code": code_val.replace("\n", " "),
+                                "sku": sku_code,
+                                "mrp": mrp_float,
+                                "qty": qty_int,
+                                "hsn": hsn_val,
+                            })
+    except Exception as e:
+        print(f"⚠️ extract_vinculum_table_items error: {e}")
+
+    return items
+
+
+def _extract_mrp(text: str) -> Optional[float]:
+    if not text:
+        return None
+
+    # Direct labeled patterns (e.g. "Total MRP : 499.00", "MRP: 499", "M.R.P. - 499.00")
+    mrp_patterns = [
+        r"(?:Total\s*MRP|Total\s*M\.R\.P\.?)\s*[:\-]?\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"Max(?:imum)?\s*Retail\s*Price\s*[:\-]?\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"\bMRP\s*[:\-]\s*₹?\s*([\d,]+(?:\.\d+)?)",
+        r"\bM\.R\.P\.?\s*[:\-]\s*₹?\s*([\d,]+(?:\.\d+)?)",
+    ]
+
+    for pat in mrp_patterns:
+        m = re.search(pat, text, re.I)
+        if m:
+            try:
+                val = float(m.group(1).replace(",", "").strip())
+                if val > 0:
+                    return val
+            except (ValueError, TypeError):
+                continue
+
+    return None
+
+
 def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     """
     Extract required fields from Vinculum invoice PDF
     """
 
-    our_gst = our_gst = "24AAGCH4798B1ZK"
+    our_gst = "24AAGCH4798B1ZK"
 
     reader = PdfReader(pdf_path)
     text = ""
@@ -1947,14 +2057,27 @@ def extract_vinculum_invoice_fields(pdf_path: str) -> dict:
     gst_pattern = r"\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[A-Z0-9]\b"
     all_gst_matches = re.findall(gst_pattern, text)
 
-    # 2. Filter out our_gst and take the first different one found
+    # Filter out our_gst and take the first different one found
     client_gst = next((g for g in all_gst_matches if g != our_gst), None)
+
+    # Extract items directly from the table
+    table_items = extract_vinculum_table_items(pdf_path)
+
+    if table_items:
+        extracted_mrp = table_items[0].get("mrp")
+        total_mrp = round(sum((it.get("mrp") or 0) for it in table_items), 2)
+    else:
+        extracted_mrp = _extract_mrp(text)
+        total_mrp = extracted_mrp
 
     extracted = {
         "ro_number": _extract_ro_number(text),
         "gst_no": client_gst,
         "net_amount": _extract_amount(text),
         "ship_address": _extract_billing_address(text),
+        "mrp": extracted_mrp,
+        "total_mrp": total_mrp,
+        "items": table_items,
         "raw_text": text[:5000],  # optional debug
     }
 

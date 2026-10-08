@@ -27,3 +27,5 @@ export type TransferDetails = {
     bin: string | null;
   }[];
 };
+
+export type TransferSkuDetails = TransferDetails["skus"][number];
