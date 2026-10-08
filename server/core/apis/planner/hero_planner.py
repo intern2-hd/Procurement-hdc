@@ -341,6 +341,7 @@ def _bulk_upsert_hero(payload):
             set_={
                 "sales_qty": stmt.excluded.sales_qty,
                 "inventory_qty": stmt.excluded.inventory_qty,
+                "asp": stmt.excluded.asp,
                 "priority": stmt.excluded.priority,
             },
         )
@@ -609,6 +610,7 @@ def get_hero_targets(user_id, user_role):
             HeroSKUTarget.sales_qty,
             HeroSKUTarget.inventory_qty,
             HeroSKUTarget.priority,
+            HeroSKUTarget.asp,
         )
         .filter(HeroSKUTarget.month == month, HeroSKUTarget.revision == revision)
         .all()
@@ -666,6 +668,7 @@ def get_hero_targets(user_id, user_role):
             "inventory_qty": float(iqty),
             "priority": r.priority.name if r.priority else "NORMAL",
             "ready_by_date": ready_date_map.get((r.sku, r.channel_name), None),
+            "asp": float(r.asp or 0),
         }
 
     locked = _is_month_locked(month, revision)
@@ -918,6 +921,7 @@ def save_hero_targets(user_id, user_role):
         channel = t.get("channel")
         sqty = float(t.get("sales_qty", 0))
         iqty = float(t.get("inventory_qty", 0))
+        asp_val = float(t.get("asp", 0))
         priority_str = t.get("priority", "NORMAL")
         r_date_val = t.get("ready_by_date")
 
@@ -932,6 +936,7 @@ def save_hero_targets(user_id, user_role):
                 "revision": revision,
                 "sales_qty": sqty,
                 "inventory_qty": iqty,
+                "asp": asp_val,
                 "priority": priority_str,
             }
         )
@@ -950,7 +955,7 @@ def save_hero_targets(user_id, user_role):
 
         # Sync to product_mtd_sales ONLY when there is an actual sales target
         if sqty > 0:
-            asp = asp_map.get(sku, 0)
+            asp = float(t.get("asp", 0)) or asp_map.get(sku, 0)
             mtd_payload.append(
                 {
                     "sku": sku,
@@ -1448,6 +1453,7 @@ def bulk_upload_hero_targets(user_id, user_role):
             raw_priority = (
                 str(row.get(f"{ch_lower}_priority") or "NORMAL").strip().upper()
             )
+            raw_asp = str(row.get(f"{ch_lower}_asp") or "").strip()
             raw_ready_date = str(
                 row.get(f"{ch_lower}_ready_date")
                 or row.get(f"{ch_lower}_ready_dates")
@@ -1460,15 +1466,19 @@ def bulk_upload_hero_targets(user_id, user_role):
                 (not raw_sales or raw_sales.lower() == "nan")
                 and (not raw_inv or raw_inv.lower() == "nan")
                 and (not raw_ready_date or raw_ready_date.lower() == "nan")
+                and (not raw_asp or raw_asp.lower() == "nan")
             ):
                 continue
 
             sqty = 0.0
             iqty = 0.0
+            ch_asp = asp
             if raw_sales and raw_sales.lower() != "nan":
                 sqty = float(raw_sales)
             if raw_inv and raw_inv.lower() != "nan":
                 iqty = float(raw_inv)
+            if raw_asp and raw_asp.lower() != "nan":
+                ch_asp = float(raw_asp)
 
             row_had_value = True
 
@@ -1485,6 +1495,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                     "sales_qty": sqty,
                     "inventory_qty": iqty,
                     "priority": valid_priority,
+                    "asp": ch_asp,
                 }
             )
 
@@ -1511,7 +1522,7 @@ def bulk_upload_hero_targets(user_id, user_role):
                         "qty_mtd": 0.0,
                         "sale_amount_mtd": 0.0,
                         "target_qty": sqty,
-                        "target_amount": round(sqty * asp, 2),
+                        "target_amount": round(sqty * ch_asp, 2),
                     }
                 )
 
@@ -5603,6 +5614,7 @@ def export_channel_report(user_id, user_role):
                 HeroSKUTarget.priority,
                 HeroSKUTarget.inventory_qty,
                 HeroSKUTarget.sales_qty,
+                HeroSKUTarget.asp,
             )
             .filter(
                 HeroSKUTarget.month == month,
@@ -5622,6 +5634,7 @@ def export_channel_report(user_id, user_role):
                 "priority": t.priority.name if t.priority else "NORMAL",
                 "inventory_qty": float(t.inventory_qty or 0),
                 "sales_qty": float(t.sales_qty or 0),
+                "asp": float(t.asp or 0),
             }
             target_map[t.sku][t.channel_name] = entry
             channel_targets.setdefault(t.channel_name, {})[t.sku] = entry
@@ -5838,6 +5851,7 @@ def export_channel_report(user_id, user_role):
             "Inv Target",
             "Allocation Qty",
             "Allocation %",
+            "Target ASP",
             "Sales Target",
             "MTD Sales",
             "Sales Achievement %",
@@ -5892,6 +5906,7 @@ def export_channel_report(user_id, user_role):
                 targeted_skus_for_ch.add(sku)
                 inv_target = t["inventory_qty"]
                 sales_target = t["sales_qty"]
+                asp_target = t["asp"]
 
                 alloc_logs = alloc_map.get(sku, {}).get(ch, [])
                 alloc_qty = sum(a.allocated_qty for a in alloc_logs)
@@ -5916,6 +5931,7 @@ def export_channel_report(user_id, user_role):
                         "inv_target": inv_target,
                         "alloc_qty": alloc_qty,
                         "alloc_pct": round(alloc_pct, 1),
+                        "target_asp": asp_target,
                         "sales_target": sales_target,
                         "mtd_sales": mtd_sales,
                         "sales_ach": round(sales_ach, 1) if sales_ach != "—" else "—",
@@ -5942,6 +5958,7 @@ def export_channel_report(user_id, user_role):
                         "inv_target": 0,
                         "alloc_qty": 0,
                         "alloc_pct": "—",
+                        "target_asp": 0,
                         "sales_target": 0,
                         "mtd_sales": mtd_sales,
                         "sales_ach": round(_calc_sales_pct(mtd_sales, 0), 1),
@@ -5975,6 +5992,7 @@ def export_channel_report(user_id, user_role):
                     row_data["inv_target"],
                     row_data["alloc_qty"],
                     row_data["alloc_pct"],
+                    row_data["target_asp"],
                     row_data["sales_target"],
                     row_data["mtd_sales"],
                     row_data["sales_ach"],

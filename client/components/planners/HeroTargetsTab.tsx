@@ -841,7 +841,11 @@ const MemoizedRow = React.memo(
     const rowAllocQty = HERO_CHANNELS.reduce((acc, ch) => {
       return acc + (allocations[row.sku]?.[ch]?.total_allocated || 0);
     }, 0);
-    const rowRevenue = rowSalesQty * (row.asp || 0);
+    const rowRevenue = HERO_CHANNELS.reduce((acc, ch) => {
+      const chSales = Number(edits[row.sku]?.[ch]?.sales || 0);
+      const chAsp = row.channels[ch]?.asp ?? (row.asp || 0);
+      return acc + chSales * chAsp;
+    }, 0);
 
     const bundle = bundleDetails[row.sku];
     const hasComponents =
@@ -903,20 +907,6 @@ const MemoizedRow = React.memo(
                 priority={overallPriority}
               />
             </div>
-          </TableCell>
-
-          {/* ASP */}
-          <TableCell
-            className={cn(
-              "text-right border-r py-2 text-sm text-muted-foreground",
-              isSorted("asp") && "bg-primary/5 text-primary font-medium",
-            )}
-          >
-            {row.asp > 0
-              ? row.asp.toLocaleString("en-IN", {
-                  maximumFractionDigits: 0,
-                })
-              : "—"}
           </TableCell>
 
           {/* Avail. Stock */}
@@ -1000,8 +990,9 @@ const MemoizedRow = React.memo(
             const valS = edits[row.sku]?.[ch]?.sales ?? "";
             const numI = Number(valI);
             const numS = Number(valS);
+            const chAsp = row.channels[ch]?.asp ?? (row.asp || 0);
             const revenue =
-              valS !== "" && !isNaN(numS) && row.asp > 0 ? numS * row.asp : null;
+              valS !== "" && !isNaN(numS) && chAsp > 0 ? numS * chAsp : null;
             const isChannelActive = isSortedByPrefix(`${ch}_`);
             return (
               <TableCell
@@ -1138,7 +1129,10 @@ const MemoizedRow = React.memo(
                         className="h-6 w-full text-center text-[10px] px-1 bg-muted/10 font-mono mt-0.5"
                       />
                       {revenue !== null && revenue > 0 && (
-                        <span className="text-[9px] text-muted-foreground">
+                        <span
+                          className="text-[9px] text-muted-foreground"
+                          title={`ASP: ${formatCurrency(chAsp)}`}
+                        >
                           {formatCurrency(revenue)}
                         </span>
                       )}
@@ -1905,13 +1899,14 @@ export default function HeroTargetsTab() {
         `${ch}_Sales`,
         `${ch}_Priority`,
         `${ch}_Ready_Date`,
+        `${ch}_asp`,
       ]),
     ];
     const example = [
       "HDC-EXAMPLE-001",
       format(startOfMonth(new Date()), "yyyy-MM"),
       "0",
-      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL", "15-09-2026"]),
+      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL", "15-09-2026", "0"]),
     ];
     const csvContent = [headers, example].map((r) => r.join(",")).join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -2313,11 +2308,13 @@ export default function HeroTargetsTab() {
 
     // Single pass over the filtered rows
     for (const row of filteredRows) {
-      const asp = row.asp || 0;
+      const defaultAsp = row.asp || 0;
       const rowEdits = edits[row.sku];
       const rowAllocs = allocations[row.sku];
 
       for (const ch of HERO_CHANNELS) {
+        const chAsp = row.channels[ch]?.asp ?? defaultAsp;
+
         // Inventory
         const iVal = Number(rowEdits?.[ch]?.inventory || 0);
         if (!isNaN(iVal)) {
@@ -2332,7 +2329,7 @@ export default function HeroTargetsTab() {
           grandSalesTotal += sVal;
 
           // Revenue
-          const rVal = sVal * asp;
+          const rVal = sVal * chAsp;
           revTotals[ch] += rVal;
           grandRevenue += rVal;
         }
@@ -2341,7 +2338,7 @@ export default function HeroTargetsTab() {
         const mVal = row.channels[ch]?.mtd_qty || 0;
         mtdT[ch] += mVal;
         grandMtdTotal += mVal;
-        grandMtdRevenue += mVal * asp;
+        grandMtdRevenue += mVal * chAsp;
 
         // Allocations
         const aVal = rowAllocs?.[ch]?.total_allocated || 0;
@@ -2898,25 +2895,6 @@ export default function HeroTargetsTab() {
                 </TableHead>
                 <TableHead
                   className={cn(
-                    "text-right border-r min-w-[70px] font-semibold cursor-pointer hover:bg-muted/80",
-                    sortRankOf("asp") > 0 && "bg-primary/10 text-primary",
-                  )}
-                  title="Click to sort. Shift+click to add as a secondary/tertiary sort."
-                  onClick={(e) => handleSortClick("asp", e)}
-                >
-                  <div className="flex items-center justify-end gap-1">
-                    ASP (₹){" "}
-                    <SortIcon
-                      active={sortRankOf("asp") > 0}
-                      direction={
-                        sortCriteria.find((c) => c.key === "asp")?.direction
-                      }
-                      rank={sortRankOf("asp")}
-                    />
-                  </div>
-                </TableHead>
-                <TableHead
-                  className={cn(
                     "text-right border-r min-w-[80px] font-semibold cursor-pointer hover:bg-muted/80",
                     sortRankOf("stock") > 0 && "bg-primary/10 text-primary",
                   )}
@@ -3273,7 +3251,6 @@ export default function HeroTargetsTab() {
                   GRAND TOTALS
                 </TableCell>
                 <TableCell className="border-r bg-muted/50 py-1" />
-                <TableCell className="border-r bg-muted/50 py-1" />
                 <TableCell className="text-center border-r bg-primary/10 py-1 px-1">
                   {isLockedView ? (
                     <div
@@ -3499,6 +3476,20 @@ export default function HeroTargetsTab() {
             <DialogTitle>Allocation History</DialogTitle>
             <DialogDescription>
               {activeLogs?.sku} - {activeLogs?.channel}
+              {activeLogs &&
+                activeLogs.sku !== "GRAND TOTALS" &&
+                activeLogs.channel !== "Total Qty" && (
+                  <>
+                    {" "}
+                    | ASP:{" "}
+                    {formatCurrency(
+                      filteredRows.find((r) => r.sku === activeLogs.sku)
+                        ?.channels?.[activeLogs.channel]?.asp ??
+                        filteredRows.find((r) => r.sku === activeLogs.sku)?.asp ??
+                        0,
+                    )}
+                  </>
+                )}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 mt-2">

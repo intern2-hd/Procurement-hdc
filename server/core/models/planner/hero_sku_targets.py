@@ -49,6 +49,7 @@ class HeroSKUTarget(db.Model):
     )
     sales_qty = db.Column(db.Float, nullable=False, default=0.0)
     inventory_qty = db.Column(db.Float, nullable=False, default=0.0)
+    asp = db.Column(db.Float, nullable=False, default=0.0)
 
     priority = db.Column(
         db.Enum(HeroSKUPriorityEnum),
