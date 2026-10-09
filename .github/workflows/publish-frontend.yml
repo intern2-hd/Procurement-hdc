@@ -43,6 +43,6 @@ jobs:
           push: true
           tags: ${{ steps.image.outputs.address }}:${{ github.sha }}
           build-args: |
-            NEXT_PUBLIC_API_BASE_URL=${{ vars.AZURE_API_BASE_URL }}
+            NEXT_PUBLIC_API_BASE_URL=${{ secrets.AZURE_API_BASE_URL }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
