@@ -11,6 +11,8 @@ out/
 
 venv/
 _.env
+.env
+.env.*
 _.pyc
 \*.pyo
 \*\*/pycache/

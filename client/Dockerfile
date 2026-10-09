@@ -12,6 +12,11 @@ RUN npm install
 # Copy the rest of the app
 COPY . .
 
+# Next.js embeds public configuration into the browser bundle during build.
+ARG NEXT_PUBLIC_API_BASE_URL
+ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
+RUN test -n "$NEXT_PUBLIC_API_BASE_URL" || (echo "NEXT_PUBLIC_API_BASE_URL must be supplied as a build argument" >&2; exit 1)
+
 # Build the app with standalone output
 RUN npm run build
 
@@ -21,9 +26,6 @@ FROM node:20-alpine AS runner
 WORKDIR /app
 
 ENV NODE_ENV=production
-
-ARG NEXT_PUBLIC_API_BASE_URL
-ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL
 
 # Copy standalone build output
 COPY --from=builder /app/.next/standalone ./
