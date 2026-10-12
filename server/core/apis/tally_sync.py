@@ -28,6 +28,34 @@ def sync_tally_data():
         )
 
     try:
+        # Reject while the Tally connector is changing the Tally database.
+        # A 'syncing' status older than 6 hours is treated as stale (e.g. the connector was stopped mid-sync).
+        connector_status_setting = AppSettings.query.filter_by(
+            setting_key="Tally connector Sync Status"
+        ).first()
+        if (
+            connector_status_setting
+            and connector_status_setting.setting_value == "syncing"
+        ):
+            is_stale = False
+            status_time_setting = AppSettings.query.filter_by(
+                setting_key="Tally connector Sync Status Time"
+            ).first()
+            if status_time_setting and status_time_setting.setting_value:
+                try:
+                    status_time = datetime.fromisoformat(
+                        status_time_setting.setting_value.replace("Z", "+00:00")
+                    )
+                    is_stale = (
+                        datetime.now(pytz.UTC) - status_time
+                    ).total_seconds() > 6 * 3600
+                except Exception:
+                    pass
+            if not is_stale:
+                return HDCoError.bad_request(
+                    "Tally sync is in progress. Please try again after it completes."
+                )
+
         # Check if we actually need to sync
         db_sync_time_setting = AppSettings.query.filter_by(
             setting_key="last_tally_db_sync_time"
@@ -77,31 +105,12 @@ def sync_tally_data():
 
         # 1. Fetch data from Tally DB
         with engine.connect() as connection:
-            # Standard Optimized Aggregated Query (Without Physical Stock Filter)
+            # Godown-wise closing stock, pre-computed by the Tally connector after every sync
+            # (tally_connector/report-tables.sql). Matches Tally's godown closing stock, sign included.
             tally_query = text(
                 """
-            SELECT
-                sku,
-                godown,
-                SUM(quantity) AS closing_quantity
-            FROM (
-                -- 1. Compress Opening Balances first
-                SELECT item AS sku, godown, SUM(COALESCE(opening_balance, 0)) AS quantity
-                FROM mst_opening_batch_allocation
-                GROUP BY item, godown
-
-                UNION ALL
-
-                -- 2. Compress transaction movements first
-                SELECT b.item AS sku, b.godown, SUM(COALESCE(b.quantity, 0)) AS quantity
-                FROM trn_batch b
-                JOIN trn_voucher v ON b.guid = v.guid
-                WHERE v.is_inventory_voucher = 1
-                  AND v.is_order_voucher = 0
-                GROUP BY b.item, b.godown
-            ) AS combined_inventory
-            GROUP BY sku, godown
-            HAVING SUM(quantity) != 0
+            SELECT sku, godown, closing_quantity
+            FROM rpt_stock_godown
             """
             )
             tally_result = connection.execute(tally_query)
