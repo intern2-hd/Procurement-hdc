@@ -71,7 +71,7 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
     try {
       setLoading(true);
       const [skuRes, batchRes] = await Promise.all([
-        GateEntryPointService.getPoSkusForQc(poNumber),
+        GateEntryPointService.getPoSkusForQc(poNumber, gateEntryId),
         GateEntryPointService.listEntryBatches(gateEntryId),
       ]);
       setAvailableSkus(skuRes?.data || skuRes || []);

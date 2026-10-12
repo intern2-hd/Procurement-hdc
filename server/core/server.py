@@ -24,6 +24,7 @@ from core.models.Worker.JobWorkPlan import (
     JobWorkPlan,
     JobWorkPlanItem,
 )
+from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
 from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.models.Worker.ProductionTask import ProductionTask
