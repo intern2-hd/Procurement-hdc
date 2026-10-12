@@ -550,7 +550,7 @@ def list_new_mrs(user_id, user_role):
 
 @mr_resources.route("/<int:id>", methods=["GET"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 4, 7, 10])
+@role_required([1, 2, 4, 7, 10], allowed_users=[270, 294])
 # @cache.cached(timeout=900, key_prefix="mr_%s")
 def get_mr(user_id, user_role, id):
     """Get a MR with its id."""
@@ -1080,60 +1080,66 @@ def create(user_id, user_role):
 
 @mr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7])
+@role_required([7], allowed_users=[270, 294])
 def edit(user_id, user_role):
     """Edit an existing MR."""
     data = request.get_json()
     mrid = int(data["id"])
-    mrowner = int(data["owner"])
 
-    if not MR.get_by_id(mrid):
+    mr = MR.get_by_id(mrid)
+    if not mr:
         return APIResponse.respond(
             {"message": f"MR with ID {mrid} does not exist."}, 204
         )
-    if mrowner != user_id:
+    if user_role != 7 and user_id not in [270, 294]:
         return APIResponse.respond(
             {"message": "You are not authorized to edit this MR."}, 403
         )
 
-    vendor_code_fk = data["vendor_code"]
-    type_fk = data["type"]
-    department_fk = data["department"]
-    reason_fk = data["reason"]
-    location_fk = data["location"]
+    if "vendor_code" in data and data["vendor_code"] is not None:
+        vendor_code_val = data["vendor_code"]
+        if isinstance(vendor_code_val, int) or (isinstance(vendor_code_val, str) and str(vendor_code_val).isdigit()):
+            vendor_code_db = User.get_by_id(int(vendor_code_val))
+        else:
+            vendor_code_db = User.get_by_name(str(vendor_code_val))
+        if vendor_code_db:
+            data["vendor_code"] = vendor_code_db.id
 
-    vendor_code_db = User.get_by_name(vendor_code_fk)
-    type_db = MRType.get_by_name(type_fk)
-    department_db = MRDepartment.get_by_name(department_fk)
-    reason_db = MRReason.get_by_name(reason_fk)
-    location_db = MRLocation.get_by_name(location_fk)
+    if "type" in data and data["type"] is not None:
+        type_val = data["type"]
+        if isinstance(type_val, int) or (isinstance(type_val, str) and str(type_val).isdigit()):
+            type_db = MRType.get_by_id(int(type_val))
+        else:
+            type_db = MRType.get_by_name(str(type_val))
+        if type_db:
+            data["type"] = type_db.id
 
-    if not vendor_code_db:
-        return APIResponse.respond(
-            {"message": f"Vendor Code {vendor_code_fk} does not exist."}, 403
-        )
-    if not type_db:
-        return APIResponse.respond(
-            {"message": f"MR Type {type_fk} does not exist."}, 403
-        )
-    if not department_db:
-        return APIResponse.respond(
-            {"message": f"MR Department {department_fk} does not exist."}, 403
-        )
-    if not reason_db:
-        return APIResponse.respond(
-            {"message": f"MR Reason {reason_fk} does not exist."}, 403
-        )
-    if not location_db:
-        return APIResponse.respond(
-            {"message": f"MR Location {location_fk} does not exist."}, 403
-        )
+    if "department" in data and data["department"] is not None:
+        dept_val = data["department"]
+        if isinstance(dept_val, int) or (isinstance(dept_val, str) and str(dept_val).isdigit()):
+            department_db = MRDepartment.get_by_id(int(dept_val))
+        else:
+            department_db = MRDepartment.get_by_name(str(dept_val))
+        if department_db:
+            data["department"] = department_db.id
 
-    data["vendor_code"] = vendor_code_db.id
-    data["type"] = type_db.id
-    data["department"] = department_db.id
-    data["reason"] = reason_db.id
-    data["location"] = location_db.id
+    if "reason" in data and data["reason"] is not None:
+        reason_val = data["reason"]
+        if isinstance(reason_val, int) or (isinstance(reason_val, str) and str(reason_val).isdigit()):
+            reason_db = MRReason.get_by_id(int(reason_val))
+        else:
+            reason_db = MRReason.get_by_name(str(reason_val))
+        if reason_db:
+            data["reason"] = reason_db.id
+
+    if "location" in data and data["location"] is not None:
+        loc_val = data["location"]
+        if isinstance(loc_val, int) or (isinstance(loc_val, str) and str(loc_val).isdigit()):
+            location_db = MRLocation.get_by_id(int(loc_val))
+        else:
+            location_db = MRLocation.get_by_name(str(loc_val))
+        if location_db:
+            data["location"] = location_db.id
 
     terms_data = data.pop("quality_return_terms", None)
     delivery_timeline_data = data.pop("delivery_timeline", None)
@@ -1174,14 +1180,29 @@ def edit(user_id, user_role):
     if "has_quality_return_terms" in data:
         data.pop("has_quality_return_terms")
 
-    data.pop("id")
-    data["updated_by"] = user_id
+    # Filter only valid columns belonging to MR model to update
+    valid_mr_columns = {c.name for c in MR.__table__.columns}
+    immutable_columns = {
+        "id", "owner", "date", "created_at", "created_by",
+        "mr_review_date", "mr_review_by",
+        "po_created_date", "po_created_by",
+        "po_review_date", "po_review_by",
+        "po_approved_date", "po_approved_by",
+        "po_released_date", "po_released_by",
+        "po_drive_id", "material_out_challan_drive_id"
+    }
+    mr_update_dict = {
+        k: v for k, v in data.items()
+        if k in valid_mr_columns and k not in immutable_columns
+    }
+    mr_update_dict["updated_by"] = user_id
     try:
-        mr_update = update(MR).where(MR.id == mrid).values(data)
-        db.session.execute(mr_update)
+        if mr_update_dict:
+            mr_update = update(MR).where(MR.id == mrid).values(mr_update_dict)
+            db.session.execute(mr_update)
 
         if delivery_timeline_data is not None:
-            MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete()
+            MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete(synchronize_session=False)
             for idx, item in enumerate(delivery_timeline_data):
                 tl_sku = item.get("sku")
                 tl_skuid = item.get("skuid")
@@ -1213,7 +1234,7 @@ def edit(user_id, user_role):
                         400,
                     )
 
-            MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete()
+            MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete(synchronize_session=False)
             for idx, item in enumerate(payment_timeline_data):
                 if item.get("payment_date") and item.get("amount") is not None:
                     db.session.add(
