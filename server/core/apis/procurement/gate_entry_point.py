@@ -3610,10 +3610,11 @@ def mark_qc_batch_received(batch_id):
             is_job_work_fg = mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
             if is_job_work_fg:
                 sent = send_jobwork_vinculum_email(batch, entry)
+                status_text = "<b>sent successfully</b> to Drashty, Preksha Ma'am, and Utsav" if sent else '<b style="color:red;">attempted</b>'
                 return f"""
                 <div style="font-family: Arial, sans-serif; padding: 30px; text-align: center;">
                     <h2 style="color: #28a745;">QC Batch {batch.batch_no} is Confirmed!</h2>
-                    <p>Vinculum Stock Inward Confirmation email has been {'<b>sent successfully</b> to Drashty, Preksha Ma\'am, and Utsav' if sent else '<b style=\"color:red;\">attempted</b>'}.</p>
+                    <p>Vinculum Stock Inward Confirmation email has been {status_text}.</p>
                 </div>
                 """, 200
             return "<h1>This Batch has already been marked as received.</h1>", 200
