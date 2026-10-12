@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import CreateJobWorkForm, {
   JobWorkItem,
 } from "@/components/Production/JobWork/CreateJobWorkForm";
+import JobWorkFlowGuideModal from "@/components/Production/JobWork/JobWorkFlowGuideModal";
 import JobWorkPlanList from "@/components/Production/JobWork/JobWorkPlanList";
 import {
   JobWorkPlanService,
@@ -47,7 +48,7 @@ export default function JobWorkPlanPage() {
     staleTime: 1000 * 60 * 30,
   });
 
-  // ── 3. Fetch Job Work Plans from DB (Live Polling) ────────
+  // ── 3. Fetch Job Work Plans from DB (Optimized Polling) ────
   const {
     data: plansResponse,
     isLoading: isLoadingPlans,
@@ -55,8 +56,8 @@ export default function JobWorkPlanPage() {
   } = useQuery({
     queryKey: ["job-work-plans"],
     queryFn: () => JobWorkPlanService.getAllPlans(),
-    staleTime: 1000 * 5, // 5 sec cache
-    refetchInterval: 5000, // Poll every 5s to keep approval states live
+    staleTime: 1000 * 30, // 30 sec cache
+    refetchInterval: 30000, // Poll every 30s to keep approval states live without hammering the server
     refetchOnWindowFocus: true,
   });
 
@@ -99,44 +100,48 @@ export default function JobWorkPlanPage() {
           </p>
         </div>
 
-        <Dialog
-          open={isCreateOpen}
-          onOpenChange={(val) => {
-            if (!isSubmitting) setIsCreateOpen(val);
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button
-              disabled={isSubmitting}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[11px] tracking-[0.2em] px-8 h-14 rounded-2xl shadow-xl transition-all active:scale-95 flex items-center justify-center gap-2"
-            >
-              {isSubmitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Plus className="w-4 h-4" />
-              )}
-              Create Job Work
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-[85vw] w-[85vw] max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-[0_0_100px_rgba(0,0,0,0.4)]">
-            <DialogHeader className="pb-4 border-b border-slate-100">
-              <DialogTitle className="text-2xl font-black uppercase italic tracking-tight text-slate-800 flex items-center gap-2">
-                <Briefcase className="w-6 h-6 text-indigo-600" />
-                New Job Work Plan
-              </DialogTitle>
-            </DialogHeader>
-            <div className="py-4">
-              <CreateJobWorkForm
-                products={products}
-                vendors={vendors}
-                isLoadingProducts={isLoadingProducts || isFetchingProducts}
-                isLoadingVendors={isLoadingVendors}
-                onLoading={setIsSubmitting}
-                onSuccess={handlePlanCreated}
-              />
-            </div>
-          </DialogContent>
-        </Dialog>
+        <div className="flex items-center gap-3">
+          <JobWorkFlowGuideModal />
+
+          <Dialog
+            open={isCreateOpen}
+            onOpenChange={(val) => {
+              if (!isSubmitting) setIsCreateOpen(val);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button
+                disabled={isSubmitting}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[11px] tracking-[0.2em] px-8 h-14 rounded-2xl shadow-xl transition-all active:scale-95 flex items-center justify-center gap-2"
+              >
+                {isSubmitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Plus className="w-4 h-4" />
+                )}
+                Create Job Work
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-[85vw] w-[85vw] max-h-[90vh] overflow-y-auto rounded-[3rem] border-none shadow-[0_0_100px_rgba(0,0,0,0.4)]">
+              <DialogHeader className="pb-4 border-b border-slate-100">
+                <DialogTitle className="text-2xl font-black uppercase italic tracking-tight text-slate-800 flex items-center gap-2">
+                  <Briefcase className="w-6 h-6 text-indigo-600" />
+                  New Job Work Plan
+                </DialogTitle>
+              </DialogHeader>
+              <div className="py-4">
+                <CreateJobWorkForm
+                  products={products}
+                  vendors={vendors}
+                  isLoadingProducts={isLoadingProducts || isFetchingProducts}
+                  isLoadingVendors={isLoadingVendors}
+                  onLoading={setIsSubmitting}
+                  onSuccess={handlePlanCreated}
+                />
+              </div>
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       {/* ── OVERVIEW ───────────────────────────────────────── */}

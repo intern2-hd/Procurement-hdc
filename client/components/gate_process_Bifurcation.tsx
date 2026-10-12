@@ -36,8 +36,11 @@ import {
   Info,
   ShieldCheck,
   Plus,
-} from "lucide-react"; // Import LockOpen for the change button
+  Boxes,
+  Layers,
+} from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
@@ -644,13 +647,21 @@ export default function GateEntryBifurcation({ entry }) {
   };
 
   const [isQcRequired, setIsQcRequired] = useState(entry?.is_qc_required ?? true);
+  const [materialType, setMaterialType] = useState(
+    entry?.material_type || "3: Job Work FG"
+  );
+
+  const totalJobWorkQty = useMemo(() => {
+    return (verifiedItems || [])
+      .filter((i: any) => !i.is_other_charge && !i.__snapshot__)
+      .reduce((sum: number, it: any) => sum + (Number(it.received_qty ?? it.qty ?? 0) || 0), 0);
+  }, [verifiedItems]);
 
   // Submit loading
   const [submitLoading, setSubmitLoading] = useState(false);
-
-  // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
   const isJobWorkOut = processType === "job_work" && entry?.is_inward === false;
+  const hasJobWorkPlan = Boolean(entry?.has_job_work_plan || entry?.job_work_plan_id);
 
   const [isPhysicalVerified, setIsPhysicalVerified] = useState(
     entry?.is_physical_invoice_checked || false,
@@ -1053,7 +1064,11 @@ export default function GateEntryBifurcation({ entry }) {
     // No scanning invoiceData at all.
     // GRN and PB should only come from dedicated GRN/PB upload actions.
 
-    const finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+    let finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+    // Only if physical verification is done AND job work has a linked plan, we set grn-skipped
+    if (processType === "job_work" && hasJobWorkPlan && isPhysicalVerified) {
+      finalGrn = finalGrn || "grn-skipped production job work";
+    }
     const finalPb =
       form.purchase_booking_number ||
       targetInvoiceForPB?.purchase_booking_number ||
@@ -1071,7 +1086,17 @@ export default function GateEntryBifurcation({ entry }) {
       purchase_booking_number: finalPb,
       is_physical_invoice_checked: isPhysicalVerified,
 
-      is_grn_required: isGrnRequired,
+      is_grn_required:
+        processType === "job_work" && hasJobWorkPlan ? false : isGrnRequired,
+      is_qc_required:
+        processType === "job_work" && hasJobWorkPlan
+          ? (entry?.is_qc_required ?? undefined)
+          : isQcRequired,
+      material_type:
+        processType === "job_work" && hasJobWorkPlan
+          ? (entry?.material_type || undefined)
+          : (processType === "job_work" ? materialType : (entry?.material_type || undefined)),
+      total_grn_qty: processType === "job_work" ? totalJobWorkQty : undefined,
 
       remarks:
         processType === "purchase_goods" ||
@@ -1216,7 +1241,7 @@ export default function GateEntryBifurcation({ entry }) {
   const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
     const isInPoFlow =
       processType === "purchase_goods" ||
-      processType === "job_work" ||
+      (processType === "job_work" && !hasJobWorkPlan) ||
       processType === "cash_purchase_unregistered";
     const poSelected = Boolean(form.po_number);
 
@@ -1394,14 +1419,29 @@ export default function GateEntryBifurcation({ entry }) {
       processType === "job_work" ||
       processType === "cash_purchase_unregistered";
 
+    // 🚨 Mandatory: Must have passed Physical Invoice Verification!
+    if (!isAlreadyVerified && !entry?.is_physical_invoice_checked) {
+      return false;
+    }
+
+    // 🚨 For Job Work with Plan: routing to QC is decided by Production team in Job Work Plan dashboard
+    if (processType === "job_work" && hasJobWorkPlan) {
+      return (
+        isInPoFlow &&
+        Boolean(form.grn_number) &&
+        entry?.is_qc_required === true &&
+        !entry?.qc_completed &&
+        (entry?.status === "grn_done" || entry?.status === "QC Pending")
+      );
+    }
+
     return (
       isInPoFlow &&
       form.grn_number && // Must have a GRN
       entry?.is_qc_required &&
       !entry?.qc_completed // Must not be finished yet
-      // ❌ !isLocked REMOVED: Now works even if UI is locked
     );
-  }, [processType, form.grn_number, entry]); // Removed isLocked from dependencies
+  }, [processType, form.grn_number, entry, isAlreadyVerified, hasJobWorkPlan]);
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg w-full max-w-4xl mx-auto">
@@ -2062,6 +2102,28 @@ export default function GateEntryBifurcation({ entry }) {
                   </div>
                 )}
               </section>
+
+              {/* ── JOB WORK INWARD NOTIFICATION ── */}
+              {processType === "job_work" && hasJobWorkPlan && (
+                <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs shrink-0">
+                      <Boxes className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
+                        Job Work Inward Verification
+                      </h4>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        GRN upload is automatically bypassed. QC routing and Tally Production Entry will be completed in the Job Work Plan details view.
+                      </p>
+                    </div>
+                  </div>
+                  <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-xs px-2.5 py-1 shrink-0">
+                    Total Inward Qty: {totalJobWorkQty} Units
+                  </Badge>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -2794,30 +2856,44 @@ export default function GateEntryBifurcation({ entry }) {
                 </label>
               </div>
 
-              {/* 2. GRN Required Checkbox */}
-              <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
-                <Checkbox
-                  id="grn-required-check"
-                  checked={isGrnRequired}
-                  onCheckedChange={(checked) =>
-                    setIsGrnRequired(checked as boolean)
-                  }
-                  className="h-6 w-6 border-2 border-gray-600 data-[state=checked]:bg-gray-800 data-[state=checked]:text-white"
-                />
-                <div className="space-y-1">
-                  <label
-                    htmlFor="grn-required-check"
-                    className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
-                  >
-                    GRN Required?
-                  </label>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
-                    {isGrnRequired
-                      ? "Entry will move to GRN Pending flow"
-                      : "GRN will be skipped"}
-                  </p>
+              {/* 2. GRN Required Checkbox (Hidden only for Job Work linked to a Plan) */}
+              {!(processType === "job_work" && hasJobWorkPlan) ? (
+                <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
+                  <Checkbox
+                    id="grn-required-check"
+                    checked={isGrnRequired}
+                    onCheckedChange={(checked) =>
+                      setIsGrnRequired(checked as boolean)
+                    }
+                    className="h-6 w-6 border-2 border-gray-600 data-[state=checked]:bg-gray-800 data-[state=checked]:text-white"
+                  />
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="grn-required-check"
+                      className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
+                    >
+                      GRN Required?
+                    </label>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">
+                      {isGrnRequired
+                        ? "Entry will move to GRN Pending flow"
+                        : "GRN will be skipped"}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800">
+                  <Info className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <span className="text-sm font-bold text-blue-900 dark:text-blue-200 uppercase">
+                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id})` : ""}
+                    </span>
+                    <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 leading-relaxed">
+                      GRN is managed via Job Work Plan production flow. Routing (QC Required &amp; Material Type) will be configured in the Job Work Plan dashboard by the production team.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* 4. Action Button */}
               <Button

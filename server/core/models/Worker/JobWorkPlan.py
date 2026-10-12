@@ -86,6 +86,11 @@ class JobWorkPlanItem(db.Model):
         db.String(50), default="Pending", nullable=True
     )  # Pending, In_Progress, Completed
 
+    # Shortage & settlement tracking
+    settled_shortage_qty = db.Column(db.Float, default=0.0, nullable=True)
+    settlement_note = db.Column(db.Text, nullable=True)
+    is_settled = db.Column(db.Boolean, default=False, nullable=True)
+
     # Material issue status (Pending, Draft, Final Issued)
     material_issue_status = db.Column(
         db.Enum(MaterialIssueStatusEnum, native_enum=False),
