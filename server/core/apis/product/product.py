@@ -2111,6 +2111,14 @@ def export_vinculum_pending(user_id, user_role):
             products_with_stage.append((p.id, stage_before))
             p.created_in_vinculum = True
 
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
+
+            for p in products:
+                track_product_approval_events(p, user_id)
+        except Exception as track_err:
+            print(f"Tracking error during vinculum export: {str(track_err)}")
+
         db.session.commit()
         cache.clear()
 
