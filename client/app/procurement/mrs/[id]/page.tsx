@@ -355,4 +355,4 @@ function MRViewPage() {
   );
 }
 
-export default withAuth(MRViewPage, [1, 2, 7]);
+export default withAuth(MRViewPage, [1, 2, 7], [270, 294]);
