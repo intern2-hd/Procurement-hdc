@@ -235,6 +235,10 @@ def microsoft_callback():
                     existing_request.email = email
                     existing_request.display_name = display_name
                     db.session.commit()
+                    if existing_request.status == "blocked":
+                        return _entra_frontend_redirect(
+                            status="access_request_blocked"
+                        )
                 else:
                     # Create new pending request
                     access_req = AccessRequest(

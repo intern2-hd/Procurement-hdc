@@ -42,6 +42,14 @@ export default function MicrosoftCallbackPage() {
       return;
     }
 
+    if (status === "access_request_blocked") {
+      toast.error(
+        "Your access request was blocked. Please contact your administrator if you need access.",
+      );
+      router.replace("/auth/login");
+      return;
+    }
+
     // Handle blocked account
     if (status === "account_blocked") {
       toast.error(
