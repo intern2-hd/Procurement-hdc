@@ -12,6 +12,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -54,6 +55,7 @@ import {
   Loader2,
   Download,
   ChevronDown,
+  Trash2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -70,8 +72,17 @@ import {
   MaterialIssueRecord,
   MaterialIssueUpsert,
   InwardGateEntry,
+  JobWorkGateReceiptItem,
   JobWorkPlanService,
 } from "@/middleware/services/procurement/JobWorkPlanService";
+import { GateEntryPointService } from "@/middleware/services/procurement/gateEntrypoint";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import CreateJobWorkForm, { JobWorkItem } from "./CreateJobWorkForm";
 import { cn } from "@/lib/utils";
 
@@ -112,11 +123,11 @@ type LocalIssueMap = Record<
     plan_item_id: number;
     component_sku: string;
     bom_target_qty: number;
-    issued_qty: number;
-    extra_issued_qty: number;
+    issued_qty: number | "";
+    extra_issued_qty: number | "";
     tally_voucher_no: string;
     tally_return_voucher_no: string;
-    returned_qty: number;
+    returned_qty: number | "";
     consumption_qty?: number;
   }
 >;
@@ -137,6 +148,41 @@ function MaterialIssueAllocator({
   const [isSaving, setIsSaving] = useState(false);
   const [isFinalIssuing, setIsFinalIssuing] = useState(false);
   const [showInwardModal, setShowInwardModal] = useState(false);
+
+  // Delete Component from BOM modal state
+  const [componentToDelete, setComponentToDelete] = useState<{
+    sku: string;
+    name: string;
+    planItemId: number;
+    skuCode: string;
+  } | null>(null);
+  const [deleteFromMaster, setDeleteFromMaster] = useState(true);
+  const [isDeletingComponent, setIsDeletingComponent] = useState(false);
+
+  const handleConfirmDeleteComponent = async () => {
+    if (!componentToDelete) return;
+    setIsDeletingComponent(true);
+    try {
+      const res = await JobWorkPlanService.deletePlanComponent(
+        plan.id,
+        componentToDelete.planItemId,
+        componentToDelete.sku,
+        deleteFromMaster
+      );
+      toast.success(res.message || `Component ${componentToDelete.sku} removed from BOM ✓`);
+      setComponentToDelete(null);
+      setLocalEdits((prev) => {
+        const next = { ...prev };
+        delete next[`${componentToDelete.planItemId}__${componentToDelete.sku}`];
+        return next;
+      });
+      onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to remove component from BOM");
+    } finally {
+      setIsDeletingComponent(false);
+    }
+  };
 
   // 🚀 Barcode scanner state
   const [barcode, setBarcode] = useState("");
@@ -169,11 +215,20 @@ function MaterialIssueAllocator({
         plan_item_id: planItemId,
         component_sku: componentSku,
         bom_target_qty: bomTargetQty,
-        issued_qty: server?.issued_qty ?? 0,
-        extra_issued_qty: server?.extra_issued_qty ?? 0,
+        issued_qty:
+          server?.issued_qty !== undefined && server?.issued_qty !== null
+            ? server.issued_qty
+            : "",
+        extra_issued_qty:
+          server?.extra_issued_qty !== undefined && server?.extra_issued_qty !== null
+            ? server.extra_issued_qty
+            : "",
         tally_voucher_no: server?.tally_voucher_no ?? "",
         tally_return_voucher_no: server?.tally_return_voucher_no ?? "",
-        returned_qty: server?.returned_qty ?? 0,
+        returned_qty:
+          server?.returned_qty !== undefined && server?.returned_qty !== null
+            ? server.returned_qty
+            : "",
         consumption_qty: server?.consumption_qty ?? 0,
       };
     },
@@ -348,16 +403,29 @@ function MaterialIssueAllocator({
           plan_item_id: selectedItemId,
           component_sku: mat.component_sku,
           bom_target_qty: mat.required_qty_for_item,
-          issued_qty: local.issued_qty,
-          extra_issued_qty: local.extra_issued_qty,
+          issued_qty:
+            local.issued_qty === "" || isNaN(Number(local.issued_qty))
+              ? 0
+              : Number(local.issued_qty),
+          extra_issued_qty:
+            local.extra_issued_qty === "" || isNaN(Number(local.extra_issued_qty))
+              ? 0
+              : Number(local.extra_issued_qty),
           tally_voucher_no: local.tally_voucher_no || null,
           tally_return_voucher_no: local.tally_return_voucher_no || null,
-          returned_qty: local.returned_qty,
+          returned_qty:
+            local.returned_qty === "" || isNaN(Number(local.returned_qty))
+              ? 0
+              : Number(local.returned_qty),
         };
       });
 
       await JobWorkPlanService.upsertMaterialIssues(plan.id, toSave);
-      toast.success("Material issue records saved ✓");
+      toast.success(
+        isItemFinalIssued
+          ? `Return quantities & vouchers saved for ${selectedItem?.sku_code || "SKU"} ✓`
+          : "Material issue records saved ✓"
+      );
       // Clear local edits for this item so next render shows server data
       setLocalEdits((prev) => {
         const next = { ...prev };
@@ -389,11 +457,20 @@ function MaterialIssueAllocator({
             plan_item_id: selectedItemId,
             component_sku: mat.component_sku,
             bom_target_qty: mat.required_qty_for_item,
-            issued_qty: local.issued_qty,
-            extra_issued_qty: local.extra_issued_qty,
+            issued_qty:
+              local.issued_qty === "" || isNaN(Number(local.issued_qty))
+                ? 0
+                : Number(local.issued_qty),
+            extra_issued_qty:
+              local.extra_issued_qty === "" || isNaN(Number(local.extra_issued_qty))
+                ? 0
+                : Number(local.extra_issued_qty),
             tally_voucher_no: local.tally_voucher_no || null,
             tally_return_voucher_no: local.tally_return_voucher_no || null,
-            returned_qty: local.returned_qty,
+            returned_qty:
+              local.returned_qty === "" || isNaN(Number(local.returned_qty))
+                ? 0
+                : Number(local.returned_qty),
           };
         });
         await JobWorkPlanService.upsertMaterialIssues(plan.id, toSave);
@@ -664,7 +741,7 @@ function MaterialIssueAllocator({
                   {/* Save button */}
                   <Button
                     size="sm"
-                    disabled={isSaving || isFinalIssuing || selectedItemMaterials.length === 0 || isItemFinalIssued}
+                    disabled={isSaving || isFinalIssuing || selectedItemMaterials.length === 0}
                     onClick={handleSave}
                     className="shrink-0 h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[11px] uppercase tracking-wider rounded-xl flex items-center gap-2 transition-all shadow-sm"
                   >
@@ -673,7 +750,11 @@ function MaterialIssueAllocator({
                     ) : (
                       <Save className="w-3.5 h-3.5" />
                     )}
-                    {isSaving ? "Saving..." : "Save Issues"}
+                    {isSaving
+                      ? "Saving..."
+                      : isItemFinalIssued
+                      ? "Save Returns & Vouchers"
+                      : "Save Issues"}
                   </Button>
 
                   {/* Final Issued button */}
@@ -699,6 +780,21 @@ function MaterialIssueAllocator({
                   </Button>
                 </div>
               </div>
+
+              {/* ── RETURN MATERIAL HELPER BANNER FOR PRAHLAD (WHEN FINAL ISSUED) ── */}
+              {isItemFinalIssued && (
+                <div className="mx-5 mt-2 px-4 py-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl flex items-center justify-between text-xs text-amber-950 shadow-2xs">
+                  <span className="flex items-center gap-2 font-bold">
+                    <RotateCcw className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>Prahlad:</strong> Enter Returned Material Qty (0 or &gt; 0) &amp; Tally Return Voucher below. Net Consumption will update for Tally production entry.
+                    </span>
+                  </span>
+                  <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black uppercase shrink-0">
+                    Return Material Reconcile
+                  </Badge>
+                </div>
+              )}
 
               {/* 🚀 BARCODE SCANNER INTERFACE (RAW ISSUE ALLOCATOR STYLE) */}
               <div className="mx-5 mt-4 mb-2 p-1 bg-slate-900 rounded-[2.5rem] border-[5px] border-slate-800 shadow-xl flex items-center transition-all focus-within:border-indigo-500/50">
@@ -776,8 +872,11 @@ function MaterialIssueAllocator({
                             <br />
                             Voucher
                           </th>
-                          <th className="text-center text-[10px] font-black uppercase text-emerald-600 tracking-wider py-3 pr-5">
+                          <th className="text-center text-[10px] font-black uppercase text-emerald-600 tracking-wider py-3">
                             Consumption
+                          </th>
+                          <th className="text-center text-[10px] font-black uppercase text-rose-500 tracking-wider py-3 pr-4">
+                            Action
                           </th>
                         </tr>
                       </thead>
@@ -790,10 +889,19 @@ function MaterialIssueAllocator({
                           );
                           const isSufficient =
                             mat.current_stock >= mat.required_qty_for_item;
-                          const calculatedConsumption =
-                            (local.issued_qty || 0) +
-                            (local.extra_issued_qty || 0) -
-                            (local.returned_qty || 0);
+                          const nIssued =
+                            typeof local.issued_qty === "number"
+                              ? local.issued_qty
+                              : Number(local.issued_qty) || 0;
+                          const nExtra =
+                            typeof local.extra_issued_qty === "number"
+                              ? local.extra_issued_qty
+                              : Number(local.extra_issued_qty) || 0;
+                          const nReturned =
+                            typeof local.returned_qty === "number"
+                              ? local.returned_qty
+                              : Number(local.returned_qty) || 0;
+                          const calculatedConsumption = nIssued + nExtra - nReturned;
 
                           return (
                             <tr
@@ -840,16 +948,23 @@ function MaterialIssueAllocator({
                                   min="0"
                                   step="0.01"
                                   disabled={isItemFinalIssued}
-                                  value={local.issued_qty || ""}
-                                  onChange={(e) =>
+                                  value={
+                                    local.issued_qty === "" ||
+                                    local.issued_qty === undefined ||
+                                    local.issued_qty === null
+                                      ? ""
+                                      : local.issued_qty
+                                  }
+                                  onChange={(e) => {
+                                    const v = e.target.value;
                                     updateLocal(
                                       selectedItem.id,
                                       mat.component_sku,
                                       mat.required_qty_for_item,
                                       "issued_qty",
-                                      parseFloat(e.target.value) || 0
-                                    )
-                                  }
+                                      v === "" ? "" : isNaN(Number(v)) ? v : Number(v)
+                                    );
+                                  }}
                                   placeholder="0"
                                   className={cn(
                                     "w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border outline-none transition-all",
@@ -885,16 +1000,23 @@ function MaterialIssueAllocator({
                                   type="number"
                                   min="0"
                                   step="0.01"
-                                  value={local.extra_issued_qty || ""}
-                                  onChange={(e) =>
+                                  value={
+                                    local.extra_issued_qty === "" ||
+                                    local.extra_issued_qty === undefined ||
+                                    local.extra_issued_qty === null
+                                      ? ""
+                                      : local.extra_issued_qty
+                                  }
+                                  onChange={(e) => {
+                                    const v = e.target.value;
                                     updateLocal(
                                       selectedItem.id,
                                       mat.component_sku,
                                       mat.required_qty_for_item,
                                       "extra_issued_qty",
-                                      parseFloat(e.target.value) || 0
-                                    )
-                                  }
+                                      v === "" ? "" : isNaN(Number(v)) ? v : Number(v)
+                                    );
+                                  }}
                                   placeholder="0"
                                   className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-orange-200 bg-orange-50/40 outline-none focus:ring-2 focus:ring-orange-300 focus:border-orange-400 transition-all"
                                 />
@@ -906,16 +1028,23 @@ function MaterialIssueAllocator({
                                   type="number"
                                   min="0"
                                   step="0.01"
-                                  value={local.returned_qty || ""}
-                                  onChange={(e) =>
+                                  value={
+                                    local.returned_qty === "" ||
+                                    local.returned_qty === undefined ||
+                                    local.returned_qty === null
+                                      ? ""
+                                      : local.returned_qty
+                                  }
+                                  onChange={(e) => {
+                                    const v = e.target.value;
                                     updateLocal(
                                       selectedItem.id,
                                       mat.component_sku,
                                       mat.required_qty_for_item,
                                       "returned_qty",
-                                      parseFloat(e.target.value) || 0
-                                    )
-                                  }
+                                      v === "" ? "" : isNaN(Number(v)) ? v : Number(v)
+                                    );
+                                  }}
                                   placeholder="0"
                                   className="w-20 h-9 mx-auto block text-center text-sm font-bold rounded-xl border border-rose-200 bg-rose-50/40 outline-none focus:ring-2 focus:ring-rose-300 focus:border-rose-400 transition-all"
                                 />
@@ -941,7 +1070,7 @@ function MaterialIssueAllocator({
                               </td>
 
                               {/* Consumption */}
-                              <td className="text-center py-4 px-3 pr-5">
+                              <td className="text-center py-4 px-3">
                                 <div
                                   className={cn(
                                     "font-black text-sm leading-none",
@@ -956,6 +1085,26 @@ function MaterialIssueAllocator({
                                   {mat.uom}
                                 </div>
                               </td>
+
+                              {/* Action: Delete BOM Component */}
+                              <td className="text-center py-4 px-2 pr-4">
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setComponentToDelete({
+                                      sku: mat.component_sku,
+                                      name: mat.component_name || mat.component_sku,
+                                      planItemId: selectedItem.id,
+                                      skuCode: selectedItem.sku_code,
+                                    })
+                                  }
+                                  className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                                  title={`Remove ${mat.component_sku} from BOM`}
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </Button>
+                              </td>
                             </tr>
                           );
                         })}
@@ -963,6 +1112,247 @@ function MaterialIssueAllocator({
                     </table>
                   </div>
                 )}
+
+                {/* ── DELETE BOM COMPONENT CONFIRMATION DIALOG ─────────── */}
+                {componentToDelete && (
+                  <Dialog
+                    open={Boolean(componentToDelete)}
+                    onOpenChange={(open) => !open && setComponentToDelete(null)}
+                  >
+                    <DialogContent className="max-w-md rounded-3xl p-6">
+                      <DialogHeader className="border-b border-slate-100 pb-3">
+                        <DialogTitle className="text-base font-black uppercase text-rose-600 flex items-center gap-2">
+                          <Trash2 className="w-5 h-5" />
+                          Remove Component from BOM
+                        </DialogTitle>
+                      </DialogHeader>
+                      <div className="space-y-4 py-3">
+                        <div className="bg-rose-50/60 p-3.5 rounded-2xl border border-rose-200/80 space-y-1">
+                          <span className="text-[10px] font-black uppercase text-rose-600">
+                            Material Component
+                          </span>
+                          <p className="text-sm font-black text-slate-900">
+                            {componentToDelete.sku}
+                          </p>
+                          {componentToDelete.name &&
+                            componentToDelete.name !== componentToDelete.sku && (
+                              <p className="text-xs text-slate-600">
+                                {componentToDelete.name}
+                              </p>
+                            )}
+                          <p className="text-[11px] text-slate-500 font-semibold pt-1 border-t border-rose-200/60 mt-1">
+                            Removing from SKU:{" "}
+                            <strong className="text-slate-800">
+                              {componentToDelete.skuCode}
+                            </strong>
+                          </p>
+                        </div>
+
+                        <p className="text-xs text-slate-600 font-medium">
+                          This will remove this raw material component from this Job Work plan, PR specification, and linked material issue records.
+                        </p>
+
+                        <label className="flex items-center gap-2.5 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-100/60 transition-colors">
+                          <input
+                            type="checkbox"
+                            checked={deleteFromMaster}
+                            onChange={(e) => setDeleteFromMaster(e.target.checked)}
+                            className="rounded border-slate-300 text-rose-600 focus:ring-rose-500 w-4 h-4 cursor-pointer"
+                          />
+                          <span className="text-xs font-bold text-slate-800">
+                            Also remove from Master Product BOM (BOMMaterial &amp; ProductBombing)
+                          </span>
+                        </label>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                        <Button
+                          variant="outline"
+                          onClick={() => setComponentToDelete(null)}
+                          disabled={isDeletingComponent}
+                          className="rounded-xl text-xs font-bold"
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          onClick={handleConfirmDeleteComponent}
+                          disabled={isDeletingComponent}
+                          className="bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider rounded-xl px-4 flex items-center gap-1.5 shadow-sm"
+                        >
+                          {isDeletingComponent ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isDeletingComponent ? "Removing..." : "Confirm & Remove"}</span>
+                        </Button>
+                      </div>
+                    </DialogContent>
+                  </Dialog>
+                )}
+
+                {/* ── RECONCILIATION & PRODUCTION SUMMARY ─────────────── */}
+                <div className="mt-5 bg-gradient-to-br from-slate-50 to-indigo-50/30 rounded-2xl border border-slate-200 p-5 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-200/60 pb-3">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-xs font-black shadow-xs">
+                        <ClipboardCheck className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-black uppercase text-slate-900">
+                          Reconciliation &amp; Consumption Summary: {selectedItem.sku_code}
+                        </h4>
+                        <span className="text-[10px] text-slate-500 font-semibold">
+                          Raw material balance against finished goods inwarded
+                        </span>
+                      </div>
+                    </div>
+                    {inwardGateEntries.length > 0 && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onNavigateToInward?.()}
+                        className="text-indigo-600 hover:text-indigo-800 hover:bg-indigo-50 text-[11px] font-bold rounded-xl h-8 px-2.5 flex items-center gap-1"
+                      >
+                        <Truck className="w-3.5 h-3.5" />
+                        Gate Inward Flow ({inwardGateEntries.length})
+                        <ChevronRight className="w-3 h-3" />
+                      </Button>
+                    )}
+                  </div>
+
+                  {/* Summary Metric Cards Grid */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-0.5">
+                      <span className="text-[9px] font-black uppercase text-slate-400 block">
+                        Target FG Units
+                      </span>
+                      <p className="text-base font-black text-slate-800 font-mono">
+                        {fmtQty(selectedItem.qty)}
+                      </p>
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-0.5">
+                      <span className="text-[9px] font-black uppercase text-slate-400 block">
+                        Finished Goods Inwarded
+                      </span>
+                      <p className="text-base font-black text-indigo-600 font-mono">
+                        {fmtQty(selectedItem.completed_qty || 0)} Units
+                      </p>
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-0.5">
+                      <span className="text-[9px] font-black uppercase text-slate-400 block">
+                        Remaining / Shortage
+                      </span>
+                      <p
+                        className={cn(
+                          "text-base font-black font-mono",
+                          selectedItem.qty - (selectedItem.completed_qty || 0) > 0
+                            ? "text-rose-600"
+                            : "text-emerald-600"
+                        )}
+                      >
+                        {fmtQty(
+                          Math.max(0, selectedItem.qty - (selectedItem.completed_qty || 0))
+                        )}{" "}
+                        Units
+                      </p>
+                    </div>
+
+                    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-2xs space-y-0.5">
+                      <span className="text-[9px] font-black uppercase text-slate-400 block">
+                        Shortage Status
+                      </span>
+                      <div>
+                        {selectedItem.is_settled ? (
+                          <Badge className="bg-rose-100 text-rose-800 border-rose-300 text-[10px] font-black">
+                            Settled ({fmtQty(selectedItem.settled_shortage_qty || 0)} pcs)
+                          </Badge>
+                        ) : (selectedItem.completed_qty || 0) >= selectedItem.qty &&
+                          selectedItem.qty > 0 ? (
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black">
+                            Fully Inwarded ✓
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
+                            Inward Pending
+                          </Badge>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Vouchers & Net Consumption Footnote */}
+                  <div className="bg-white/80 p-3 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-black uppercase text-[10px] text-slate-400">
+                        Recorded Vouchers:
+                      </span>
+                      {selectedItemMaterials.some(
+                        (m) =>
+                          getLocalOrServer(
+                            selectedItem.id,
+                            m.component_sku,
+                            m.required_qty_for_item
+                          ).tally_voucher_no
+                      ) && (
+                        <span className="bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-md font-mono text-[10px] font-bold">
+                          Issue:{" "}
+                          {selectedItemMaterials
+                            .map(
+                              (m) =>
+                                getLocalOrServer(
+                                  selectedItem.id,
+                                  m.component_sku,
+                                  m.required_qty_for_item
+                                ).tally_voucher_no
+                            )
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .join(", ")}
+                        </span>
+                      )}
+                      {selectedItemMaterials.some(
+                        (m) =>
+                          getLocalOrServer(
+                            selectedItem.id,
+                            m.component_sku,
+                            m.required_qty_for_item
+                          ).tally_return_voucher_no
+                      ) && (
+                        <span className="bg-purple-50 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-md font-mono text-[10px] font-bold">
+                          Return:{" "}
+                          {selectedItemMaterials
+                            .map(
+                              (m) =>
+                                getLocalOrServer(
+                                  selectedItem.id,
+                                  m.component_sku,
+                                  m.required_qty_for_item
+                                ).tally_return_voucher_no
+                            )
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .join(", ")}
+                        </span>
+                      )}
+                      {inwardGateEntries.some((g) => g.production_voucher_no) && (
+                        <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-md font-mono text-[10px] font-bold">
+                          Production:{" "}
+                          {inwardGateEntries
+                            .map((g) => g.production_voucher_no)
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .join(", ")}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium italic">
+                      Actual Consumption = (Issued + Extra Issued) − Returned
+                    </span>
+                  </div>
+                </div>
               </div>
             </>
           )}
@@ -1051,6 +1441,7 @@ function MaterialIssueAllocator({
 // ── Inward Flow Dashboard Component ────────────────────────────
 interface InwardDashboardProps {
   plan: JobWorkPlanResponse;
+  materials?: MaterialAllocationItem[];
   inwardGateEntries: InwardGateEntry[];
   isLoading: boolean;
   onRefresh: () => void;
@@ -1058,6 +1449,7 @@ interface InwardDashboardProps {
 
 function InwardFlowDashboard({
   plan,
+  materials = [],
   inwardGateEntries,
   isLoading,
   onRefresh,
@@ -1074,6 +1466,177 @@ function InwardFlowDashboard({
     }
     return inwardGateEntries[0] || null;
   }, [inwardGateEntries, selectedGateEntryId]);
+
+  // Routing & QC Decision state for Active Gate Entry
+  const [routingMaterialType, setRoutingMaterialType] = useState<string>("3: Job Work FG");
+  const [routingIsQcRequired, setRoutingIsQcRequired] = useState<boolean>(true);
+  const [isUpdatingRouting, setIsUpdatingRouting] = useState(false);
+
+  useEffect(() => {
+    if (activeGateEntry) {
+      if (activeGateEntry.material_type) {
+        setRoutingMaterialType(activeGateEntry.material_type);
+      }
+      if (typeof activeGateEntry.is_qc_required === "boolean") {
+        setRoutingIsQcRequired(activeGateEntry.is_qc_required);
+      }
+    }
+  }, [activeGateEntry]);
+
+  // Per-SKU Production voucher state
+  const [skuVoucherInputs, setSkuVoucherInputs] = useState<Record<string, string>>({});
+  const [savingSkuVoucher, setSavingSkuVoucher] = useState<Record<string, boolean>>({});
+
+  const handleSaveSkuVoucher = async (rcpt: JobWorkGateReceiptItem) => {
+    const key = String(rcpt.id);
+    const voucher = (skuVoucherInputs[key] ?? rcpt.production_voucher_no ?? "").trim();
+    if (!voucher) {
+      toast.error(`Please enter a Production Voucher Number for ${rcpt.sku_code}`);
+      return;
+    }
+    setSavingSkuVoucher((prev) => ({ ...prev, [key]: true }));
+    try {
+      const res = await JobWorkPlanService.updateProductionVoucher(rcpt.id, voucher, {
+        gate_entry_id: activeGateEntry.id,
+        plan_id: plan.id,
+        plan_item_id: rcpt.plan_item_id,
+        received_qty: rcpt.received_qty,
+      });
+      toast.success(res.message || `Production voucher saved for ${rcpt.sku_code} ✓`);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save production voucher");
+    } finally {
+      setSavingSkuVoucher((prev) => ({ ...prev, [key]: false }));
+    }
+  };
+
+  const handleUpdateRouting = async (newQcVal?: boolean, newMatType?: string) => {
+    if (!activeGateEntry?.id) return;
+    const qcVal = typeof newQcVal === "boolean" ? newQcVal : routingIsQcRequired;
+    const matType = newMatType || routingMaterialType;
+    setIsUpdatingRouting(true);
+    try {
+      const totalRec = gateReceipts.reduce(
+        (sum, r) => sum + (Number(r.received_qty) || 0),
+        0
+      );
+      await GateEntryPointService.updateGateEntryExtra(activeGateEntry.id, {
+        grn_number: activeGateEntry.grn_number || "grn-skipped production job work",
+        total_grn_qty: totalRec > 0 ? totalRec : activeGateEntry.total_grn_qty,
+        material_type: matType,
+        is_qc_required: qcVal,
+      });
+      toast.success(
+        qcVal
+          ? `Gate Entry #${activeGateEntry.gate_entry_no} routed to QC Pending Tab ✓`
+          : `Gate Entry #${activeGateEntry.gate_entry_no} routed to Purchase Booking (QC Skipped) ✓`
+      );
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update routing decision");
+    } finally {
+      setIsUpdatingRouting(false);
+    }
+  };
+
+  // Settle shortage modal state
+  const [settleModalItem, setSettleModalItem] = useState<JobWorkPlanItemResponse | null>(null);
+  const [settleNote, setSettleNote] = useState("");
+  const [settleShortageQty, setSettleShortageQty] = useState<number | "">("");
+  const [isSettling, setIsSettling] = useState(false);
+
+  const handleConfirmSettle = async () => {
+    if (!settleModalItem) return;
+    setIsSettling(true);
+    try {
+      const res = await JobWorkPlanService.settlePlanItem(
+        plan.id,
+        settleModalItem.id,
+        settleNote.trim(),
+        typeof settleShortageQty === "number" ? settleShortageQty : undefined
+      );
+      toast.success(res.message || `Settled shortage for ${settleModalItem.sku_code} ✓`);
+      setSettleModalItem(null);
+      setSettleNote("");
+      setSettleShortageQty("");
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to settle shortage");
+    } finally {
+      setIsSettling(false);
+    }
+  };
+
+  // Compute normalized gate receipts for active gate entry
+  const gateReceipts = useMemo(() => {
+    if (!activeGateEntry) return [];
+    if (activeGateEntry.gate_receipts && activeGateEntry.gate_receipts.length > 0) {
+      return activeGateEntry.gate_receipts;
+    }
+    // Fallback: parse identified_items if gate_receipts not yet returned
+    if (activeGateEntry.identified_items) {
+      let rawItems = activeGateEntry.identified_items;
+      if (typeof rawItems === "string") {
+        try {
+          rawItems = JSON.parse(rawItems);
+        } catch {
+          rawItems = [];
+        }
+      }
+      if (Array.isArray(rawItems)) {
+        const valid = rawItems.filter(
+          (i: any) => !i.__snapshot__ && (i.sku || i.product_name)
+        );
+        return valid.map((vi: any, idx: number) => {
+          const matchingPlanItem = plan.items.find(
+            (pi) =>
+              (pi.sku_code && pi.sku_code.toUpperCase() === (vi.sku || "").toUpperCase()) ||
+              String(pi.sku_id) === String(vi.skuid)
+          );
+          const recQty = Number(vi.received_qty || vi.qty || 0);
+
+          const boms = (materials || []).flatMap((mat) => {
+            const alloc = mat.allocations.find((a) => a.sku_id === matchingPlanItem?.sku_id);
+            if (!alloc) return [];
+            return [
+              {
+                component_id: mat.component_id,
+                component_sku: mat.component_sku,
+                component_name: mat.component_name,
+                unit_bom_qty: mat.unit_bom_qty || 1,
+                required_qty: Number((recQty * (mat.unit_bom_qty || 1)).toFixed(3)),
+                uom: mat.uom,
+              },
+            ];
+          });
+
+          return {
+            id: -(idx + 1),
+            plan_id: plan.id,
+            plan_item_id: matchingPlanItem?.id ?? null,
+            gate_entry_id: activeGateEntry.id,
+            sku_code: vi.sku || matchingPlanItem?.sku_code || "—",
+            product_name: vi.product_name || matchingPlanItem?.sku_code || "—",
+            plan_qty: matchingPlanItem?.qty ?? 0,
+            received_qty: recQty,
+            completed_qty: matchingPlanItem?.completed_qty ?? recQty,
+            remaining_qty: Math.max(
+              0,
+              (matchingPlanItem?.qty || 0) - (matchingPlanItem?.completed_qty || recQty)
+            ),
+            is_settled: matchingPlanItem?.is_settled ?? false,
+            settled_shortage_qty: matchingPlanItem?.settled_shortage_qty ?? 0,
+            settlement_note: matchingPlanItem?.settlement_note ?? null,
+            production_voucher_no: activeGateEntry.production_voucher_no ?? null,
+            notes: null,
+            bom_requirements: boms,
+          } as JobWorkGateReceiptItem;
+        });
+      }
+    }
+    return [];
+  }, [activeGateEntry, plan.items, materials]);
 
   // Overall Plan Metrics
   const totalUnits = useMemo(
@@ -1837,6 +2400,467 @@ function InwardFlowDashboard({
           </div>
         </div>
       </div>
+
+      {/* ── INWARDED FINISHED GOODS & PRODUCTION ENTRY (BOM ADJUSTED) ───── */}
+      {ge && (
+        <div className="bg-white border border-slate-200 rounded-3xl p-6 md:p-8 shadow-xs space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-5">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap mb-1.5">
+                <span className="bg-indigo-600 text-white text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full tracking-wider shadow-xs">
+                  Gate Entry #{ge.gate_entry_no}
+                </span>
+                <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
+                  {ge.status || "Received"}
+                </Badge>
+                {ge.po_number && (
+                  <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-bold">
+                    PO #{ge.po_number}
+                  </Badge>
+                )}
+                {activeGateEntry?.production_voucher_no && (
+                  <Badge className="bg-purple-100 text-purple-800 border-purple-300 text-[10px] font-black flex items-center gap-1">
+                    <Receipt className="w-3 h-3 text-purple-600" />
+                    Voucher: {activeGateEntry.production_voucher_no}
+                  </Badge>
+                )}
+              </div>
+              <h3 className="text-xl font-black uppercase italic tracking-tight text-slate-900 flex items-center gap-2.5">
+                <Boxes className="w-5 h-5 text-indigo-600" />
+                Inward Finished Goods &amp; Production Entry
+              </h3>
+              <p className="text-xs text-slate-500 font-medium mt-0.5">
+                Adjusted BOM raw material consumption calculated per received finished good quantity
+              </p>
+            </div>
+
+            {/* Informational Guidance Badge */}
+            <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200/80 px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-indigo-900 shrink-0">
+              <Receipt className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>Enter individual Tally Production Vouchers per SKU below</span>
+            </div>
+          </div>
+
+          {/* ── JOB WORK INWARD ROUTING & CLASSIFICATION (PRODUCTION MANAGER CONTROL) ── */}
+          <div className="bg-gradient-to-r from-indigo-50/70 via-purple-50/50 to-slate-50 border-2 border-indigo-200/90 rounded-2xl p-5 space-y-4 shadow-2xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-black text-sm uppercase text-slate-900 tracking-tight flex items-center gap-2">
+                    Job Work Quality &amp; Warehouse Destination Routing
+                    {ge.is_qc_required === true ? (
+                      <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black uppercase">
+                        QC Pending Flow
+                      </Badge>
+                    ) : ge.is_qc_required === false ? (
+                      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
+                        QC Skipped (Direct PB)
+                      </Badge>
+                    ) : (
+                      <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-bold uppercase">
+                        Pending Routing
+                      </Badge>
+                    )}
+                  </h4>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    Select material type classification and choose whether this inward batch requires inspection in QC Pending or bypasses QC directly to Purchase Booking.
+                  </p>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                disabled={isUpdatingRouting}
+                onClick={() => handleUpdateRouting()}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-9 px-4 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+              >
+                {isUpdatingRouting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                <span>Apply Routing Decision</span>
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Material Type Selector */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
+                  <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                  Material Type Classification <span className="text-rose-500">*</span>
+                </Label>
+                <Select
+                  value={routingMaterialType}
+                  onValueChange={(val) => {
+                    setRoutingMaterialType(val);
+                    handleUpdateRouting(undefined, val);
+                  }}
+                  disabled={isUpdatingRouting}
+                >
+                  <SelectTrigger className="h-10 bg-white border-slate-200 text-xs font-bold">
+                    <SelectValue placeholder="Select Material Type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="3: Job Work FG" className="text-xs font-bold">
+                      3: Job Work FG (Finished Goods - Vinculum Stock)
+                    </SelectItem>
+                    <SelectItem value="4: Job Work SFG" className="text-xs font-bold">
+                      4: Job Work SFG (Semi-Finished Goods - In-House Assembly)
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-[10px] text-slate-500">
+                  {routingMaterialType.startsWith("3")
+                    ? "FG triggers warehouse approval email to Drashty & Preksha Ma'am for Vinculum stock receipt."
+                    : "SFG stays on the production floor; no Vinculum stock inward email will be triggered."}
+                </p>
+              </div>
+
+              {/* QC Routing Choice */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
+                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                  QC Routing Decision <span className="text-rose-500">*</span>
+                </Label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={isUpdatingRouting}
+                    onClick={() => {
+                      setRoutingIsQcRequired(true);
+                      handleUpdateRouting(true);
+                    }}
+                    className={cn(
+                      "p-2.5 rounded-xl border text-left transition-all",
+                      routingIsQcRequired
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                    )}
+                  >
+                    <span className="text-xs font-black uppercase block">Route to QC</span>
+                    <span
+                      className={cn(
+                        "text-[10px] font-medium block mt-0.5",
+                        routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
+                      )}
+                    >
+                      Inspect in QC Pending Tab
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isUpdatingRouting}
+                    onClick={() => {
+                      setRoutingIsQcRequired(false);
+                      handleUpdateRouting(false);
+                    }}
+                    className={cn(
+                      "p-2.5 rounded-xl border text-left transition-all",
+                      !routingIsQcRequired
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                    )}
+                  >
+                    <span className="text-xs font-black uppercase block">Skip QC</span>
+                    <span
+                      className={cn(
+                        "text-[10px] font-medium block mt-0.5",
+                        !routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
+                      )}
+                    >
+                      Go directly to Purchase Booking
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Received Finished Goods Items */}
+          {gateReceipts.length === 0 ? (
+            <div className="text-center py-8 text-slate-400 text-xs font-bold uppercase tracking-wider bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+              No identified finished-goods items recorded yet for Gate Entry #{ge.gate_entry_no}
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {gateReceipts.map((rcpt, rIdx) => {
+                const matchingPlanItem = plan.items.find(
+                  (pi) => pi.id === rcpt.plan_item_id || pi.sku_code === rcpt.sku_code
+                );
+                const planQty = matchingPlanItem?.qty ?? rcpt.plan_qty ?? 0;
+                const completedQty = matchingPlanItem?.completed_qty ?? rcpt.completed_qty ?? rcpt.received_qty;
+                const remainingQty = Math.max(0, planQty - completedQty);
+                const isItemSettled = matchingPlanItem?.is_settled ?? rcpt.is_settled;
+                const settlementNote = matchingPlanItem?.settlement_note ?? rcpt.settlement_note;
+
+                return (
+                  <div
+                    key={rcpt.id || rIdx}
+                    className="bg-slate-50/60 rounded-2xl border border-slate-200 p-5 space-y-4 hover:border-slate-300 transition-all"
+                  >
+                    {/* Item Top Row */}
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200/60 pb-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-indigo-100 text-indigo-700 font-black text-xs flex items-center justify-center shrink-0">
+                          {(rcpt.sku_code || "?").slice(0, 2)}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-black text-slate-900 uppercase">
+                              {rcpt.sku_code}
+                            </span>
+                            {rcpt.production_voucher_no ? (
+                              <Badge className="bg-purple-100 text-purple-800 border-purple-300 text-[10px] font-black flex items-center gap-1">
+                                <Receipt className="w-3 h-3 text-purple-600" />
+                                Voucher: {rcpt.production_voucher_no}
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-slate-100 text-slate-600 border-slate-200 text-[10px] font-bold">
+                                Voucher Pending
+                              </Badge>
+                            )}
+                            {isItemSettled ? (
+                              <Badge className="bg-rose-100 text-rose-800 border-rose-300 text-[10px] font-black">
+                                Shortage Settled ✓
+                              </Badge>
+                            ) : completedQty >= planQty && planQty > 0 ? (
+                              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black">
+                                Fully Completed ✓
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
+                                Partial Inward ({fmtQty(completedQty)} / {fmtQty(planQty)})
+                              </Badge>
+                            )}
+                          </div>
+                          {rcpt.product_name && rcpt.product_name !== rcpt.sku_code && (
+                            <p className="text-xs text-slate-500 font-medium truncate max-w-md">
+                              {rcpt.product_name}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Quantities summary, Per-SKU Voucher Input & Settle Action */}
+                      <div className="flex items-center gap-3 flex-wrap">
+                        <div className="bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-right">
+                          <span className="text-[9px] font-black uppercase text-slate-400 block">
+                            Inwarded in this Entry
+                          </span>
+                          <span className="text-sm font-black text-indigo-600 font-mono">
+                            {fmtQty(rcpt.received_qty)} Units
+                          </span>
+                        </div>
+
+                        <div className="bg-white px-3 py-1.5 rounded-xl border border-slate-200 text-right">
+                          <span className="text-[9px] font-black uppercase text-slate-400 block">
+                            Cumulative Inward
+                          </span>
+                          <span className="text-sm font-black text-slate-800 font-mono">
+                            {fmtQty(completedQty)} / {fmtQty(planQty)}
+                          </span>
+                        </div>
+
+                        {/* Per-SKU Production Entry Voucher Input Box */}
+                        <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
+                          <Receipt className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                          <div className="flex flex-col">
+                            <span className="text-[9px] font-black uppercase text-slate-400 leading-none mb-0.5">
+                              Tally Voucher
+                            </span>
+                            <input
+                              type="text"
+                              value={skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? ""}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setSkuVoucherInputs((prev) => ({ ...prev, [String(rcpt.id)]: val }));
+                              }}
+                              placeholder="e.g. JW-PROD-001"
+                              className="text-xs font-black text-slate-800 bg-transparent border-none outline-none focus:ring-0 p-0 w-28 sm:w-36 placeholder:font-normal placeholder:text-slate-300"
+                            />
+                          </div>
+                          <Button
+                            size="sm"
+                            onClick={() => handleSaveSkuVoucher(rcpt)}
+                            disabled={
+                              savingSkuVoucher[String(rcpt.id)] ||
+                              !(skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? "").trim()
+                            }
+                            className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[10px] uppercase tracking-wider rounded-lg transition-all flex items-center gap-1 shadow-2xs"
+                          >
+                            {savingSkuVoucher[String(rcpt.id)] ? (
+                              <RefreshCcw className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Save className="w-3 h-3" />
+                            )}
+                            <span>Save</span>
+                          </Button>
+                        </div>
+
+                        {remainingQty > 0 && !isItemSettled && matchingPlanItem && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setSettleModalItem(matchingPlanItem);
+                              setSettleShortageQty(remainingQty);
+                              setSettleNote("");
+                            }}
+                            className="bg-white hover:bg-rose-50 text-rose-700 border-rose-200 text-xs font-bold rounded-xl h-9 px-3"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5 mr-1" />
+                            Settle Shortage ({fmtQty(remainingQty)} pcs)
+                          </Button>
+                        )}
+
+                        {isItemSettled && settlementNote && (
+                          <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-1 font-semibold max-w-xs">
+                            <span className="font-bold uppercase text-[9px] block">Shortage Note:</span>
+                            {settlementNote}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* BOM Raw Material Consumption Table for Received Qty */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                          BOM Consumption for Received Lot ({fmtQty(rcpt.received_qty)} units):
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-semibold">
+                          Required in Tally/ERP Production Entry
+                        </span>
+                      </div>
+
+                      {rcpt.bom_requirements && rcpt.bom_requirements.length > 0 ? (
+                        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-2xs">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-100 bg-slate-50/50">
+                                <th className="text-left font-black uppercase text-[10px] text-slate-400 py-2 pl-4">
+                                  Raw Material Component
+                                </th>
+                                <th className="text-center font-black uppercase text-[10px] text-slate-400 py-2">
+                                  Unit Recipe (per FG)
+                                </th>
+                                <th className="text-center font-black uppercase text-[10px] text-emerald-700 py-2">
+                                  BOM Consumption for this Lot
+                                </th>
+                                <th className="text-center font-black uppercase text-[10px] text-slate-400 py-2 pr-4">
+                                  UOM
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {rcpt.bom_requirements.map((bom, bIdx) => (
+                                <tr key={bIdx} className="hover:bg-slate-50/60">
+                                  <td className="py-2.5 pl-4 font-bold text-slate-800">
+                                    <div className="font-mono text-indigo-600 font-black">
+                                      {bom.component_sku}
+                                    </div>
+                                    {bom.component_name && bom.component_name !== bom.component_sku && (
+                                      <div className="text-[11px] text-slate-500 font-normal">
+                                        {bom.component_name}
+                                      </div>
+                                    )}
+                                  </td>
+                                  <td className="py-2.5 text-center font-mono font-bold text-slate-600">
+                                    {bom.unit_bom_qty}
+                                  </td>
+                                  <td className="py-2.5 text-center font-mono font-black text-emerald-700 bg-emerald-50/40">
+                                    {fmtQty(bom.required_qty)}
+                                  </td>
+                                  <td className="py-2.5 text-center text-slate-500 font-semibold pr-4">
+                                    {bom.uom}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-white rounded-xl border border-slate-200 text-slate-400 text-xs italic">
+                          No BOM recipe configured for {rcpt.sku_code}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Settle Shortage Dialog */}
+      {settleModalItem && (
+        <Dialog open={Boolean(settleModalItem)} onOpenChange={(open) => !open && setSettleModalItem(null)}>
+          <DialogContent className="max-w-md rounded-3xl p-6">
+            <DialogHeader className="border-b border-slate-100 pb-3">
+              <DialogTitle className="text-base font-black uppercase text-slate-900 flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 text-rose-600" />
+                Settle Remaining Shortage
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-3">
+              <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-1">
+                <span className="text-[10px] font-black uppercase text-slate-400">SKU</span>
+                <p className="text-sm font-black text-slate-800">{settleModalItem.sku_code}</p>
+                <div className="flex justify-between text-xs text-slate-600 pt-1 border-t border-slate-200/60 mt-1">
+                  <span>Planned: <strong>{fmtQty(settleModalItem.qty)}</strong></span>
+                  <span>Completed: <strong>{fmtQty(settleModalItem.completed_qty || 0)}</strong></span>
+                  <span className="text-rose-600 font-bold">
+                    Shortage: {fmtQty(Math.max(0, settleModalItem.qty - (settleModalItem.completed_qty || 0)))}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">Shortage Quantity to Settle / Write-off</Label>
+                <Input
+                  type="number"
+                  value={settleShortageQty}
+                  onChange={(e) => setSettleShortageQty(e.target.value === "" ? "" : Number(e.target.value))}
+                  className="h-10 rounded-xl text-sm font-bold"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">Settlement Reason / Note</Label>
+                <Input
+                  value={settleNote}
+                  onChange={(e) => setSettleNote(e.target.value)}
+                  placeholder="e.g. Vendor fabric defect / Short delivery write-off"
+                  className="h-10 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                variant="outline"
+                onClick={() => setSettleModalItem(null)}
+                className="rounded-xl text-xs font-bold"
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={handleConfirmSettle}
+                disabled={isSettling}
+                className="bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider rounded-xl px-4"
+              >
+                {isSettling ? "Settling..." : "Confirm & Settle Shortage"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }
@@ -1997,6 +3021,16 @@ export default function JobWorkPlanDetailView({
                 <span className="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold px-2.5 py-0.5 rounded-full">
                   <Clock className="w-3 h-3" />
                   PR Pending Approval (Editable)
+                </span>
+              )}
+              {plan.status === "Completed" ? (
+                <span className="inline-flex items-center gap-1 bg-emerald-500 text-white border border-emerald-400 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full shadow-xs">
+                  <CheckCircle2 className="w-3 h-3" />
+                  Job Work Plan Completed ✓
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 bg-indigo-500/30 text-indigo-200 border border-indigo-400/30 text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full">
+                  Status: {plan.status || "In Progress"}
                 </span>
               )}
             </div>
@@ -2286,6 +3320,7 @@ export default function JobWorkPlanDetailView({
         <TabsContent value="inward-tracking">
           <InwardFlowDashboard
             plan={plan}
+            materials={materials}
             inwardGateEntries={inwardGateEntries}
             isLoading={isLoadingInward}
             onRefresh={onRefresh}
