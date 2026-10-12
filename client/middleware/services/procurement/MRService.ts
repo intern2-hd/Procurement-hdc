@@ -123,6 +123,24 @@ export class MRService {
     });
   }
 
+  // Edit MR
+  public static patchEditMR(body: any): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/mr/edit",
+      errors: {
+        400: "Validation failed.",
+        403: "You are not authorized to edit this MR.",
+        500: "Internal Server Error",
+        204: "MR does not exist",
+      },
+    });
+  }
+
   // Review an existing MR
   public static patchReviewMR(id: number): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
