@@ -3,6 +3,7 @@ from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from sqlalchemy import create_engine, text
+from sqlalchemy.pool import NullPool
 import os
 import pytz
 from datetime import datetime
@@ -17,6 +18,7 @@ from core.apis.procurement.upload_lock import (
     _release_upload_lock,
 )
 from core.models.procurement.godown_inventory import GodownInventory
+from core.apis.procurement.open_purchase_order import sync_open_pos_from_tally_rows
 
 
 @tally_sync_bp.route("/sync", methods=["POST"], strict_slashes=False)
@@ -101,7 +103,8 @@ def sync_tally_data():
         password = os.environ.get("TALLY_DB_PASSWORD", "")
 
         conn_str = f"postgresql://{user}:{password}@{host}:{port}/{dbname}"
-        engine = create_engine(conn_str)
+        # NullPool: the connection is closed when the `with` block ends (no idle pools left per request)
+        engine = create_engine(conn_str, poolclass=NullPool)
 
         # 1. Fetch data from Tally DB
         with engine.connect() as connection:
@@ -115,6 +118,22 @@ def sync_tally_data():
             )
             tally_result = connection.execute(tally_query)
             tally_rows = tally_result.mappings().all()
+
+            # Open purchase-order lines, pre-computed by the Tally connector (rpt_open_po).
+            # All open lines, including those not yet due; matches Tally's Purchase Orders Outstanding.
+            open_po_rows = (
+                connection.execute(
+                    text(
+                        """
+                    SELECT order_date, order_no, party_name, item_name, ordered_qty, pending_qty,
+                           rate, value, due_on, overdue_days
+                    FROM rpt_open_po
+                    """
+                    )
+                )
+                .mappings()
+                .all()
+            )
 
             # Get timestamp config
             result = connection.execute(text("SELECT * FROM config LIMIT 1"))
@@ -210,14 +229,20 @@ def sync_tally_data():
                 with raw_conn.cursor() as cursor:
                     execute_values(cursor, update_query, update_tuples)
 
-            # 3.5 Save sync timestamp
-            ts_key = "last_tally_db_sync_time"
+            # 3.5 Open purchase orders: insert new / update existing / close missing
+            #     (same rules as the PO bulk upload; committed together with the stock above)
+            po_result = sync_open_pos_from_tally_rows(open_po_rows)
+
+            # 3.6 Save sync timestamps (Tally sync + the PO page's "last updated")
             now_str = datetime.now(pytz.timezone("Asia/Kolkata")).isoformat()
-            setting = AppSettings.query.filter_by(setting_key=ts_key).first()
-            if setting:
-                setting.setting_value = now_str
-            else:
-                db.session.add(AppSettings(setting_key=ts_key, setting_value=now_str))
+            for ts_key in ("last_tally_db_sync_time", "last_po_upload_time"):
+                setting = AppSettings.query.filter_by(setting_key=ts_key).first()
+                if setting:
+                    setting.setting_value = now_str
+                else:
+                    db.session.add(
+                        AppSettings(setting_key=ts_key, setting_value=now_str)
+                    )
 
             db.session.commit()
             cache.clear()
@@ -226,7 +251,12 @@ def sync_tally_data():
             raise update_err
 
         return APIResponse.respond(
-            {"message": "Tally data updated successfully."},
+            {
+                "message": (
+                    "Tally data updated successfully. Open POs: "
+                    f"{po_result['inserted']} new, {po_result['updated']} updated, {po_result['closed']} closed."
+                )
+            },
             200,
         )
     except Exception as e:

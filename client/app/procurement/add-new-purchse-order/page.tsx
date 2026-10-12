@@ -61,7 +61,6 @@ function OpenPurchaseOrderPage() {
 
   const [activeTab, setActiveTab] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
-  const [isSyncing, setIsSyncing] = useState(false);
   const [allPos, setAllPos] = useState<Array<Opr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
   const user = useStore((state) => state.user);
@@ -227,7 +226,7 @@ function OpenPurchaseOrderPage() {
         // silently ignore
       }
     };
-    
+
     // Check once on mount
     checkLock();
 
@@ -262,47 +261,6 @@ function OpenPurchaseOrderPage() {
       }));
     } finally {
       setLoadingPo(null);
-    }
-  };
-
-  const handleTallySync = async () => {
-    setIsSyncing(true);
-    toast.info("Step 1/2: Fetching Open POs from Tally...");
-
-    try {
-      // Step 1: GET the latest open PO data from the Tally tables
-      const openPOData = await OpenPurchaseOrderService.getOpenPOsFromTally();
-      console.log("Data received from Tally sync:", openPOData);
-
-      // Give user feedback based on what was found
-      if (!openPOData || openPOData.length === 0) {
-        toast.info(
-          "Step 2/2: No open POs found in Tally. Processing this will close existing orders in the app.",
-        );
-      } else {
-        toast.info(
-          `Step 2/2: Found ${openPOData.length} open PO items. Processing...`,
-        );
-      }
-
-      // Step 2: POST the data to our new endpoint to be processed (insert, update, close)
-      const response = await OpenPurchaseOrderService.processSyncedPOs(openPOData);
-      invalidateCache();
-
-      // The backend will send back a success message, which we display here.
-      toast.success(response.message || "Sync completed successfully!");
-
-      // Step 3: Refresh the data on the page to show the changes
-      await loadAllData();
-    } catch (err: any) {
-      console.error("Tally Sync Error: ", err);
-      toast.error(
-        err.body?.message ||
-        err.message ||
-        "An error occurred during the Tally sync process.",
-      );
-    } finally {
-      setIsSyncing(false);
     }
   };
 
@@ -354,7 +312,7 @@ function OpenPurchaseOrderPage() {
     // 2. Categorize all data into the three tab buckets
     const isPoOverdue = (po: Opr & { _raw_due_on?: string }) => {
       if (!po.is_open) return false;
-      
+
       if (po._raw_due_on) {
         let isoDateStr = po._raw_due_on;
         const parts = po._raw_due_on.split("-");
@@ -362,7 +320,7 @@ function OpenPurchaseOrderPage() {
           // DD-MM-YYYY format
           isoDateStr = `${parts[2]}-${parts[1]}-${parts[0]}`;
         }
-        
+
         const dueDate = new Date(isoDateStr);
         if (!isNaN(dueDate.getTime())) {
           const today = new Date();
@@ -370,14 +328,12 @@ function OpenPurchaseOrderPage() {
           return dueDate < today;
         }
       }
-      
+
       // Fallback if due_on is missing but overdue string exists (e.g. from Tally)
       return po.overdue != null && po.overdue !== "";
     };
 
-    const newRaw = allPos.filter(
-      (po) => po.is_open === true && !isPoOverdue(po),
-    );
+    const newRaw = allPos.filter((po) => po.is_open === true && !isPoOverdue(po));
     const overdueRaw = allPos.filter(
       (po) => po.is_open === true && isPoOverdue(po),
     );
@@ -535,17 +491,15 @@ function OpenPurchaseOrderPage() {
       } else if (err.status === 422) {
         toast.error(
           err.body?.message ||
-          "Wrong file structure — please check your column headers."
+            "Wrong file structure — please check your column headers.",
         );
       } else if (err.status === 400) {
         toast.error(
-          "Unsupported file format — please upload a .csv or .xlsx file."
+          "Unsupported file format — please upload a .csv or .xlsx file.",
         );
       } else {
         toast.error(
-          err.body?.message ||
-          err.message ||
-          "Upload failed. Please try again."
+          err.body?.message || err.message || "Upload failed. Please try again.",
         );
       }
     } finally {
@@ -555,7 +509,9 @@ function OpenPurchaseOrderPage() {
         const status = await OpenPurchaseOrderService.getUploadStatus();
         setIsUploadLocked(status.locked);
         setUploadLockType(status.type);
-      } catch { /* ignore */ }
+      } catch {
+        /* ignore */
+      }
       fetchLastUploadTime(); // always refresh — shows new timestamp automatically
     }
   };
@@ -632,25 +588,21 @@ function OpenPurchaseOrderPage() {
                   })}
                 </div>
               )}
-              <Button
-                onClick={handleTallySync}
-                // disabled={isSyncing || user?.role !== 7}/
-                disabled={true}
-              >
-                {isSyncing ? "Syncing..." : "Sync from Tally"}
-              </Button>
               <div className="flex flex-col items-end gap-1">
                 <Button
                   onClick={async () => {
                     if (isUploading) return;
                     const tid = toast.loading("Checking lock status...");
                     try {
-                      const status = await OpenPurchaseOrderService.getUploadStatus();
+                      const status =
+                        await OpenPurchaseOrderService.getUploadStatus();
                       toast.dismiss(tid);
                       if (status.locked) {
                         setIsUploadLocked(true);
                         setUploadLockType(status.type);
-                        toast.error(`Another upload (${status.type}) is already in progress. Please wait.`);
+                        toast.error(
+                          `Another upload (${status.type}) is already in progress. Please wait.`,
+                        );
                       } else {
                         setUploadDialogOpen(true);
                       }
@@ -660,13 +612,24 @@ function OpenPurchaseOrderPage() {
                     }
                   }}
                   disabled={isUploading}
-                  title={isUploadLocked ? `${uploadLockType?.toUpperCase() ?? "An"} upload is in progress (Checking...)` : undefined}
+                  title={
+                    isUploadLocked
+                      ? `${
+                          uploadLockType?.toUpperCase() ?? "An"
+                        } upload is in progress (Checking...)`
+                      : undefined
+                  }
                 >
-                  {isUploading ? "Uploading..." : isUploadLocked ? `Locked (${uploadLockType})` : "Upload PO's"}
+                  {isUploading
+                    ? "Uploading..."
+                    : isUploadLocked
+                      ? `Locked (${uploadLockType})`
+                      : "Upload PO's"}
                 </Button>
                 {isUploadLocked && (
                   <span className="text-[10px] text-amber-500 font-medium">
-                    {uploadLockType === "inventory" ? "Inventory" : "PO"} upload running — locked for all users
+                    {uploadLockType === "inventory" ? "Inventory" : "PO"} upload
+                    running — locked for all users
                   </span>
                 )}
               </div>

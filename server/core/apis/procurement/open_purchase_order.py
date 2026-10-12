@@ -59,6 +59,7 @@ from core.apis.procurement.upload_lock import (
 def log_memory_usage(label=""):
     """Lazy-load psutil to avoid importing it at module start."""
     import psutil
+
     process = psutil.Process(os.getpid())
     mem = process.memory_info().rss / (1024 * 1024)  # in MB
     print(f"[MEMORY] {label} - RSS Memory Usage: {mem:.2f} MB")
@@ -66,6 +67,7 @@ def log_memory_usage(label=""):
 
 def format_quantity(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -74,6 +76,7 @@ def format_quantity(value):
 
 def format_value(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return None
     else:
@@ -82,6 +85,7 @@ def format_value(value):
 
 def format_value_add(value):
     import pandas as pd
+
     if pd.isna(value) or str(value).strip() == "":
         return 0
     else:
@@ -90,6 +94,7 @@ def format_value_add(value):
 
 def format_date(value):
     import pandas as pd
+
     try:
         return pd.to_datetime(value, errors="coerce")
     except Exception:
@@ -131,7 +136,9 @@ def _save_last_upload_time():
         print(f"Error saving upload time: {e}")
 
 
-@open_purchase_order_resources.route("/bulk/status", methods=["GET"], strict_slashes=False)
+@open_purchase_order_resources.route(
+    "/bulk/status", methods=["GET"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
 def get_bulk_upload_status(user_id, user_role):
@@ -198,6 +205,7 @@ def bulk_upload(user_id, user_role):
 
 def validate_fileheaders(temp_file_path, fileName):
     import pandas as pd
+
     try:
         if fileName.endswith(".xlsx") or fileName.endswith(".xls"):
             # Read only first 10 rows for header validation
@@ -282,13 +290,22 @@ def validate_fileheaders(temp_file_path, fileName):
 
 def process_file_chunk(temp_file_path, fileName):
     import pandas as pd
+
     chunk_size = 200
     batch_size = 200
     imported_count = 0
 
     EXPECTED_COLUMNS = [
-        "date", "order number", "party name", "item name",
-        "ordered quantity", "balance quantity", "rate", "value", "due_on", "overdue",
+        "date",
+        "order number",
+        "party name",
+        "item name",
+        "ordered quantity",
+        "balance quantity",
+        "rate",
+        "value",
+        "due_on",
+        "overdue",
     ]
 
     try:
@@ -318,7 +335,9 @@ def process_file_chunk(temp_file_path, fileName):
                 chunk.columns = EXPECTED_COLUMNS
 
                 # Filter invalid rows early ΓÇö before any loops or DB calls
-                chunk = chunk[chunk["order number"].notna() & chunk["item name"].notna()]
+                chunk = chunk[
+                    chunk["order number"].notna() & chunk["item name"].notna()
+                ]
                 chunk = chunk[
                     pd.to_numeric(chunk["value"], errors="coerce").fillna(0) > 0
                 ]
@@ -367,7 +386,9 @@ def process_file_chunk(temp_file_path, fileName):
                     ).in_(keys_to_close)
                 ).update({"is_open": False}, synchronize_session=False)
                 db.session.commit()
-                print(f"Closed {len(keys_to_close)} records not present in uploaded file.")
+                print(
+                    f"Closed {len(keys_to_close)} records not present in uploaded file."
+                )
 
         return APIResponse.respond(
             {
@@ -383,13 +404,14 @@ def process_file_chunk(temp_file_path, fileName):
 def process_chunk(chunk, batch_size):
     """Process a single chunk of data ΓÇö handles inserts and updates only.
     Closing of missing records is handled by the calling orchestrator function
-    (process_file_chunk, process_excel_in_chunks, or process_data_from_dataframe).
+    (process_file_chunk or process_excel_in_chunks).
 
     Logic:
         1. If composite PK (order_number + item_name) exists in DB ΓåÆ Update row
         2. If composite PK not in DB ΓÇö Insert new row
     """
     import pandas as pd
+
     processed_count = 0
 
     expected_columns = [
@@ -461,7 +483,10 @@ def process_chunk(chunk, batch_size):
                 .all()
             )
             existing_map = {
-                (r.order_number.strip().upper(), r.item_name.strip().upper()): r.revised_due_on
+                (
+                    r.order_number.strip().upper(),
+                    r.item_name.strip().upper(),
+                ): r.revised_due_on
                 for r in existing_records
             }
             existing_key_set = set(existing_map.keys())
@@ -519,7 +544,9 @@ def process_chunk(chunk, batch_size):
                             # Tally's official due_on is now up to date, so clear revised_due_on.
                             mapping["revised_due_on"] = None
                             mapping["overdue"] = (
-                                str(row["overdue"]) if pd.notna(row["overdue"]) else None
+                                str(row["overdue"])
+                                if pd.notna(row["overdue"])
+                                else None
                             )
                         else:
                             # Tally file still has the old date, but internal system has a future revised date.
@@ -545,7 +572,9 @@ def process_chunk(chunk, batch_size):
                         rate=format_value(row["rate"]),
                         value=format_value(row["value"]),
                         due_on=pd.to_datetime(row["due_on"], errors="coerce"),
-                        overdue=str(row["overdue"]) if pd.notna(row["overdue"]) else None,
+                        overdue=(
+                            str(row["overdue"]) if pd.notna(row["overdue"]) else None
+                        ),
                         is_open=True,
                     )
                     rows_to_insert.append(opo)
@@ -555,6 +584,7 @@ def process_chunk(chunk, batch_size):
             # Persist all changes in a single commit per batch.
             # bulk_update_mappings sends raw UPDATE statements — no ORM objects in memory.
             from sqlalchemy.exc import IntegrityError
+
             try:
                 if rows_to_insert:
                     db.session.bulk_save_objects(rows_to_insert)
@@ -563,7 +593,9 @@ def process_chunk(chunk, batch_size):
                 db.session.commit()
             except IntegrityError:
                 db.session.rollback()
-                print(f"Batch {start_idx}-{end_idx}: Conflict detected, falling back to session.merge for upsert.")
+                print(
+                    f"Batch {start_idx}-{end_idx}: Conflict detected, falling back to session.merge for upsert."
+                )
                 for opo in rows_to_insert:
                     db.session.merge(opo)
                 if update_mappings:
@@ -652,7 +684,9 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
 
                 if not chunk_df.empty:
                     # Accumulate file keys for the global close logic
-                    order_col = chunk_df["order number"].astype(str).str.strip().str.upper()
+                    order_col = (
+                        chunk_df["order number"].astype(str).str.strip().str.upper()
+                    )
                     item_col = chunk_df["item name"].astype(str).str.strip().str.upper()
                     file_keys.update(zip(order_col, item_col))
 
@@ -662,7 +696,9 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
 
                 del chunk_df
                 gc.collect()
-                log_memory_usage(f"After Excel chunk {chunk_num}, imported {imported_count}")
+                log_memory_usage(
+                    f"After Excel chunk {chunk_num}, imported {imported_count}"
+                )
 
         # Process any remaining rows that didn't fill a complete chunk
         if chunk_rows:
@@ -724,80 +760,135 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
     )
 
 
-def process_data_from_dataframe(df, chunk_size=200, batch_size=200):
+def sync_open_pos_from_tally_rows(rows):
+    """Apply the Tally connector's open-PO lines (rpt_open_po) to OpenPurchaseOrder.
+
+    Same rules as the bulk upload (process_chunk + the close step):
+        1. key (order_number + item_name, trimmed, upper-case) not in DB  -> insert, is_open = True
+        2. key in DB                                                      -> update fields, is_open = True
+           (revised_due_on / overdue handling identical to process_chunk)
+        3. open in DB but not in the Tally lines                          -> is_open = False
+    Rows without order no / item or with value <= 0 are skipped, like the upload.
+
+    No pandas and no ORM objects: plain dicts + bulk statements (a few hundred rows).
+    Does NOT commit - the caller commits, so stock and PO changes succeed or fail together.
+
+    rows: mappings with order_date, order_no, party_name, item_name, ordered_qty, pending_qty,
+          rate, value, due_on, overdue_days
+    Returns {"inserted": n, "updated": n, "closed": n}
     """
-    Orchestrates the full sync logic (insert, update, close) from an in-memory DataFrame.
-    This mimics the logic of process_excel_in_chunks for a direct data feed.
-    """
-    if df.empty:
-        closed_count = (
-            db.session.query(OpenPurchaseOrder)
-            .filter(OpenPurchaseOrder.is_open == True)
-            .update({"is_open": False}, synchronize_session=False)
+    today = dt_date.today()
+
+    # 1. Incoming lines keyed like the upload; duplicate keys (should not happen) are summed
+    incoming = {}
+    for r in rows:
+        order_no = (r["order_no"] or "").strip().upper()
+        item = (r["item_name"] or "").strip().upper()
+        value = float(r["value"] or 0)
+        if not order_no or not item or value <= 0:
+            continue
+        key = (order_no, item)
+        overdue_days = r["overdue_days"]
+        rec = {
+            "date": r["order_date"],
+            "party_name": r["party_name"],
+            "ordered_quantity": float(r["ordered_qty"] or 0),
+            "balance_quantity": float(r["pending_qty"] or 0),
+            "rate": float(r["rate"]) if r["rate"] is not None else None,
+            "value": value,
+            "due_on": r["due_on"],
+            # Tally's text: "( N days)" once due today or earlier, blank while not yet due
+            "overdue": (
+                f"( {overdue_days} days)"
+                if overdue_days is not None and overdue_days >= 0
+                else None
+            ),
+        }
+        if key in incoming:
+            prev = incoming[key]
+            prev["ordered_quantity"] += rec["ordered_quantity"]
+            prev["balance_quantity"] += rec["balance_quantity"]
+            prev["value"] += rec["value"]
+        else:
+            incoming[key] = rec
+
+    if not incoming:
+        # Never close every PO because of an empty feed - more likely a connector problem than reality
+        raise ValueError(
+            "No open purchase orders received from Tally; open POs were left unchanged."
         )
-        db.session.commit()
-        return APIResponse.respond(
-            {
-                "message": f"No open POs found in source. {closed_count} existing open orders have been marked as closed."
-            },
-            200,
-        )
 
-    # Filter invalid rows early before any processing
-    df = df[df["order number"].notna() & df["item name"].notna()]
-    df = df[pd.to_numeric(df["value"], errors="coerce").fillna(0) > 0]
-
-    imported_count = 0
-
-    # Collect all keys from the Tally DataFrame ΓÇö vectorized, no iterrows()
-    order_col = df["order number"].astype(str).str.strip().str.upper()
-    item_col = df["item name"].astype(str).str.strip().str.upper()
-    tally_keys = set(zip(order_col, item_col))
-
-    # Fetch only is_open=True records ΓÇö minimal columns to save memory
-    db_records = (
-        db.session.query(
+    # 2. Existing rows for these order numbers (open or closed) - PK columns + revised_due_on only
+    order_numbers = list({k[0] for k in incoming})
+    existing = {}
+    for i in range(0, len(order_numbers), 500):
+        for rec in db.session.query(
             OpenPurchaseOrder.order_number,
             OpenPurchaseOrder.item_name,
-        )
-        .filter(OpenPurchaseOrder.is_open == True)
-        .all()
-    )
+            OpenPurchaseOrder.revised_due_on,
+        ).filter(OpenPurchaseOrder.order_number.in_(order_numbers[i : i + 500])):
+            existing[
+                (rec.order_number.strip().upper(), rec.item_name.strip().upper())
+            ] = rec
 
-    # Process the DataFrame in chunks to handle inserts and updates
-    for start in range(0, len(df), chunk_size):
-        chunk = df.iloc[start : start + chunk_size]
-        if chunk.empty:
+    inserts, updates = [], []
+    for key, rec in incoming.items():
+        db_rec = existing.get(key)
+        if db_rec is None:
+            inserts.append(
+                {"order_number": key[0], "item_name": key[1], "is_open": True, **rec}
+            )
             continue
-        imported_count += process_chunk(chunk, batch_size)
 
-    # After all chunks ΓÇö single bulk UPDATE to close records missing from Tally data
+        mapping = {
+            # stored PK values, so the UPDATE always matches the existing row
+            "order_number": db_rec.order_number,
+            "item_name": db_rec.item_name,
+            "is_open": True,
+            **{k: v for k, v in rec.items() if k != "overdue" and v is not None},
+        }
+        # revised_due_on handling - same as process_chunk
+        existing_revised_due = db_rec.revised_due_on
+        if existing_revised_due:
+            if rec["due_on"] and rec["due_on"] >= existing_revised_due:
+                # Tally's due date has caught up with the revised date: clear it
+                mapping["revised_due_on"] = None
+                mapping["overdue"] = rec["overdue"]
+            elif existing_revised_due >= today:
+                # Revised date still in the future: not overdue yet
+                mapping["overdue"] = None
+            else:
+                mapping["overdue"] = rec["overdue"]
+        else:
+            mapping["overdue"] = rec["overdue"]
+        updates.append(mapping)
+
+    if inserts:
+        db.session.bulk_insert_mappings(OpenPurchaseOrder, inserts)
+    if updates:
+        db.session.bulk_update_mappings(OpenPurchaseOrder, updates)
+
+    # 3. Close open rows that Tally no longer lists
     keys_to_close = [
         (rec.order_number, rec.item_name)
-        for rec in db_records
-        if (
-            rec.order_number.strip().upper(),
-            rec.item_name.strip().upper(),
-        )
-        not in tally_keys
+        for rec in db.session.query(
+            OpenPurchaseOrder.order_number, OpenPurchaseOrder.item_name
+        ).filter(OpenPurchaseOrder.is_open == True)
+        if (rec.order_number.strip().upper(), rec.item_name.strip().upper())
+        not in incoming
     ]
-
-    if keys_to_close:
+    for i in range(0, len(keys_to_close), 500):
         db.session.query(OpenPurchaseOrder).filter(
-            tuple_(
-                OpenPurchaseOrder.order_number,
-                OpenPurchaseOrder.item_name,
-            ).in_(keys_to_close)
+            tuple_(OpenPurchaseOrder.order_number, OpenPurchaseOrder.item_name).in_(
+                keys_to_close[i : i + 500]
+            )
         ).update({"is_open": False}, synchronize_session=False)
-        db.session.commit()
-        print(f"Closed {len(keys_to_close)} records not present in Tally sync.")
 
-    return APIResponse.respond(
-        {
-            "message": f"Successfully processed {imported_count} Open Purchase Orders from Tally. Closed {len(keys_to_close)} missing orders."
-        },
-        200,
-    )
+    return {
+        "inserted": len(inserts),
+        "updated": len(updates),
+        "closed": len(keys_to_close),
+    }
 
 
 @open_purchase_order_resources.route("All", methods=["GET"], strict_slashes=False)
@@ -847,108 +938,6 @@ def add_remarks(user_id, user_role):
         return APIResponse.respond(PurchaseOrderRemarksCreateSchema().dump(remark), 201)
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
-
-
-# Add this new function to your open_purchase_order.py file
-
-
-@open_purchase_order_resources.route(
-    "/from_tally", methods=["GET"], strict_slashes=False
-)
-@check_jwt
-@role_required([1, 2, 7])
-def get_open_pos_from_tally(user_id, user_role):
-    """
-    This API's ONLY job is to query the raw Tally data and return a
-    JSON list of all currently open purchase orders.
-    """
-
-    # This is the SQL query from Step 1.
-    sql_query = """
-        -- This query fetches all open POs from the raw Tally tables, with one row per item.
-        WITH
-        PO_Inventory AS (
-            -- Get the true ordered quantity, rate, and value from trn_inventory.
-            SELECT
-            guid, item, SUM(ABS(quantity)) AS ordered_quantity, AVG(rate) AS rate, SUM(ABS(amount)) AS value
-            FROM trn_inventory
-            WHERE guid IN (SELECT guid FROM trn_voucher WHERE voucher_type = 'Purchase Order')
-            GROUP BY guid, item
-        ),
-        PO_Batch_Details AS (
-            -- Get the Order Number, due date, and pre-closure details from trn_batch.
-            -- The GROUP BY ensures one row per item, as you requested.
-            SELECT
-            guid, item, order_number, MAX(order_preclosure_date) AS preclosure_date, MAX(order_duedate) AS due_on
-            FROM trn_batch
-            WHERE guid IN (SELECT guid FROM trn_voucher WHERE voucher_type = 'Purchase Order')
-            GROUP BY guid, item, order_number
-        ),
-        GoodsReceipts AS (
-            -- Get the total received quantity against each order.
-            SELECT
-            order_number, item, SUM(ABS(quantity)) AS received_quantity
-            FROM trn_batch
-            WHERE guid IN (SELECT guid FROM trn_voucher WHERE voucher_type = 'Purchase' OR voucher_type = 'Receipt Note') AND order_number IS NOT NULL AND order_number != ''
-            GROUP BY order_number, item
-        ),
-        All_POs_With_Status AS (
-            -- Join all the pre-calculated results to build the PO data with a status
-            SELECT
-            v.date, pob.order_number, v.party_name, poi.item, poi.ordered_quantity,
-            (poi.ordered_quantity - COALESCE(gr.received_quantity, 0)) AS balance_quantity,
-            poi.rate, poi.value, pob.due_on,
-            CASE
-                WHEN pob.due_on < CURRENT_DATE THEN (CURRENT_DATE - pob.due_on) || ' days' ELSE NULL
-            END AS overdue,
-            CASE
-                WHEN pob.preclosure_date IS NOT NULL THEN false
-                WHEN (poi.ordered_quantity - COALESCE(gr.received_quantity, 0)) <= 0 THEN false
-                ELSE true
-            END AS is_open
-            FROM trn_voucher v
-            JOIN PO_Inventory poi ON v.guid = poi.guid
-            JOIN PO_Batch_Details pob ON poi.guid = pob.guid AND poi.item = pob.item
-            LEFT JOIN GoodsReceipts gr ON pob.order_number = gr.order_number AND poi.item = gr.item
-            WHERE v.voucher_type = 'Purchase Order'
-        )
-        -- Final SELECT to exactly match the format and order your Python code expects
-        SELECT
-        "date",
-        "order_number" AS "order number",
-        "party_name" AS "party name",
-        "item" AS "item name",
-        "ordered_quantity"::integer AS "ordered quantity",
-        "balance_quantity"::integer AS "balance quantity",
-        "rate",
-        "value",
-        "due_on" AS "due_on",
-        "overdue"
-        FROM All_POs_With_Status
-        WHERE is_open = true;
-    """
-
-    try:
-        # Execute the query — use a server-side cursor (yield_per) so the DB
-        # streams rows to Python in pages rather than dumping the full result
-        # set into memory with fetchall().
-        result = db.session.execute(text(sql_query))
-        column_names = list(result.keys())
-
-        # Stream rows in pages of 500 instead of fetchall()
-        open_pos_data = []
-        while True:
-            batch = result.fetchmany(500)
-            if not batch:
-                break
-            open_pos_data.extend(dict(zip(column_names, row)) for row in batch)
-
-        # Return the data as a JSON response
-        return APIResponse.respond(open_pos_data, 200)
-
-    except Exception as e:
-        db.session.rollback()
-        return HDCoError.server_error(error=e, rollback_db=True)
 
 
 @open_purchase_order_resources.route("/new", methods=["GET"], strict_slashes=False)
@@ -1098,39 +1087,6 @@ def get_remarks(user, role):
     remarks = PurchaseOrderRemarks.query.filter(or_(*conditions)).all()
 
     return APIResponse.respond(purchase_order_remarks_schema.dump(remarks), 200)
-
-
-# Add this new function to your open_purchase_order.py file
-
-
-@open_purchase_order_resources.route(
-    "/process_tally_data", methods=["POST"], strict_slashes=False
-)
-@check_jwt
-@role_required([1, 2, 7])
-def process_tally_data(user_id, user_role):
-    """
-    Receives a JSON list of open POs and processes it using the existing
-    file upload logic to insert, update, and close records.
-    """
-    po_data = request.get_json()
-
-    # The case of a completely empty list from Tally is now handled inside process_data_from_dataframe
-    if po_data is None:
-        return APIResponse.respond({"message": "Invalid data received"}, 400)
-
-    try:
-        # Convert the incoming JSON data directly into a Pandas DataFrame
-        df = pd.DataFrame(po_data)
-
-        # Call our new, robust orchestrator function instead of process_chunk directly
-        return process_data_from_dataframe(df)
-
-    except Exception as e:
-        db.session.rollback()
-        # Log the full error for easier debugging
-        print(f"An error occurred during Tally data processing: {e}")
-        return HDCoError.server_error(error=e, rollback_db=True)
 
 
 @open_purchase_order_resources.route(
@@ -1545,8 +1501,10 @@ def export_overdue_pos_csv(user_id, user_role):
             OpenPurchaseOrder.is_open == True,
             or_(
                 OpenPurchaseOrder.due_on < func.current_date(),
-                (OpenPurchaseOrder.due_on == None) & (OpenPurchaseOrder.overdue != None) & (OpenPurchaseOrder.overdue != "")
-            )
+                (OpenPurchaseOrder.due_on == None)
+                & (OpenPurchaseOrder.overdue != None)
+                & (OpenPurchaseOrder.overdue != ""),
+            ),
         )
     )
 
