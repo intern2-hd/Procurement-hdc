@@ -1390,6 +1390,21 @@ def bulk_upload_hero_targets(user_id, user_role):
         # Check ready date rules: must not be in the past
         for ch in HERO_CHANNELS:
             ch_lower = ch.lower()
+
+            raw_sales = str(
+                row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
+            ).strip()
+            raw_asp = str(row.get(f"{ch_lower}_asp") or "").strip()
+            if raw_sales and raw_sales.lower() != "nan":
+                try:
+                    sqty = float(raw_sales)
+                except ValueError:
+                    sqty = 0.0
+                if sqty > 0 and (not raw_asp or raw_asp.lower() == "nan"):
+                    validation_errors.append(
+                        f"Row {idx + 2}, channel '{ch}': ASP is required when sales target is > 0."
+                    )
+
             raw_rd = str(
                 row.get(f"{ch_lower}_ready_date")
                 or row.get(f"{ch_lower}_ready_dates")
@@ -1472,7 +1487,7 @@ def bulk_upload_hero_targets(user_id, user_role):
 
             sqty = 0.0
             iqty = 0.0
-            ch_asp = asp
+            ch_asp = 0.0
             if raw_sales and raw_sales.lower() != "nan":
                 sqty = float(raw_sales)
             if raw_inv and raw_inv.lower() != "nan":
@@ -5903,16 +5918,19 @@ def export_channel_report(user_id, user_role):
 
             # 1) Targeted SKUs for this channel
             for sku, t in channel_targets.get(ch, {}).items():
-                targeted_skus_for_ch.add(sku)
                 inv_target = t["inventory_qty"]
                 sales_target = t["sales_qty"]
                 asp_target = t["asp"]
+                mtd_sales = mtd_map.get(sku, {}).get(ch, 0)
 
+                if inv_target <= 0 and sales_target <= 0 and mtd_sales <= 0:
+                    continue
+
+                targeted_skus_for_ch.add(sku)
                 alloc_logs = alloc_map.get(sku, {}).get(ch, [])
                 alloc_qty = sum(a.allocated_qty for a in alloc_logs)
                 alloc_pct = _calc_alloc_pct(sku, ch, inv_target, alloc_qty)
 
-                mtd_sales = mtd_map.get(sku, {}).get(ch, 0)
                 sales_ach = _calc_sales_pct(mtd_sales, sales_target)
 
                 inv_ach = (

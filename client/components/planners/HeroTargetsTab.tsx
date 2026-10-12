@@ -799,6 +799,7 @@ interface MemoizedRowProps {
   handleEditPriority: (sku: string, ch: string, val: string) => void;
   handleEditInventory: (sku: string, ch: string, val: string) => void;
   handleEditSales: (sku: string, ch: string, val: string) => void;
+  handleEditAsp: (sku: string, ch: string, val: string) => void;
   handleEditReadyDate: (sku: string, ch: string, val: string) => void;
   handleCommitReadyDate: (sku: string, ch: string) => void;
   handleBlur: (sku: string, ch: string) => void;
@@ -824,6 +825,7 @@ const MemoizedRow = React.memo(
     handleEditPriority,
     handleEditInventory,
     handleEditSales,
+    handleEditAsp,
     handleEditReadyDate,
     handleCommitReadyDate,
     handleBlur,
@@ -843,7 +845,11 @@ const MemoizedRow = React.memo(
     }, 0);
     const rowRevenue = HERO_CHANNELS.reduce((acc, ch) => {
       const chSales = Number(edits[row.sku]?.[ch]?.sales || 0);
-      const chAsp = row.channels[ch]?.asp ?? (row.asp || 0);
+      const rawAsp = edits[row.sku]?.[ch]?.asp;
+      const chAsp =
+        rawAsp === "" || rawAsp === undefined
+          ? row.channels[ch]?.asp ?? 0
+          : Number(rawAsp);
       return acc + chSales * chAsp;
     }, 0);
 
@@ -990,7 +996,7 @@ const MemoizedRow = React.memo(
             const valS = edits[row.sku]?.[ch]?.sales ?? "";
             const numI = Number(valI);
             const numS = Number(valS);
-            const chAsp = row.channels[ch]?.asp ?? (row.asp || 0);
+            const chAsp = row.channels[ch]?.asp ?? 0;
             const revenue =
               valS !== "" && !isNaN(numS) && chAsp > 0 ? numS * chAsp : null;
             const isChannelActive = isSortedByPrefix(`${ch}_`);
@@ -1128,14 +1134,33 @@ const MemoizedRow = React.memo(
                         title="Target Ready Date(s) (e.g. 15-09-2026, 30-09-2026)"
                         className="h-6 w-full text-center text-[10px] px-1 bg-muted/10 font-mono mt-0.5"
                       />
-                      {revenue !== null && revenue > 0 && (
-                        <span
-                          className="text-[9px] text-muted-foreground"
-                          title={`ASP: ${formatCurrency(chAsp)}`}
-                        >
-                          {formatCurrency(revenue)}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-1 w-full justify-between mt-1">
+                        <Input
+                          type="number"
+                          min={0}
+                          value={edits[row.sku]?.[ch]?.asp || ""}
+                          onChange={(e) =>
+                            handleEditAsp(row.sku, ch, e.target.value)
+                          }
+                          onBlur={() => handleBlur(row.sku, ch)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              (e.target as HTMLInputElement).blur();
+                            }
+                          }}
+                          placeholder="ASP"
+                          title="ASP (Average Selling Price)"
+                          className="h-6 w-14 text-center text-[10px] px-0.5 bg-muted/5 border-muted-foreground/30"
+                        />
+                        {revenue !== null && revenue > 0 && (
+                          <span
+                            className="text-[9px] text-muted-foreground truncate"
+                            title={`Revenue: ${formatCurrency(revenue)}`}
+                          >
+                            {formatCurrency(revenue)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1374,7 +1399,19 @@ export default function HeroTargetsTab() {
   const [progressDate, setProgressDate] = useState<string | undefined>();
   // local edit state: rowIndex → channelIndex → { sales, inventory }
   const [edits, setEdits] = useState<
-    Record<string, Record<string, { sales: string; inventory: string }>>
+    Record<
+      string,
+      Record<
+        string,
+        {
+          sales: string;
+          inventory: string;
+          priority?: string;
+          ready_by_date?: string | null;
+          asp?: string;
+        }
+      >
+    >
   >({});
 
   const [bundleDetails, setBundleDetails] = useState<Record<string, BundleProduct>>(
@@ -1402,9 +1439,11 @@ export default function HeroTargetsTab() {
   const dirtyRef = useRef<Set<string>>(new Set());
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editsRef = useRef(edits);
+  const rowsRef = useRef(rows);
   useEffect(() => {
     editsRef.current = edits;
-  }, [edits]);
+    rowsRef.current = rows;
+  }, [edits, rows]);
 
   const flushSave = useCallback(async () => {
     const dirty = dirtyRef.current;
@@ -1417,6 +1456,7 @@ export default function HeroTargetsTab() {
       inventory_qty: number;
       priority: string;
       ready_by_date?: string;
+      asp?: number;
     }> = [];
     dirty.forEach((key) => {
       const [sku, channel] = key.split("|");
@@ -1428,6 +1468,14 @@ export default function HeroTargetsTab() {
         raw.inventory === "" || raw.inventory === undefined
           ? 0
           : Number(raw.inventory);
+
+      const row = rowsRef.current.find((r) => r.sku === sku);
+      const rawAsp = raw.asp;
+      const chAsp =
+        rawAsp === "" || rawAsp === undefined
+          ? row?.channels[channel]?.asp ?? 0
+          : Number(rawAsp);
+
       targets.push({
         sku,
         channel,
@@ -1435,6 +1483,7 @@ export default function HeroTargetsTab() {
         inventory_qty: iqty,
         priority: (raw as any).priority || "NORMAL",
         ready_by_date: raw.ready_by_date || undefined,
+        asp: chAsp,
       });
     });
     dirtyRef.current = new Set();
@@ -1520,6 +1569,7 @@ export default function HeroTargetsTab() {
             inventory: string;
             priority: string;
             ready_by_date?: string | null;
+            asp?: string;
           }
         >
       > = {};
@@ -1531,6 +1581,7 @@ export default function HeroTargetsTab() {
             inventory: String(row.channels[ch]?.inventory_qty ?? ""),
             priority: row.channels[ch]?.priority || "NORMAL",
             ready_by_date: row.channels[ch]?.ready_by_date || null,
+            asp: String(row.channels[ch]?.asp ?? 0),
           };
         });
       });
@@ -1637,13 +1688,40 @@ export default function HeroTargetsTab() {
       [candidate.sku]: Object.fromEntries(
         HERO_CHANNELS.map((ch) => [
           ch,
-          { sales: "", inventory: "", priority: "NORMAL" },
+          {
+            sales: "",
+            inventory: "",
+            priority: "NORMAL",
+            asp: String(candidate.asp || 0),
+          },
         ]),
       ),
     }));
     setAddOpen(false);
     setSkuSearch("");
   };
+
+  const handleEditAsp = useCallback(
+    (sku: string, channel: string, val: string) => {
+      if (val !== "" && isNaN(Number(val))) return;
+      setEdits((prev) => ({
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            asp: val,
+          },
+        },
+      }));
+      scheduleSave(sku, channel);
+    },
+    [scheduleSave],
+  );
 
   const handleEditSales = useCallback(
     (sku: string, channel: string, val: string) => {
@@ -1835,6 +1913,11 @@ export default function HeroTargetsTab() {
           const rDate = edits[row.sku]?.[ch]?.ready_by_date || undefined;
           const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
           const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
+          const rawAsp = edits[row.sku]?.[ch]?.asp;
+          const chAsp =
+            rawAsp === "" || rawAsp === undefined
+              ? row.channels[ch]?.asp ?? 0
+              : Number(rawAsp);
           targets.push({
             sku: row.sku,
             channel: ch,
@@ -1842,6 +1925,7 @@ export default function HeroTargetsTab() {
             inventory_qty: iqty,
             priority: p,
             ready_by_date: rDate || undefined,
+            asp: chAsp,
           });
         });
       });
@@ -2308,12 +2392,15 @@ export default function HeroTargetsTab() {
 
     // Single pass over the filtered rows
     for (const row of filteredRows) {
-      const defaultAsp = row.asp || 0;
       const rowEdits = edits[row.sku];
       const rowAllocs = allocations[row.sku];
 
       for (const ch of HERO_CHANNELS) {
-        const chAsp = row.channels[ch]?.asp ?? defaultAsp;
+        const rawAsp = rowEdits?.[ch]?.asp;
+        const chAsp =
+          rawAsp === "" || rawAsp === undefined
+            ? row.channels[ch]?.asp ?? 0
+            : Number(rawAsp);
 
         // Inventory
         const iVal = Number(rowEdits?.[ch]?.inventory || 0);
@@ -3412,6 +3499,7 @@ export default function HeroTargetsTab() {
                   handleEditPriority={handleEditPriority}
                   handleEditInventory={handleEditInventory}
                   handleEditSales={handleEditSales}
+                  handleEditAsp={handleEditAsp}
                   handleEditReadyDate={handleEditReadyDate}
                   handleCommitReadyDate={handleCommitReadyDate}
                   handleBlur={handleBlur}
