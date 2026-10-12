@@ -1080,7 +1080,7 @@ def create(user_id, user_role):
 
 @mr_resources.route("/edit", methods=["PATCH"], strict_slashes=False)
 @check_jwt
-@role_required([1, 2, 7], allowed_users=[270, 294])
+@role_required([7], allowed_users=[270, 294])
 def edit(user_id, user_role):
     """Edit an existing MR."""
     data = request.get_json()
@@ -1091,7 +1091,7 @@ def edit(user_id, user_role):
         return APIResponse.respond(
             {"message": f"MR with ID {mrid} does not exist."}, 204
         )
-    if user_role not in [1, 7] and user_id not in [270, 294] and mr.owner != user_id:
+    if user_role != 7 and user_id not in [270, 294]:
         return APIResponse.respond(
             {"message": "You are not authorized to edit this MR."}, 403
         )

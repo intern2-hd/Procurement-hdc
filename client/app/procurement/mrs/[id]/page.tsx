@@ -35,6 +35,7 @@ import { withAuth } from "@/components/auth/withAuth";
 function MRViewPage() {
   const validationToken = useStore((state) => state.validationToken);
   const role = useStore((state) => state.user?.role);
+  const userId = useStore((state) => state.user?.id);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -348,6 +349,7 @@ function MRViewPage() {
           deliveryTimeline={deliveryTimeline}
           paymentTimeline={paymentTimeline}
           userRole={role}
+          userId={userId}
           allInventory={allInventory}
         />
       )}

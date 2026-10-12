@@ -240,6 +240,7 @@ interface EditMRProps {
   deliveryTimeline?: Array<MRDeliveryTimeline>;
   paymentTimeline?: Array<MRPaymentTimeline>;
   userRole: any;
+  userId?: number | string;
   allInventory: Array<Inventory>;
 }
 
@@ -334,6 +335,7 @@ export default function EditMRForm({
   deliveryTimeline,
   paymentTimeline,
   userRole,
+  userId,
   allInventory,
 }: EditMRProps) {
   // States
@@ -351,11 +353,12 @@ export default function EditMRForm({
   const [updatingPo, setUpdatingPo] = useState<string | null>(null);
   const [showPOReviewTermsDialog, setShowPOReviewTermsDialog] = useState(false);
   const user = useStore((state) => state.user);
+  const currentRole = Number(userRole ?? user?.role);
+  const currentUserId = Number(userId ?? user?.id);
   const canUserEdit =
-    userRole === 1 ||
-    userRole === 7 ||
-    user?.id === 270 ||
-    user?.id === 294;
+    currentRole === 7 ||
+    currentUserId === 270 ||
+    currentUserId === 294;
 
   // Previous purchase tracking
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);

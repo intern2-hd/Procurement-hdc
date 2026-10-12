@@ -15,30 +15,29 @@ export function withAuth(
 ) {
   const AuthenticatedComponent = (props: any) => {
     const user = useStore((state) => state.user);
-    const role = user?.role;
-    const userId = user?.id;
+    const role = user?.role !== undefined ? Number(user.role) : undefined;
+    const userId = user?.id !== undefined ? Number(user.id) : undefined;
     const token = useStore((state) => state.token);
     const router = useRouter();
 
     const isAuthorized =
-      role !== undefined &&
-      (allowedRoles.includes(role) ||
-        (allowedUsers && userId && allowedUsers.includes(userId)) ||
-        (userId && [270, 294].includes(userId)));
+      (role !== undefined && allowedRoles.includes(role)) ||
+      (allowedUsers !== undefined && userId !== undefined && allowedUsers.includes(userId)) ||
+      (userId !== undefined && [270, 294].includes(userId));
 
     useEffect(() => {
-      if (token === undefined || role === undefined) {
+      if (token === undefined || (role === undefined && userId === undefined)) {
         return; // Wait for the auth store to load
       }
 
       if (!token || !isAuthorized) {
         router.push("/"); // Redirect if not authorized
       }
-    }, [role, token, router, isAuthorized]);
+    }, [role, userId, token, router, isAuthorized]);
 
     // While loading or if unauthorized, show a skeleton.
     // This prevents the WrappedComponent from ever mounting.
-    if (token === undefined || role === undefined || !isAuthorized) {
+    if (token === undefined || (role === undefined && userId === undefined) || !isAuthorized) {
       return (
         <div className="space-y-4 p-6">
           <Skeleton className="h-8 w-1/4" />
