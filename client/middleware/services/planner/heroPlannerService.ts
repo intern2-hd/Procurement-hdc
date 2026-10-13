@@ -38,6 +38,7 @@ export interface HeroSKURow {
       mtd_amount?: number;
       priority?: string;
       ready_by_date?: string | null;
+      asp?: number;
     }
   >;
 }
@@ -49,6 +50,7 @@ export interface HeroTargetPayloadItem {
   inventory_qty: number;
   priority: string;
   ready_by_date?: string;
+  asp?: number;
 }
 
 export interface HeroAllocationLog {

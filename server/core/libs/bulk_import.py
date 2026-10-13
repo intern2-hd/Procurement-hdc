@@ -91,7 +91,7 @@ _FK_FIELDS = {
 _FK_CACHE: dict[Tuple[str, str], int] = {}
 
 
-def _resolve_fk(field: str, value: str) -> int | None:
+def _resolve_fk(field: str, value: str, enum_type=None) -> int | None:
     if field not in _FK_FIELDS or _is_empty(value):
         return None
 
@@ -99,16 +99,24 @@ def _resolve_fk(field: str, value: str) -> int | None:
     value_norm = str(value).strip().lower()
     if value_norm.endswith(".0"):
         value_norm = value_norm[:-2]
-    cache_key = (field, value_norm)
+    cache_key = (
+        field,
+        value_norm,
+        getattr(enum_type, "name", None) if enum_type else None,
+    )
 
     if cache_key in _FK_CACHE:
         return _FK_CACHE[cache_key]
 
-    row = (
-        db.session.query(model.id)
-        .filter(getattr(model, lookup_attr).ilike(value_norm))
-        .one_or_none()
+    query = db.session.query(model.id).filter(
+        getattr(model, lookup_attr).ilike(value_norm)
     )
+
+    if field == "category" and enum_type is not None:
+        query = query.filter(model.type == enum_type)
+
+    row = query.first()
+
     if not row:
         raise ValueError(f"Unknown {field} value '{value}' (create it first)")
     _FK_CACHE[cache_key] = row.id
@@ -117,14 +125,27 @@ def _resolve_fk(field: str, value: str) -> int | None:
 
 def _validate_foreign_keys(batch_df: pd.DataFrame):
     errors = []
-    for field in _FK_FIELDS:
-        if field not in batch_df.columns:
-            continue
-        for val in batch_df[field].dropna().unique():
+    for _, row in batch_df.iterrows():
+        type_val = None
+        if "type" in row and not _is_empty(row["type"]):
             try:
-                _ = _resolve_fk(field, val)
+                type_val = _resolve_enum("type", row["type"])
+            except:
+                pass
+
+        for field in _FK_FIELDS:
+            if field not in row or _is_empty(row[field]):
+                continue
+            try:
+                _resolve_fk(
+                    field,
+                    row[field],
+                    enum_type=type_val if field == "category" else None,
+                )
             except ValueError as e:
-                errors.append(str(e))
+                err_str = str(e)
+                if err_str not in errors:
+                    errors.append(err_str)
     if errors:
         raise ValueError(" | ".join(errors))
 
@@ -852,15 +873,18 @@ def _prepare_product_data(
 
         elif field in {"barcode", "myntra_style_id", "myntra_sjit_style_id"}:
             d[field] = clean_barcode(val)
+        elif field in _ENUM_FIELDS:
+            d[field] = _resolve_enum(field, val)
         elif field in _FK_FIELDS:
             if _is_empty(val):
                 continue
             fk_col = _FK_FIELDS[field][2]
-            fk_id = _resolve_fk(field, val)
+            # pass type if resolving category
+            fk_id = _resolve_fk(
+                field, val, enum_type=d.get("type") if field == "category" else None
+            )
             if fk_id is not None:
                 d[fk_col] = fk_id
-        elif field in _ENUM_FIELDS:
-            d[field] = _resolve_enum(field, val)
         else:
             d[field] = val
 

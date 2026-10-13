@@ -12,4 +12,5 @@ Run_ID,Case_ID,Priority,Journey,Tester,Execution_DateTime_TZ,Environment_URL,Bui
 ,UAT-AUTH-02,Must if enabled,Magic-link login,,,,,,,,,Not Run,,,
 ,UAT-AUTH-03,Must if enabled,Vendor OTP login,,,,,,,,,Not Run,,,
 ,UAT-ROLE-01,Must,Role boundary,,,,,,,,,Not Run,,,
+,UAT-SVC-01,Must,General service coverage,,,,,,,,,Not Run,,,
 ,UAT-BIZ-01,Must,Critical business workflow - owner-supplied steps,,,,,,,,,Not Run,,,

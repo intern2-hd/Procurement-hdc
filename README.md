@@ -4,6 +4,29 @@
 
 This repository contains the Hair Drama management system for internal use. The application is built with Flask and supports both Microsoft SQL Server and PostgreSQL databases.
 
+## Authentication and access provisioning
+
+The application supports the existing email/phone and password or magic-link login, and Microsoft Entra ID single sign-on (SSO) for internal users. Vendor accounts use the separate vendor login and phone/OTP flow; vendor role ID `6` is not eligible for Entra sign-in.
+
+### Microsoft Entra SSO
+
+From `/auth/login`, an internal user can select **Sign in with Microsoft**. The backend starts the Entra authorization-code flow, validates the callback state against the browser session, redeems the returned code, and reads the verified identity profile. The application matches the normalized Entra email (`mail`, falling back to `userPrincipalName`) against the Procure users table. Entra authentication establishes the identity; an active Procure user record is still required for application access.
+
+- If the matching Procure user is **active**, the backend issues a short-lived, one-time handoff code. The frontend exchanges it for the Procure session token and routes the user according to their application role.
+- If the matching user is **pending** or **blocked**, sign-in is stopped and the user receives the corresponding status message.
+- If the identity has no matching Procure user, the backend creates or reuses an access request and sends the user back to login with a pending-review message. No Procure session token is issued while the request is pending.
+
+### Requesting access when the Entra identity is not in Procure
+
+An organization-managed Entra account alone does not create a Procure account. On the first successful Entra authentication for an email absent from the Procure users table, the backend records a pending request in `access_requests`, including the email, display name, Entra tenant ID, and Entra object ID. The tenant/object identity is unique, and repeat sign-ins reuse the existing request instead of creating duplicates. The user is told that the request is awaiting review.
+
+An active user with the `is_super_admin` flag can open `/users` and select the **Access Requests** tab. Admin or developer application role by itself does not grant this review permission. A Super Admin can:
+
+- **Approve** a pending request by selecting an eligible application role. Approval creates or activates the matching Procure user, records the chosen role and reviewer, marks the request approved, and attempts to email the requester. The requester must sign in again with Microsoft to establish a session. Vendor role ID `6` is rejected because vendors use the separate OTP flow.
+- **Block** a pending request. A repeat Entra sign-in for a blocked request is denied with a blocked-request message; it does not create a Procure session.
+
+The access-request list and approve/block operations are protected by the backend and require `is_super_admin=true`. Super Admin is a separate user flag, not an Entra tenant role. Existing authentication configuration is described under [Environment Variables](#environment-variables); the focused sign-in and access-request UAT scenarios are in [UAT-Documentation](UAT-Documentation/README.md).
+
 ## Environment Variables
 
 The application requires the following environment variables to be set in a `.env` file at the root of the project:

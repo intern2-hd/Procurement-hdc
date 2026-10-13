@@ -27,6 +27,7 @@ UAT acceptance does not by itself authorize production cutover or removal of oth
 - No protected access while pending or after Block.
 - Regression of password, magic-link, and Vendor OTP if enabled in this build.
 - Role checks and business workflows owned by participating teams.
+- General service coverage: testers go through each Procure service available to their assigned role and confirm it works as expected; record any failures in the execution log.
 
 ### Out of scope
 
@@ -78,7 +79,7 @@ Reset or isolate request/user state between runs. Do not use real employee data 
 
 ## 6. Execution and evidence
 
-Run cases in `UAT-Test-Scripts.md`. Log each result in `UAT-Execution-Log.csv` (or the team tracker): Pass / Fail / Blocked / Not Run, plus tester, timestamp (with timezone), environment URL, build/commit, masked identity, precondition status, actual result, notes, evidence, and defect ID.
+Run cases in `UAT-Test-Scripts.md`, including the general service coverage case. Log each result in `UAT-Execution-Log.csv` (or the team tracker): Pass / Fail / Blocked / Not Run, plus tester, timestamp (with timezone), environment URL, build/commit, masked identity, precondition status, actual result, notes, evidence, and defect ID.
 
 Screenshots for meaningful outcomes only. Redact unnecessary PII. Never capture passwords, OTPs, tokens, cookies, or auth headers.
 

@@ -607,10 +607,14 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                     <div className="space-y-2">
                       <Label className="required">Category</Label>
                       <Combobox
-                        options={categories.map((c: any) => ({
-                          value: String(c.id),
-                          label: c.code,
-                        }))}
+                        options={categories
+                          .filter(
+                            (c: any) => c.type === "finished_goods" || !c.type,
+                          )
+                          .map((c: any) => ({
+                            value: String(c.id),
+                            label: c.code,
+                          }))}
                         value={String(formState.category ?? "")}
                         onChange={(value) => handleFormChange("category", value)}
                         placeholder="Select Category"
@@ -829,11 +833,14 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                               <Label>Vendor Lead Time (Days)</Label>
                               <Input
                                 type="number"
+                                step="any"
                                 value={formState.vendor_lead_time ?? ""}
                                 onChange={(e) =>
                                   handleFormChange(
                                     "vendor_lead_time",
-                                    e.target.value,
+                                    e.target.value === ""
+                                      ? null
+                                      : Number(e.target.value),
                                   )
                                 }
                               />
@@ -1020,10 +1027,16 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                             Category
                           </Label>
                           <Combobox
-                            options={categories.map((c: any) => ({
-                              value: String(c.id),
-                              label: c.code,
-                            }))}
+                            options={categories
+                              .filter((c: any) =>
+                                formState.type === "packaging"
+                                  ? c.type === "packaging"
+                                  : c.type === "finished_goods" || !c.type,
+                              )
+                              .map((c: any) => ({
+                                value: String(c.id),
+                                label: c.code,
+                              }))}
                             value={String(formState.category ?? "")}
                             onChange={(value) =>
                               handleFormChange("category", value)
@@ -1098,9 +1111,18 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                                 fieldConfig.type === "number" ? "number" : "text"
                               }
                               value={formState[fieldConfig.name] ?? ""}
-                              readOnly={fieldConfig.readOnly}
+                              placeholder={
+                                fieldConfig.name === "sku" ? "Auto-generated" : ""
+                              }
+                              readOnly={
+                                fieldConfig.readOnly ||
+                                (fieldConfig.name === "sku" &&
+                                  formState.type === "packaging")
+                              }
                               className={
-                                fieldConfig.readOnly
+                                fieldConfig.readOnly ||
+                                (fieldConfig.name === "sku" &&
+                                  formState.type === "packaging")
                                   ? "bg-muted font-mono"
                                   : fieldConfig.name === "sku"
                                     ? "font-mono"

@@ -115,7 +115,7 @@ export default function CartonPackagingSection({
   const [isPrinting, setIsPrinting] = useState<Record<number, boolean>>({});
 
   const user = useStore((state) => state.user);
-  const isSuperUser = user?.role === 7 || user?.id === 20;
+  const isSuperUser = user?.role === 7 || user?.id === 20 || user?.id === 23;
   const [isPrintingAll, setIsPrintingAll] = useState(false);
   const [scanInput, setScanInput] = useState("");
   const [swiggyVinculum, setSwiggyVinculum] = useState<any>(null);
@@ -292,7 +292,7 @@ export default function CartonPackagingSection({
       setPackingMultiplier({});
       await loadData(false);
     } catch (err: any) {
-      toast.error(err.message || err.body?.message || "Failed to create carton");
+      toast.error(err.body?.message || err.message || "Failed to create carton");
     } finally {
       setIsCreating(false);
       // Re-focus scan input after generation
@@ -472,8 +472,8 @@ export default function CartonPackagingSection({
       await CartonPackagingService.deleteCarton(cartonId);
       toast.success("Carton deleted");
       await loadData(false);
-    } catch {
-      toast.error("Failed to delete carton");
+    } catch (err: any) {
+      toast.error(err.body?.message || err.message || "Failed to delete carton");
     } finally {
       setConfirmDeleteId(null);
     }
@@ -658,10 +658,14 @@ export default function CartonPackagingSection({
                                 type="number"
                                 min={0}
                                 placeholder="Qty"
-                                title="Units per carton"
-                                className="w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                                title={isSuperUser ? "Units per carton" : "Direct entry restricted to authorized users. Please scan barcode."}
+                                className={`w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold ${
+                                  !isSuperUser ? "cursor-not-allowed bg-gray-50 dark:bg-gray-900 opacity-80" : ""
+                                }`}
                                 value={packingQty[item.id] || ""}
+                                readOnly={!isSuperUser}
                                 onChange={(e) => {
+                                  if (!isSuperUser) return;
                                   const val = parseInt(e.target.value) || 0;
                                   setPackingQty((prev) => ({
                                     ...prev,
@@ -686,10 +690,14 @@ export default function CartonPackagingSection({
                                 type="number"
                                 min={0}
                                 placeholder="Boxes"
-                                title="Number of cartons multiplier"
-                                className="w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold"
+                                title={isSuperUser ? "Number of cartons multiplier" : "Direct entry restricted to authorized users. Please scan barcode."}
+                                className={`w-20 px-2 py-1.5 text-xs border border-gray-300 dark:border-gray-700 rounded-lg text-right bg-white dark:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-bold ${
+                                  !isSuperUser ? "cursor-not-allowed bg-gray-50 dark:bg-gray-900 opacity-80" : ""
+                                }`}
                                 value={packingMultiplier[item.id] || ""}
+                                readOnly={!isSuperUser}
                                 onChange={(e) => {
+                                  if (!isSuperUser) return;
                                   const val = parseInt(e.target.value) || 0;
                                   setPackingMultiplier((prev) => ({
                                     ...prev,

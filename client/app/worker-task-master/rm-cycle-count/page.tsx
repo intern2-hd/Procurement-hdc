@@ -3,23 +3,29 @@
 import React, { useState, useEffect } from "react";
 import RmCycleCountDashboardContent from "./RmCycleCountDashboardContent";
 import { CycleCountService } from "@/middleware/services/warehouse/CycleCountService";
-import { InventoryService } from "@/middleware/services/procurement/InventoryService";
+import { OrderSkuService } from "@/middleware/services/project-house/pendencyServices";
 import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 
 export default function RmCycleCountPage() {
-  const selectedLocation = useStore((state) => state.selectedLocation || state.user?.location);
+  const selectedLocation = useStore(
+    (state) => state.selectedLocation || state.user?.location,
+  );
   const [batches, setBatches] = useState<any[]>([]);
   const [loadingBatches, setLoadingBatches] = useState(true);
   const [selectedBatch, setSelectedBatch] = useState<any | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
-  const [activeTab, setActiveTab] = useState<"PENDING" | "COMPLETED" | "CLOSED">("PENDING");
+  const [activeTab, setActiveTab] = useState<"PENDING" | "COMPLETED" | "CLOSED">(
+    "PENDING",
+  );
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
 
   const fetchBatches = async () => {
     setLoadingBatches(true);
     try {
-      const data = await CycleCountService.getRmBatches(selectedLocation || undefined);
+      const data = await CycleCountService.getRmBatches(
+        selectedLocation || undefined,
+      );
       setBatches(data);
     } catch (error: any) {
       toast.error(error.message || "Error fetching batches");
@@ -30,9 +36,9 @@ export default function RmCycleCountPage() {
 
   const fetchLastUploadTime = async () => {
     try {
-      const res = await InventoryService.getLastUploadTime();
-      if (res && res.last_upload_time) {
-        setLastUploadTime(res.last_upload_time);
+      const res = await OrderSkuService.getLastTallySyncTime();
+      if (res && res.last_sync_time) {
+        setLastUploadTime(res.last_sync_time);
       }
     } catch (error) {
       console.error("Error fetching last upload time:", error);
@@ -60,7 +66,9 @@ export default function RmCycleCountPage() {
     try {
       toast.info("Uploading inventory via bulk processor...");
       await InventoryService.postBulkInventory(file);
-      toast.success("Inventory updated and RM cycle count batch created successfully!");
+      toast.success(
+        "Inventory updated and RM cycle count batch created successfully!",
+      );
       fetchBatches();
       fetchLastUploadTime();
     } catch (error: any) {
@@ -68,7 +76,11 @@ export default function RmCycleCountPage() {
     }
   };
 
-  const handleSyncTodayBatch = async (options?: { lookback_days?: number; fallback_all_rm?: boolean; location?: string }) => {
+  const handleSyncTodayBatch = async (options?: {
+    lookback_days?: number;
+    fallback_all_rm?: boolean;
+    location?: string;
+  }) => {
     try {
       const targetLoc = options?.location || selectedLocation || "Ahmedabad";
       toast.info(`Synchronizing today's RM cycle count batch for ${targetLoc}...`);
@@ -132,10 +144,14 @@ export default function RmCycleCountPage() {
   };
 
   /** Download Discrepancy / Mismatched Report — only Auto-Rectified (Closed) SKUs */
-  const handleDownloadMismatchedExcel = async (batchId: number, batchName: string) => {
+  const handleDownloadMismatchedExcel = async (
+    batchId: number,
+    batchName: string,
+  ) => {
     try {
       toast.info("Generating Mismatched Report...");
-      const blob = await CycleCountService.getDownloadRmBatchMismatchedExcel(batchId);
+      const blob =
+        await CycleCountService.getDownloadRmBatchMismatchedExcel(batchId);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -146,7 +162,9 @@ export default function RmCycleCountPage() {
       window.URL.revokeObjectURL(url);
       toast.success("Mismatched Report downloaded!");
     } catch (error: any) {
-      toast.error(error.message || "No mismatched items found or failed to download");
+      toast.error(
+        error.message || "No mismatched items found or failed to download",
+      );
     }
   };
 
@@ -171,7 +189,10 @@ export default function RmCycleCountPage() {
     try {
       const targetLoc = location || selectedLocation || "Ahmedabad";
       const res = await CycleCountService.deleteRmTodayBatch(targetLoc);
-      toast.success(res.message || `Today's ${targetLoc} batch deleted. You can now re-create it.`);
+      toast.success(
+        res.message ||
+          `Today's ${targetLoc} batch deleted. You can now re-create it.`,
+      );
       setSelectedBatch(null);
       fetchBatches();
     } catch (error: any) {

@@ -19,6 +19,7 @@
 | UAT-AUTH-02 | Must if enabled | Magic-link login |
 | UAT-AUTH-03 | Must if enabled | Vendor OTP login |
 | UAT-ROLE-01 | Must | Role boundary |
+| UAT-SVC-01 | Must | General service coverage |
 | UAT-BIZ-01 | Must | Critical business workflow (owner-supplied steps) |
 
 ---
@@ -236,3 +237,13 @@
 **Steps:** Follow the owner’s script with synthetic UAT data. Record key inputs and resulting status/records.
 
 **Expected:** Agreed business result, correct data relationships, visible to the right roles. Do not invent module steps here — attach or replace with module-specific scripts for this cycle.
+
+---
+
+## UAT-SVC-01 — General service coverage
+
+**Preconditions:** Tester has an approved UAT account and knows which services are available to their assigned role. Use approved UAT data.
+
+**Steps:** Go through each Procure service available to your role and verify that it opens, completes its normal task, and shows the expected result. Record each service checked and any failure in the execution log or team tracker. Do not use Production data or perform unapproved destructive actions.
+
+**Expected:** Each service tested works as expected for the tester's role. Record Pass / Fail / Blocked for the case and identify the failing service and steps when reporting a defect.

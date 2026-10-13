@@ -491,7 +491,13 @@ export class TicketServices {
     ticketId: number,
     payload: {
       is_final: boolean;
-      completion_skus: { sku_id: number; qty: number; received_qty: number }[];
+      completion_skus: {
+        sku_id: number;
+        qty: number;
+        received_qty: number;
+        product_tally_voucher_no?: string | null;
+      }[];
+      tally_voucher_no?: string;
       bin_overrides?: Record<number, string>;
     },
   ): CancelablePromise<any> {
@@ -539,5 +545,21 @@ export class TicketServices {
 
     });
   } // forces nextjs cache clear
+
+  public static sendMatrixSnapshotWhatsApp(
+    payload: { image_base64: string; caption?: string; targets?: string[] },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/whatsapp/send-matrix-snapshot`,
+      body: payload,
+      mediaType: "application/json",
+      errors: {
+        400: `Bad request`,
+        403: `Forbidden`,
+        500: `Internal server error`,
+      },
+    });
+  }
 
 }

@@ -1,3 +1,6 @@
+import { MRDeliveryTimeline } from "./MRDeliveryTimeline";
+import { MRPaymentTimeline } from "./MRPaymentTimeline";
+
 export type MR = {
   id: number;
   owner: number;
@@ -20,6 +23,12 @@ export type MR = {
   location: number;
 
   payment_terms: string;
+
+  // Delivery Timeline
+  delivery_timeline?: MRDeliveryTimeline[];
+
+  // Payment Timeline
+  payment_timeline?: MRPaymentTimeline[];
 
   // Quality and Return Terms
   apply_quality_return_terms?: boolean;
@@ -79,4 +88,7 @@ export type MR = {
   is_open?: boolean;
   balance_quantity?: number;
   due_date?: string;
+
+  // Job Work Material Issue Status
+  is_jobwork_material_final_issued?: boolean;
 };

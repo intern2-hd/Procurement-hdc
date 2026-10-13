@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import BlinkitPrintLabelDialog from "@/components/ui/blinkitPrintLabelDialog";
 import BlinkitCheckList from "./BlinkitCheckList";
+import { toast } from "sonner";
 
 
 export default function BlinkitSection({
@@ -66,11 +67,18 @@ export default function BlinkitSection({
     setUploadingExcel(true);
     try {
       await BlinkitServices.uploadBlinkitFile(ticketId.toString(), file);
+      toast.success("Blinkit file uploaded successfully");
       await loadBlinkitFile();
-    } catch (err) {
+    } catch (err: any) {
       console.error("Excel upload failed:", err);
+      toast.error(
+        err?.body?.message || err?.message || "Excel upload failed"
+      );
     } finally {
       setUploadingExcel(false);
+      if (e.target) {
+        e.target.value = "";
+      }
     }
   };
 
@@ -82,11 +90,18 @@ export default function BlinkitSection({
     setUploadingPdf(true);
     try {
       await BlinkitServices.uploadBlinkitPDF(fileData.file_id, pdf);
+      toast.success("PDF uploaded successfully");
       await loadBlinkitFile();
-    } catch (err) {
+    } catch (err: any) {
       console.error("PDF upload failed:", err);
+      toast.error(
+        err?.body?.message || err?.message || "PDF upload failed"
+      );
     } finally {
       setUploadingPdf(false);
+      if (e.target) {
+        e.target.value = "";
+      }
     }
   };
 
@@ -105,8 +120,11 @@ export default function BlinkitSection({
       if (res.excel_url) {
         window.open(res.excel_url, "_blank");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Excel generation failed:", err);
+      toast.error(
+        err?.body?.message || err?.message || "Excel generation failed"
+      );
     } finally {
       setGeneratingExcel(false);
     }

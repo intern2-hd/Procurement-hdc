@@ -36,8 +36,11 @@ import {
   Info,
   ShieldCheck,
   Plus,
-} from "lucide-react"; // Import LockOpen for the change button
+  Boxes,
+  Layers,
+} from "lucide-react";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
 import { formatDateGlobal } from "./ui/GlobalDateFormat";
 import GrnUploadComponent from "./grn-upload-invoice";
@@ -644,19 +647,40 @@ export default function GateEntryBifurcation({ entry }) {
   };
 
   const [isQcRequired, setIsQcRequired] = useState(entry?.is_qc_required ?? true);
+  const [materialType, setMaterialType] = useState(
+    entry?.material_type || "3: Job Work FG"
+  );
+
+  const totalJobWorkQty = useMemo(() => {
+    return (verifiedItems || [])
+      .filter((i: any) => !i.is_other_charge && !i.__snapshot__)
+      .reduce((sum: number, it: any) => sum + (Number(it.received_qty ?? it.qty ?? 0) || 0), 0);
+  }, [verifiedItems]);
 
   // Submit loading
   const [submitLoading, setSubmitLoading] = useState(false);
-
-  // Lock status (based on if it was already processed)
   const [isLocked, setIsLocked] = useState(Boolean(entry?.process_type));
   const isJobWorkOut = processType === "job_work" && entry?.is_inward === false;
+  const hasJobWorkPlan = Boolean(entry?.has_job_work_plan || entry?.job_work_plan_id);
 
   const [isPhysicalVerified, setIsPhysicalVerified] = useState(
     entry?.is_physical_invoice_checked || false,
   );
 
   const [isGrnRequired, setIsGrnRequired] = useState(true);
+
+  // 🔴 Duplicate bill info — set when backend returns 409
+  const [duplicateBillInfo, setDuplicateBillInfo] = useState<null | {
+    message: string;
+    duplicate_gate_entry: {
+      id: number;
+      gate_entry_no: string;
+      bill_no: string;
+      vendor_name: string;
+      status: string;
+      po_number: string;
+    };
+  }>(null);
 
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
@@ -996,13 +1020,55 @@ export default function GateEntryBifurcation({ entry }) {
     }
   }, [invoiceData, entry.id, form.po_number]); // Runs whenever invoices are fetched or PO changes
 
+  // 🔍 REAL-TIME DUPLICATE BILL CHECK
+  useEffect(() => {
+    let isMounted = true;
+    const checkDuplicate = async () => {
+      const vendor = (selectedVendor || "").trim();
+      const bill = (entry?.bill_no || "").trim();
+      if (!vendor || !bill) {
+        if (isMounted) setDuplicateBillInfo(null);
+        return;
+      }
+
+      try {
+        const res = await GateEntryPointService.checkDuplicateBill(
+          vendor,
+          bill,
+          entry?.id,
+        );
+        if (isMounted) {
+          if (res?.is_duplicate && res.duplicate_gate_entry) {
+            setDuplicateBillInfo({
+              message: res.message || "Duplicate bill no detected",
+              duplicate_gate_entry: res.duplicate_gate_entry,
+            });
+          } else {
+            setDuplicateBillInfo(null);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to check duplicate bill:", err);
+      }
+    };
+
+    checkDuplicate();
+    return () => {
+      isMounted = false;
+    };
+  }, [selectedVendor, entry?.bill_no, entry?.id]);
+
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
     // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
     // No scanning invoiceData at all.
     // GRN and PB should only come from dedicated GRN/PB upload actions.
 
-    const finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+    let finalGrn = form.grn_number || targetInvoiceForPB?.grn_number || "";
+    // Only if physical verification is done AND job work has a linked plan, we set grn-skipped
+    if (processType === "job_work" && hasJobWorkPlan && isPhysicalVerified) {
+      finalGrn = finalGrn || "grn-skipped production job work";
+    }
     const finalPb =
       form.purchase_booking_number ||
       targetInvoiceForPB?.purchase_booking_number ||
@@ -1020,7 +1086,17 @@ export default function GateEntryBifurcation({ entry }) {
       purchase_booking_number: finalPb,
       is_physical_invoice_checked: isPhysicalVerified,
 
-      is_grn_required: isGrnRequired,
+      is_grn_required:
+        processType === "job_work" && hasJobWorkPlan ? false : isGrnRequired,
+      is_qc_required:
+        processType === "job_work" && hasJobWorkPlan
+          ? (entry?.is_qc_required ?? undefined)
+          : isQcRequired,
+      material_type:
+        processType === "job_work" && hasJobWorkPlan
+          ? (entry?.material_type || undefined)
+          : (processType === "job_work" ? materialType : (entry?.material_type || undefined)),
+      total_grn_qty: processType === "job_work" ? totalJobWorkQty : undefined,
 
       remarks:
         processType === "purchase_goods" ||
@@ -1060,6 +1136,7 @@ export default function GateEntryBifurcation({ entry }) {
 
     try {
       setSubmitLoading(true);
+      setDuplicateBillInfo(null); // Clear any previous duplicate warning
       console.log("Submitting payload:", payload);
       await GateEntryPointService.updateGateEntry(entry.id, payload);
       console.log("Process submitted/updated successfully", payload);
@@ -1071,9 +1148,18 @@ export default function GateEntryBifurcation({ entry }) {
       setTimeout(() => {
         window.location.replace("/procurement/process");
       }, 1000);
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
-      toast.error(isLocked ? "Update failed" : "Submit failed");
+      // 409 = Duplicate bill number detected for this vendor
+      if (err?.status === 409 && err?.body?.is_duplicate_bill) {
+        setDuplicateBillInfo({
+          message: err.body.message,
+          duplicate_gate_entry: err.body.duplicate_gate_entry,
+        });
+        toast.error("Duplicate Bill No detected! See the warning on screen.");
+      } else {
+        toast.error(isLocked ? "Update failed" : "Submit failed");
+      }
     } finally {
       setSubmitLoading(false);
     }
@@ -1155,7 +1241,7 @@ export default function GateEntryBifurcation({ entry }) {
   const { targetInvoiceForGrn, shouldShowGrnUpload } = useMemo(() => {
     const isInPoFlow =
       processType === "purchase_goods" ||
-      processType === "job_work" ||
+      (processType === "job_work" && !hasJobWorkPlan) ||
       processType === "cash_purchase_unregistered";
     const poSelected = Boolean(form.po_number);
 
@@ -1333,14 +1419,29 @@ export default function GateEntryBifurcation({ entry }) {
       processType === "job_work" ||
       processType === "cash_purchase_unregistered";
 
+    // 🚨 Mandatory: Must have passed Physical Invoice Verification!
+    if (!isAlreadyVerified && !entry?.is_physical_invoice_checked) {
+      return false;
+    }
+
+    // 🚨 For Job Work with Plan: routing to QC is decided by Production team in Job Work Plan dashboard
+    if (processType === "job_work" && hasJobWorkPlan) {
+      return (
+        isInPoFlow &&
+        Boolean(form.grn_number) &&
+        entry?.is_qc_required === true &&
+        !entry?.qc_completed &&
+        (entry?.status === "grn_done" || entry?.status === "QC Pending")
+      );
+    }
+
     return (
       isInPoFlow &&
       form.grn_number && // Must have a GRN
       entry?.is_qc_required &&
       !entry?.qc_completed // Must not be finished yet
-      // ❌ !isLocked REMOVED: Now works even if UI is locked
     );
-  }, [processType, form.grn_number, entry]); // Removed isLocked from dependencies
+  }, [processType, form.grn_number, entry, isAlreadyVerified, hasJobWorkPlan]);
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg w-full max-w-4xl mx-auto">
@@ -1374,6 +1475,17 @@ export default function GateEntryBifurcation({ entry }) {
           </p>
           <p>
             <strong>Total GRN QTY:</strong> {entry?.total_grn_qty}
+          </p>
+          <p className="flex items-center gap-1.5 flex-wrap">
+            <strong>Bill No:</strong>{" "}
+            <span className="font-semibold text-gray-900 dark:text-gray-100">
+              {entry?.bill_no || "—"}
+            </span>
+            {duplicateBillInfo && (
+              <Badge variant="destructive" className="text-[10px] py-0 px-1.5 animate-pulse">
+                ⚠️ Duplicate Bill No!
+              </Badge>
+            )}
           </p>
           <p>
             <strong>Process Flow:</strong>{" "}
@@ -1990,6 +2102,28 @@ export default function GateEntryBifurcation({ entry }) {
                   </div>
                 )}
               </section>
+
+              {/* ── JOB WORK INWARD NOTIFICATION ── */}
+              {processType === "job_work" && hasJobWorkPlan && (
+                <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs shrink-0">
+                      <Boxes className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
+                        Job Work Inward Verification
+                      </h4>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        GRN upload is automatically bypassed. QC routing and Tally Production Entry will be completed in the Job Work Plan details view.
+                      </p>
+                    </div>
+                  </div>
+                  <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-xs px-2.5 py-1 shrink-0">
+                    Total Inward Qty: {totalJobWorkQty} Units
+                  </Badge>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -2562,6 +2696,148 @@ export default function GateEntryBifurcation({ entry }) {
             </div>
           ) : (
             <div className="space-y-5">
+
+              {/* ─── 🔴 DUPLICATE BILL NO BANNER ─── */}
+              {duplicateBillInfo && (
+                <div className="rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/40 p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-red-700 dark:text-red-300 font-bold text-sm">
+                    <span className="text-lg">⚠️</span>
+                    Duplicate Bill No Detected for this Vendor!
+                  </div>
+                  <p className="text-xs text-red-600 dark:text-red-400 leading-relaxed">
+                    Bill No <span className="font-bold">"{entry?.bill_no}"</span> for vendor{" "}
+                    <span className="font-bold">"{duplicateBillInfo.duplicate_gate_entry.vendor_name}"</span>{" "}
+                    is already linked to another gate entry. Please verify with accounts before proceeding.
+                  </p>
+                  <div className="mt-2 rounded-lg bg-white dark:bg-red-900/30 border border-red-200 dark:border-red-700 p-3 text-xs space-y-1.5">
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-500 dark:text-gray-400">Existing Gate Entry</span>
+                      <span className="font-bold text-red-700 dark:text-red-300 bg-red-100 dark:bg-red-900/50 px-2 py-0.5 rounded">
+                        {duplicateBillInfo.duplicate_gate_entry.gate_entry_no}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-500 dark:text-gray-400">Bill No</span>
+                      <span className="font-semibold">{duplicateBillInfo.duplicate_gate_entry.bill_no}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-500 dark:text-gray-400">Vendor</span>
+                      <span className="font-semibold">{duplicateBillInfo.duplicate_gate_entry.vendor_name}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-500 dark:text-gray-400">PO Number</span>
+                      <span className="font-semibold">{duplicateBillInfo.duplicate_gate_entry.po_number || "—"}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-gray-500 dark:text-gray-400">Status</span>
+                      <span className="font-semibold capitalize">{duplicateBillInfo.duplicate_gate_entry.status}</span>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-red-500 dark:text-red-400 font-medium italic">
+                    If this is intentional (e.g. partial delivery), you may still submit after confirming.
+                  </p>
+                </div>
+              )}
+
+              {/* ─── 📋 INVOICE VERIFICATION CHECKLIST ─── */}
+              <div className="rounded-xl border border-orange-200 dark:border-orange-800 bg-white dark:bg-black/40 overflow-hidden">
+                <div className="px-4 py-3 bg-orange-100 dark:bg-orange-900/40 border-b border-orange-200 dark:border-orange-800 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-orange-700 dark:text-orange-400 flex-shrink-0" />
+                  <span className="text-sm font-bold text-orange-900 dark:text-orange-200 uppercase tracking-wide">
+                    Invoice Verification Checklist
+                  </span>
+                </div>
+                <div className="divide-y divide-orange-100 dark:divide-orange-900/30">
+                  {[
+                    {
+                      icon: duplicateBillInfo ? "⚠️" : "1️⃣",
+                      label: duplicateBillInfo
+                        ? `Invoice number is DUPLICATE (Found in GE #${duplicateBillInfo.duplicate_gate_entry.gate_entry_no})`
+                        : "Invoice number is not duplicate",
+                      desc: duplicateBillInfo
+                        ? `Gate Entry #${duplicateBillInfo.duplicate_gate_entry.gate_entry_no} already has bill no "${entry?.bill_no}" for vendor "${duplicateBillInfo.duplicate_gate_entry.vendor_name}". Please check before accepting.`
+                        : selectedVendor && entry?.bill_no
+                        ? `Verified: Bill No "${entry.bill_no}" has not been used before by vendor "${selectedVendor}".`
+                        : "Verify this bill no hasn't been entered before for this vendor",
+                      highlight: Boolean(duplicateBillInfo),
+                    },
+                    {
+                      icon: "2️⃣",
+                      label: "Amount calculation is correct",
+                      desc: "Total amount matches line items + taxes + other charges",
+                      highlight: false,
+                    },
+                    {
+                      icon: "3️⃣",
+                      label: "GST calculation is correct",
+                      desc: "CGST + SGST / IGST rates match and totals are accurate",
+                      highlight: false,
+                    },
+                    {
+                      icon: "4️⃣",
+                      label: "Invoice is clearly mentioned",
+                      desc: 'The word "Invoice" / "Tax Invoice" is printed on the document',
+                      highlight: false,
+                    },
+                    {
+                      icon: "5️⃣",
+                      label: "Taxable invoice format confirmed",
+                      desc: "Registered vendors must issue a proper Tax Invoice with GSTIN",
+                      highlight: false,
+                    },
+                    {
+                      icon: "6️⃣",
+                      label: "Authorised signature present",
+                      desc: "Invoice is signed / stamped by an authorised person",
+                      highlight: false,
+                    },
+                    {
+                      icon: "7️⃣",
+                      label: "Invoice is in proper format",
+                      desc: "Format is valid — e.g. unregistered vendors cannot show tax on invoice",
+                      highlight: false,
+                    },
+                    {
+                      icon: "8️⃣",
+                      label: "Unregistered vendor — no tax charged",
+                      desc: 'If vendor is unregistered, they CANNOT charge tax or use the word "Tax" anywhere on the invoice',
+                      highlight: true,
+                    },
+                    {
+                      icon: "9️⃣",
+                      label: "Supporting documents attached",
+                      desc: "Mandatory supporting docs (e-way bill, delivery challan, etc.) are present for all parcels",
+                      highlight: false,
+                    },
+                  ].map((item, idx) => (
+                    <div
+                      key={idx}
+                      className={`flex items-start gap-3 px-4 py-3 ${
+                        item.highlight
+                          ? "bg-red-50 dark:bg-red-950/30"
+                          : idx % 2 === 0
+                          ? "bg-white dark:bg-black/20"
+                          : "bg-orange-50/40 dark:bg-orange-950/10"
+                      }`}
+                    >
+                      <span className="text-base mt-0.5 flex-shrink-0">{item.icon}</span>
+                      <div>
+                        <p className={`text-xs font-semibold ${
+                          item.highlight
+                            ? "text-red-700 dark:text-red-400"
+                            : "text-gray-800 dark:text-gray-200"
+                        }`}>
+                          {item.label}
+                        </p>
+                        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5 leading-relaxed">
+                          {item.desc}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
               {/* 1. Physical Invoice Checkbox */}
               <div className="flex items-center gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-orange-300">
                 <Checkbox
@@ -2576,34 +2852,48 @@ export default function GateEntryBifurcation({ entry }) {
                   htmlFor="physical-check"
                   className="text-sm font-bold text-orange-900 dark:text-orange-200 cursor-pointer uppercase"
                 >
-                  Physical Invoice Received
+                  Physical Invoice Received &amp; All Checklist Points Verified
                 </label>
               </div>
 
-              {/* 2. GRN Required Checkbox */}
-              <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
-                <Checkbox
-                  id="grn-required-check"
-                  checked={isGrnRequired}
-                  onCheckedChange={(checked) =>
-                    setIsGrnRequired(checked as boolean)
-                  }
-                  className="h-6 w-6 border-2 border-gray-600 data-[state=checked]:bg-gray-800 data-[state=checked]:text-white"
-                />
-                <div className="space-y-1">
-                  <label
-                    htmlFor="grn-required-check"
-                    className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
-                  >
-                    GRN Required?
-                  </label>
-                  <p className="text-xs text-gray-600 dark:text-gray-400">
-                    {isGrnRequired
-                      ? "Entry will move to GRN Pending flow"
-                      : "GRN will be skipped"}
-                  </p>
+              {/* 2. GRN Required Checkbox (Hidden only for Job Work linked to a Plan) */}
+              {!(processType === "job_work" && hasJobWorkPlan) ? (
+                <div className="flex items-start gap-4 p-4 rounded-xl bg-white dark:bg-black/40 border border-gray-300">
+                  <Checkbox
+                    id="grn-required-check"
+                    checked={isGrnRequired}
+                    onCheckedChange={(checked) =>
+                      setIsGrnRequired(checked as boolean)
+                    }
+                    className="h-6 w-6 border-2 border-gray-600 data-[state=checked]:bg-gray-800 data-[state=checked]:text-white"
+                  />
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="grn-required-check"
+                      className="text-sm font-bold text-gray-900 dark:text-gray-200 cursor-pointer uppercase"
+                    >
+                      GRN Required?
+                    </label>
+                    <p className="text-xs text-gray-600 dark:text-gray-400">
+                      {isGrnRequired
+                        ? "Entry will move to GRN Pending flow"
+                        : "GRN will be skipped"}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="flex items-start gap-3 p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800">
+                  <Info className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <span className="text-sm font-bold text-blue-900 dark:text-blue-200 uppercase">
+                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id})` : ""}
+                    </span>
+                    <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 leading-relaxed">
+                      GRN is managed via Job Work Plan production flow. Routing (QC Required &amp; Material Type) will be configured in the Job Work Plan dashboard by the production team.
+                    </p>
+                  </div>
+                </div>
+              )}
 
               {/* 4. Action Button */}
               <Button

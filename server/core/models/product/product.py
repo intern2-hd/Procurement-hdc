@@ -6,6 +6,14 @@ from core.models.user.user import User
 from sqlalchemy.ext.associationproxy import association_proxy
 from sqlalchemy import text, select, and_
 
+
+class TypeEnum(enum.Enum):
+    finished_goods = "Finished Goods"
+    raw_material = "Raw Material"
+    packaging = "Packaging"
+    semi_finished = "Semi Finished"
+
+
 from .category.category import productCategory, RawMaterialCategory
 from .category.sub_category import productSubCategory
 from .classification import Classification
@@ -22,13 +30,6 @@ class ProductStatusEnum(enum.Enum):
     active = "Active"
     inactive = "Inactive"
     discontinued = "Discontinued"
-
-
-class TypeEnum(enum.Enum):
-    finished_goods = "Finished Goods"
-    raw_material = "Raw Material"
-    packaging = "Packaging"
-    semi_finished = "Semi Finished"
 
 
 class ProductValueEnum(str, enum.Enum):
@@ -316,7 +317,7 @@ class Product(db.Model):
     width_dimension = db.Column(db.Float, nullable=True)
     length_dimension = db.Column(db.Float, nullable=True)
 
-    vendor_lead_time = db.Column(db.Integer, nullable=True)
+    vendor_lead_time = db.Column(db.Float, nullable=True)
     moq = db.Column(db.Integer, nullable=True)
     min_batch_qty = db.Column(db.Integer, nullable=True, server_default=text("1"))
 
@@ -465,6 +466,7 @@ class Product(db.Model):
             cls.type,
             cls.is_bundle,
             cls.has_bom,
+            cls.is_bom_approved,
             cls.status,
         ).where(
             (cls.is_product_approved == True)
@@ -505,6 +507,9 @@ class Product(db.Model):
                 "type": r.type.value if r.type else None,
                 "is_bundle": r.is_bundle,
                 "has_bom": r.has_bom,
+                "is_bom_approved": (
+                    bool(r.is_bom_approved) if r.is_bom_approved is not None else False
+                ),
                 "status": r.status.value if r.status else None,
             }
             for r in rows

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import { toast } from "sonner";
-import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2, Pencil } from "lucide-react";
+import { Eye, Upload, AlertCircle, CheckCircle, FileText, Truck, Clock, ShieldCheck, Loader2, Barcode, CheckCircle2, AlertTriangle } from "lucide-react";
 import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 
 const TICKET_REMARKS = [
@@ -48,38 +48,20 @@ export default function BlinkitCheckList({
   const [savedSecurityOtp, setSavedSecurityOtp] = useState<string | null>(securityOtp || null);
   const [savingCourierCharges, setSavingCourierCharges] = useState(false);
 
-  // ─── Remaining Qty Remark ─────────────────────────────────────────────────
-  const [savedRemainingRemark, setSavedRemainingRemark] = useState<string | null>(remainingQtyRemark || null);
-  const [remainingRemarkInput, setRemainingRemarkInput] = useState("");
-  const [savingRemark, setSavingRemark] = useState(false);
-  const [isEditingRemark, setIsEditingRemark] = useState(false);
+  const [cartonsList, setCartonsList] = useState<any[]>([]);
 
-  const [hasRemainingQty, setHasRemainingQty] = useState<boolean>(false);
+  const totalCartons = cartonsList.length;
+  const scannedCartons = cartonsList.filter((c: any) => c.is_scanned).length;
+  const unscannedCartons = totalCartons - scannedCartons;
+  const allCartonsScanned = totalCartons > 0 && unscannedCartons === 0;
 
   useEffect(() => {
     if (ticketId) {
       const fetchCartonStatus = async () => {
         try {
-          const [cartonsRes, itemsRes] = await Promise.all([
-            CartonPackagingService.getCartons(ticketId),
-            CartonPackagingService.getItems(ticketId, "blinkit" as any).catch(() => ({ items: [] })),
-          ]);
+          const cartonsRes = await CartonPackagingService.getCartons(ticketId);
           const cartons: any[] = (cartonsRes as any).data ?? [];
-          const itms: any[] = (itemsRes as any).items ?? [];
-
-          const packedMap: Record<number, number> = {};
-          cartons.forEach((c: any) => {
-            c.items?.forEach((ci: any) => {
-              packedMap[ci.ticket_sku_id] = (packedMap[ci.ticket_sku_id] || 0) + ci.qty;
-            });
-          });
-
-          const remaining = itms.some((item: any) => {
-            const tSkuId = item.ticket_sku_id ?? item.id;
-            return (item.qty || 0) - (packedMap[tSkuId] || 0) > 0;
-          });
-
-          setHasRemainingQty(remaining);
+          setCartonsList(cartons);
         } catch { /* ignore */ }
       };
       fetchCartonStatus();
@@ -88,24 +70,6 @@ export default function BlinkitCheckList({
       return () => clearInterval(interval);
     }
   }, [ticketId]);
-
-  const handleSaveRemainingRemark = async () => {
-    if (!remainingRemarkInput.trim()) {
-      toast.error("Please enter a remark explaining the remaining quantity");
-      return;
-    }
-    setSavingRemark(true);
-    try {
-      await BlinkitServices.saveRemainingQtyRemark(fileId, remainingRemarkInput);
-      setSavedRemainingRemark(remainingRemarkInput);
-      setIsEditingRemark(false);
-      toast.success("Remark saved successfully");
-    } catch (e: any) {
-      toast.error(e.body?.message || "Failed to save remark");
-    } finally {
-      setSavingRemark(false);
-    }
-  };
 
   const isPastDeadline = ticketDeadline ? new Date() > new Date(ticketDeadline) : false;
 
@@ -191,6 +155,8 @@ export default function BlinkitCheckList({
       const errorData = err.body?.data || err.response?.data?.data || err;
       if (errorData?.details) {
         setHardErrors(errorData.details);
+      } else if (err.body?.message) {
+        toast.error(err.body.message);
       } else {
         toast.error("Approval failed");
       }
@@ -236,8 +202,121 @@ export default function BlinkitCheckList({
           </div>
         </div>
         <div className="p-5">
-          {uploadingVinculum ? <LoadingState msg="Processing Invoice..." /> : 
-           vinculumResult?.comparison && <ChecklistGrid comparison={vinculumResult.comparison} left="Blinkit" right="Vinculum" />}
+          {uploadingVinculum ? (
+            <LoadingState msg="Processing Invoice..." />
+          ) : (
+            vinculumResult?.comparison && (
+              <div className="space-y-4">
+                <ChecklistGrid comparison={vinculumResult.comparison} left="Blinkit" right="Vinculum" />
+
+                {/* MRP Comparison Breakdown Table */}
+                {items && items.length > 0 && (
+                  <div className="pt-4 border-t border-gray-100 dark:border-gray-800">
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wider text-gray-700 dark:text-gray-300">
+                          MRP Item-Wise Comparison
+                        </span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">
+                          {items.length} {items.length === 1 ? "Item" : "Items"}
+                        </span>
+                      </div>
+                      {vinculumResult.comparison.mrp && (
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded-full font-black ${
+                            vinculumResult.comparison.mrp.match
+                              ? "bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300"
+                              : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                          }`}
+                        >
+                          {vinculumResult.comparison.mrp.match
+                            ? "ALL MRP MATCHED"
+                            : "MRP MISMATCH DETECTED"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50/50 dark:bg-gray-800/40">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-gray-100 dark:bg-gray-800/70 text-gray-600 dark:text-gray-300 uppercase text-[10px] font-bold border-b dark:border-gray-700">
+                          <tr>
+                            <th className="px-3 py-2">Item Code</th>
+                            <th className="px-3 py-2">SKU / Description</th>
+                            <th className="px-3 py-2 text-center">Qty</th>
+                            <th className="px-3 py-2 text-right">Blinkit MRP</th>
+                            <th className="px-3 py-2 text-right">Vinculum MRP</th>
+                            <th className="px-3 py-2 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                          {items.map((it: any, idx: number) => {
+                            const compItem =
+                              vinculumResult?.comparison?.mrp?.items?.find(
+                                (ci: any) =>
+                                  ci.item_code === it.item_code ||
+                                  (ci.sku_name && it.sku_name && ci.sku_name === it.sku_name) ||
+                                  (it.item_code && ci.item_code && (it.item_code.includes(ci.item_code) || ci.item_code.includes(it.item_code)))
+                              ) || vinculumResult?.comparison?.mrp?.items?.[idx];
+
+                            const bMrp = compItem?.blinkit_mrp ?? it.mrp;
+                            const vMrp = compItem
+                              ? compItem.vinculum_mrp
+                              : (items.length === 1 && typeof vinculumResult?.comparison?.mrp?.vinculum === "number"
+                                  ? vinculumResult.comparison.mrp.vinculum
+                                  : null);
+
+                            const isMatch = compItem
+                              ? compItem.match
+                              : bMrp != null && vMrp != null && Math.abs(Number(bMrp) - Number(vMrp)) < 0.01;
+
+                            return (
+                              <tr
+                                key={it.id || idx}
+                                className="hover:bg-white dark:hover:bg-gray-800/60 transition"
+                              >
+                                <td className="px-3 py-2 font-mono font-medium text-gray-900 dark:text-gray-100">
+                                  {it.item_code}
+                                </td>
+                                <td className="px-3 py-2 text-gray-700 dark:text-gray-300 truncate max-w-xs">
+                                  {it.sku_name || it.product_description || "—"}
+                                </td>
+                                <td className="px-3 py-2 text-center font-mono">
+                                  {it.qty ?? "—"}
+                                </td>
+                                <td className="px-3 py-2 text-right font-mono font-semibold text-gray-900 dark:text-gray-100">
+                                  {bMrp != null ? `₹${Number(bMrp).toFixed(2)}` : "—"}
+                                </td>
+                                <td
+                                  className={`px-3 py-2 text-right font-mono font-bold ${
+                                    isMatch
+                                      ? "text-green-600 dark:text-green-400"
+                                      : "text-red-600 dark:text-red-400"
+                                  }`}
+                                >
+                                  {vMrp != null ? `₹${Number(vMrp).toFixed(2)}` : "—"}
+                                </td>
+                                <td className="px-3 py-2 text-center">
+                                  <span
+                                    className={`text-[9px] px-2 py-0.5 rounded-full font-black ${
+                                      isMatch
+                                        ? "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
+                                        : "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+                                    }`}
+                                  >
+                                    {isMatch ? "MATCH" : "MISMATCH"}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          )}
         </div>
       </section>
 
@@ -313,6 +392,77 @@ export default function BlinkitCheckList({
               )}
             </div>
           )}
+
+          {/* Security Gate Carton Scan Status Card */}
+          <div className={`p-5 rounded-2xl border transition-all ${
+            totalCartons === 0 
+              ? "bg-gray-100/60 dark:bg-gray-800/40 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300"
+              : allCartonsScanned 
+              ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-100 shadow-sm" 
+              : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 shadow-sm"
+          }`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className={`p-2 rounded-xl mt-0.5 ${
+                  totalCartons > 0 && allCartonsScanned 
+                    ? "bg-emerald-100 dark:bg-emerald-900/50 text-emerald-600 dark:text-emerald-400"
+                    : totalCartons > 0 
+                    ? "bg-amber-100 dark:bg-amber-900/50 text-amber-600 dark:text-amber-400"
+                    : "bg-gray-200 dark:bg-gray-700 text-gray-500"
+                }`}>
+                  <Barcode size={22} />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h4 className="font-black text-sm">
+                      Carton Packaging & Scan Status
+                    </h4>
+                    {totalCartons > 0 && (
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider ${
+                        allCartonsScanned
+                          ? "bg-emerald-200 text-emerald-900 dark:bg-emerald-800 dark:text-emerald-100"
+                          : "bg-amber-200 text-amber-900 dark:bg-amber-800 dark:text-amber-100"
+                      }`}>
+                        {scannedCartons} / {totalCartons} Scanned
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs opacity-85 mt-1 font-medium">
+                    {totalCartons === 0
+                      ? "No cartons packed for this ticket."
+                      : allCartonsScanned
+                      ? `All ${totalCartons} box(es) have been scanned by security.`
+                      : `${scannedCartons} of ${totalCartons} box(es) scanned (${unscannedCartons} remaining). Security will scan cartons at the gate.`}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* List of Cartons Status */}
+            {totalCartons > 0 && (
+              <div className="mt-4 pt-3 border-t border-current/10 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                {cartonsList.map((carton: any) => (
+                  <div 
+                    key={carton.id} 
+                    className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs font-mono font-bold shadow-xs ${
+                      carton.is_scanned 
+                        ? "bg-white/90 dark:bg-black/30 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-300"
+                        : "bg-white/90 dark:bg-black/30 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300"
+                    }`}
+                  >
+                    <span className="truncate">{carton.barcode}</span>
+                    <span className={`text-[10px] font-sans px-2 py-0.5 rounded font-black shrink-0 ml-1 ${
+                      carton.is_scanned 
+                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200" 
+                        : "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                    }`}>
+                      {carton.is_scanned ? "Scanned" : "Pending"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           {/* Final Approval States */}
           {approvalData === "Approved" ? (
@@ -418,93 +568,16 @@ export default function BlinkitCheckList({
                   <button onClick={() => handleApprove(true)} disabled={!remarks || approving} className="flex-1 bg-amber-600 text-white font-bold py-3 rounded-xl text-sm">Force Approve</button>
                   <button onClick={() => setShowWarning(false)} className="px-6 bg-white border py-3 rounded-xl text-sm">Cancel</button>
                 </div>
-             </div>
+              </div>
            ) : (
-             <>
-               {hasRemainingQty && (!savedRemainingRemark || isEditingRemark) && (
-                 <div className="bg-orange-50 border border-orange-200 rounded-xl p-5 mb-4 shadow-lg shadow-orange-500/10">
-                   <div className="flex items-start gap-3 mb-3">
-                     <AlertCircle className="text-orange-500 mt-0.5" size={20} />
-                     <div>
-                       <h4 className="font-bold text-orange-800">Unpacked Quantity Detected</h4>
-                       <p className="text-sm text-orange-700 mt-1">
-                         There is quantity remaining in the PO that has not been packed into cartons.
-                         If you intend to dispatch without packing the full PO quantity, you must provide a reason below.
-                       </p>
-                     </div>
-                   </div>
-
-                   <div className="space-y-3">
-                     <div className="flex gap-2">
-                       <select
-                         value={remainingRemarkInput}
-                         onChange={(e) => setRemainingRemarkInput(e.target.value)}
-                         className="flex-1 p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white"
-                       >
-                         <option value="">-- Select Reason --</option>
-                         <option value="Short shipment accepted by client">Short shipment accepted by client</option>
-                         <option value="Stock not available">Stock not available</option>
-                         <option value="Partial dispatch requested">Partial dispatch requested</option>
-                         <option value="Other">Other (specify below)</option>
-                       </select>
-                     </div>
-                     {remainingRemarkInput === "Other" && (
-                       <input
-                         type="text"
-                         placeholder="Specify reason for remaining quantity..."
-                         className="w-full p-2 text-sm border border-orange-300 rounded-lg outline-none focus:ring-2 focus:ring-orange-500 bg-white"
-                         onChange={(e) => setRemainingRemarkInput(e.target.value)}
-                       />
-                     )}
-                     <div className="flex gap-2">
-                       <button
-                         onClick={handleSaveRemainingRemark}
-                         disabled={savingRemark || !remainingRemarkInput}
-                         className="flex-1 bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded-lg disabled:opacity-50 transition-colors flex items-center justify-center gap-2"
-                       >
-                         {savingRemark ? <Loader2 size={16} className="animate-spin" /> : "Acknowledge & Save Reason"}
-                       </button>
-                       {isEditingRemark && (
-                         <button
-                           onClick={() => { setIsEditingRemark(false); setRemainingRemarkInput(""); }}
-                           className="px-4 py-2 rounded-lg border border-orange-300 text-orange-700 text-sm font-semibold hover:bg-orange-100 transition-colors"
-                         >
-                           Cancel
-                         </button>
-                       )}
-                     </div>
-                   </div>
-                 </div>
-               )}
-
-               {savedRemainingRemark && !initialApproved && !isEditingRemark && (
-                 <div className="bg-orange-50 border border-orange-200 rounded-xl p-4 mb-4 flex justify-between items-center">
-                   <div>
-                     <h4 className="text-xs font-bold text-orange-800 uppercase">Short Dispatch Acknowledged</h4>
-                     <p className="text-sm text-orange-700 mt-1 font-medium">"{savedRemainingRemark}"</p>
-                   </div>
-                   <div className="flex items-center gap-2">
-                     <button
-                       onClick={() => { setIsEditingRemark(true); setRemainingRemarkInput(savedRemainingRemark); }}
-                       className="p-1.5 rounded-lg text-orange-500 hover:bg-orange-100 transition-colors"
-                       title="Edit remark"
-                     >
-                       <Pencil size={16} />
-                     </button>
-                     <CheckCircle className="text-orange-500" size={24} />
-                   </div>
-                 </div>
-               )}
-
-               <button 
-                 onClick={() => handleApprove(false)} 
-                 disabled={approving || (isPastDeadline && !delayRemark) || (hasRemainingQty && !savedRemainingRemark)}
-                 className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95"
-               >
-                 {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
-               </button>
-             </>
-          )}
+             <button 
+               onClick={() => handleApprove(false)} 
+               disabled={approving || (isPastDeadline && !delayRemark)}
+               className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 dark:disabled:bg-gray-700 text-white py-4 rounded-2xl font-black text-lg transition-all shadow-xl shadow-indigo-500/20 active:scale-95 disabled:active:scale-100 disabled:shadow-none"
+             >
+               {approving ? "Finalizing Authorization..." : "Finalize Dispatch Approval"}
+             </button>
+           )}
         </section>
       )}
     </div>

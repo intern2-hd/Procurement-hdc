@@ -684,15 +684,82 @@ export default function PreviewSubTicket({
 
   const handleSaveCompletionSkus = async (payload: {
     is_final: boolean;
+    tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
   }) => {
     if (!selectedCompletionTicketId) return false;
 
+    const selectedTicket = statusTickets.find(
+      (t) => t.project_id === selectedCompletionTicketId,
+    );
+
+    if (selectedTicket?.ticket_type === "Assembling") {
+      try {
+        const res = await TicketServices.saveAssemblingBundleReceivedQty(
+          selectedCompletionTicketId,
+          {
+            is_final: Boolean(payload.is_final),
+            tally_voucher_no: payload.tally_voucher_no,
+            completion_skus: payload.completion_skus.map((s) => ({
+              sku_id: s.sku_id,
+              qty: s.qty,
+              received_qty: s.received_qty ?? 0,
+              product_tally_voucher_no: s.product_tally_voucher_no ?? null,
+            })),
+          },
+        );
+        const data = res;
+        toast.success(
+          data.message ||
+            (data.is_final
+              ? "Bundle received qty saved. Ticket Completed."
+              : "Bundle received qty saved. Ticket ready for next round."),
+        );
+
+        setStatusTickets((prev) =>
+          prev.map((t) =>
+            t.project_id === selectedCompletionTicketId
+              ? {
+                  ...t,
+                  is_locked: data.is_locked,
+                  status: data.status || (data.is_final ? "Completed" : t.status),
+                  completion_date:
+                    data.status === "Completed"
+                      ? new Date().toISOString()
+                      : t.completion_date,
+                  skus: t.skus.map((sku) => {
+                    const updated = (data.skus || []).find(
+                      (s: any) => s.sku_id === sku.sku_id,
+                    );
+                    return updated
+                      ? {
+                          ...sku,
+                          completion_qty: updated.completion_qty,
+                          sent_qty: updated.sent_qty,
+                          product_tally_voucher_no:
+                            updated.product_tally_voucher_no ||
+                            sku.product_tally_voucher_no,
+                          completion_history:
+                            updated.completion_history || sku.completion_history,
+                        }
+                      : sku;
+                  }),
+                }
+              : t,
+          ),
+        );
+        setCompletionDialogOpen(false);
+        return true;
+      } catch (error: any) {
+        const backendData = error?.response?.data || error?.body || null;
+        const inner = backendData?.data || backendData;
+        toast.error(inner?.message || "Failed to save received qty");
+        return false;
+      }
+    }
+
     try {
       const { is_final, completion_skus } = payload;
-      const selectedTicket = statusTickets.find(
-        (t) => t.project_id === selectedCompletionTicketId,
-      );
       const isLockEligible =
         [
           "Inventory",
@@ -817,9 +884,14 @@ export default function PreviewSubTicket({
       }
       setCompletionDialogOpen(false);
       return true;
-    } catch (error) {
+    } catch (error: any) {
       console.error("❌ Error saving completion SKUs:", error);
-      toast.error("Failed to save or print labels");
+      const errMsg =
+        error?.body?.data?.message ||
+        error?.body?.message ||
+        error?.message ||
+        "Failed to save or print labels";
+      toast.error(errMsg);
       return false;
     }
   };

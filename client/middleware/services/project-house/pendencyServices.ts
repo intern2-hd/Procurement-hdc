@@ -274,6 +274,30 @@ export class OrderSkuService {
     });
   }
 
+  public static syncTallyData(): CancelablePromise<{
+    message: string;
+    timestamp: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/api/tally/sync",
+      errors: {
+        500: "Internal Server Error during Tally sync",
+      },
+    });
+  }
+
+  public static getLastTallySyncTime(): CancelablePromise<{
+    last_sync_time: string | null;
+    tally_connector_sync_time: string | null;
+    tally_connector_sync_status: string | null;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/api/tally/last_sync_time",
+    });
+  }
+
   public static uploadPlaceholder(
     requestBody: Array<{
       extern_order_no: string;

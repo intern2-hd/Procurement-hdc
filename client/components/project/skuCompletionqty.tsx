@@ -66,6 +66,7 @@ interface SkuCompletionQtyEditorProps {
   initialIsFinal: boolean | null;
   onSave: (payload: {
     is_final: boolean;
+    tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
   }) => Promise<boolean> | void;
   onUnlock: (payload?: {
@@ -329,13 +330,16 @@ export default function SKUCompletionQtyEditor({
   const buildFinalSkuPayload = () => {
     return skuList.map((item) => {
       const received = receivedQtyMap[item.sku_id] || 0;
+      const vno =
+        (voucherMap[item.sku_id] || commonVoucher).trim() ||
+        item.product_tally_voucher_no ||
+        null;
 
       return {
         ...item,
         received_qty: received,
         qty: item.qty + received, // 🔥 THIS is the actual update
-        product_tally_voucher_no:
-          voucherMap[item.sku_id]?.trim() || item.product_tally_voucher_no || null,
+        product_tally_voucher_no: vno,
         // is_final: isFinalQty,
       };
     });
@@ -362,10 +366,18 @@ export default function SKUCompletionQtyEditor({
       }
     }
 
-    // ✅ Assembling → cumulative completion qty can never exceed the
-    // originally requested qty (materials issued per BOM; damage can leave
-    // you with less, never more).
+    // ✅ Assembling validations
     if (isAssemblingFlow) {
+      const hasAnyReceived = skuList.some(
+        (item) => (receivedQtyMap[item.sku_id] || 0) > 0,
+      );
+      if (!hasAnyReceived) {
+        setError(
+          "Enter a quantity greater than 0 for at least one SKU in 'This Round'.",
+        );
+        return;
+      }
+
       const overRequested = skuList.filter(
         (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
       );
@@ -375,6 +387,42 @@ export default function SKUCompletionQtyEditor({
             .map((item) => getSkuLabel(item.sku_id))
             .join(", ")}.`,
         );
+        return;
+      }
+
+      // Check voucher entered for items being assembled this round
+      const missingVoucherSkus: string[] = [];
+      skuList.forEach((item) => {
+        const rec = receivedQtyMap[item.sku_id] || 0;
+        const vno = (voucherMap[item.sku_id] || commonVoucher).trim();
+        if (rec > 0 && !vno) {
+          missingVoucherSkus.push(getSkuLabelOnly(item.sku_id));
+        }
+      });
+      if (missingVoucherSkus.length > 0) {
+        setError(
+          `Product Tally Voucher is required for: ${missingVoucherSkus.join(", ")}`,
+        );
+        return;
+      }
+    }
+
+    // ✅ Bulk-Ond validations: completion qty cannot exceed assigned qty
+    if (ticketType?.toLowerCase() === "bulk-ond") {
+      const overAssigned = skuList.filter(
+        (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
+      );
+      if (overAssigned.length > 0) {
+        const errorMsg = `Completion quantity cannot exceed assigned quantity for: ${overAssigned
+          .map(
+            (item) =>
+              `${getSkuLabel(item.sku_id)} (Total: ${getDisplayQty(
+                item,
+              )}, Max: ${item.assigned_qty ?? 0})`,
+          )
+          .join(", ")}.`;
+        setError(errorMsg);
+        toast.error(errorMsg);
         return;
       }
     }
@@ -405,11 +453,12 @@ export default function SKUCompletionQtyEditor({
     }
 
     const finalPayload = {
-      is_final: isFinalQty,
+      is_final: isFinalQty!,
+      tally_voucher_no: commonVoucher.trim() || undefined,
       completion_skus: buildFinalSkuPayload(),
     };
 
-    // ✅ Assembling → await the save (mails + lock), stays open on failure
+    // ✅ Assembling → await the save (mails + auto-unlock), stays open on failure
     // (e.g. missing bins), matching the review-step flow's success handling.
     if (isAssemblingFlow) {
       setIsSubmitting(true);
@@ -428,6 +477,25 @@ export default function SKUCompletionQtyEditor({
   };
 
   const handleFinalConfirm = async () => {
+    if (ticketType?.toLowerCase() === "bulk-ond") {
+      const overAssigned = skuList.filter(
+        (item) => getDisplayQty(item) > (item.assigned_qty ?? 0),
+      );
+      if (overAssigned.length > 0) {
+        const errorMsg = `Completion quantity cannot exceed assigned quantity for: ${overAssigned
+          .map(
+            (item) =>
+              `${getSkuLabel(item.sku_id)} (Total: ${getDisplayQty(
+                item,
+              )}, Max: ${item.assigned_qty ?? 0})`,
+          )
+          .join(", ")}.`;
+        setError(errorMsg);
+        toast.error(errorMsg);
+        return;
+      }
+    }
+
     setIsSubmitting(true);
     try {
       const finalPayload = {
@@ -834,17 +902,17 @@ export default function SKUCompletionQtyEditor({
                 </div>
               )}
 
-              {/* Common Voucher Toolbar for Assembling — Only shown when locked (in unlock mode) */}
-              {isAssemblingFlow && isLocked && (
+              {/* Common Voucher Toolbar for Assembling */}
+              {isAssemblingFlow && (
                 <div className="mb-4 p-2.5 rounded-xl bg-purple-50/70 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-sm">
                   <div className="flex items-center gap-2 flex-1">
                     <span className="text-xs font-semibold text-purple-900 dark:text-purple-300 whitespace-nowrap flex items-center gap-1">
                       <Tag className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                      Common Tally Voucher:
+                      Product Tally Voucher:
                     </span>
                     <Input
                       type="text"
-                      placeholder="e.g. PRD-2026-0012"
+                      placeholder="e.g. STC-0076"
                       value={commonVoucher}
                       onChange={(e) => setCommonVoucher(e.target.value)}
                       onKeyDown={(e) => {
@@ -885,7 +953,7 @@ export default function SKUCompletionQtyEditor({
                 )}
                 {isAssemblingFlow && (
                   <div className="col-span-3 text-center">
-                    {isLocked ? "Product Tally Voucher *" : "Voucher History"}
+                    Product Tally Voucher
                   </div>
                 )}
               </div>
@@ -996,23 +1064,53 @@ export default function SKUCompletionQtyEditor({
                                 : "0 pcs"}
                             </div>
                           ) : (
-                            <Input
-                              type="number"
-                              min={0}
-                              disabled={
-                                isLocked ||
-                                isSentStage ||
-                                (isAssemblingFlow && !canAddReceivedQty)
-                              }
-                              value={receivedQtyMap[item.sku_id] || 0}
-                              onChange={(e) =>
-                                setReceivedQtyMap((prev) => ({
-                                  ...prev,
-                                  [item.sku_id]: Number(e.target.value) || 0,
-                                }))
-                              }
-                              className="text-center font-semibold"
-                            />
+                            <div className="flex flex-col items-center w-full">
+                              <Input
+                                type="number"
+                                min={0}
+                                max={
+                                  ticketType?.toLowerCase() === "bulk-ond"
+                                    ? Math.max(0, (item.assigned_qty ?? 0) - (item.qty || 0))
+                                    : undefined
+                                }
+                                disabled={
+                                  isLocked ||
+                                  isSentStage ||
+                                  (isAssemblingFlow && !canAddReceivedQty)
+                                }
+                                value={receivedQtyMap[item.sku_id] || 0}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value) || 0;
+                                  if (ticketType?.toLowerCase() === "bulk-ond") {
+                                    const maxAllowed = Math.max(
+                                      0,
+                                      (item.assigned_qty ?? 0) - (item.qty || 0),
+                                    );
+                                    if (val > maxAllowed) {
+                                      toast.warning(
+                                        `Cannot exceed assigned quantity (${item.assigned_qty ?? 0}). Max additional is ${maxAllowed}.`,
+                                      );
+                                    }
+                                  }
+                                  setReceivedQtyMap((prev) => ({
+                                    ...prev,
+                                    [item.sku_id]: val,
+                                  }));
+                                }}
+                                className={cn(
+                                  "text-center font-semibold",
+                                  ticketType?.toLowerCase() === "bulk-ond" &&
+                                    getDisplayQty(item) > (item.assigned_qty ?? 0) &&
+                                    "border-red-500 bg-red-50 dark:bg-red-950/30 text-red-600 focus-visible:ring-red-500",
+                                )}
+                              />
+                              {ticketType?.toLowerCase() === "bulk-ond" &&
+                                getDisplayQty(item) > (item.assigned_qty ?? 0) && (
+                                  <span className="text-[10px] text-red-600 font-bold mt-1">
+                                    Exceeds {item.assigned_qty ?? 0}
+                                  </span>
+                                )}
+                            </div>
                           )}
                         </div>
                       )}
@@ -1055,26 +1153,45 @@ export default function SKUCompletionQtyEditor({
                         </div>
                       )}
 
-                      {/* Product Tally Voucher Column for Assembling: Smart Dynamic Modes */}
-                      {isAssemblingFlow && !isLocked && (
-                        /* Mode A: Adding Completion Qty — Show Voucher History / Previous Vouchers (Read-only) */
-                        <div className="col-span-3 flex flex-col items-center justify-center">
+                      {/* Product Tally Voucher Column for Assembling: Enter Voucher + View History */}
+                      {isAssemblingFlow && (
+                        <div className="col-span-3 flex flex-col gap-1">
+                          <Input
+                            type="text"
+                            placeholder={
+                              (receivedQtyMap[item.sku_id] || 0) > 0
+                                ? "Voucher No (Required) *"
+                                : "e.g. STC-0076"
+                            }
+                            value={voucherMap[item.sku_id] || ""}
+                            disabled={isLocked && !canUnlock}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setVoucherMap((prev) => ({
+                                ...prev,
+                                [item.sku_id]: val,
+                              }));
+                            }}
+                            className={cn(
+                              "text-center font-mono uppercase text-xs rounded-lg bg-white dark:bg-gray-950 border-gray-300 dark:border-gray-600 focus:ring-purple-500",
+                              (receivedQtyMap[item.sku_id] || 0) > 0 &&
+                                !(voucherMap[item.sku_id] || commonVoucher).trim() &&
+                                "border-purple-400 ring-1 ring-purple-300 dark:ring-purple-800",
+                            )}
+                          />
                           {(() => {
                             const { historyEntries, latestVoucher } = getVoucherHistory(item);
-                            if (!latestVoucher) {
-                              return (
-                                <span className="text-xs text-gray-400 dark:text-gray-500 italic">
-                                  —
-                                </span>
-                              );
-                            }
+                            if (!latestVoucher) return null;
                             return (
-                              <div className="flex flex-col items-center gap-1">
-                                <span className="inline-flex items-center gap-1 text-xs font-mono font-semibold px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-200 dark:border-purple-800 shadow-sm">
-                                  <Tag className="w-3 h-3 text-purple-600 dark:text-purple-400" />
-                                  {latestVoucher}
+                              <div className="flex items-center justify-center gap-1.5 mt-0.5">
+                                <span
+                                  className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800"
+                                  title={`Last used voucher: ${latestVoucher}`}
+                                >
+                                  <Tag className="w-2.5 h-2.5 text-purple-600 shrink-0" />
+                                  <span className="truncate max-w-[100px]">{latestVoucher}</span>
                                 </span>
-                                {historyEntries.length > 1 && (
+                                {historyEntries.length > 0 && (
                                   <HoverCard openDelay={150}>
                                     <HoverCardTrigger asChild>
                                       <button
@@ -1082,7 +1199,7 @@ export default function SKUCompletionQtyEditor({
                                         className="text-[10px] text-purple-600 dark:text-purple-400 hover:underline flex items-center gap-0.5 cursor-pointer font-medium"
                                       >
                                         <History className="w-2.5 h-2.5" />
-                                        {historyEntries.length} rounds
+                                        {historyEntries.length} round{historyEntries.length > 1 ? "s" : ""}
                                       </button>
                                     </HoverCardTrigger>
                                     <HoverCardContent
@@ -1113,45 +1230,6 @@ export default function SKUCompletionQtyEditor({
                                 )}
                               </div>
                             );
-                          })()}
-                        </div>
-                      )}
-
-                      {isAssemblingFlow && isLocked && (
-                        /* Mode B: Locked / Unlocking — Show Product Tally Voucher Input */
-                        <div className="col-span-3 flex flex-col gap-1">
-                          <Input
-                            type="text"
-                            placeholder={
-                              (item.sent_qty || 0) > 0
-                                ? "Voucher No (Required) *"
-                                : "Voucher No"
-                            }
-                            value={voucherMap[item.sku_id] || ""}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              setVoucherMap((prev) => ({
-                                ...prev,
-                                [item.sku_id]: val,
-                              }));
-                            }}
-                            className={cn(
-                              "text-center font-mono uppercase text-xs rounded-lg bg-white dark:bg-gray-950 border-gray-300 dark:border-gray-600 focus:ring-purple-500",
-                              (item.sent_qty || 0) > 0 &&
-                                !(voucherMap[item.sku_id] || commonVoucher).trim() &&
-                                "border-purple-400 ring-1 ring-purple-300 dark:ring-purple-800",
-                            )}
-                          />
-                          {(() => {
-                            const { latestVoucher } = getVoucherHistory(item);
-                            if (latestVoucher && (item.sent_qty || 0) > 0) {
-                              return (
-                                <span className="text-[10px] text-gray-500 dark:text-gray-400 text-center">
-                                  Prev: <span className="font-mono">{latestVoucher}</span>
-                                </span>
-                              );
-                            }
-                            return null;
                           })()}
                         </div>
                       )}

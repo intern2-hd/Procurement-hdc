@@ -24,6 +24,7 @@ from core.models.Worker.JobWorkPlan import (
     JobWorkPlan,
     JobWorkPlanItem,
 )
+from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
 from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
 from core.models.Worker.ManufacturingTicketLink import ManufacturingTicketLink
 from core.models.Worker.ProductionTask import ProductionTask
@@ -45,6 +46,7 @@ from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.payment import POAdvance, Payment
 from core.models.procurement.QC_Batch import QCBatch, QCBatchItem, QCWorkerStatus, QCWorkerSession, QCReview, QCReviewImage
+from core.models.procurement.porter import Porter, PorterReceipt
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 from core.models.warehouse.cycle_count import ProductBinStock, CycleCountBatch, CycleCountBatchItem
 
@@ -88,6 +90,17 @@ from core.models.product.BOMMaterial import BOMMaterial
 
 # new production Qc part added/
 from core.models.Worker.ProductionQc import ProductionQc, ProductionQcLine
+
+# Daily Worker Task Allocation Models
+from core.models.Project.DailyWorkerTask import (
+    WorkerWorkType,
+    DailyTask,
+    DailyTaskSku,
+    TaskWorkerGroup,
+    TaskGroupWorker,
+    TaskGroupSku,
+    DailyTaskActivityLog,
+)
 
 
 # ==============================================================================

@@ -899,95 +899,100 @@ def update_ticket_skus(user_id, user_role, ticket_id):
 
         # ---------------------------------------------------------------
         # 6. Stock availability check & email notification
+        #    Only runs for Bulk-Ond tickets — skip entirely otherwise.
         # ---------------------------------------------------------------
-        short_stock_items = []
-
-        for ts in updated_skus_list:
-            product = db.session.get(Product, ts.sku_id)
-            if not product:
-                continue
-
-            requested_qty = ts.qty or 0
-            sku_code = product.sku or str(product.id)
-            sku_name = product.name or sku_code
-
-            if product.is_bundle:
-                # Step 1: Check if requested > the bundle SKU's own available stock
-                bundle_available = product.available_stock or 0
-                extra_qty = requested_qty - bundle_available
-
-                if extra_qty > 0:
-                    # Step 2: For the extra qty only, check each BOM component
-                    bom_components = ProductBombing.get_by_product(product.id)
-                    for bom in bom_components:
-                        # bom.quantity = how many of this component per 1 bundle unit
-                        component_required = (bom.quantity or 0) * extra_qty
-
-                        component_product = (
-                            db.session.query(Product)
-                            .filter(Product.sku == bom.sku)
-                            .first()
-                        )
-                        component_available = (
-                            component_product.available_stock or 0
-                            if component_product
-                            else 0
-                        )
-
-                        if component_required > component_available:
-                            short_stock_items.append(
-                                {
-                                    "sku_code": sku_code,
-                                    "sku_name": sku_name,
-                                    "is_bundle": True,
-                                    "component": bom.sku,
-                                    # deficit = how much more is needed beyond what's available
-                                    "required_qty": component_required - component_available,
-                                }
-                            )
-            else:
-                # Non-bundle: check SKU's own available_stock
-                available_qty = product.available_stock or 0
-                if requested_qty > available_qty:
-                    short_stock_items.append(
-                        {
-                            "sku_code": sku_code,
-                            "sku_name": sku_name,
-                            "is_bundle": False,
-                            "component": None,
-                            # deficit = how much more is needed beyond what's available
-                            "required_qty": requested_qty - available_qty,
-                        }
-                    )
-
-        # Activity log – record stock shortage info + email dispatch
-        if short_stock_items:
-            shortage_summary = ", ".join(
-                f"{item['sku_code']}"
-                + (f" (component: {item['component']})" if item.get('component') else "")
-                + f" needs {item['required_qty']}"
-                for item in short_stock_items
-            )
-            ticket.add_log(
-                f"Stock shortage email sent to bhavin.solanki@hairdramacompany.com — "
-                f"{len(short_stock_items)} SKU(s) below required qty: {shortage_summary}",
-                updater_email,
-            )
-            db.session.commit()
-
-            # Fire async email only when shortages exist
-            send_warehouse_ticket_sku_email(
-                ticket_id=ticket.project_id,
-                ticket_name=ticket.project_name,
-                deadline=ticket.deadline_date,
-                short_stock_items=short_stock_items,
-            )
+        if ticket.ticket_type != "Bulk-Ond":
+            # Not a Bulk-Ond ticket — no stock check or email needed
+            pass
         else:
-            ticket.add_log(
-                "Stock check passed — all SKUs have sufficient stock. No shortage email sent.",
-                updater_email,
-            )
-            db.session.commit()
+            short_stock_items = []
+
+            for ts in updated_skus_list:
+                product = db.session.get(Product, ts.sku_id)
+                if not product:
+                    continue
+
+                requested_qty = ts.qty or 0
+                sku_code = product.sku or str(product.id)
+                sku_name = product.name or sku_code
+
+                if product.is_bundle:
+                    # Step 1: Check if requested > the bundle SKU's own available stock
+                    bundle_available = product.available_stock or 0
+                    extra_qty = requested_qty - bundle_available
+
+                    if extra_qty > 0:
+                        # Step 2: For the extra qty only, check each BOM component
+                        bom_components = ProductBombing.get_by_product(product.id)
+                        for bom in bom_components:
+                            # bom.quantity = how many of this component per 1 bundle unit
+                            component_required = (bom.quantity or 0) * extra_qty
+
+                            component_product = (
+                                db.session.query(Product)
+                                .filter(Product.sku == bom.sku)
+                                .first()
+                            )
+                            component_available = (
+                                component_product.available_stock or 0
+                                if component_product
+                                else 0
+                            )
+
+                            if component_required > component_available:
+                                short_stock_items.append(
+                                    {
+                                        "sku_code": sku_code,
+                                        "sku_name": sku_name,
+                                        "is_bundle": True,
+                                        "component": bom.sku,
+                                        # deficit = how much more is needed beyond what's available
+                                        "required_qty": component_required - component_available,
+                                    }
+                                )
+                else:
+                    # Non-bundle: check SKU's own available_stock
+                    available_qty = product.available_stock or 0
+                    if requested_qty > available_qty:
+                        short_stock_items.append(
+                            {
+                                "sku_code": sku_code,
+                                "sku_name": sku_name,
+                                "is_bundle": False,
+                                "component": None,
+                                # deficit = how much more is needed beyond what's available
+                                "required_qty": requested_qty - available_qty,
+                            }
+                        )
+
+            # Activity log + email dispatch
+            if short_stock_items:
+                shortage_summary = ", ".join(
+                    f"{item['sku_code']}"
+                    + (f" (component: {item['component']})" if item.get('component') else "")
+                    + f" needs {item['required_qty']}"
+                    for item in short_stock_items
+                )
+                ticket.add_log(
+                    f"Stock shortage email sent to bhavin.solanki@hairdramacompany.com — "
+                    f"{len(short_stock_items)} SKU(s) below required qty: {shortage_summary}",
+                    updater_email,
+                )
+                db.session.commit()
+
+                # Fire async email only when shortages exist
+                send_warehouse_ticket_sku_email(
+                    ticket_id=ticket.project_id,
+                    ticket_name=ticket.project_name,
+                    deadline=ticket.deadline_date,
+                    short_stock_items=short_stock_items,
+                )
+            else:
+                ticket.add_log(
+                    "Stock check passed — all SKUs have sufficient stock. No shortage email sent.",
+                    updater_email,
+                )
+                db.session.commit()
 
         return APIResponse.respond(
             {
@@ -2126,6 +2131,37 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
         )
         updater_email = get_user_email_by_id(user_id)
 
+        # Validation for Bulk-Ond: completion qty cannot exceed required (assigned) qty
+        is_bulk_ond = (
+            ticket.ticket_type
+            and str(ticket.ticket_type).strip().lower() == "bulk-ond"
+        )
+        if is_bulk_ond:
+            for item in completion_data:
+                s_id = item.get("sku_id")
+                req_qty = item.get("qty")
+                if s_id and s_id in existing_sku_map and req_qty is not None:
+                    target_sku = existing_sku_map[s_id]
+                    assigned = target_sku.qty or 0
+                    if int(req_qty) > assigned:
+                        prod = db.session.get(Product, s_id)
+                        sku_label = prod.sku if prod else f"SKU#{s_id}"
+                        return APIResponse.respond(
+                            {
+                                "message": f"Completion quantity ({int(req_qty)}) cannot exceed required quantity ({assigned}) for {sku_label}."
+                            },
+                            400,
+                        )
+                    if int(req_qty) < 0:
+                        prod = db.session.get(Product, s_id)
+                        sku_label = prod.sku if prod else f"SKU#{s_id}"
+                        return APIResponse.respond(
+                            {
+                                "message": f"Completion quantity cannot be negative for {sku_label}."
+                            },
+                            400,
+                        )
+
         # 2. Iterate through input data and update records
         # Track per-SKU changes for the activity log
         sku_log_entries = []
@@ -2164,33 +2200,6 @@ def update_ticket_completion_skus(user_id, user_role, ticket_id):
                     # Force SQLALchemy to detect the change on mutable types (JSON)
                     ticket_sku_item.completion_history = list(history)
                     flag_modified(ticket_sku_item, "completion_history")
-
-                    # Track for activity log
-                    sku_product = db.session.get(Product, sku_id)
-                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
-                    delta = new_qty - old_qty
-                    sign = "+" if delta >= 0 else ""
-                    sku_log_entries.append(
-                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
-                    )
-
-                    # Track for activity log
-                    sku_product = db.session.get(Product, sku_id)
-                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
-                    delta = new_qty - old_qty
-                    sign = "+" if delta >= 0 else ""
-                    sku_log_entries.append(
-                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
-                    )
-
-                    # Track for activity log
-                    sku_product = db.session.get(Product, sku_id)
-                    sku_code = sku_product.sku if sku_product else f"SKU#{sku_id}"
-                    delta = new_qty - old_qty
-                    sign = "+" if delta >= 0 else ""
-                    sku_log_entries.append(
-                        f"{sku_code}: {old_qty} → {new_qty} ({sign}{delta})"
-                    )
 
                     # Track for activity log
                     sku_product = db.session.get(Product, sku_id)
@@ -4589,6 +4598,13 @@ def cron_completion_progress_summary():
     Secured with @api_key_required (X-API-KEY header).
     """
     try:
+        req_json = request.get_json(silent=True) or {}
+        target_date_str = (
+            request.args.get("date")
+            or req_json.get("date")
+            or helpers.get_today_date()
+        )
+
         # Fetch active Bulk-Ond tickets only (not Completed / Cancelled)
         active_tickets = (
             db.session.query(Ticket)
@@ -4606,9 +4622,14 @@ def cron_completion_progress_summary():
 
             sku_progress = []
             for ts in sku_rows:
-                history = ts.completion_history
-                if not history or not isinstance(history, list):
+                # Only send SKUs which have completion quantity added (> 0)
+                actual_comp = ts.completion_qty or 0
+                if actual_comp <= 0:
                     continue
+
+                history = ts.completion_history or []
+                if not isinstance(history, list):
+                    history = []
 
                 # Build per-day delta map: date_str → total delta added that day
                 daily_map = {}
@@ -4627,7 +4648,6 @@ def cron_completion_progress_summary():
                     daily_map[day_str] = daily_map.get(day_str, 0) + delta
 
                 # Reconcile if ts.completion_qty is greater than sum of deltas
-                actual_comp = ts.completion_qty or 0
                 history_sum = sum(daily_map.values())
                 if actual_comp > history_sum:
                     unaccounted = actual_comp - history_sum
@@ -4644,11 +4664,19 @@ def cron_completion_progress_summary():
                 product = db.session.get(Product, ts.sku_id)
                 sku_code = product.sku if product else f"SKU#{ts.sku_id}"
 
+                today_iso = target_date_str
+                today_delta = daily_map.get(today_iso, 0)
+
+                # Filter: ONLY send SKUs that had completion quantity added on target date (> 0)
+                # If no completion quantity was added (0 today), do NOT include this SKU
+                if today_delta <= 0:
+                    continue
+
                 sku_progress.append(
                     {
                         "sku": sku_code,
                         "assigned_qty": ts.qty or 0,
-                        "completion_qty": ts.completion_qty or 0,
+                        "completion_qty": actual_comp,
                         "daily_breakdown": daily_map,  # {date: delta}
                     }
                 )
@@ -4683,7 +4711,7 @@ def cron_completion_progress_summary():
             )
 
         if not tickets_with_progress:
-            return {"message": "No active tickets with completion history found."}, 200
+            return {"message": f"No active tickets with completion progress added on {target_date_str}. Skipping email and WhatsApp."}, 200
 
         # Send the summary email
         recipients = [
@@ -4706,6 +4734,7 @@ def cron_completion_progress_summary():
             recipients=recipients,
             cc_recipients=cc_recipients,
             tickets_data=tickets_with_progress,
+            report_date=target_date_str,
         )
 
         # ── OpenWA: Send email screenshot to WhatsApp group ──
@@ -4718,6 +4747,7 @@ def cron_completion_progress_summary():
                     screenshot_info = helpers.save_ticket_completion_summary_screenshot(
                         tickets_data=tickets_with_progress,
                         url_root=_url_root,
+                        report_date=target_date_str,
                     )
                     image_url = (
                         screenshot_info.get("public_url")
@@ -4733,7 +4763,7 @@ def cron_completion_progress_summary():
                         send_image_to_whatsapp(
                             image_url=image_url,
                             caption=caption,
-                            targets=["120363428680333033@g.us", "120363427026141578@g.us"],
+                            targets=["120363428680333033@g.us"],
                         )
                     else:
                         print(f"[OpenWA] Screenshot generated no image_url: {screenshot_info}")
@@ -4746,6 +4776,275 @@ def cron_completion_progress_summary():
         return {
             "message": "Completion progress summary email and WhatsApp triggered.",
             "tickets_included": len(tickets_with_progress),
+        }, 200
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  1-CLICK WHATSAPP SNAPSHOT: Send Planning Matrix Snapshot from UI
+# ─────────────────────────────────────────────────────────────────────────────
+
+@ticket_resources.route("/whatsapp/send-matrix-snapshot", methods=["POST"], strict_slashes=False)
+@check_jwt
+def send_matrix_snapshot_whatsapp(user_id, user_role):
+    """
+    Receives a high-resolution base64 JPEG image captured directly from the
+    Warehouse SKU Planning Matrix modal in the frontend, saves it temporarily,
+    and dispatches it directly to the WhatsApp group via OpenWA.
+    """
+    try:
+        import base64
+        import uuid
+        import io
+        from PIL import Image
+
+        data = request.get_json() or {}
+        image_base64 = data.get("image_base64")
+        caption = data.get("caption") or (
+            f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+            "Thank you,\nThe Hair Drama Company"
+        )
+        targets = data.get("targets") or ["120363428680333033@g.us"]
+
+        if not image_base64:
+            return APIResponse.respond({"message": "image_base64 is required."}, 400)
+
+        # Strip data URL prefix if present
+        if "," in image_base64:
+            image_base64 = image_base64.split(",", 1)[1]
+
+        raw_bytes = base64.b64decode(image_base64)
+        token = uuid.uuid4().hex
+
+        upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "upload")
+        os.makedirs(upload_dir, exist_ok=True)
+
+        jpeg_filename = f"matrix_snapshot_{token}.jpeg"
+        jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
+
+        # Save and compress image
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            rgb_img = img.convert("RGB")
+            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+
+        # Build public URL for OpenWA
+        _url_root = request.url_root
+        base_url = (_url_root or "").rstrip("/")
+        if "ngrok" in base_url:
+            pass
+        elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
+            base_url = "https://ahoy-magnify-caddy.ngrok-free.dev"
+        elif base_url.startswith("http://"):
+            base_url = "https://" + base_url[len("http://"):]
+        public_url = f"{base_url}/upload/{jpeg_filename}"
+
+        # Delete after 300 seconds
+        helpers.delete_file_later(jpeg_path, delay=300)
+
+        # Send image to WhatsApp via OpenWA
+        from core.libs.openwa import send_image_to_whatsapp
+        openwa_sent = send_image_to_whatsapp(
+            image_url=public_url,
+            caption=caption,
+            targets=targets,
+        )
+
+        return APIResponse.respond(
+            {
+                "success": True,
+                "message": "Planning Matrix snapshot sent to WhatsApp group!"
+                if openwa_sent
+                else "Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).",
+                "image_url": public_url,
+                "openwa_success": openwa_sent,
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  CRON: Automated Daily Planning Matrix Snapshot to WhatsApp (No Email)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@ticket_resources.route("/cron/planning-matrix-whatsapp", methods=["POST"], strict_slashes=False)
+@api_key_required
+def cron_planning_matrix_whatsapp():
+    """
+    Cron endpoint — builds the Warehouse SKU Planning Matrix data and sends
+    a high-resolution snapshot directly to WhatsApp group via OpenWA without email.
+    """
+    try:
+        from core.libs.openwa import send_image_to_whatsapp
+
+        # Fetch active Bulk-Ond tickets
+        active_tickets = (
+            db.session.query(Ticket)
+            .filter(
+                Ticket.ticket_type == "Bulk-Ond",
+                Ticket.status.in_(["Accepted", "Raised"]),
+            )
+            .all()
+        )
+
+        if not active_tickets:
+            return {"message": "No active Bulk-Ond tickets found."}, 200
+
+        # Build pivot: sku_id -> deadline -> {qty, completion_qty, ticket_ids}
+        pivot = {}
+        deadline_set = set()
+        sku_completion = {}
+
+        for ticket in active_tickets:
+            eff_deadline = (
+                ticket.revised_deadline.strftime("%Y-%m-%d")
+                if ticket.revised_deadline
+                else (
+                    ticket.deadline_date.strftime("%Y-%m-%d")
+                    if ticket.deadline_date
+                    else "No Deadline"
+                )
+            )
+            deadline_set.add(eff_deadline)
+
+            for sku in ticket.skus:
+                if sku.sku_id not in pivot:
+                    pivot[sku.sku_id] = {}
+                if eff_deadline not in pivot[sku.sku_id]:
+                    pivot[sku.sku_id][eff_deadline] = {
+                        "qty": 0,
+                        "completion_qty": 0,
+                        "ticket_ids": [],
+                    }
+                pivot[sku.sku_id][eff_deadline]["qty"] += sku.qty or 0
+                pivot[sku.sku_id][eff_deadline]["completion_qty"] += sku.completion_qty or 0
+                if ticket.project_id not in pivot[sku.sku_id][eff_deadline]["ticket_ids"]:
+                    pivot[sku.sku_id][eff_deadline]["ticket_ids"].append(ticket.project_id)
+
+                if sku.sku_id not in sku_completion:
+                    sku_completion[sku.sku_id] = {"planned": 0, "completed": 0}
+                sku_completion[sku.sku_id]["planned"] += sku.qty or 0
+                sku_completion[sku.sku_id]["completed"] += sku.completion_qty or 0
+
+        # Sort deadlines chronologically
+        sorted_deadlines = sorted(
+            list(deadline_set),
+            key=lambda d: ("9999-99-99" if d == "No Deadline" else d),
+        )
+
+        # Build rows
+        sku_rows = []
+        for sku_id, dates_map in pivot.items():
+            prod = db.session.get(Product, sku_id)
+            sku_code = prod.sku if prod else f"SKU#{sku_id}"
+            prod_name = prod.name if prod else ""
+            uom = prod.unit_of_measure if (prod and hasattr(prod, "unit_of_measure")) else "PCS"
+
+            planned_total = sku_completion[sku_id]["planned"]
+            completed_total = sku_completion[sku_id]["completed"]
+            pct = min(100, int((completed_total / planned_total) * 100)) if planned_total else 0
+
+            sku_rows.append(
+                {
+                    "sku_id": sku_id,
+                    "sku_code": sku_code,
+                    "product_name": prod_name,
+                    "uom": uom,
+                    "planned_total": planned_total,
+                    "completed_total": completed_total,
+                    "pct": pct,
+                    "dates": dates_map,
+                }
+            )
+
+        # Sort Pareto by planned_total DESC
+        sku_rows.sort(key=lambda x: x["planned_total"], reverse=True)
+
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        IST = _tz(_td(hours=5, minutes=30))
+        today_date = _dt.now(IST).date()
+        today_str = today_date.strftime("%Y-%m-%d")
+
+        grand_total = sum(s["planned_total"] for s in sku_rows)
+        grand_completed = sum(s["completed_total"] for s in sku_rows)
+
+        overdue_qty = sum(
+            dates_map.get(d, {}).get("qty", 0)
+            for dates_map in pivot.values()
+            for d in dates_map
+            if d != "No Deadline" and _dt.strptime(d, "%Y-%m-%d").date() < today_date
+        )
+        today_qty = sum(
+            dates_map.get(today_str, {}).get("qty", 0)
+            for dates_map in pivot.values()
+        )
+        upcoming_qty = sum(
+            dates_map.get(d, {}).get("qty", 0)
+            for dates_map in pivot.values()
+            for d in dates_map
+            if d != "No Deadline" and _dt.strptime(d, "%Y-%m-%d").date() > today_date
+        )
+
+        matrix_data = {
+            "grand_total": grand_total,
+            "grand_completed": grand_completed,
+            "overdue_qty": overdue_qty,
+            "today_qty": today_qty,
+            "upcoming_qty": upcoming_qty,
+            "sku_count": len(sku_rows),
+            "ticket_count": len(active_tickets),
+            "deadlines": sorted_deadlines,
+            "sku_rows": sku_rows,
+        }
+
+        _app = current_app._get_current_object()
+        _url_root = request.url_root
+
+        def _send_matrix_cron_bg():
+            with _app.app_context():
+                try:
+                    screenshot_info = helpers.save_planning_matrix_screenshot(
+                        matrix_data=matrix_data,
+                        url_root=_url_root,
+                    )
+                    image_url = (
+                        screenshot_info.get("public_url")
+                        if isinstance(screenshot_info, dict)
+                        else None
+                    )
+                    if image_url:
+                        today_disp = today_date.strftime("%d %b %Y")
+                        grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
+                        caption = (
+                            f"@all 📊 *Warehouse SKU Planning Matrix Daily Report* ({today_disp})\n\n"
+                            f"📦 Total Demand: {grand_total:,} pcs ({len(sku_rows)} SKUs · {len(active_tickets)} tickets)\n"
+                            f"⚡ Overdue: {overdue_qty:,} pcs\n"
+                            f"⏰ Today: {today_qty:,} pcs\n"
+                            f"📅 Upcoming: {upcoming_qty:,} pcs\n"
+                            f"✅ Completed: {grand_completed:,} pcs ({grand_pct}%)\n\n"
+                            "Thank you,\nThe Hair Drama Company"
+                        )
+                        send_image_to_whatsapp(
+                            image_url=image_url,
+                            caption=caption,
+                            targets=["120363428680333033@g.us"],
+                        )
+                    else:
+                        print(f"[OpenWA] Planning matrix screenshot returned no image_url: {screenshot_info}")
+                except Exception as img_err:
+                    print(f"[OpenWA] Error sending Planning Matrix WhatsApp: {img_err}")
+                    logging.error(f"Error sending Planning Matrix WhatsApp: {img_err}")
+
+        threading.Thread(target=_send_matrix_cron_bg, daemon=False).start()
+
+        return {
+            "message": "Planning matrix WhatsApp snapshot triggered successfully.",
+            "skus_included": len(sku_rows),
+            "tickets_included": len(active_tickets),
         }, 200
 
     except Exception as e:

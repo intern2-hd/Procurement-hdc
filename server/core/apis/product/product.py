@@ -104,7 +104,16 @@ def create(user_id, user_role):
         category = productCategory.get_by_id(category_id)
 
         if main_type and category:
-            seq_record = CategorySequence.get_sequence(category_id, main_type_id)
+            # For packaging, all main types share the same sequence (Commercial)
+            seq_main_type_id = main_type_id
+            if category.type == TypeEnum.packaging:
+                commercial_type = MainProductType.query.filter(
+                    db.func.lower(MainProductType.name) == "commercial"
+                ).first()
+                if commercial_type:
+                    seq_main_type_id = commercial_type.id
+
+            seq_record = CategorySequence.get_sequence(category_id, seq_main_type_id)
 
             if not sku:
                 # Generate new SKU if none provided
@@ -115,7 +124,13 @@ def create(user_id, user_role):
                 cat_code = category.three_letter_code or (
                     category.code[:3].upper() if category.code else "XXX"
                 )
-                sku = f"{prefix}{cat_code}-{next_seq:04d}"
+
+                if category.type == TypeEnum.packaging:
+                    prefix = "P"
+                    sku = f"{prefix}{cat_code}{next_seq:04d}"
+                else:
+                    sku = f"{prefix}{cat_code}-{next_seq:04d}"
+
                 payload["sku"] = sku
             else:
                 # If SKU is provided, check if we need to advance the sequence
@@ -813,7 +828,7 @@ def get(user_id, user_role):
 @product_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 6, 7, 9])
-@cache.cached(timeout=1800, key_prefix="all_products_v2", query_string=True)
+@cache.cached(timeout=1800, key_prefix="all_products_v3", query_string=True)
 def list_all_products(user_id, user_role):
 
     try:
@@ -2095,6 +2110,14 @@ def export_vinculum_pending(user_id, user_role):
             stage_before, _ = get_pending_stage_info(p)
             products_with_stage.append((p.id, stage_before))
             p.created_in_vinculum = True
+
+        try:
+            from core.libs.approval_tracking import track_product_approval_events
+
+            for p in products:
+                track_product_approval_events(p, user_id)
+        except Exception as track_err:
+            print(f"Tracking error during vinculum export: {str(track_err)}")
 
         db.session.commit()
         cache.clear()

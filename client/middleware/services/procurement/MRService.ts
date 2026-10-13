@@ -90,6 +90,18 @@ export class MRService {
       amount: number;
       amount_month: string;
     }[];
+    delivery_timeline?: {
+      delivery_label?: string;
+      sku?: string;
+      delivery_date: string;
+      quantity: number;
+    }[];
+    logistic_details?: {
+      logistic_cost_bearer?: string;
+      logistic_vendor_percentage?: number;
+      logistic_company_percentage?: number;
+      logistic_mode_of_transport?: string;
+    };
     total_amount: number;
     type: string;
     department: string;
@@ -128,8 +140,6 @@ export class MRService {
     id: number,
     body: {
       po_number: string;
-      jobwork_out_order_no?: string;
-      material_out_challan_no?: string;
     },
   ): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {

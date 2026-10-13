@@ -174,6 +174,37 @@ export class GateEntryPointService {
       url: `/procurement/gate-entry/update-status/${id}`,
       body: body,
       errors: {
+        409: "Duplicate bill number detected for this vendor",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static checkDuplicateBill(
+    vendorName: string,
+    billNo: string,
+    excludeId?: number,
+  ): CancelablePromise<{
+    is_duplicate: boolean;
+    message?: string;
+    duplicate_gate_entry?: {
+      id: number;
+      gate_entry_no: string;
+      bill_no: string;
+      vendor_name: string;
+      status: string;
+      po_number: string;
+    };
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/check-duplicate-bill`,
+      query: {
+        vendor_name: vendorName,
+        bill_no: billNo,
+        exclude_id: excludeId,
+      },
+      errors: {
         500: "Internal Server Error",
       },
     });
@@ -265,10 +296,11 @@ export class GateEntryPointService {
       },
     });
   }
-  public static getPoSkusForQc(poNumber: string): CancelablePromise<any> {
+  public static getPoSkusForQc(poNumber: string, gateEntryId?: number): CancelablePromise<any> {
+    const query = gateEntryId ? `?gate_entry_id=${gateEntryId}` : "";
     return __request(OpenAPI, {
       method: "GET",
-      url: `/procurement/gate-entry/qc/get-po-skus/${poNumber}`,
+      url: `/procurement/gate-entry/qc/get-po-skus/${poNumber}${query}`,
       errors: {
         404: "PO not found",
         500: "Internal Server Error",

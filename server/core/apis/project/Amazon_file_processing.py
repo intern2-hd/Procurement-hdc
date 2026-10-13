@@ -171,6 +171,65 @@ def upload_amazon_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+def serialize_amazon_file(file_record, ticket=None):
+    if not ticket:
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(file_record.ticket_id)
+
+    items = AmazonFBAFileItem.query.filter_by(file_id=file_record.id).all()
+
+    return {
+        "file_id": file_record.id,
+        "ticket_id": file_record.ticket_id,
+        "ticket_status": ticket.status if ticket else None,
+        "file_url": get_sas_url(file_record.file_path),
+        "original_filename": file_record.original_filename,
+        "fba_shipment_id": file_record.fba_shipment_id,
+        "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
+        "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
+        "generated_excel_filename": file_record.generated_excel_filename,
+        "generated_excel_url": get_sas_url(file_record.generated_excel_url),
+        "fba_box_pdf_filename": file_record.fba_box_pdf_filename,
+        "fba_box_pdf_url": get_sas_url(file_record.fba_box_pdf_url),
+        "fba_label_pdf_filename": file_record.fba_label_pdf_filename,
+        "fba_label_pdf_url": get_sas_url(file_record.fba_label_pdf_url),
+        "uploaded_at": file_record.uploaded_at.isoformat() if hasattr(file_record.uploaded_at, "isoformat") else str(file_record.uploaded_at) if file_record.uploaded_at else None,
+        "uploaded_by": file_record.uploaded_by,
+        "total_skus": file_record.total_skus,
+        "total_units": file_record.total_units,
+        "is_dispatch_approved": file_record.is_dispatch_approved,
+        "approved_at": file_record.approved_at.isoformat() if hasattr(file_record.approved_at, "isoformat") else str(file_record.approved_at) if file_record.approved_at else None,
+        "approval_remarks": file_record.approval_remarks,
+        "is_courier_charge_available": file_record.is_courier_charge_available,
+        "courier_charges": file_record.courier_charges,
+        "security_otp": file_record.security_otp,
+        "remaining_qty_remark": file_record.remaining_qty_remark,
+        "ticket_deadline": (
+            ticket.deadline_date.isoformat()
+            if ticket and ticket.deadline_date
+            else None
+        ),
+        "items": [
+            {
+                "id": i.id,
+                "external_order_number": i.external_order_number,
+                "sku": i.sku,
+                "product_description": i.product_description,
+                "fnsku": i.fnsku,
+                "asin": i.asin,
+                "sku_id": i.sku_id,
+                "shipped_qty": i.shipped_qty,
+                "cogs": i.cogs,
+                "unit_cost": i.unit_cost,
+                "net_amount": i.net_amount,
+                "item_status": i.item_status,
+                "barcode": i.barcode,
+            }
+            for i in items
+        ],
+    }
+
+
 @Amazon_file_processing_resources.route(
     "/get/<int:ticket_id>", methods=["GET"], strict_slashes=False
 )
@@ -179,64 +238,49 @@ def upload_amazon_file(user_id, user_role, ticket_id):
 def get_amazon_file(user_id, user_role, ticket_id):
 
     try:
-        file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+        file_id = request.args.get("file_id")
+        if file_id:
+            file_record = AmazonFBAFile.query.filter_by(id=file_id, ticket_id=ticket_id).first()
+        else:
+            file_record = AmazonFBAFile.query.filter_by(ticket_id=ticket_id).first()
+
         from core.models.Project.Ticket import Ticket
         ticket = Ticket.query.get(ticket_id)
 
         if not file_record:
             return APIResponse.respond({"message": "No Amazon FBA file found"}, 404)
 
-        items = AmazonFBAFileItem.query.filter_by(file_id=file_record.id).all()
+        return APIResponse.respond(serialize_amazon_file(file_record, ticket), 200)
 
-        response_data = {
-            "file_id": file_record.id,
-            "file_url": get_sas_url(file_record.file_path),
-            "original_filename": file_record.original_filename,
-            "fba_shipment_id": file_record.fba_shipment_id,
-            "uploaded_pdf_filename": file_record.uploaded_pdf_filename,
-            "uploaded_pdf_url": get_sas_url(file_record.uploaded_pdf_url),
-            "generated_excel_filename": file_record.generated_excel_filename,
-            "generated_excel_url": get_sas_url(file_record.generated_excel_url),
-            "fba_box_pdf_filename": file_record.fba_box_pdf_filename,
-            "fba_box_pdf_url": get_sas_url(file_record.fba_box_pdf_url),
-            "fba_label_pdf_filename": file_record.fba_label_pdf_filename,
-            "fba_label_pdf_url": get_sas_url(file_record.fba_label_pdf_url),
-            "uploaded_at": file_record.uploaded_at,
-            "uploaded_by": file_record.uploaded_by,
-            "total_skus": file_record.total_skus,
-            "total_units": file_record.total_units,
-            "is_dispatch_approved": file_record.is_dispatch_approved,
-            "approved_at": file_record.approved_at,
-            "approval_remarks": file_record.approval_remarks,
-            "is_courier_charge_available": file_record.is_courier_charge_available,
-            "courier_charges": file_record.courier_charges,
-            "security_otp": file_record.security_otp,
-            "remaining_qty_remark": file_record.remaining_qty_remark,
-            "ticket_deadline": (
-                ticket.deadline_date.isoformat()
-                if ticket and ticket.deadline_date
-                else None
-            ),
-            "items": [
-                {
-                    "id": i.id,
-                    "external_order_number": i.external_order_number,
-                    "sku": i.sku,
-                    "product_description": i.product_description,
-                    "fnsku": i.fnsku,
-                    "asin": i.asin,
-                    "sku_id": i.sku_id,
-                    "shipped_qty": i.shipped_qty,
-                    "cogs": i.cogs,
-                    "unit_cost": i.unit_cost,
-                    "net_amount": i.net_amount,
-                    "item_status": i.item_status,
-                    "barcode": i.barcode,
-                    "product_description": i.product_description,
-                }
-                for i in items
-            ],
-        }
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=False,
+            error=e,
+            message="Unable to fetch Amazon FBA file details",
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/get-all/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_all_amazon_files(user_id, user_role, ticket_id):
+
+    try:
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
+        file_records = (
+            AmazonFBAFile.query.filter_by(ticket_id=ticket_id)
+            .order_by(AmazonFBAFile.id.asc())
+            .all()
+        )
+
+        response_data = [
+            serialize_amazon_file(f, ticket)
+            for f in file_records
+        ]
 
         return APIResponse.respond(response_data, 200)
 
@@ -244,7 +288,37 @@ def get_amazon_file(user_id, user_role, ticket_id):
         return HDCoError.server_error(
             rollback_db=False,
             error=e,
-            message="Unable to fetch Amazon FBA file details",
+            message="Unable to fetch all Amazon FBA files",
+        )
+
+
+@Amazon_file_processing_resources.route(
+    "/delete/<int:file_id>", methods=["DELETE"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def delete_amazon_file(user_id, user_role, file_id):
+
+    try:
+        file_record = AmazonFBAFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "File not found"}, 404)
+
+        if file_record.is_dispatch_approved:
+            return APIResponse.respond(
+                {"message": "Cannot delete an approved PO / shipment."}, 400
+            )
+
+        db.session.delete(file_record)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Amazon FBA file/PO deleted successfully"}, 200
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(
+            rollback_db=True, error=e, message="Failed to delete Amazon FBA file"
         )
 
 
@@ -289,15 +363,37 @@ def upload_amazon_pdf(user_id, user_role, file_id):
 
         extracted = extract_amazon_pdf_fields(temp_path)
 
+        from core.models.Project.States import State
+        state_code = None
+        ship_state_name = None
+        if ticket.shipped_to_state_id:
+            st = State.query.get(ticket.shipped_to_state_id)
+            if st and st.amazon_customer_code:
+                state_code = st.amazon_customer_code
+                ship_state_name = st.state_name
+
+        if not state_code and extracted.get("ship_state"):
+            st = State.query.filter(State.state_name.ilike(f"%{extracted.get('ship_state').strip()}%")).first()
+            if st and st.amazon_customer_code:
+                state_code = st.amazon_customer_code
+                ship_state_name = st.state_name
+
+        if not state_code and ticket.shipped_to_city:
+            st = State.query.filter(State.amazon_fba_city.ilike(f"%{ticket.shipped_to_city.strip()}%")).first()
+            if st and st.amazon_customer_code:
+                state_code = st.amazon_customer_code
+
         items = AmazonFBAFileItem.query.filter_by(file_id=file_id).all()
 
         for item in items:
             item.ship_address = extracted.get("address_raw")
             item.ship_pincode = extracted.get("ship_pincode")
-            item.ship_state = extracted.get("ship_state")
+            item.ship_state = ship_state_name or extracted.get("ship_state")
             item.ship_city = ticket.shipped_to_city
             item.gst_no = extracted.get("gst_no")
             item.net_amount = extracted.get("net_amount")
+            if state_code:
+                item.amzon_customer_code = state_code
 
         # -------------------------------------------------
         # Upload to OneDrive
@@ -374,7 +470,7 @@ def generate_amazon_excel(user_id, user_role, file_id):
         # 3. Excel creation
         wb = Workbook()
         ws = wb.active
-        ws.title = "Amazon Orders"
+        ws.title = "Order Data"
 
         columns = [
             "External Order Number",
@@ -436,90 +532,142 @@ def generate_amazon_excel(user_id, user_role, file_id):
         ws.append([])
         ws.append(columns)
 
-        for i, col in enumerate(columns):
-            print(i, col)
-
         order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        def safe_address(address: str):
-            if not address:
-                return ""
+        # Customer code is 999999 by default for Amazon in Vinculum
+        customer_code = "999999"
+
+        from core.models.Project.States import State
+        from core.models.Project.Ticket import Ticket
+        ticket = Ticket.query.get(ticket_id)
+
+        # Helper to parse and split long Amazon addresses across Address 1 & Address 2
+        def parse_amazon_address(address_raw: str):
+            if not address_raw:
+                return ("", "")
 
             remove_texts = [
                 "Amazon Seller Services Pvt. Ltd.",
                 "Amazon Seller Services Private Limited",
                 "AMAZON SELLER SERVICES PVT. LTD.",
             ]
-            cleaned = address
+            cleaned = address_raw
             for text in remove_texts:
                 cleaned = cleaned.replace(text, "")
 
-            cleaned = re.sub(r"\n+", "\n", cleaned)
-            cleaned = cleaned.strip()
+            cleaned = re.sub(r"[\r\n]+", ", ", cleaned)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,")
 
-            return cleaned
+            if len(cleaned) <= 90:
+                return (cleaned, "")
+
+            # Split near character 85 on a comma or space
+            split_idx = cleaned[:90].rfind(",")
+            if split_idx == -1:
+                split_idx = cleaned[:90].rfind(" ")
+            if split_idx == -1:
+                split_idx = 85
+
+            addr1 = cleaned[:split_idx].strip(" ,")
+            addr2 = cleaned[split_idx:].strip(" ,")[:95]
+            return (addr1, addr2)
+
+        def clean_state_name(raw_state: str, ticket_obj):
+            if ticket_obj and ticket_obj.shipped_to_state_id:
+                st = State.query.get(ticket_obj.shipped_to_state_id)
+                if st and st.state_name:
+                    return st.state_name
+            if not raw_state:
+                return ""
+            cleaned = re.sub(r"^\d+\s*[-:]\s*", "", raw_state)
+            cleaned = re.sub(r"\(\d+\)", "", cleaned)
+            return cleaned.strip().title()
+
+        def clean_pincode(raw_pin):
+            if not raw_pin:
+                return ""
+            m = re.search(r"\b(\d{6})\b", str(raw_pin))
+            return m.group(1) if m else str(raw_pin).strip()[:6]
 
         # 4. Write rows
         for item in items:
             product = Product.query.get(item.sku_id) if item.sku_id else None
-            sku = product.sku if product else item.sku
+            sku = (product.sku if product else item.sku or "").strip()
+
+            order_no = str(
+                file.fba_shipment_id
+                or item.external_order_number
+                or f"AMZ-{file.ticket_id}"
+            ).strip()
+
+            # Match Blinkit unit_cost behavior (leave blank if 0/None so Vinculum uses catalog price)
+            unit_cost = (
+                item.unit_cost
+                if (item.unit_cost is not None and item.unit_cost > 0)
+                else ""
+            )
+
+            addr1, addr2 = parse_amazon_address(item.ship_address or "")
+            ship_state = clean_state_name(item.ship_state, ticket)
+            ship_pincode = clean_pincode(item.ship_pincode)
+            ship_city = (item.ship_city or (ticket.shipped_to_city if ticket else "") or "").strip().title()
 
             ws.append(
                 [
-                    file.fba_shipment_id or "",  # External Order Number
-                    "Prepaid",  # Order Type
-                    "HAIR",  # Order Owner
-                    "INR",  # Order Currency
-                    "999999",  # Customer Code (HARDCODED)
-                    "Offline Orders",  # Site Location
-                    "",
-                    "",
-                    "",  # Tin, Discount
-                    "",  # Address Type
-                    "Amazon Seller Services Pvt. Ltd.",  # Ship To Name (HARDCODED)
-                    safe_address(item.ship_address or ""),  # Ship Address 1
-                    "",  # Ship Address 2
-                    "9974406267",  # Phone
-                    "manali@hairdramacompany.com",  # Email
-                    "India",  # Country
-                    item.ship_state or "",  # State
-                    item.ship_city or "",  # City
-                    item.ship_pincode or "",  # Pincode
-                    "YES",
-                    "",
-                    "",
-                    "",
-                    "",  # Billing
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "",
-                    "Confirmed",  # Status
-                    order_date,  # Order Date
-                    sku,  # SKU
-                    "",  # Alternate SKU
-                    item.shipped_qty or 0,  # Order Qty
-                    "01",  # UOM
-                    item.cogs or 0,  # Unit Cost (COGS)
-                    "",
-                    "",  # Tax / Discount
-                    "",  # MRP
-                    "",
-                    "",
-                    "",
-                    "",  # UDFs
-                    "Normal",  # Priority
+                    order_no,  # 0 External Order Number
+                    "Prepaid",  # 1 Order Type
+                    "HAIR",  # 2 Order Owner
+                    "INR",  # 3 Order Currency
+                    customer_code,  # 4 Customer Code (999999)
+                    "Offline Orders",  # 5 Site Location
+                    "",  # 6 Customer_TinNo
+                    "",  # 7 Discount Code
+                    "",  # 8 Discount Amt
+                    "",  # 9 Address Type
+                    "Amazon Seller Services Pvt. Ltd.",  # 10 Ship To Name
+                    addr1,  # 11 Ship Address 1
+                    addr2,  # 12 Ship Address 2
+                    "9974406267",  # 13 Ship Phone1
+                    "manali@hairdramacompany.com",  # 14 Ship Email1
+                    "India",  # 15 Ship Country
+                    ship_state,  # 16 Ship State
+                    ship_city,  # 17 Ship City
+                    ship_pincode,  # 18 Ship Pincode
+                    "YES",  # 19 Bill Address Same as Ship Address Flag
+                    "",  # 20 Bill To Name
+                    "",  # 21 Bill To Address 1
+                    "",  # 22 Bill To Address 2
+                    "",  # 23 Bill To Phone1
+                    "",  # 24 Bill To Email1
+                    "",  # 25 Bill To Country
+                    "",  # 26 Bill To State
+                    "",  # 27 Bill To City
+                    "",  # 28 Bill To Pincode
+                    "",  # 29 Disc Credit Coupan
+                    "",  # 30 Shipping Charges
+                    "",  # 31 Other Charge1
+                    "",  # 32 Other Charge2
+                    "",  # 33 Email Notification Flag
+                    "",  # 34 Source Wh Location
+                    "",  # 35 Is Hold
+                    "",  # 36 Payment Fees
+                    "",  # 37 Commissions
+                    "",  # 38 Shipping Fees
+                    "Confirmed",  # 39 Status
+                    order_date,  # 40 Order Date
+                    sku,  # 41 SKU
+                    "",  # 42 Alternate SKU Code
+                    int(item.shipped_qty or 1),  # 43 Order Qty
+                    "01",  # 44 UOM
+                    unit_cost,  # 45 Unit Cost
+                    "",  # 46 Tax Percent
+                    "",  # 47 Discount Amount
+                    "",  # 48 MRP
+                    "",  # 49 MFG Date
+                    "",  # 50 lineLevelUdf3
+                    "",  # 51 lineLevelUdf4
+                    "",  # 52 lineLevelUdf5
+                    "Normal",  # 53 Priority
                 ]
             )
 

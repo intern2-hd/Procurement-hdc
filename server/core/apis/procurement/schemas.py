@@ -40,6 +40,56 @@ from core.models.procurement.job_work import JobWork
 
 
 from core.models.procurement.quality_return_terms import QualityReturnTerms
+from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
+
+
+class MRPaymentTimelineSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MRPaymentTimeline
+        load_instance = True
+        include_fk = True
+
+    payment_date_formatted = fields.Method("get_payment_date_formatted")
+
+    def get_payment_date_formatted(self, obj):
+        if obj and getattr(obj, "payment_date", None):
+            return obj.payment_date.strftime("%d %b %Y")
+        return None
+
+
+mr_payment_timeline_schema = MRPaymentTimelineSchema()
+mr_payment_timelines_schema = MRPaymentTimelineSchema(many=True)
+
+
+class MRDeliveryTimelineSchema(ma.SQLAlchemyAutoSchema):
+    class Meta:
+        model = MRDeliveryTimeline
+        load_instance = True
+        include_fk = True
+
+    sku = fields.Method("get_sku")
+    product_name = fields.Method("get_product_name")
+    delivery_date_formatted = fields.Method("get_delivery_date_formatted")
+
+    def get_sku(self, obj):
+        if obj and getattr(obj, "product", None):
+            return obj.product.sku
+        return None
+
+    def get_product_name(self, obj):
+        if obj and getattr(obj, "product", None):
+            return obj.product.name
+        return None
+
+    def get_delivery_date_formatted(self, obj):
+        if obj and getattr(obj, "delivery_date", None):
+            return obj.delivery_date.strftime("%d %b %Y")
+        return None
+
+
+mr_delivery_timeline_schema = MRDeliveryTimelineSchema()
+mr_delivery_timelines_schema = MRDeliveryTimelineSchema(many=True)
 
 
 class QualityReturnTermsSchema(ma.SQLAlchemyAutoSchema):
@@ -80,6 +130,14 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
     apply_quality_return_terms = ma.auto_field()
     quality_return_terms = fields.Nested(QualityReturnTermsSchema)
+    delivery_timeline = fields.Nested(MRDeliveryTimelineSchema, many=True)
+    payment_timeline = fields.Nested(MRPaymentTimelineSchema, many=True)
+
+    # Logistic Details
+    logistic_cost_bearer = ma.auto_field()
+    logistic_vendor_percentage = ma.auto_field()
+    logistic_company_percentage = ma.auto_field()
+    logistic_mode_of_transport = ma.auto_field()
 
     po_number = ma.auto_field()
     jobwork_out_order_no = ma.auto_field()
@@ -127,7 +185,53 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
 
         if not getattr(obj, "material_out_challan_drive_id", None):
             return None
-        return get_sas_url(obj.material_out_challan_drive_id, is_image=False)
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True  # Not a Job Work MR — no restriction
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                # No PRs linked at all — legacy MR, not applicable
+                return None
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
@@ -156,6 +260,14 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     payment_terms = ma.auto_field()
     apply_quality_return_terms = ma.auto_field()
     quality_return_terms = fields.Nested(QualityReturnTermsSchema)
+    delivery_timeline = fields.Nested(MRDeliveryTimelineSchema, many=True)
+    payment_timeline = fields.Nested(MRPaymentTimelineSchema, many=True)
+
+    # Logistic Details
+    logistic_cost_bearer = ma.auto_field()
+    logistic_vendor_percentage = ma.auto_field()
+    logistic_company_percentage = ma.auto_field()
+    logistic_mode_of_transport = ma.auto_field()
     po_number = ma.auto_field()
     po_due_date = ma.auto_field()
     revised_po_due_date = ma.auto_field()
@@ -215,6 +327,54 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
 
     def get_vendor_informed_date_formatted(self, obj):
         return get_view_timestamp(obj.vendor_informed_date)
+
+    is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
+
+    def get_is_jobwork_material_final_issued(self, obj):
+        """
+        Returns:
+          True  — all JobWorkPlan items are Final Issued (safe to upload PO)
+          False — a plan exists but ≥1 item is NOT Final Issued (block upload)
+          None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+        """
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return True  # Not a Job Work MR — no restriction
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, MaterialIssueStatusEnum
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                # No PRs linked at all — legacy MR, not applicable
+                return None
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if not plans:
+                # PRs exist but no JobWorkPlan created — legacy MR, not applicable
+                return None
+
+            for plan in plans:
+                if not plan.items:
+                    return False
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_val = status.value if hasattr(status, "value") else str(status)
+                    if status_val not in ["Final Issued", "Final_Issued"]:
+                        return False
+
+            return True
+        except Exception:
+            return True
 
 
 mr_light_schema = MRLightSchema(many=True)
