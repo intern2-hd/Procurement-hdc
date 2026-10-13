@@ -185,11 +185,13 @@ def bulk_upload(user_id, user_role):
             file.save(tmp.name)
             temp_file_path = tmp.name
 
-        header_validation = validate_fileheaders(temp_file_path, fileName)
+        header_validation, col_idx, period_from = validate_fileheaders(
+            temp_file_path, fileName
+        )
         if header_validation is not None:
             return header_validation
 
-        result = process_file_chunk(temp_file_path, fileName)
+        result = process_file_chunk(temp_file_path, fileName, col_idx, period_from)
         if result.status_code == 200:
             _save_last_upload_time()
         return result
@@ -204,19 +206,63 @@ def bulk_upload(user_id, user_role):
 
 
 def validate_fileheaders(temp_file_path, fileName):
+    """Validate the Tally "Purchase Orders" export header.
+
+    Returns (error_response, col_idx, period_from):
+        error_response - None when the file is valid
+        col_idx        - file column positions of the 10 expected columns, in order
+                         (newer Tally exports add a "Discount" column between Rate and Value)
+        period_from    - "From" date of the report period (row 7, e.g. "1-Apr-26 to 13-Oct-26"), or None
+    """
     import pandas as pd
 
     try:
+        # Row 7 = report period, row 8 = column headers
         if fileName.endswith(".xlsx") or fileName.endswith(".xls"):
-            # Read only first 10 rows for header validation
-            df_header = pd.read_excel(temp_file_path, header=None, nrows=10, skiprows=7)
+            df_header = pd.read_excel(temp_file_path, header=None, nrows=10)
+            if len(df_header) < 8:
+                return (
+                    APIResponse.respond({"message": "Uploaded file is empty."}, 400),
+                    None,
+                    None,
+                )
+            period_text = str(df_header.iloc[6, 0])
+            header_row = df_header.iloc[7].tolist()
         elif fileName.endswith(".csv"):
-            df_header = pd.read_csv(temp_file_path, header=None, nrows=10, skiprows=7)
-        else:
-            return APIResponse.respond({"message": "Unsupported file format"}, 400)
+            import csv
+            from itertools import islice
 
-        if df_header.empty:
-            return APIResponse.respond({"message": "Uploaded file is empty."}, 400)
+            # csv module, not pandas: the title rows have 1 field, the header row 10-11
+            with open(
+                temp_file_path, newline="", encoding="utf-8-sig", errors="replace"
+            ) as f:
+                top_rows = list(islice(csv.reader(f), 8))
+            if len(top_rows) < 8:
+                return (
+                    APIResponse.respond({"message": "Uploaded file is empty."}, 400),
+                    None,
+                    None,
+                )
+            period_text = top_rows[6][0] if top_rows[6] else ""
+            header_row = top_rows[7]
+        else:
+            return (
+                APIResponse.respond({"message": "Unsupported file format"}, 400),
+                None,
+                None,
+            )
+
+        period_from = None
+        period_match = re.match(
+            r"\s*(\d{1,2}-[A-Za-z]{3}-\d{2,4})\s+to\s+", period_text
+        )
+        if period_match:
+            for fmt in ("%d-%b-%y", "%d-%b-%Y"):
+                try:
+                    period_from = datetime.strptime(period_match.group(1), fmt).date()
+                    break
+                except ValueError:
+                    pass
 
         HEADER_MAP = {
             "order": "order number",
@@ -226,9 +272,10 @@ def validate_fileheaders(temp_file_path, fileName):
             "ordered": "ordered quantity",
             "balance": "balance quantity",
             "amount": "value",
-            "Due on": "due on",
             "due_on": "due on",
         }
+        # Columns some Tally exports include that the import does not use
+        OPTIONAL_HEADERS = {"discount"}
 
         def normalize_header(header):
 
@@ -236,7 +283,9 @@ def validate_fileheaders(temp_file_path, fileName):
             header = re.sub(r"[\s_]+", " ", header)  # normalize spaces
             return HEADER_MAP.get(header, header)  # map synonyms
 
-        header_row_series = df_header.iloc[0].astype(str).map(normalize_header).tolist()
+        normalized = [normalize_header(h) for h in header_row]
+        col_idx = [i for i, h in enumerate(normalized) if h not in OPTIONAL_HEADERS]
+        header_row_series = [normalized[i] for i in col_idx]
 
         # Define expected headers (normalized same way)
         expected_headers = [
@@ -254,11 +303,15 @@ def validate_fileheaders(temp_file_path, fileName):
 
         # Check header count
         if len(header_row_series) < len(expected_headers):
-            return APIResponse.respond(
-                {
-                    "message": f"Wrong File Structure: Expected {len(expected_headers)} columns, found {len(header_row_series)}."
-                },
-                422,
+            return (
+                APIResponse.respond(
+                    {
+                        "message": f"Wrong File Structure: Expected {len(expected_headers)} columns, found {len(header_row_series)}."
+                    },
+                    422,
+                ),
+                None,
+                None,
             )
 
         # Compare headers flexibly
@@ -267,28 +320,84 @@ def validate_fileheaders(temp_file_path, fileName):
             actual = header_row_series[idx]
             if actual != expected:
                 mismatched_headers.append(
-                    f"Column {idx+1}: Expected '{expected}', Found '{actual}'"
+                    f"Column {col_idx[idx]+1}: Expected '{expected}', Found '{actual}'"
                 )
 
         if mismatched_headers:
-            return APIResponse.respond(
-                {
-                    "message": "Wrong File Structure: Header mismatch. Details: "
-                    + "; ".join(mismatched_headers)
-                },
-                422,
+            return (
+                APIResponse.respond(
+                    {
+                        "message": "Wrong File Structure: Header mismatch. Details: "
+                        + "; ".join(mismatched_headers)
+                    },
+                    422,
+                ),
+                None,
+                None,
             )
 
-        # Γ£à All good
-        del df_header, header_row_series
+        # All good
         gc.collect()
-        return None
+        return None, col_idx[: len(expected_headers)], period_from
 
     except Exception as e:
-        return APIResponse.respond({"message": f"Header validation failed: {e}"}, 400)
+        return (
+            APIResponse.respond({"message": f"Header validation failed: {e}"}, 400),
+            None,
+            None,
+        )
 
 
-def process_file_chunk(temp_file_path, fileName):
+def _is_goods_received_section(value):
+    """True for Tally's "Goods received but Orders not Sent :" section heading.
+    Only the "Purchase Orders Outstanding" section above it is imported."""
+    return isinstance(value, str) and value.strip().lower().startswith("goods received")
+
+
+def _close_missing_open_pos(file_keys, period_from):
+    """Close open POs that are not in the uploaded file - one bulk UPDATE per 500 keys.
+
+    Tally lists orders by due date from the report's "From" date, so a PO due before
+    period_from is simply outside the exported period, not closed: leave it open.
+    """
+    if not file_keys:
+        # Never close every PO because nothing valid was read from the file
+        return
+
+    db_open = (
+        db.session.query(
+            OpenPurchaseOrder.order_number,
+            OpenPurchaseOrder.item_name,
+            OpenPurchaseOrder.due_on,
+        )
+        .filter(OpenPurchaseOrder.is_open == True)
+        .all()
+    )
+
+    keys_to_close = [
+        (rec.order_number, rec.item_name)
+        for rec in db_open
+        if (
+            rec.order_number.strip().upper(),
+            rec.item_name.strip().upper(),
+        )
+        not in file_keys
+        and not (period_from and rec.due_on and rec.due_on < period_from)
+    ]
+
+    for i in range(0, len(keys_to_close), 500):
+        db.session.query(OpenPurchaseOrder).filter(
+            tuple_(
+                OpenPurchaseOrder.order_number,
+                OpenPurchaseOrder.item_name,
+            ).in_(keys_to_close[i : i + 500])
+        ).update({"is_open": False}, synchronize_session=False)
+    if keys_to_close:
+        db.session.commit()
+        print(f"Closed {len(keys_to_close)} records not present in uploaded file.")
+
+
+def process_file_chunk(temp_file_path, fileName, col_idx, period_from):
     import pandas as pd
 
     chunk_size = 200
@@ -310,7 +419,9 @@ def process_file_chunk(temp_file_path, fileName):
 
     try:
         if fileName.endswith(".xlsx") or fileName.endswith(".xls"):
-            return process_excel_in_chunks(temp_file_path, chunk_size, batch_size)
+            return process_excel_in_chunks(
+                temp_file_path, chunk_size, batch_size, col_idx, period_from
+            )
 
         elif fileName.endswith(".csv"):
             # Single-pass: collect all valid file_keys AND process inserts/updates per chunk.
@@ -322,6 +433,8 @@ def process_file_chunk(temp_file_path, fileName):
                 pd.read_csv(
                     temp_file_path,
                     header=None,
+                    # fixed width: rows with blank trailing cells are padded, not an error
+                    names=list(range(max(col_idx) + 1)),
                     skiprows=10,
                     chunksize=chunk_size,
                     low_memory=True,
@@ -330,8 +443,14 @@ def process_file_chunk(temp_file_path, fileName):
                 if chunk.empty:
                     continue
 
-                # Assign column names
-                chunk = chunk.iloc[:, : len(EXPECTED_COLUMNS)]
+                # Stop at the "Goods received but Orders not Sent" section
+                section_start = chunk.iloc[:, 0].map(_is_goods_received_section)
+                reached_goods_received = section_start.any()
+                if reached_goods_received:
+                    chunk = chunk.iloc[: section_start.values.argmax()]
+
+                # Assign column names (skips optional columns such as Discount)
+                chunk = chunk.iloc[:, col_idx]
                 chunk.columns = EXPECTED_COLUMNS
 
                 # Filter invalid rows early ΓÇö before any loops or DB calls
@@ -342,53 +461,27 @@ def process_file_chunk(temp_file_path, fileName):
                     pd.to_numeric(chunk["value"], errors="coerce").fillna(0) > 0
                 ]
 
-                if chunk.empty:
-                    continue
+                if not chunk.empty:
+                    # Collect normalized composite keys for global close logic
+                    order_col = (
+                        chunk["order number"].astype(str).str.strip().str.upper()
+                    )
+                    item_col = chunk["item name"].astype(str).str.strip().str.upper()
+                    file_keys.update(zip(order_col, item_col))
 
-                # Collect normalized composite keys for global close logic
-                order_col = chunk["order number"].astype(str).str.strip().str.upper()
-                item_col = chunk["item name"].astype(str).str.strip().str.upper()
-                file_keys.update(zip(order_col, item_col))
+                    print(f"Processing chunk {chunk_num + 1}")
+                    imported_count += process_chunk(chunk, batch_size)
 
-                print(f"Processing chunk {chunk_num + 1}")
-                imported_count += process_chunk(chunk, batch_size)
+                    gc.collect()
+                    log_memory_usage(
+                        f"After chunk {chunk_num + 1}, imported {imported_count}"
+                    )
 
-                gc.collect()
-                log_memory_usage(
-                    f"After chunk {chunk_num + 1}, imported {imported_count}"
-                )
+                if reached_goods_received:
+                    break
 
             # Global close ΓÇö composite key lookup, then single bulk UPDATE via tuple_
-            db_open = (
-                db.session.query(
-                    OpenPurchaseOrder.order_number,
-                    OpenPurchaseOrder.item_name,
-                )
-                .filter(OpenPurchaseOrder.is_open == True)
-                .all()
-            )
-
-            keys_to_close = [
-                (rec.order_number, rec.item_name)
-                for rec in db_open
-                if (
-                    rec.order_number.strip().upper(),
-                    rec.item_name.strip().upper(),
-                )
-                not in file_keys
-            ]
-
-            if keys_to_close:
-                db.session.query(OpenPurchaseOrder).filter(
-                    tuple_(
-                        OpenPurchaseOrder.order_number,
-                        OpenPurchaseOrder.item_name,
-                    ).in_(keys_to_close)
-                ).update({"is_open": False}, synchronize_session=False)
-                db.session.commit()
-                print(
-                    f"Closed {len(keys_to_close)} records not present in uploaded file."
-                )
+            _close_missing_open_pos(file_keys, period_from)
 
         return APIResponse.respond(
             {
@@ -616,11 +709,15 @@ def process_chunk(chunk, batch_size):
     return processed_count
 
 
-def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
+def process_excel_in_chunks(
+    temp_file_path, chunk_size, batch_size, col_idx, period_from
+):
     """
     Memory-optimized Excel processing using openpyxl read_only streaming.
     Avoids loading the entire .xlsx file into RAM — reads one row at a time
     and flushes chunks through the normal process_chunk pipeline.
+    Only the "Purchase Orders Outstanding" section is read; reading stops at
+    "Goods received but Orders not Sent".
     """
     import openpyxl
     import pandas as pd
@@ -638,19 +735,8 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
         "due_on",
         "overdue",
     ]
-    num_cols = len(columns)
     imported_count = 0
     file_keys = set()
-
-    # --- Fetch existing open records (lightweight: only 2 columns) ---
-    db_records = (
-        db.session.query(
-            OpenPurchaseOrder.order_number,
-            OpenPurchaseOrder.item_name,
-        )
-        .filter(OpenPurchaseOrder.is_open == True)
-        .all()
-    )
 
     # --- Stream the workbook row-by-row without loading it all into RAM ---
     wb = openpyxl.load_workbook(temp_file_path, read_only=True, data_only=True)
@@ -660,69 +746,52 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
     row_index = 0
     chunk_num = 0
 
+    def flush(rows, final=False):
+        nonlocal imported_count, chunk_num
+        chunk_df = pd.DataFrame(rows, columns=columns)
+
+        # Early filter — skip invalid rows before any DB calls
+        chunk_df = chunk_df[
+            chunk_df["order number"].notna() & chunk_df["item name"].notna()
+        ]
+        chunk_df = chunk_df[
+            pd.to_numeric(chunk_df["value"], errors="coerce").fillna(0) > 0
+        ]
+
+        if not chunk_df.empty:
+            # Accumulate file keys for the global close logic
+            order_col = chunk_df["order number"].astype(str).str.strip().str.upper()
+            item_col = chunk_df["item name"].astype(str).str.strip().str.upper()
+            file_keys.update(zip(order_col, item_col))
+
+            chunk_num += 1
+            print(f"Processing {'final ' if final else ''}Excel chunk {chunk_num}")
+            imported_count += process_chunk(chunk_df, batch_size)
+
+        del chunk_df
+        gc.collect()
+        log_memory_usage(f"After Excel chunk {chunk_num}, imported {imported_count}")
+
     try:
         for row in ws.iter_rows(values_only=True):
             row_index += 1
             if row_index <= HEADER_SKIP_ROWS:
                 continue  # skip header/metadata rows
 
-            # Pad or trim to the expected column count
-            row_data = list(row[:num_cols]) + [None] * max(0, num_cols - len(row))
-            chunk_rows.append(row_data)
+            if row and _is_goods_received_section(row[0]):
+                break  # end of "Purchase Orders Outstanding"
+
+            # Pick the expected columns (skips optional ones such as Discount); pad short rows
+            chunk_rows.append([row[i] if i < len(row) else None for i in col_idx])
 
             if len(chunk_rows) >= chunk_size:
-                chunk_df = pd.DataFrame(chunk_rows, columns=columns)
+                flush(chunk_rows)
                 chunk_rows = []  # free raw row buffer immediately
-
-                # Early filter — skip invalid rows before any DB calls
-                chunk_df = chunk_df[
-                    chunk_df["order number"].notna() & chunk_df["item name"].notna()
-                ]
-                chunk_df = chunk_df[
-                    pd.to_numeric(chunk_df["value"], errors="coerce").fillna(0) > 0
-                ]
-
-                if not chunk_df.empty:
-                    # Accumulate file keys for the global close logic
-                    order_col = (
-                        chunk_df["order number"].astype(str).str.strip().str.upper()
-                    )
-                    item_col = chunk_df["item name"].astype(str).str.strip().str.upper()
-                    file_keys.update(zip(order_col, item_col))
-
-                    chunk_num += 1
-                    print(f"Processing Excel chunk {chunk_num}")
-                    imported_count += process_chunk(chunk_df, batch_size)
-
-                del chunk_df
-                gc.collect()
-                log_memory_usage(
-                    f"After Excel chunk {chunk_num}, imported {imported_count}"
-                )
 
         # Process any remaining rows that didn't fill a complete chunk
         if chunk_rows:
-            chunk_df = pd.DataFrame(chunk_rows, columns=columns)
+            flush(chunk_rows, final=True)
             chunk_rows = []
-
-            chunk_df = chunk_df[
-                chunk_df["order number"].notna() & chunk_df["item name"].notna()
-            ]
-            chunk_df = chunk_df[
-                pd.to_numeric(chunk_df["value"], errors="coerce").fillna(0) > 0
-            ]
-
-            if not chunk_df.empty:
-                order_col = chunk_df["order number"].astype(str).str.strip().str.upper()
-                item_col = chunk_df["item name"].astype(str).str.strip().str.upper()
-                file_keys.update(zip(order_col, item_col))
-
-                chunk_num += 1
-                print(f"Processing final Excel chunk {chunk_num}")
-                imported_count += process_chunk(chunk_df, batch_size)
-
-            del chunk_df
-            gc.collect()
 
     finally:
         wb.close()  # Always release the file handle
@@ -734,25 +803,7 @@ def process_excel_in_chunks(temp_file_path, chunk_size, batch_size):
         )
 
     # After all chunks — single bulk UPDATE to close missing records
-    keys_to_close = [
-        (rec.order_number, rec.item_name)
-        for rec in db_records
-        if (
-            rec.order_number.strip().upper(),
-            rec.item_name.strip().upper(),
-        )
-        not in file_keys
-    ]
-
-    if keys_to_close:
-        db.session.query(OpenPurchaseOrder).filter(
-            tuple_(
-                OpenPurchaseOrder.order_number,
-                OpenPurchaseOrder.item_name,
-            ).in_(keys_to_close)
-        ).update({"is_open": False}, synchronize_session=False)
-        db.session.commit()
-        print(f"Closed {len(keys_to_close)} records not present in uploaded file.")
+    _close_missing_open_pos(file_keys, period_from)
 
     return APIResponse.respond(
         {"message": f"Successfully imported {imported_count} Open Purchase Orders."},
