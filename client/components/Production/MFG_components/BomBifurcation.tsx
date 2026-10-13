@@ -119,7 +119,7 @@ const [splitQty, setSplitQty] = useState<Record<string, number>>({});
 
     // CRITICAL FIX: Add existing BOM template direct materials that were NOT scanned
     const existingDirect = bomTemplate
-      .filter((t: any) => t.level === 1 && !scannedPool.some((s: any) => s.component_id === t.component_id && s.parent_id === mainSku.id))
+      .filter((t: any) => t.level !== 2 && !scannedPool.some((s: any) => s.component_id === t.component_id && s.parent_id === mainSku.id))
       .map((t: any) => ({
         ...t,
         line_id: `template_${mainSku.id}_${t.component_id}`,
@@ -375,6 +375,7 @@ const handleManualSkuAdd = (product: any) => {
         direct_materials: directMaterials.map(item => ({
           line_id: item.line_id,
           component_id: item.component_id,
+          level: item.level,
           qty_per_piece:
 item.qty_per_piece ??
 item.actual_consumption ??
@@ -386,10 +387,12 @@ item.per_piece_consumption ??
           component_id: wip.component_id,
           sku: wip.sku,
           qty_per_unit: wip.qty_per_unit || 1,
+          level: wip.level || 2,
           uom: wip.uom,
           children: (wip.children || []).map((child: any) => ({
             line_id: child.line_id,
             component_id: child.component_id,
+            level: child.level,
             qty_per_piece:
 child.qty_per_piece ??
 child.actual_consumption ??

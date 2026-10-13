@@ -32,6 +32,7 @@ export interface JobWorkPlanItemResponse {
   plan_id: number;
   sku_id: number;
   sku_code: string;
+  image_url?: string | null;
   qty: number;
   vendor_id: number | null;
   vendor_name: string | null;
@@ -80,6 +81,7 @@ export interface MaterialAllocationItem {
   component_id: number;
   component_sku: string;
   component_name: string | null;
+  image_url?: string | null;
   uom: string;
   unit_bom_qty: number;
   total_required_qty: number;
@@ -89,6 +91,7 @@ export interface MaterialAllocationItem {
   allocations: {
     sku_id: number;
     sku_code: string | null;
+    image_url?: string | null;
     plan_qty: number;
     vendor_id: number | null;
     vendor_name: string | null;

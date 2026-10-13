@@ -327,12 +327,17 @@ def create(user_id, user_role):
                         400,
                     )
                 uom = item.get("unit_of_measure") or comp_product.unit_of_measure
+                raw_level = item.get("level")
+                try:
+                    level_val = int(raw_level) if raw_level is not None and str(raw_level).strip() != "" else 1
+                except (ValueError, TypeError):
+                    level_val = 1
                 bom_material = BOMMaterial(
                     parent_id=product.id,
                     component_id=comp_product.id,
                     qty_per_unit=qty,
                     uom=uom,
-                    level=1,
+                    level=level_val,
                     created_by=user_id,
                     created_at=get_ist_now(),
                 )

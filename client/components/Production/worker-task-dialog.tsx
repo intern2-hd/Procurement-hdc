@@ -79,6 +79,21 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
 
     if (taskItems.length === 0) return toast.error("Enter quantity for at least one SKU");
 
+    // 🛡️ Prevent assigning more than available in the batch
+    for (const item of taskItems) {
+      const draft = draftSkus.find((s: any) => s.sku_id === item.sku_id);
+      if (draft && draft.available_qty !== undefined) {
+        const allocDemand = flowType === "parallel" ? item.qty * selectedWorkerIds.length : item.qty;
+        if (allocDemand > draft.available_qty) {
+          return toast.error(
+            flowType === "parallel" && selectedWorkerIds.length > 1
+              ? `Cannot allocate ${item.qty} × ${selectedWorkerIds.length} = ${allocDemand} units for ${draft.sku_code}. Only ${draft.available_qty} remaining.`
+              : `Cannot allocate ${item.qty} units for ${draft.sku_code}. Only ${draft.available_qty} remaining.`
+          );
+        }
+      }
+    }
+
     setIsSubmitting(true);
     try {
       // 🚀 Payload updated to send worker_ids array and flow_type
@@ -298,8 +313,8 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
                 <p className="text-[10px] text-slate-400 font-bold uppercase truncate max-w-[150px]">
                   {sku.product_name}
                 </p>
-                {sku.available_qty && (
-                  <Badge className="bg-emerald-50 text-emerald-600 text-[8px] border-none h-4">
+                {sku.available_qty !== undefined && (
+                  <Badge className={`text-[8px] border-none h-4 ${sku.available_qty > 0 ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"}`}>
                     {sku.available_qty} AVAILABLE
                   </Badge>
                 )}

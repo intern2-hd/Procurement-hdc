@@ -78,6 +78,7 @@ interface BombingDataItem {
   sku: string;
   unit_of_measure: string;
   quantity: number;
+  level?: number;
 }
 
 interface bombingFormState {
@@ -91,6 +92,7 @@ type BombingData = {
   sku: string;
   unit_of_measure: string;
   quantity: number;
+  level?: number;
 };
 
 type BombingFormState = {
