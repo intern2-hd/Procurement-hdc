@@ -56,7 +56,10 @@ import {
   Download,
   ChevronDown,
   Trash2,
+  ZoomIn,
+  Eye,
 } from "lucide-react";
+import { CachedImage } from "@/components/ui/cached-image";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -106,12 +109,82 @@ function fmtQty(n: number) {
   return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
+// ── Image Preview Dialog Component ─────────────────────────────
+interface ImagePreviewItem {
+  url: string;
+  title: string;
+  sku?: string;
+  uom?: string;
+  stock?: number;
+  targetQty?: number;
+}
+
+function ProductImagePreviewDialog({
+  item,
+  onClose,
+}: {
+  item: ImagePreviewItem | null;
+  onClose: () => void;
+}) {
+  if (!item) return null;
+  return (
+    <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md p-0 overflow-hidden rounded-[2rem] border-slate-200 shadow-2xl bg-white">
+        <DialogHeader className="p-5 pb-3 bg-slate-900 text-white">
+          <DialogTitle className="text-base font-black uppercase tracking-tight flex items-center justify-between">
+            <span className="truncate pr-3">{item.title}</span>
+            {item.sku && (
+              <span className="text-[10px] font-mono font-bold bg-indigo-600 text-white px-2.5 py-0.5 rounded-full uppercase tracking-wider shrink-0">
+                {item.sku}
+              </span>
+            )}
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="p-4 bg-slate-50 flex items-center justify-center min-h-[300px] max-h-[460px] overflow-hidden">
+          <CachedImage
+            src={item.url}
+            alt={item.title}
+            className="max-h-[420px] w-auto max-w-full object-contain rounded-xl shadow-xs"
+            skeletonClassName="h-64 w-64 rounded-xl"
+          />
+        </div>
+
+        <div className="p-4 bg-white border-t border-slate-100 flex items-center justify-between text-xs">
+          <div className="flex items-center gap-3 text-slate-600 font-medium">
+            {item.targetQty !== undefined && (
+              <span>
+                Target: <strong className="text-slate-900">{fmtQty(item.targetQty)} {item.uom || "Units"}</strong>
+              </span>
+            )}
+            {item.stock !== undefined && (
+              <span>
+                Stock: <strong className={item.stock > 0 ? "text-emerald-600" : "text-rose-500"}>{fmtQty(item.stock)}</strong>
+              </span>
+            )}
+          </div>
+          <a
+            href={item.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-indigo-600 hover:text-indigo-700 font-bold flex items-center gap-1 text-[11px] uppercase tracking-wider"
+          >
+            <span>Full Image</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ── Material Issue Allocator ────────────────────────────────────
 interface IssueAllocatorProps {
   plan: JobWorkPlanResponse;
   materials: MaterialAllocationItem[];
   issueRecords: MaterialIssueRecord[];
   inwardGateEntries?: InwardGateEntry[];
+  products?: any[];
   isLoading: boolean;
   onSaved: () => void;
   onNavigateToInward?: () => void;
@@ -137,6 +210,7 @@ function MaterialIssueAllocator({
   materials,
   issueRecords,
   inwardGateEntries = [],
+  products = [],
   isLoading,
   onSaved,
   onNavigateToInward,
@@ -148,6 +222,20 @@ function MaterialIssueAllocator({
   const [isSaving, setIsSaving] = useState(false);
   const [isFinalIssuing, setIsFinalIssuing] = useState(false);
   const [showInwardModal, setShowInwardModal] = useState(false);
+  const [previewImage, setPreviewImage] = useState<ImagePreviewItem | null>(null);
+
+  // Fast product lookup map by SKU (lowercased)
+  const productMap = useMemo(() => {
+    const map = new Map<string, any>();
+    if (Array.isArray(products)) {
+      products.forEach((p) => {
+        if (p?.sku) {
+          map.set(p.sku.toLowerCase().trim(), p);
+        }
+      });
+    }
+    return map;
+  }, [products]);
 
   // Delete Component from BOM modal state
   const [componentToDelete, setComponentToDelete] = useState<{
@@ -604,13 +692,27 @@ function MaterialIssueAllocator({
                     {/* Thumbnail */}
                     <div
                       className={cn(
-                        "w-10 h-10 rounded-xl shrink-0 flex items-center justify-center text-[10px] font-black uppercase",
+                        "w-11 h-11 rounded-xl shrink-0 flex items-center justify-center text-[10px] font-black uppercase overflow-hidden relative border",
                         isSelected
-                          ? "bg-white/10 text-white"
-                          : "bg-slate-100 text-slate-500"
+                          ? "bg-white/10 text-white border-white/20"
+                          : "bg-slate-100 text-slate-500 border-slate-200"
                       )}
                     >
-                      {(item.sku_code || "?").slice(0, 2)}
+                      {(() => {
+                        const itImg =
+                          item.image_url ||
+                          productMap.get(item.sku_code?.toLowerCase().trim())?.image_url;
+                        return itImg ? (
+                          <CachedImage
+                            src={itImg}
+                            alt={item.sku_code}
+                            className="w-full h-full object-cover rounded-xl"
+                            skeletonClassName="w-full h-full rounded-xl"
+                          />
+                        ) : (
+                          <span>{(item.sku_code || "?").slice(0, 2)}</span>
+                        );
+                      })()}
                     </div>
 
                     {/* Info */}
@@ -695,8 +797,49 @@ function MaterialIssueAllocator({
               {/* SKU Header */}
               <div className="p-5 border-b border-slate-200 bg-white flex items-start gap-4">
                 {/* Thumbnail */}
-                <div className="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center text-sm font-black text-slate-400 shrink-0">
-                  {(selectedItem.sku_code || "?").slice(0, 2)}
+                <div
+                  onClick={() => {
+                    const skuImg =
+                      selectedItem.image_url ||
+                      productMap.get(selectedItem.sku_code?.toLowerCase().trim())?.image_url;
+                    if (skuImg) {
+                      setPreviewImage({
+                        url: skuImg,
+                        title: selectedItem.sku_code,
+                        sku: selectedItem.sku_code,
+                        targetQty: selectedItem.qty,
+                      });
+                    }
+                  }}
+                  className={cn(
+                    "w-16 h-16 rounded-2xl bg-slate-100 flex items-center justify-center text-sm font-black text-slate-400 shrink-0 overflow-hidden relative border border-slate-200 shadow-xs group",
+                    (selectedItem.image_url ||
+                      productMap.get(selectedItem.sku_code?.toLowerCase().trim())?.image_url)
+                      ? "cursor-pointer hover:border-indigo-400 hover:shadow-md transition-all"
+                      : ""
+                  )}
+                  title="Click to zoom image"
+                >
+                  {(() => {
+                    const skuImg =
+                      selectedItem.image_url ||
+                      productMap.get(selectedItem.sku_code?.toLowerCase().trim())?.image_url;
+                    return skuImg ? (
+                      <>
+                        <CachedImage
+                          src={skuImg}
+                          alt={selectedItem.sku_code}
+                          className="w-full h-full object-cover rounded-2xl group-hover:scale-105 transition-transform"
+                          skeletonClassName="w-full h-full rounded-2xl"
+                        />
+                        <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-2xl">
+                          <ZoomIn className="w-5 h-5 text-white" />
+                        </div>
+                      </>
+                    ) : (
+                      (selectedItem.sku_code || "?").slice(0, 2)
+                    );
+                  })()}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
@@ -912,15 +1055,83 @@ function MaterialIssueAllocator({
                               <td className="pl-5 py-4">
                                 <div className="flex items-center gap-3">
                                   {/* Mini thumb */}
-                                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-[9px] font-black text-slate-400 shrink-0">
-                                    {mat.component_sku.slice(0, 3)}
+                                  <div
+                                    onClick={() => {
+                                      const compImg =
+                                        mat.image_url ||
+                                        productMap.get(mat.component_sku.toLowerCase().trim())?.image_url;
+                                      if (compImg) {
+                                        setPreviewImage({
+                                          url: compImg,
+                                          title: mat.component_name || mat.component_sku,
+                                          sku: mat.component_sku,
+                                          uom: mat.uom,
+                                          stock: mat.current_stock,
+                                          targetQty: mat.required_qty_for_item,
+                                        });
+                                      }
+                                    }}
+                                    className={cn(
+                                      "w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center text-[9px] font-black text-slate-400 shrink-0 overflow-hidden relative border border-slate-200 shadow-2xs group",
+                                      (mat.image_url ||
+                                        productMap.get(mat.component_sku.toLowerCase().trim())?.image_url)
+                                        ? "cursor-pointer hover:border-indigo-400 hover:shadow-md transition-all"
+                                        : ""
+                                    )}
+                                    title="Click to zoom image"
+                                  >
+                                    {(() => {
+                                      const compImg =
+                                        mat.image_url ||
+                                        productMap.get(mat.component_sku.toLowerCase().trim())?.image_url;
+                                      return compImg ? (
+                                        <>
+                                          <CachedImage
+                                            src={compImg}
+                                            alt={mat.component_sku}
+                                            className="w-full h-full object-cover rounded-xl group-hover:scale-110 transition-transform"
+                                            skeletonClassName="w-full h-full rounded-xl"
+                                          />
+                                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity rounded-xl">
+                                            <ZoomIn className="w-4 h-4 text-white" />
+                                          </div>
+                                        </>
+                                      ) : (
+                                        <span>{mat.component_sku.slice(0, 3)}</span>
+                                      );
+                                    })()}
                                   </div>
                                   <div>
                                     <div className="font-bold text-slate-800 text-sm truncate max-w-[130px]">
                                       {mat.component_name || mat.component_sku}
                                     </div>
-                                    <div className="text-[10px] text-indigo-500 font-bold uppercase">
-                                      {mat.component_sku}
+                                    <div className="text-[10px] text-indigo-500 font-bold uppercase flex items-center gap-1.5">
+                                      <span>{mat.component_sku}</span>
+                                      {(() => {
+                                        const compImg =
+                                          mat.image_url ||
+                                          productMap.get(mat.component_sku.toLowerCase().trim())?.image_url;
+                                        return compImg ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              setPreviewImage({
+                                                url: compImg,
+                                                title: mat.component_name || mat.component_sku,
+                                                sku: mat.component_sku,
+                                                uom: mat.uom,
+                                                stock: mat.current_stock,
+                                                targetQty: mat.required_qty_for_item,
+                                              });
+                                            }}
+                                            className="text-slate-400 hover:text-indigo-600 transition-colors p-0.5 inline-flex items-center gap-0.5"
+                                            title="Click to preview image"
+                                          >
+                                            <ZoomIn className="w-3 h-3" />
+                                          </button>
+                                        ) : null;
+                                      })()}
                                     </div>
                                   </div>
                                 </div>
@@ -1434,6 +1645,12 @@ function MaterialIssueAllocator({
           </DialogContent>
         </Dialog>
       )}
+
+      {/* ── IMAGE PREVIEW DIALOG ─────────────────────────────────── */}
+      <ProductImagePreviewDialog
+        item={previewImage}
+        onClose={() => setPreviewImage(null)}
+      />
     </div>
   );
 }
@@ -2884,6 +3101,19 @@ export default function JobWorkPlanDetailView({
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isCheckingEdit, setIsCheckingEdit] = useState(false);
   const [skuSearch, setSkuSearch] = useState("");
+  const [globalPreviewImage, setGlobalPreviewImage] = useState<ImagePreviewItem | null>(null);
+
+  const mainProductMap = useMemo(() => {
+    const map = new Map<string, any>();
+    if (Array.isArray(products)) {
+      products.forEach((p) => {
+        if (p?.sku) {
+          map.set(p.sku.toLowerCase().trim(), p);
+        }
+      });
+    }
+    return map;
+  }, [products]);
 
   const handleStartEdit = async () => {
     setIsCheckingEdit(true);
@@ -3256,7 +3486,48 @@ export default function JobWorkPlanDetailView({
                   return (
                     <TableRow key={idx} className="border-slate-100 hover:bg-slate-50/50">
                       <TableCell className="font-bold text-slate-800 pl-6 text-sm">
-                        {item.sku_code}
+                        <div className="flex items-center gap-3">
+                          <div
+                            onClick={() => {
+                              const itImg =
+                                item.image_url ||
+                                mainProductMap.get(item.sku_code?.toLowerCase().trim())?.image_url;
+                              if (itImg) {
+                                setGlobalPreviewImage({
+                                  url: itImg,
+                                  title: item.sku_code,
+                                  sku: item.sku_code,
+                                  targetQty: item.qty,
+                                });
+                              }
+                            }}
+                            className={cn(
+                              "w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-[10px] font-black text-slate-400 shrink-0 overflow-hidden border border-slate-200",
+                              (item.image_url ||
+                                mainProductMap.get(item.sku_code?.toLowerCase().trim())?.image_url)
+                                ? "cursor-pointer hover:border-indigo-400 transition-all group"
+                                : ""
+                            )}
+                            title="Click to zoom image"
+                          >
+                            {(() => {
+                              const itImg =
+                                item.image_url ||
+                                mainProductMap.get(item.sku_code?.toLowerCase().trim())?.image_url;
+                              return itImg ? (
+                                <CachedImage
+                                  src={itImg}
+                                  alt={item.sku_code}
+                                  className="w-full h-full object-cover rounded-xl group-hover:scale-105 transition-transform"
+                                  skeletonClassName="w-full h-full rounded-xl"
+                                />
+                              ) : (
+                                (item.sku_code || "?").slice(0, 2)
+                              );
+                            })()}
+                          </div>
+                          <span>{item.sku_code}</span>
+                        </div>
                       </TableCell>
                       <TableCell className="text-center font-black text-indigo-600 text-sm">
                         {item.qty?.toLocaleString()}
@@ -3310,6 +3581,7 @@ export default function JobWorkPlanDetailView({
             materials={materials}
             issueRecords={issueRecords}
             inwardGateEntries={inwardGateEntries}
+            products={products}
             isLoading={isLoadingMaterials}
             onSaved={onIssuesSaved || (() => {})}
             onNavigateToInward={() => setActiveTab("inward-tracking")}
@@ -3356,6 +3628,12 @@ export default function JobWorkPlanDetailView({
           </DialogContent>
         </Dialog>
       )}
+
+      {/* ── GLOBAL IMAGE PREVIEW DIALOG ────────────────────── */}
+      <ProductImagePreviewDialog
+        item={globalPreviewImage}
+        onClose={() => setGlobalPreviewImage(null)}
+      />
     </div>
   );
 }

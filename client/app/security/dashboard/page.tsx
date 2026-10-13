@@ -9,6 +9,7 @@ import { AmazonFbaServices } from "@/middleware/services/project-house/AmazonSer
 import { CartonPackagingService } from "@/middleware/services/project-house/CartonPackagingService";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
+import CameraBarcodeScannerModal from "@/components/security/CameraBarcodeScannerModal";
 import {
   ShieldCheck,
   Truck,
@@ -33,6 +34,9 @@ import {
   ArrowRight,
   Filter,
   CheckCircle,
+  Camera,
+  Usb,
+  Smartphone,
 } from "lucide-react";
 
 interface ScanStatus {
@@ -126,6 +130,9 @@ export default function SecurityDashboard() {
   const [selectedSource, setSelectedSource] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "ready" | "scanning" | "awaiting_otp">("all");
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [otgMode, setOtgMode] = useState<boolean>(false);
+  const [cameraModalOpen, setCameraModalOpen] = useState<boolean>(false);
+  const [cameraTargetTicketId, setCameraTargetTicketId] = useState<number | null>(null);
   const [copiedTicketId, setCopiedTicketId] = useState<number | null>(null);
   const [globalScanInput, setGlobalScanInput] = useState<string>("");
 
@@ -133,8 +140,21 @@ export default function SecurityDashboard() {
   const globalScanRef = useRef<HTMLInputElement | null>(null);
   const scannedCartonsCache = useRef<{ [key: number]: Set<string> }>({});
 
-  // Web Audio synthesizer for scanner beeps
+  // Web Audio synthesizer and mobile haptic vibration for scanner feedback
   const playAudio = (type: "success" | "duplicate" | "error" | "complete") => {
+    // Mobile Haptic Vibration
+    if (typeof navigator !== "undefined" && navigator.vibrate) {
+      try {
+        if (type === "success") {
+          navigator.vibrate(80);
+        } else if (type === "complete") {
+          navigator.vibrate([100, 50, 150]);
+        } else {
+          navigator.vibrate([140, 70, 140]);
+        }
+      } catch {}
+    }
+
     if (!soundEnabled || typeof window === "undefined") return;
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -399,6 +419,9 @@ export default function SecurityDashboard() {
     }
   };
 
+  const burstTimerRef = useRef<{ [key: string]: NodeJS.Timeout }>({});
+  const scanStartTimes = useRef<{ [key: string]: number }>({});
+
   const handleGlobalScan = async (rawCode?: string) => {
     const code = (rawCode !== undefined ? rawCode : globalScanInput).trim();
     if (!code) return;
@@ -407,26 +430,49 @@ export default function SecurityDashboard() {
       globalScanRef.current.value = "";
     }
 
-    // Parse ticket ID from pattern like "BLK-3354-0001" or "3354-0001"
-    let targetTicketId: number | null = null;
-    const parts = code.split("-");
-    if (parts.length >= 2) {
-      const possibleId = parseInt(parts[1], 10);
-      if (!isNaN(possibleId)) {
-        targetTicketId = possibleId;
-      }
-    }
-    if (!targetTicketId && parts.length >= 1) {
-      const possibleId = parseInt(parts[0], 10);
-      if (!isNaN(possibleId)) {
-        targetTicketId = possibleId;
+    // 1. Direct segment or prefix/suffix match against active tickets in queue
+    let matchedTicket: TicketItem | undefined = tickets.find((t) => {
+      const tidStr = t.ticket_id.toString();
+      return (
+        code.includes(`-${tidStr}-`) ||
+        code.startsWith(`${tidStr}-`) ||
+        code === tidStr ||
+        code.endsWith(`-${tidStr}`)
+      );
+    });
+
+    // 2. Parse ticket ID from pattern like "BLK-3354-0001" or "3354-0001"
+    if (!matchedTicket) {
+      const parts = code.split("-");
+      if (parts.length >= 2) {
+        // e.g. "3354-0001" -> first part is ticket ID
+        const id0 = parseInt(parts[0], 10);
+        if (!isNaN(id0)) {
+          matchedTicket = tickets.find((t) => t.ticket_id === id0);
+        }
+        // e.g. "BLK-3354-0001" -> second part is ticket ID
+        if (!matchedTicket && parts.length >= 3) {
+          const id1 = parseInt(parts[1], 10);
+          if (!isNaN(id1)) {
+            matchedTicket = tickets.find((t) => t.ticket_id === id1);
+          }
+        }
       }
     }
 
-    // Match ticket in active queue
-    let matchedTicket = tickets.find((t) => t.ticket_id === targetTicketId);
+    // 3. Fallback: contains ticket ID
     if (!matchedTicket) {
       matchedTicket = tickets.find((t) => code.toUpperCase().includes(t.ticket_id.toString()));
+    }
+
+    // 4. Fallback: If only 1 order currently requires carton scanning in the queue
+    if (!matchedTicket) {
+      const pendingTickets = tickets.filter(
+        (t) => t.total_cartons_count > 0 && t.unscanned_cartons_count > 0
+      );
+      if (pendingTickets.length === 1) {
+        matchedTicket = pendingTickets[0];
+      }
     }
 
     if (matchedTicket) {
@@ -440,6 +486,125 @@ export default function SecurityDashboard() {
       toast.error(`Ticket not found in active dispatch queue for barcode: ${code}`);
     }
   };
+
+  // High-Speed Barcode Scanner Stream Handler (Debounce & Auto-Submit Heuristic)
+  const handleBarcodeStream = (val: string, ticketId?: number) => {
+    const key = ticketId ? String(ticketId) : "global";
+    if (burstTimerRef.current[key]) {
+      clearTimeout(burstTimerRef.current[key]);
+    }
+
+    // A. Instant Newline or Carriage Return detection (standard from most scanners)
+    if (val.includes("\n") || val.includes("\r")) {
+      const clean = val.replace(/[\r\n]+/g, "").trim();
+      if (clean) {
+        if (ticketId) {
+          handleScan(ticketId, clean);
+        } else {
+          handleGlobalScan(clean);
+        }
+      }
+      return;
+    }
+
+    if (ticketId) {
+      setScanInputs((prev) => ({ ...prev, [ticketId]: val }));
+    } else {
+      setGlobalScanInput(val);
+    }
+
+    // B. Detect high-speed hardware scanner typing burst
+    if (val.length <= 2) {
+      scanStartTimes.current[key] = Date.now();
+    }
+    const startTime = scanStartTimes.current[key] || Date.now();
+    const elapsed = Date.now() - startTime;
+    const isRapidScanner = val.length >= 4 && elapsed < 450;
+
+    // C. Auto-Submit if typing stops for 220ms (prevents getting stuck on mobile/tablet without Enter)
+    if (val.trim().length >= 4 && (otgMode || isRapidScanner)) {
+      burstTimerRef.current[key] = setTimeout(() => {
+        const clean = val.trim();
+        if (clean.length >= 4) {
+          if (ticketId) {
+            handleScan(ticketId, clean);
+          } else {
+            handleGlobalScan(clean);
+          }
+        }
+      }, 220);
+    }
+  };
+
+  // Stable ref for handleGlobalScan to be accessed safely in the global key listener
+  const handleGlobalScanRef = useRef(handleGlobalScan);
+  handleGlobalScanRef.current = handleGlobalScan;
+
+  // Keep focus on globalScanRef for mobile/tablet OTG guns when otgMode is active
+  useEffect(() => {
+    if (!otgMode) return;
+    if (globalScanRef.current) {
+      globalScanRef.current.focus({ preventScroll: true });
+    }
+
+    const interval = setInterval(() => {
+      const active = document.activeElement;
+      if (
+        globalScanRef.current &&
+        active !== globalScanRef.current &&
+        (!active ||
+          (active.tagName !== "INPUT" &&
+            active.tagName !== "TEXTAREA" &&
+            active.tagName !== "SELECT"))
+      ) {
+        globalScanRef.current.focus({ preventScroll: true });
+      }
+    }, 900);
+
+    return () => clearInterval(interval);
+  }, [otgMode]);
+
+  // Global Keydown Buffer for physical USB / OTG Barcode Scanners on mobile and desktop
+  useEffect(() => {
+    let keyBuffer = "";
+    let lastKeyTime = Date.now();
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (activeEl) {
+        // If user is actively typing in OTP or Search box, do not hijack keystrokes
+        if (
+          activeEl.getAttribute("placeholder")?.includes("000000") ||
+          activeEl.getAttribute("placeholder")?.includes("Search ticket")
+        ) {
+          return;
+        }
+      }
+
+      const now = Date.now();
+      // Hardware barcode scanners stream keys with very short delays (< 80ms)
+      if (now - lastKeyTime > 150) {
+        keyBuffer = "";
+      }
+      lastKeyTime = now;
+
+      if (e.key === "Enter" || e.keyCode === 13 || e.which === 13) {
+        const clean = keyBuffer.trim();
+        if (clean.length >= 3) {
+          e.preventDefault();
+          keyBuffer = "";
+          handleGlobalScanRef.current(clean);
+        }
+      } else if (e.key && e.key.length === 1) {
+        keyBuffer += e.key;
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalKeyDown);
+    };
+  }, []);
 
   // KPI Calculations
   const stats = useMemo(() => {
@@ -551,6 +716,48 @@ export default function SecurityDashboard() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 self-start md:self-center">
+              {/* OTG Gun Mode Toggle (Stops soft keyboard from popping up on mobile) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOtgMode(!otgMode);
+                  toast(
+                    !otgMode
+                      ? "Hardware OTG Gun Mode Enabled (Mobile on-screen keyboard disabled)"
+                      : "Standard Mode Enabled (On-screen keyboard enabled)"
+                  );
+                }}
+                title={
+                  otgMode
+                    ? "OTG Scanner Mode active: Soft keyboard is hidden"
+                    : "Enable OTG Scanner Mode to hide virtual keyboard on mobile"
+                }
+                className={`p-2.5 rounded-xl border text-sm font-semibold transition-all flex items-center gap-2 ${
+                  otgMode
+                    ? "bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 shadow-sm ring-1 ring-emerald-500/20"
+                    : "bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-200"
+                }`}
+              >
+                <Usb size={18} className={otgMode ? "text-emerald-500" : ""} />
+                <span className="hidden sm:inline text-xs font-bold">
+                  {otgMode ? "OTG Gun Mode ON" : "OTG Gun Mode"}
+                </span>
+              </button>
+
+              {/* Mobile Camera Scan Launcher */}
+              <button
+                type="button"
+                onClick={() => {
+                  setCameraTargetTicketId(null);
+                  setCameraModalOpen(true);
+                }}
+                title="Scan with phone camera"
+                className="p-2.5 rounded-xl border bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-sm font-semibold transition-all flex items-center gap-2 shadow-xs"
+              >
+                <Camera size={18} />
+                <span className="hidden sm:inline text-xs font-bold">Camera Scan</span>
+              </button>
+
               {/* Sound Toggle */}
               <button
                 type="button"
@@ -641,6 +848,23 @@ export default function SecurityDashboard() {
           </div>
         </div>
 
+        {/* OTG Mode Active Banner on Mobile/Tablet */}
+        {otgMode && (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3 sm:p-4 flex items-center justify-between gap-3 text-xs text-emerald-800 dark:text-emerald-300 font-bold shadow-xs animate-in fade-in">
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping shrink-0" />
+              <span>OTG Scanner Active & Ready — Aim barcode gun at any carton and pull trigger</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => globalScanRef.current?.focus()}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-black shrink-0 transition-all shadow-xs"
+            >
+              Re-Focus Gun
+            </button>
+          </div>
+        )}
+
         {/* Quick Gate Barcode Scanner (e.g. BLK-3354-0001) */}
         <div className="bg-gradient-to-r from-amber-500/10 via-emerald-500/10 to-teal-500/10 dark:from-amber-950/30 dark:via-emerald-950/30 dark:to-teal-950/30 p-3.5 sm:p-4 rounded-2xl border border-amber-200/80 dark:border-amber-900/50 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -662,16 +886,27 @@ export default function SecurityDashboard() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 max-w-md w-full">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleGlobalScan();
+            }}
+            className="flex items-center gap-2 max-w-md w-full"
+          >
             <div className="relative flex-1">
               <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={15} />
               <input
                 ref={globalScanRef}
                 type="text"
                 value={globalScanInput}
-                onChange={(e) => setGlobalScanInput(e.target.value)}
+                inputMode={otgMode ? "none" : undefined}
+                enterKeyHint="go"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck="false"
+                onChange={(e) => handleBarcodeStream(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
+                  if (e.key === "Enter" || e.keyCode === 13) {
                     e.preventDefault();
                     handleGlobalScan(e.currentTarget.value);
                   }
@@ -681,14 +916,24 @@ export default function SecurityDashboard() {
               />
             </div>
             <button
-              type="button"
-              onClick={() => handleGlobalScan()}
+              type="submit"
               disabled={!globalScanInput.trim()}
-              className="bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-4 py-2 rounded-xl font-black text-xs transition-all shadow-sm shrink-0"
+              className="bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-3.5 py-2 rounded-xl font-black text-xs transition-all shadow-sm shrink-0"
             >
               Scan
             </button>
-          </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCameraTargetTicketId(null);
+                setCameraModalOpen(true);
+              }}
+              title="Open camera scanner"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-amber-600 dark:text-amber-400 border border-slate-200 dark:border-slate-700 transition-all shrink-0"
+            >
+              <Camera size={16} />
+            </button>
+          </form>
         </div>
 
         {/* Filter & Search Bar */}
@@ -959,23 +1204,29 @@ export default function SecurityDashboard() {
                               </span>
                             </div>
 
-                            <div className="flex gap-2">
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                handleScan(t.ticket_id, scanInputs[t.ticket_id]);
+                              }}
+                              className="flex gap-2"
+                            >
                               <div className="relative flex-1">
                                 <input
                                   ref={(el) => {
                                     inputRefs.current[t.ticket_id] = el;
                                   }}
                                   type="text"
+                                  inputMode={otgMode ? "none" : undefined}
+                                  enterKeyHint="go"
                                   placeholder={`Scan barcode (e.g. BLK-${t.ticket_id}-0001)...`}
                                   value={scanInputs[t.ticket_id] || ""}
                                   autoComplete="off"
                                   autoCorrect="off"
                                   spellCheck="false"
-                                  onChange={(e) =>
-                                    setScanInputs((prev) => ({ ...prev, [t.ticket_id]: e.target.value }))
-                                  }
+                                  onChange={(e) => handleBarcodeStream(e.target.value, t.ticket_id)}
                                   onKeyDown={(e) => {
-                                    if (e.key === "Enter") {
+                                    if (e.key === "Enter" || e.keyCode === 13) {
                                       e.preventDefault();
                                       handleScan(t.ticket_id, e.currentTarget.value);
                                     }
@@ -984,9 +1235,9 @@ export default function SecurityDashboard() {
                                 />
                               </div>
                               <button
-                                onClick={() => handleScan(t.ticket_id, scanInputs[t.ticket_id])}
+                                type="submit"
                                 disabled={scanning[t.ticket_id] || !(scanInputs[t.ticket_id] || "").trim()}
-                                className="bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-4 rounded-xl font-black text-xs transition-all shadow-sm flex items-center justify-center min-w-[76px]"
+                                className="bg-amber-600 hover:bg-amber-700 active:scale-95 disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white px-3.5 rounded-xl font-black text-xs transition-all shadow-sm flex items-center justify-center min-w-[64px]"
                               >
                                 {scanning[t.ticket_id] ? (
                                   <Loader2 size={16} className="animate-spin" />
@@ -994,7 +1245,18 @@ export default function SecurityDashboard() {
                                   "Scan"
                                 )}
                               </button>
-                            </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCameraTargetTicketId(t.ticket_id);
+                                  setCameraModalOpen(true);
+                                }}
+                                title="Scan with phone camera"
+                                className="bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-amber-600 dark:text-amber-400 p-2.5 rounded-xl transition-all shadow-sm shrink-0 border border-slate-200 dark:border-slate-700"
+                              >
+                                <Camera size={16} />
+                              </button>
+                            </form>
                           </div>
                         ) : (
                           <div className="flex items-center gap-2.5 text-emerald-800 dark:text-emerald-300 py-1">
@@ -1124,6 +1386,28 @@ export default function SecurityDashboard() {
             })}
           </div>
         )}
+
+        {/* Mobile Camera Barcode / QR Scanner Dialog */}
+        <CameraBarcodeScannerModal
+          isOpen={cameraModalOpen}
+          onClose={() => {
+            setCameraModalOpen(false);
+            setCameraTargetTicketId(null);
+          }}
+          ticketId={cameraTargetTicketId || undefined}
+          title={
+            cameraTargetTicketId
+              ? `Scan Box for Ticket #${cameraTargetTicketId}`
+              : "Scan Any Carton Barcode"
+          }
+          onScan={async (barcode) => {
+            if (cameraTargetTicketId) {
+              await handleScan(cameraTargetTicketId, barcode);
+            } else {
+              await handleGlobalScan(barcode);
+            }
+          }}
+        />
 
       </div>
     </div>

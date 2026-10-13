@@ -11,6 +11,22 @@ from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem, JobWork
 job_work_plan_routes = Blueprint("job_work_plan_routes", __name__)
 
 
+def _safe_image(url, cache=None):
+    """Safely convert stored image path/url to accessible SAS url."""
+    if not url:
+        return None
+    if cache is not None and url in cache:
+        return cache[url]
+    from core.models.product.product import _safe_image_url
+    try:
+        res = _safe_image_url(url)
+    except Exception:
+        res = url
+    if cache is not None:
+        cache[url] = res
+    return res
+
+
 def _batch_serialize_plans(plans: list) -> list:
     """Batch serialize a list of JobWorkPlan instances with pre-fetched relations and cached SAS URLs."""
     if not plans:
@@ -23,6 +39,7 @@ def _batch_serialize_plans(plans: list) -> list:
     from core.libs.azure_blob import get_sas_url
 
     pr_ids = list({p.pr_id for p in plans if p.pr_id})
+    img_cache = {}
 
     # 1. Pre-fetch PRs
     pr_map = {}
@@ -147,7 +164,7 @@ def _batch_serialize_plans(plans: list) -> list:
             "mr_id": mr_id,
             "po_number": po_number,
             "released_pos": released_pos,
-            "items": [_serialize_item(item, jw_bom_map.get((plan.pr_id, item.sku_id))) for item in plan.items],
+            "items": [_serialize_item(item, jw_bom_map.get((plan.pr_id, item.sku_id)), img_cache) for item in plan.items],
         })
 
     return results
@@ -160,7 +177,7 @@ def _serialize_plan(plan: JobWorkPlan) -> dict:
 
 
 
-def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
+def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None, img_cache: dict = None) -> dict:
     """Serialize a single JobWorkPlanItem.
     
     saved_bom: the bom_data list previously saved to job_work, so the
@@ -174,11 +191,16 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
     else:
         issue_status_str = "Pending"
 
+    prod_image = None
+    if item.product and item.product.image_url:
+        prod_image = _safe_image(item.product.image_url, img_cache)
+
     return {
         "id": item.id,
         "plan_id": item.plan_id,
         "sku_id": item.sku_id,
         "sku_code": item.product.sku if item.product else None,
+        "image_url": prod_image,
         "qty": item.qty,
         "vendor_id": item.vendor_id,
         "vendor_name": (
@@ -857,6 +879,7 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
 
                 comp_prod = prod_map.get(comp_sku)
                 comp_id = comp_prod.id if comp_prod else (b.get("component_id") or 0)
+                comp_img = _safe_image(comp_prod.image_url) if comp_prod and comp_prod.image_url else None
 
                 if comp_sku not in materials_map:
                     inv = inv_map.get(comp_sku)
@@ -870,6 +893,7 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                         "component_id": comp_id,
                         "component_sku": comp_sku,
                         "component_name": comp_prod.name if comp_prod else comp_sku,
+                        "image_url": comp_img,
                         "uom": uom,
                         "unit_bom_qty": unit_qty,
                         "total_required_qty": 0.0,
@@ -879,10 +903,17 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                         "allocations": [],
                     }
 
+                parent_img = (
+                    _safe_image(item.product.image_url)
+                    if item.product and item.product.image_url
+                    else None
+                )
+
                 materials_map[comp_sku]["total_required_qty"] += req_qty
                 materials_map[comp_sku]["allocations"].append({
                     "sku_id": item.sku_id,
                     "sku_code": item.product.sku if item.product else None,
+                    "image_url": parent_img,
                     "plan_qty": item.qty,
                     "vendor_id": item.vendor_id,
                     "vendor_name": (
