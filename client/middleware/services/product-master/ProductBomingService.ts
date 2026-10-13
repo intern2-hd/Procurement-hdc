@@ -9,7 +9,7 @@ export type ProductBombingSku = {
   unit_of_measure: string;
   quantity: number;
   product_id: number;
-
+  level?: number;
   image_url: string;
   type: string;
 };
@@ -18,6 +18,7 @@ export type BomComponentEdit = {
   sku: string;
   unit_of_measure: string;
   quantity: number;
+  level?: number;
   image_url: string;
 };
 
@@ -51,7 +52,7 @@ export class ProductBomingService {
     sku: string;
     unit_of_measure: string;
     quantity: number;
-
+    level?: number;
     image_url: string;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
