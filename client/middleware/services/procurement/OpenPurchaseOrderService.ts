@@ -92,30 +92,6 @@ export class OpenPurchaseOrderService {
     });
   }
 
-  public static getOpenPOsFromTally(): CancelablePromise<any[]> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/procurement/opr/from_tally", // Correct URL
-      errors: {
-        500: "Internal Server Error",
-      },
-    });
-  }
-
-  // Add this new function to your OpenPurchaseOrderService class
-
-  public static processSyncedPOs(poData: any[]): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/procurement/opr/process_tally_data",
-      body: poData,
-      mediaType: "application/json",
-      errors: {
-        500: "Internal Server Error",
-      },
-    });
-  }
-
   public static getPurchaseOrderDetails(
     order_number: string,
   ): CancelablePromise<PoVendorDetails> {
