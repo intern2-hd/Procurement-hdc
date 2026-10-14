@@ -25,7 +25,8 @@ import { useRouter } from "next/navigation";
 import { Combobox } from "./ui/combobox";
 import { DatePicker } from "./ui/date-picker";
 import { toast } from "sonner";
-import { Plus, Minus, Pencil, Trash2, Eye, AlertTriangle, CheckCircle2, Calendar, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Plus, Minus, Pencil, Trash2, Eye, AlertTriangle, CheckCircle2, Calendar, ShieldAlert, ShieldCheck, X, Check } from "lucide-react";
+import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { MRType } from "@/middleware/models/procurement/MRType";
 import { MRDepartment } from "@/middleware/models/procurement/MRDepartment";
 import { MRReason } from "@/middleware/models/procurement/MRReason";
@@ -82,10 +83,7 @@ const mrFormSchema = z
   .object({
     details: z.string().min(1, "MR Details is required").max(500),
     vendor_code: z.string().min(1, "Vendor Code is required").max(500),
-    po_due_date: z.date({
-      required_error: "PO Due Date is required",
-      invalid_type_error: "Please select a valid date",
-    }),
+    po_due_date: z.union([z.date(), z.string()]),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
 
@@ -139,8 +137,8 @@ const mrFormSchema = z
     sku_bifurcation: z
       .array(
         z.object({
-          prid: z.number().optional(),
-          rfqid: z.number().optional(),
+          prid: z.union([z.number(), z.string()]).optional(),
+          rfqid: z.union([z.number(), z.string()]).optional(),
           sku: z.string().min(1, "SKU is required"),
           uom: z.string().min(1, "UOM is required"),
           rate: z.coerce
@@ -156,9 +154,7 @@ const mrFormSchema = z
           amount_after_tax: z.coerce
             .number()
             .min(0.01, "Amount After Tax should be positive"),
-          comparative_statement: z
-            .string()
-            .min(1, "Comparative Statement is required"),
+          comparative_statement: z.string().optional(),
           remarks: z.string().optional(),
         }),
       )
@@ -199,11 +195,8 @@ const mrFormSchema = z
     ),
     amount_bifurcation: z.array(
       z.object({
-        amount: z.coerce.number().min(1, "Amount Bifurcation should be positive"),
-        amount_month: z.date({
-          required_error: "Amount Bifurcation Month is required",
-          invalid_type_error: "Please select a valid date",
-        }),
+        amount: z.coerce.number().min(0, "Amount Bifurcation should be positive"),
+        amount_month: z.union([z.date(), z.string()]),
       }),
     ),
     total_amount: z.coerce.number().min(0.01, "Total Amount should be positive"),
@@ -216,17 +209,19 @@ const mrFormSchema = z
   })
   // Check if sum of Amount Bifurcation is same as Total Amount
   .superRefine((data, ctx) => {
-    const sumOfBifurcationAmounts = data.amount_bifurcation.reduce(
-      (sum, item) => sum + item.amount,
-      0,
-    );
+    if (data.amount_bifurcation && data.amount_bifurcation.length > 0) {
+      const sumOfBifurcationAmounts = data.amount_bifurcation.reduce(
+        (sum, item) => sum + (Number(item.amount) || 0),
+        0,
+      );
 
-    if (sumOfBifurcationAmounts != data.total_amount) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "Sum of Amount Bifurcation must be equal to Total Amount",
-        path: ["total_amount"],
-      });
+      if (Math.abs(sumOfBifurcationAmounts - Number(data.total_amount)) > 1) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Sum of Amount Bifurcation must be equal to Total Amount",
+          path: ["total_amount"],
+        });
+      }
     }
   });
 
@@ -237,14 +232,15 @@ interface EditMRProps {
   allDepartments: Array<MRDepartment>;
   allReasons: Array<MRReason>;
   allLocations: Array<MRLocation>;
-  isEditable: boolean;
+  isEditable?: boolean;
   mrData: MR;
   skuBifurcation: Array<any>;
   amountBifurcation: Array<AmountBifurcation>;
   extraChargesBifurcation: Array<ExtraChargesBifurcation>;
   deliveryTimeline?: Array<MRDeliveryTimeline>;
   paymentTimeline?: Array<MRPaymentTimeline>;
-  userRole: Number | undefined;
+  userRole: any;
+  userId?: number | string;
   allInventory: Array<Inventory>;
 }
 
@@ -331,7 +327,7 @@ export default function EditMRForm({
   allDepartments,
   allReasons,
   allLocations,
-  isEditable,
+  isEditable: initialIsEditable,
   mrData,
   skuBifurcation,
   amountBifurcation,
@@ -339,9 +335,11 @@ export default function EditMRForm({
   deliveryTimeline,
   paymentTimeline,
   userRole,
+  userId,
   allInventory,
 }: EditMRProps) {
   // States
+  const [isEditable, setIsEditable] = useState(initialIsEditable || false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
@@ -355,6 +353,12 @@ export default function EditMRForm({
   const [updatingPo, setUpdatingPo] = useState<string | null>(null);
   const [showPOReviewTermsDialog, setShowPOReviewTermsDialog] = useState(false);
   const user = useStore((state) => state.user);
+  const currentRole = Number(userRole ?? user?.role);
+  const currentUserId = Number(userId ?? user?.id);
+  const canUserEdit =
+    currentRole === 7 ||
+    currentUserId === 270 ||
+    currentUserId === 294;
 
   // Previous purchase tracking
   const [openMRIndex, setOpenMRIndex] = useState<number | null>(null);
@@ -519,25 +523,109 @@ export default function EditMRForm({
   // Submit Handler
   const router = useRouter();
   async function onSubmit(values: mrForm) {
-    // const dataToSend = {
-    //   ...values,
-    //   po_due_date: convertDBDateFormat(values.po_due_date),
-    //   sku_bifurcation: values.sku_bifurcation.map((sku) => ({
-    //     ...sku,
-    //     rate: Number(sku.rate.toFixed(2)),
-    //   })),
-    //   amount_bifurcation: values.amount_bifurcation.map((amount) => ({
-    //     ...amount,
-    //     amount_month: convertDBDateFormat(amount.amount_month),
-    //   })),
-    // };
-    // console.log(dataToSend);
-    // MRService.postCreateMR(dataToSend).then((response) => {
-    //   console.log(response);
-    //   toast.success("MR Form submitted successfully!");
-    //   router.push("/procurement/mrs");
-    // });
-    console.log("yes");
+    setIsSubmitting(true);
+    try {
+      // 1. Validate payment timeline vs total PO amount if present
+      const paymentTimelineItems = values.payment_timeline || [];
+      if (paymentTimelineItems.length > 0 && values.total_amount > 0) {
+        const totalScheduled = paymentTimelineItems.reduce(
+          (sum, item) => sum + (Number(item.amount) || 0),
+          0,
+        );
+        if (totalScheduled > values.total_amount + 0.01) {
+          toast.error(
+            `Total scheduled payment (₹${totalScheduled.toFixed(2)}) cannot exceed total PO amount (₹${values.total_amount.toFixed(2)})!`,
+          );
+          setIsSubmitting(false);
+          return;
+        }
+      }
+
+      // 2. Validate delivery timeline per SKU if present
+      const deliveryTimelineItems = values.delivery_timeline || [];
+      if (deliveryTimelineItems.length > 0) {
+        const skuOrderedMap: Record<string, number> = {};
+        (values.sku_bifurcation || []).forEach((item) => {
+          if (item.sku) {
+            skuOrderedMap[item.sku] = (skuOrderedMap[item.sku] || 0) + (Number(item.qty) || 0);
+          }
+        });
+        const skuScheduledMap: Record<string, number> = {};
+        deliveryTimelineItems.forEach((item) => {
+          if (item.sku) {
+            skuScheduledMap[item.sku] = (skuScheduledMap[item.sku] || 0) + (Number(item.quantity) || 0);
+          }
+        });
+
+        for (const [sku, orderedQty] of Object.entries(skuOrderedMap)) {
+          const scheduled = skuScheduledMap[sku] || 0;
+          if (Math.abs(scheduled - orderedQty) > 0.001) {
+            toast.error(
+              `Delivery quantity for SKU "${sku}" (${scheduled} scheduled) must match ordered quantity (${orderedQty} units)!`,
+            );
+            setIsSubmitting(false);
+            return;
+          }
+        }
+      }
+
+      const formattedPoDueDate =
+        typeof values.po_due_date === "string"
+          ? values.po_due_date
+          : convertDBDateFormat(values.po_due_date);
+
+      const dataToSend = {
+        id: mrData.id,
+        payment_terms: values.payment_terms,
+        po_due_date: formattedPoDueDate,
+        delivery_timeline: deliveryTimelineItems.map((tl) => ({
+          id: tl.id,
+          delivery_label: tl.delivery_label || undefined,
+          sku: tl.sku || undefined,
+          delivery_date:
+            typeof tl.delivery_date === "string" && tl.delivery_date.includes("-")
+              ? tl.delivery_date
+              : formattedPoDueDate,
+          quantity: Number((Number(tl.quantity) || 0).toFixed(2)),
+        })),
+        payment_timeline: paymentTimelineItems.map((pt) => ({
+          id: pt.id,
+          payment_label: pt.payment_label || undefined,
+          payment_date:
+            typeof pt.payment_date === "string" && pt.payment_date.includes("-")
+              ? pt.payment_date
+              : formattedPoDueDate,
+          amount: Number((Number(pt.amount) || 0).toFixed(2)),
+        })),
+        details: values.details,
+        purchase_state: values.purchase_state,
+        total_amount: values.total_amount,
+        type: values.type,
+        department: values.department,
+        reason: values.reason,
+        location: values.location,
+        vendor_code: values.vendor_code,
+        apply_quality_return_terms: values.apply_quality_return_terms,
+        quality_return_terms: values.quality_return_terms,
+        logistic_details: values.logistic_details,
+      };
+
+      await MRService.patchEditMR(dataToSend);
+      toast.success("MR updated successfully!");
+      setIsEditable(false);
+      window.location.reload();
+    } catch (err: any) {
+      console.error("Error editing MR:", err);
+      let errorMsg = "Failed to update MR";
+      if (err?.body?.message) {
+        errorMsg = err.body.message;
+      } else if (err?.message) {
+        errorMsg = err.message;
+      }
+      toast.error(errorMsg);
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   // Sku Lookup for fast access
@@ -916,24 +1004,71 @@ export default function EditMRForm({
           className="space-y-8 m-4"
         >
           {/* Basic Action Buttons */}
-          {(userRole == 1 || userRole == 7) && !mrData.po_approved_date ? (
-            <div className="flex justify-end gap-4 m-6 mb-8">
-              {/* Delete Button and Confirm Dialog */}
-              <DeleteConfirmationDialog
-                open={deleteDialogOpen}
-                onOpenChange={setDeleteDialogOpen}
-                onConfirm={onDelete}
-                itemName={`RFQ-${mrData.id}`}
-                strict={true}
-                confirmPhrase={`delete MR ${mrData.id} permanently`}
-                className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
-                variant="outline"
-                size={undefined}
-              />
-            </div>
-          ) : (
-            <></>
-          )}
+          <div className="flex justify-end gap-4 m-6 mb-8">
+            {isEditable ? (
+              <>
+                <Button
+                  type="button"
+                  className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+                  variant="outline"
+                  onClick={() => {
+                    form.reset(defaultFormState);
+                    setIsEditable(false);
+                  }}
+                  disabled={isSubmitting}
+                >
+                  <X className="w-4 h-4" />
+                  Cancel
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-40 text-base gap-2 bg-green-600 hover:bg-green-700 text-white dark:bg-green-500 dark:hover:bg-green-600"
+                >
+                  {isSubmitting ? (
+                    <>
+                      <FaSpinner className="animate-spin mr-2" />
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      Save
+                    </>
+                  )}
+                </Button>
+              </>
+            ) : (
+              <>
+                {canUserEdit && (
+                  <Button
+                    type="button"
+                    className="w-40 text-base gap-2"
+                    variant="outline"
+                    onClick={() => setIsEditable(true)}
+                  >
+                    <Pencil className="w-4 h-4" />
+                    Edit
+                  </Button>
+                )}
+
+                {canUserEdit && !mrData.po_approved_date && (
+                  <DeleteConfirmationDialog
+                    open={deleteDialogOpen}
+                    onOpenChange={setDeleteDialogOpen}
+                    onConfirm={onDelete}
+                    itemName={`RFQ-${mrData.id}`}
+                    strict={true}
+                    confirmPhrase={`delete MR ${mrData.id} permanently`}
+                    className="w-40 text-base gap-2 border-red-600 text-red-600 hover:bg-red-50 dark:hover:bg-red-900"
+                    variant="outline"
+                    size={undefined}
+                  />
+                )}
+              </>
+            )}
+          </div>
 
           {/* MR Owner Information */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 w-full mt-6">

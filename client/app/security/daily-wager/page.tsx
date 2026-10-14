@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef, useMemo } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogDescription,
   DialogTrigger,
   DialogFooter,
 } from "@/components/ui/dialog";
@@ -25,22 +26,123 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { DailyWagerService, DailyWorker, WorkerAttendanceRecord } from "@/middleware/services/security/dailyWagerService";
-import { Loader2, Plus, Clock, UserCheck, ChevronLeft, ChevronRight, Edit, Trash, Calendar } from "lucide-react";
+import {
+  Loader2,
+  Plus,
+  Clock,
+  UserCheck,
+  ChevronLeft,
+  ChevronRight,
+  Edit,
+  Trash,
+  Calendar,
+  BookOpen,
+  FileSpreadsheet,
+  Download,
+  PlusCircle,
+  CalendarDays,
+  CheckCircle2,
+  Search,
+  ArrowUpDown,
+} from "lucide-react";
 import { format, differenceInMinutes } from "date-fns";
 import useSearchStore from "@/stores/searchStore";
+import * as XLSX from "xlsx";
+
+const MONTHS = [
+  { value: "1", label: "January" },
+  { value: "2", label: "February" },
+  { value: "3", label: "March" },
+  { value: "4", label: "April" },
+  { value: "5", label: "May" },
+  { value: "6", label: "June" },
+  { value: "7", label: "July" },
+  { value: "8", label: "August" },
+  { value: "9", label: "September" },
+  { value: "10", label: "October" },
+  { value: "11", label: "November" },
+  { value: "12", label: "December" },
+];
+
+const YEARS = ["2024", "2025", "2026", "2027"];
+
+const addOneDay = (dateStr: string) => {
+  try {
+    const parts = dateStr.split("-").map(Number);
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    d.setDate(d.getDate() + 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  } catch {
+    return dateStr;
+  }
+};
+
+const calculateRowGross = (inTime: string, outTime: string) => {
+  if (!inTime || !outTime) return "--";
+  try {
+    const [h1, m1] = inTime.split(":").map(Number);
+    const [h2, m2] = outTime.split(":").map(Number);
+    const diff = h2 * 60 + m2 - (h1 * 60 + m1);
+    if (diff <= 0) return "--";
+    const hrs = Math.floor(diff / 60);
+    const mins = diff % 60;
+    return `${hrs}h ${mins}m`;
+  } catch {
+    return "--";
+  }
+};
 
 export default function DailyWagerPage() {
   const [dailyWorkers, setDailyWorkers] = useState<DailyWorker[]>([]);
+  const [allWorkers, setAllWorkers] = useState<DailyWorker[]>([]);
+  const [dailyWorkerSearch, setDailyWorkerSearch] = useState("");
+  const [dailyWorkerSortOrder, setDailyWorkerSortOrder] = useState<"asc" | "desc">("asc");
   const [todayEntries, setTodayEntries] = useState<WorkerAttendanceRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const dataFetched = useRef(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Alphabetical & Search filtered Daily Workers
+  const filteredSortedDailyWorkers = useMemo(() => {
+    let list = [...dailyWorkers];
+
+    if (dailyWorkerSearch.trim()) {
+      const q = dailyWorkerSearch.toLowerCase().trim();
+      list = list.filter(
+        (w) =>
+          w.name.toLowerCase().includes(q) ||
+          (w.mobile_number && w.mobile_number.includes(q))
+      );
+    }
+
+    list.sort((a, b) => {
+      const cmp = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      return dailyWorkerSortOrder === "asc" ? cmp : -cmp;
+    });
+
+    return list;
+  }, [dailyWorkers, dailyWorkerSearch, dailyWorkerSortOrder]);
+
+  // Alphabetical all workers for dropdowns
+  const sortedAllWorkers = useMemo(() => {
+    const map = new Map<number, DailyWorker>();
+    allWorkers.forEach((w) => map.set(w.id, w));
+    dailyWorkers.forEach((w) => map.set(w.id, w));
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+    );
+  }, [allWorkers, dailyWorkers]);
 
   // History state
   const [historyEntries, setHistoryEntries] = useState<WorkerAttendanceRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyLimit, setHistoryLimit] = useState("25");
+  const [historyMonth, setHistoryMonth] = useState<string>("all");
+  const [historyYear, setHistoryYear] = useState<string>("all");
   const [historyTotalPages, setHistoryTotalPages] = useState(1);
   const [activeTab, setActiveTab] = useState("gate-entry");
   const historyFetched = useRef(false);
@@ -71,15 +173,35 @@ export default function DailyWagerPage() {
   const [editHistoryWorkerName, setEditHistoryWorkerName] = useState("");
   const [editHistoryWorkerPhone, setEditHistoryWorkerPhone] = useState("");
 
+  // Backfill / Book Record Dialog state
+  const [isBackfillOpen, setIsBackfillOpen] = useState(false);
+  const [backfillWorkerId, setBackfillWorkerId] = useState<string>("");
+  const [backfillWorkerName, setBackfillWorkerName] = useState<string>("");
+  const [backfillWorkerPhone, setBackfillWorkerPhone] = useState<string>("");
+  const [backfillEntries, setBackfillEntries] = useState<
+    Array<{ id: string; date: string; clock_in_time: string; clock_out_time: string }>
+  >([]);
+
+  // Export Dialog state
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const currentMonthNum = String(new Date().getMonth() + 1);
+  const currentYearNum = String(new Date().getFullYear());
+  const [exportMonth, setExportMonth] = useState<string>(currentMonthNum);
+  const [exportYear, setExportYear] = useState<string>(currentYearNum);
+  const [exportWorkerId, setExportWorkerId] = useState<string>("all");
+  const [exportLoading, setExportLoading] = useState(false);
+
   const fetchData = async (showLoader = false) => {
     try {
       if (showLoader) setLoading(true);
-      const [workersRes, entriesRes] = await Promise.all([
+      const [workersRes, entriesRes, allWorkersRes] = await Promise.all([
         DailyWagerService.getDailyWorkers(),
         DailyWagerService.getTodayEntries(),
+        DailyWagerService.getAllWorkers().catch(() => ({ workers: [] })),
       ]);
       setDailyWorkers(workersRes.workers);
       setTodayEntries(entriesRes.entries);
+      setAllWorkers(allWorkersRes.workers || []);
       dataFetched.current = true;
     } catch (error) {
       toast.error("Failed to fetch daily wager data.");
@@ -88,10 +210,17 @@ export default function DailyWagerPage() {
     }
   };
 
-  const fetchHistory = async (page: number, limit: string, search: string, showLoader = true) => {
+  const fetchHistory = async (
+    page: number,
+    limit: string,
+    search: string,
+    showLoader = true,
+    month = historyMonth,
+    year = historyYear
+  ) => {
     try {
       if (showLoader && !historyFetched.current) setHistoryLoading(true);
-      const res = await DailyWagerService.getHistory(page, limit, search);
+      const res = await DailyWagerService.getHistory(page, limit, search, month, year);
       setHistoryEntries(res.entries);
 
       const parsedLimit = limit === "All" ? res.total : parseInt(limit);
@@ -116,11 +245,11 @@ export default function DailyWagerPage() {
     if (activeTab === "history") {
       const timeout = setTimeout(() => {
         // Silently fetch on subsequent visits to prevent flashing reload animation
-        fetchHistory(1, historyLimit, searchTerm, !historyFetched.current);
+        fetchHistory(1, historyLimit, searchTerm, !historyFetched.current, historyMonth, historyYear);
       }, 300);
       return () => clearTimeout(timeout);
     }
-  }, [activeTab, historyLimit, searchTerm]);
+  }, [activeTab, historyLimit, searchTerm, historyMonth, historyYear]);
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>, setter: any) => {
     const val = e.target.value.replace(/\D/g, "").slice(0, 10);
@@ -415,30 +544,310 @@ export default function DailyWagerPage() {
     ));
   };
 
+  const openBackfillDialog = (worker?: DailyWorker) => {
+    const todayStr = format(new Date(), "yyyy-MM-dd");
+    if (worker) {
+      setBackfillWorkerId(String(worker.id));
+      setBackfillWorkerName(worker.name);
+      setBackfillWorkerPhone(worker.mobile_number || "");
+    } else {
+      setBackfillWorkerId("");
+      setBackfillWorkerName("");
+      setBackfillWorkerPhone("");
+    }
+    setBackfillEntries([
+      {
+        id: `entry-${Date.now()}`,
+        date: todayStr,
+        clock_in_time: "10:00",
+        clock_out_time: "19:00",
+      },
+    ]);
+    setIsBackfillOpen(true);
+  };
+
+  const handleSelectBackfillWorker = (val: string) => {
+    setBackfillWorkerId(val);
+    if (val === "new") {
+      setBackfillWorkerName("");
+      setBackfillWorkerPhone("");
+    } else {
+      const found = allWorkers.find((w) => String(w.id) === val);
+      if (found) {
+        setBackfillWorkerName(found.name);
+        setBackfillWorkerPhone(found.mobile_number || "");
+      }
+    }
+  };
+
+  const handleAddNextDay = () => {
+    const lastEntry = backfillEntries[backfillEntries.length - 1];
+    let nextDate = format(new Date(), "yyyy-MM-dd");
+    let nextIn = "09:30";
+    let nextOut = "19:00";
+
+    if (lastEntry) {
+      nextDate = addOneDay(lastEntry.date);
+      nextIn = lastEntry.clock_in_time || "09:30";
+      nextOut = lastEntry.clock_out_time || "19:00";
+    }
+
+    setBackfillEntries((prev) => [
+      ...prev,
+      {
+        id: `entry-${Date.now()}-${Math.random()}`,
+        date: nextDate,
+        clock_in_time: nextIn,
+        clock_out_time: nextOut,
+      },
+    ]);
+  };
+
+  const handleAddBlankRow = () => {
+    setBackfillEntries((prev) => [
+      ...prev,
+      {
+        id: `entry-${Date.now()}-${Math.random()}`,
+        date: format(new Date(), "yyyy-MM-dd"),
+        clock_in_time: "09:30",
+        clock_out_time: "19:00",
+      },
+    ]);
+  };
+
+  const removeBackfillEntry = (id: string) => {
+    setBackfillEntries((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  const updateBackfillEntry = (
+    id: string,
+    field: "date" | "clock_in_time" | "clock_out_time",
+    val: string
+  ) => {
+    setBackfillEntries((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, [field]: val } : e))
+    );
+  };
+
+  const totalBackfillHours = useMemo(() => {
+    let totalMins = 0;
+    backfillEntries.forEach((e) => {
+      if (e.clock_in_time && e.clock_out_time) {
+        const [h1, m1] = e.clock_in_time.split(":").map(Number);
+        const [h2, m2] = e.clock_out_time.split(":").map(Number);
+        const diff = h2 * 60 + m2 - (h1 * 60 + m1);
+        if (diff > 0) totalMins += diff;
+      }
+    });
+    return (totalMins / 60).toFixed(1);
+  }, [backfillEntries]);
+
+  const handleBackfillSubmit = async (continueNextWorker: boolean = false) => {
+    if (submitting) return;
+
+    let finalWorkerId: number | undefined = undefined;
+    if (backfillWorkerId && backfillWorkerId !== "new") {
+      finalWorkerId = parseInt(backfillWorkerId);
+    }
+
+    if (!finalWorkerId && (!backfillWorkerName.trim() || !backfillWorkerPhone.trim())) {
+      toast.error("Please select a worker or enter worker name and phone number.");
+      return;
+    }
+    if (!finalWorkerId && backfillWorkerPhone && backfillWorkerPhone.length !== 10) {
+      toast.error("Phone number must be exactly 10 digits.");
+      return;
+    }
+
+    if (backfillEntries.length === 0) {
+      toast.error("Please add at least one attendance entry.");
+      return;
+    }
+
+    for (let i = 0; i < backfillEntries.length; i++) {
+      const e = backfillEntries[i];
+      if (!e.date) {
+        toast.error(`Entry #${i + 1} is missing a date.`);
+        return;
+      }
+      if (!e.clock_in_time) {
+        toast.error(`Entry #${i + 1} (${e.date}) is missing Clock-In time.`);
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        worker_id: finalWorkerId,
+        name: backfillWorkerName.trim(),
+        mobile_number: backfillWorkerPhone.trim(),
+        entries: backfillEntries.map((e) => ({
+          date: e.date,
+          clock_in_time: e.clock_in_time,
+          clock_out_time: e.clock_out_time || undefined,
+        })),
+      };
+
+      const res = await DailyWagerService.batchAttendance(payload as any);
+      toast.success(res.message || "Attendance recorded successfully!");
+
+      fetchData(false);
+      if (activeTab === "history") {
+        fetchHistory(1, historyLimit, searchTerm, false, historyMonth, historyYear);
+      }
+
+      if (continueNextWorker) {
+        setBackfillWorkerId("");
+        setBackfillWorkerName("");
+        setBackfillWorkerPhone("");
+        setBackfillEntries([
+          {
+            id: `entry-${Date.now()}`,
+            date: format(new Date(), "yyyy-MM-dd"),
+            clock_in_time: "10:00",
+            clock_out_time: "19:00",
+          },
+        ]);
+      } else {
+        setIsBackfillOpen(false);
+      }
+    } catch (error: any) {
+      toast.error(error.body?.message || "Failed to save attendance records.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleExportExcel = async () => {
+    if (exportLoading) return;
+    setExportLoading(true);
+    try {
+      const monthNum = parseInt(exportMonth);
+      const yearNum = parseInt(exportYear);
+      const workerIdParam = exportWorkerId !== "all" ? parseInt(exportWorkerId) : undefined;
+
+      const res = await DailyWagerService.getMonthlyReport(monthNum, yearNum, workerIdParam);
+
+      if (!res.entries || res.entries.length === 0) {
+        toast.error(
+          `No attendance records found for ${MONTHS.find((m) => m.value === exportMonth)?.label} ${exportYear}.`
+        );
+        setExportLoading(false);
+        return;
+      }
+
+      const monthLabel = MONTHS.find((m) => m.value === exportMonth)?.label || exportMonth;
+
+      // 1. Detailed sheet: row-by-row, pre-sorted worker by worker then date by date
+      const detailRows = res.entries.map((entry, idx) => ({
+        "Sr No": idx + 1,
+        "Worker Name": entry.worker_name,
+        "Mobile Number": entry.mobile_number || "--",
+        "Worker Type": entry.is_daily ? "Daily Wager" : "Regular",
+        "Date": entry.date,
+        "Day": entry.day_of_week,
+        "Clock In": entry.clock_in_time,
+        "Clock Out": entry.clock_out_time,
+        "Gross Hours (Hrs)": entry.total_hours ?? 0,
+        "Status": entry.status,
+      }));
+
+      // 2. Summary sheet: totals per worker
+      const summaryRows = res.summary.map((s, idx) => ({
+        "Sr No": idx + 1,
+        "Worker Name": s.worker_name,
+        "Mobile Number": s.mobile_number || "--",
+        "Worker Type": s.is_daily ? "Daily Wager" : "Regular",
+        "Total Days Present": s.total_days,
+        "Total Hours Worked": s.total_hours,
+        "Average Hours / Day": s.avg_hours_per_day,
+      }));
+
+      const wb = XLSX.utils.book_new();
+
+      const wsDetail = XLSX.utils.json_to_sheet(detailRows);
+      wsDetail["!cols"] = [
+        { wch: 8 },
+        { wch: 24 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 14 },
+        { wch: 14 },
+        { wch: 14 },
+        { wch: 14 },
+        { wch: 18 },
+        { wch: 16 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsDetail, "Attendance Details");
+
+      const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+      wsSummary["!cols"] = [
+        { wch: 8 },
+        { wch: 24 },
+        { wch: 16 },
+        { wch: 14 },
+        { wch: 20 },
+        { wch: 20 },
+        { wch: 20 },
+      ];
+      XLSX.utils.book_append_sheet(wb, wsSummary, "Monthly Summary");
+
+      const fileName = `Worker_Attendance_${monthLabel}_${exportYear}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+
+      toast.success(`Downloaded ${fileName} successfully!`);
+      setIsExportOpen(false);
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to generate Excel report.");
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-7xl mx-auto space-y-6">
 
         {/* Header Section */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Security</h1>
-            <p className="text-sm text-muted-foreground">Daily Portal</p>
+            <p className="text-sm text-muted-foreground">Daily Wager & Attendance Portal</p>
           </div>
 
-          <Dialog open={isAddWorkerOpen} onOpenChange={setIsAddWorkerOpen}>
-            <DialogTrigger asChild>
-              <Button className="bg-emerald-600 hover:bg-emerald-700 text-white" disabled={submitting}>
-                <Plus className="w-4 h-4 mr-2" /> Add Worker
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-md">
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <Clock className="w-5 h-5 text-emerald-600" />
-                  Add Worker Entry
-                </DialogTitle>
-              </DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              className="border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500 dark:text-emerald-400 font-medium"
+              onClick={() => setIsExportOpen(true)}
+              disabled={submitting}
+            >
+              <FileSpreadsheet className="w-4 h-4 mr-2 text-emerald-600" /> Export Monthly Excel
+            </Button>
+
+            <Button
+              variant="outline"
+              className="border-indigo-600 text-indigo-700 hover:bg-indigo-50 dark:border-indigo-500 dark:text-indigo-400 font-medium"
+              onClick={() => openBackfillDialog()}
+              disabled={submitting}
+            >
+              <BookOpen className="w-4 h-4 mr-2 text-indigo-600" /> Book Record / Backfill
+            </Button>
+
+            <Dialog open={isAddWorkerOpen} onOpenChange={setIsAddWorkerOpen}>
+              <DialogTrigger asChild>
+                <Button className="bg-emerald-600 hover:bg-emerald-700 text-white" disabled={submitting}>
+                  <Plus className="w-4 h-4 mr-2" /> Add Worker
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle className="flex items-center gap-2">
+                    <Clock className="w-5 h-5 text-emerald-600" />
+                    Add Worker Entry
+                  </DialogTitle>
+                </DialogHeader>
               <div className="space-y-4 py-4">
                 <div className="space-y-2">
                   <label className="text-sm font-medium">Full Name</label>
@@ -483,6 +892,8 @@ export default function DailyWagerPage() {
               </div>
             </DialogContent>
           </Dialog>
+        </div>
+      </div>
 
           {/* Edit Worker Dialog */}
           <Dialog open={isEditWorkerOpen} onOpenChange={setIsEditWorkerOpen}>
@@ -538,7 +949,285 @@ export default function DailyWagerPage() {
               </DialogFooter>
             </DialogContent>
           </Dialog>
-        </div>
+
+          {/* Backfill / Book Record Dialog (Root level: accessible across all tabs) */}
+          <Dialog open={isBackfillOpen} onOpenChange={setIsBackfillOpen}>
+            <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-indigo-600" />
+                  Book Record / Backfill Attendance
+                </DialogTitle>
+                <DialogDescription>
+                  Easily fill in missing attendance from register books row-by-row. Click &quot;+ Continue Next Day&quot; to auto-advance dates.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-2 overflow-y-auto flex-1 pr-1">
+                {/* Worker selection */}
+                <div className="p-3 bg-muted/40 rounded-lg border space-y-3">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold">Select Worker</label>
+                    <span className="text-xs text-muted-foreground">Select existing or register new</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Select value={backfillWorkerId} onValueChange={handleSelectBackfillWorker}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Choose a worker..." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          <SelectItem value="new">+ New / Other Worker</SelectItem>
+                          {sortedAllWorkers.map((w) => (
+                            <SelectItem key={w.id} value={String(w.id)}>
+                              {w.name} {w.mobile_number ? `(${w.mobile_number})` : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Input
+                        placeholder="Worker Name"
+                        value={backfillWorkerName}
+                        onChange={(e) => setBackfillWorkerName(e.target.value)}
+                        disabled={Boolean(backfillWorkerId && backfillWorkerId !== "new")}
+                      />
+                    </div>
+                  </div>
+
+                  {(!backfillWorkerId || backfillWorkerId === "new") && (
+                    <div className="space-y-1">
+                      <label className="text-xs text-muted-foreground font-medium">Worker Phone (10 digits)</label>
+                      <Input
+                        placeholder="e.g. 9876543210"
+                        value={backfillWorkerPhone}
+                        onChange={(e) => handlePhoneChange(e, setBackfillWorkerPhone)}
+                        maxLength={10}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Row-by-Row Entry Table */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-sm font-semibold flex items-center gap-1.5">
+                      <CalendarDays className="w-4 h-4 text-emerald-600" /> Attendance Dates & Timings ({backfillEntries.length})
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleAddBlankRow}
+                        className="text-xs h-8"
+                        disabled={submitting}
+                      >
+                        <Plus className="w-3.5 h-3.5 mr-1" /> Add Date
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        onClick={handleAddNextDay}
+                        className="text-xs h-8 bg-indigo-600 hover:bg-indigo-700 text-white font-medium"
+                        disabled={submitting}
+                      >
+                        <PlusCircle className="w-3.5 h-3.5 mr-1" /> Continue Next Day (+1 Day)
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-md border overflow-hidden">
+                    <Table>
+                      <TableHeader className="bg-muted/50">
+                        <TableRow className="text-xs">
+                          <TableHead className="w-8">#</TableHead>
+                          <TableHead className="w-[150px]">DATE</TableHead>
+                          <TableHead className="w-[120px]">IN TIME</TableHead>
+                          <TableHead className="w-[120px]">OUT TIME</TableHead>
+                          <TableHead className="w-[90px]">GROSS</TableHead>
+                          <TableHead className="w-[40px] text-right"></TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {backfillEntries.map((row, idx) => {
+                          const rowHours = calculateRowGross(row.clock_in_time, row.clock_out_time);
+                          return (
+                            <TableRow key={row.id}>
+                              <TableCell className="text-xs text-muted-foreground font-mono">{idx + 1}</TableCell>
+                              <TableCell>
+                                <Input
+                                  type="date"
+                                  className="h-8 text-xs"
+                                  value={row.date}
+                                  onChange={(e) => updateBackfillEntry(row.id, "date", e.target.value)}
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <Input
+                                  type="time"
+                                  className="h-8 text-xs font-mono"
+                                  value={row.clock_in_time}
+                                  onChange={(e) => updateBackfillEntry(row.id, "clock_in_time", e.target.value)}
+                                />
+                              </TableCell>
+                              <TableCell>
+                                <Input
+                                  type="time"
+                                  className="h-8 text-xs font-mono"
+                                  value={row.clock_out_time}
+                                  onChange={(e) => updateBackfillEntry(row.id, "clock_out_time", e.target.value)}
+                                />
+                              </TableCell>
+                              <TableCell className="text-xs font-semibold text-emerald-700">
+                                {rowHours}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {backfillEntries.length > 1 && (
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-7 w-7 text-red-500 hover:text-red-700 hover:bg-red-50"
+                                    onClick={() => removeBackfillEntry(row.id)}
+                                    title="Remove row"
+                                  >
+                                    <Trash className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  {/* Live summary */}
+                  <div className="flex items-center justify-between text-xs px-2.5 py-1.5 bg-muted/30 rounded border">
+                    <span className="text-muted-foreground">Total Days: <strong className="text-foreground">{backfillEntries.length}</strong></span>
+                    <span className="text-muted-foreground">Est. Total Working: <strong className="text-emerald-700">{totalBackfillHours} hrs</strong></span>
+                  </div>
+                </div>
+              </div>
+
+              <DialogFooter className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-t pt-3 mt-2">
+                <Button variant="outline" onClick={() => setIsBackfillOpen(false)} disabled={submitting}>
+                  Cancel
+                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    className="text-indigo-600 border-indigo-200 hover:bg-indigo-50 font-medium"
+                    onClick={() => handleBackfillSubmit(true)}
+                    disabled={submitting}
+                  >
+                    {submitting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : null} Save & Next Worker
+                  </Button>
+                  <Button
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+                    onClick={() => handleBackfillSubmit(false)}
+                    disabled={submitting}
+                  >
+                    {submitting ? <Loader2 className="w-4 h-4 mr-1 animate-spin" /> : <CheckCircle2 className="w-4 h-4 mr-1.5" />} Final Fill Up & Finish
+                  </Button>
+                </div>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Export Monthly Excel Dialog (Root level: accessible across all tabs) */}
+          <Dialog open={isExportOpen} onOpenChange={setIsExportOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  Export Monthly Attendance Excel
+                </DialogTitle>
+                <DialogDescription>
+                  Download a comprehensive multi-sheet Excel report with detailed daily entries and monthly worker summaries.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium">Select Month</label>
+                    <Select value={exportMonth} onValueChange={setExportMonth}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Month" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MONTHS.map((m) => (
+                          <SelectItem key={m.value} value={m.value}>
+                            {m.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium">Select Year</label>
+                    <Select value={exportYear} onValueChange={setExportYear}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Year" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {YEARS.map((y) => (
+                          <SelectItem key={y} value={y}>
+                            {y}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Worker Filter</label>
+                  <Select value={exportWorkerId} onValueChange={setExportWorkerId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="All Workers" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="all">All Workers (Row by Row)</SelectItem>
+                      {sortedAllWorkers.map((w) => (
+                        <SelectItem key={w.id} value={String(w.id)}>
+                          {w.name} {w.mobile_number ? `(${w.mobile_number})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 text-xs text-emerald-800 space-y-1 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
+                  <p className="font-semibold flex items-center gap-1">
+                    <Download className="w-3.5 h-3.5" /> What will be exported:
+                  </p>
+                  <ul className="list-disc list-inside space-y-0.5 text-emerald-700 dark:text-emerald-400">
+                    <li><strong>Sheet 1 (Attendance Details):</strong> All records row-by-row (Date, Day, In, Out, Total Hours, Status) grouped worker-by-worker</li>
+                    <li><strong>Sheet 2 (Monthly Summary):</strong> Total days present, total hours worked, and average hours/day per worker</li>
+                  </ul>
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setIsExportOpen(false)} disabled={exportLoading}>
+                  Cancel
+                </Button>
+                <Button
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+                  onClick={handleExportExcel}
+                  disabled={exportLoading}
+                >
+                  {exportLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />} Download Excel (.xlsx)
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="mb-4">
@@ -550,13 +1239,55 @@ export default function DailyWagerPage() {
 
             {/* Daily Workers Section */}
             <div>
-              <div className="flex items-center gap-2 mb-4">
-                <div className="p-1.5 bg-indigo-100 rounded-md">
-                  <UserCheck className="w-4 h-4 text-indigo-600" />
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-indigo-100 dark:bg-indigo-950/60 rounded-md">
+                    <UserCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-lg font-semibold">Daily Workers</h2>
+                      <Badge variant="secondary" className="text-xs bg-indigo-50 text-indigo-700 border-indigo-100 dark:bg-indigo-950 dark:text-indigo-300">
+                        {filteredSortedDailyWorkers.length}{dailyWorkerSearch ? ` of ${dailyWorkers.length}` : ""}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">Contract workers (sorted alphabetically) - Click to clock in</p>
+                  </div>
                 </div>
-                <div>
-                  <h2 className="text-lg font-semibold">Daily Workers</h2>
-                  <p className="text-xs text-muted-foreground">Contract workers - Click to clock in</p>
+
+                {/* Search and Alphabetical Sort Bar */}
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="relative flex-1 sm:w-72">
+                    <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground pointer-events-none" />
+                    <Input
+                      type="text"
+                      placeholder="Search 30+ workers by name or phone..."
+                      className="pl-8 pr-8 h-9 text-xs"
+                      value={dailyWorkerSearch}
+                      onChange={(e) => setDailyWorkerSearch(e.target.value)}
+                    />
+                    {dailyWorkerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDailyWorkerSearch("")}
+                        className="absolute right-2.5 top-2.5 text-xs text-muted-foreground hover:text-foreground h-4 w-4 flex items-center justify-center rounded-full hover:bg-muted"
+                        title="Clear search"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-9 px-3 text-xs font-medium gap-1.5 border-slate-200 dark:border-slate-800"
+                    onClick={() => setDailyWorkerSortOrder((prev) => (prev === "asc" ? "desc" : "asc"))}
+                    title={`Sort: ${dailyWorkerSortOrder === "asc" ? "A to Z (Click for Z to A)" : "Z to A (Click for A to Z)"}`}
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>{dailyWorkerSortOrder === "asc" ? "A → Z" : "Z → A"}</span>
+                  </Button>
                 </div>
               </div>
 
@@ -564,15 +1295,18 @@ export default function DailyWagerPage() {
                 <div className="flex justify-center p-8"><Loader2 className="w-6 h-6 animate-spin" /></div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-                  {dailyWorkers.map((worker) => {
+                  {filteredSortedDailyWorkers.map((worker) => {
                     const isClockedIn = isWorkerClockedIn(worker.id);
                     return (
                       <Card key={worker.id} className="border-emerald-100 hover:border-emerald-200 transition-colors relative group">
-                        <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white/80 rounded-md backdrop-blur-sm z-10">
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-indigo-500 hover:text-indigo-600 hover:bg-indigo-50" onClick={() => openEditWorker(worker.id, worker.name, worker.mobile_number)} title="Edit Worker" disabled={submitting}>
+                        <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-white/80 dark:bg-slate-900/80 rounded-md backdrop-blur-sm z-10">
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40" onClick={() => openBackfillDialog(worker)} title="Book / Backfill Record" disabled={submitting}>
+                            <BookOpen className="h-3 w-3" />
+                          </Button>
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-indigo-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40" onClick={() => openEditWorker(worker.id, worker.name, worker.mobile_number)} title="Edit Worker" disabled={submitting}>
                             <Edit className="h-3 w-3" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-50" onClick={() => handleDeleteWorker(worker.id)} title="Remove from Daily" disabled={submitting}>
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40" onClick={() => handleDeleteWorker(worker.id)} title="Remove from Daily" disabled={submitting}>
                             <Trash className="h-3 w-3" />
                           </Button>
                         </div>
@@ -580,7 +1314,7 @@ export default function DailyWagerPage() {
                         <CardContent className="p-4 flex flex-col gap-3">
                           <div className="flex justify-between items-start">
                             <div className="flex items-center gap-2">
-                              <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 font-bold text-xs uppercase">
+                              <div className="w-8 h-8 rounded-full bg-emerald-100 dark:bg-emerald-950 flex items-center justify-center text-emerald-700 dark:text-emerald-300 font-bold text-xs uppercase">
                                 {worker.name.substring(0, 2)}
                               </div>
                               <div>
@@ -594,7 +1328,7 @@ export default function DailyWagerPage() {
                               variant="outline"
                               size="sm"
                               disabled
-                              className="w-full text-emerald-600 border-emerald-200 bg-emerald-50"
+                              className="w-full text-emerald-600 border-emerald-200 bg-emerald-50 dark:bg-emerald-950/40 dark:border-emerald-800"
                             >
                               <UserCheck className="w-4 h-4 mr-2" /> Clocked In
                             </Button>
@@ -602,7 +1336,7 @@ export default function DailyWagerPage() {
                             <Button
                               variant="outline"
                               size="sm"
-                              className="w-full text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                              className="w-full text-emerald-600 border-emerald-200 hover:bg-emerald-50 dark:border-emerald-800 dark:hover:bg-emerald-950/40"
                               onClick={() => handleDailyWorkerClockIn(worker.id)}
                               disabled={submitting}
                             >
@@ -613,7 +1347,17 @@ export default function DailyWagerPage() {
                       </Card>
                     );
                   })}
-                  {dailyWorkers.length === 0 && (
+                  {filteredSortedDailyWorkers.length === 0 && dailyWorkerSearch && (
+                    <div className="col-span-full py-8 text-center space-y-2">
+                      <p className="text-sm text-muted-foreground">
+                        No workers found matching &ldquo;<span className="font-semibold text-foreground">{dailyWorkerSearch}</span>&rdquo;.
+                      </p>
+                      <Button variant="outline" size="sm" onClick={() => setDailyWorkerSearch("")}>
+                        Clear Search
+                      </Button>
+                    </div>
+                  )}
+                  {dailyWorkers.length === 0 && !dailyWorkerSearch && (
                     <p className="text-sm text-muted-foreground col-span-full">No daily workers added yet.</p>
                   )}
                 </div>
@@ -701,16 +1445,44 @@ export default function DailyWagerPage() {
 
           <TabsContent value="history">
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between">
+              <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                  <CardTitle>Clock Out History</CardTitle>
+                  <CardTitle>Attendance History</CardTitle>
                   <CardDescription>
-                    List of all completed worker entries. (Search using top navbar)
+                    Completed worker entries. Filter by month, year, or search.
                   </CardDescription>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select value={historyMonth} onValueChange={setHistoryMonth} disabled={submitting}>
+                    <SelectTrigger className="w-[125px]">
+                      <SelectValue placeholder="Month" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Months</SelectItem>
+                      {MONTHS.map((m) => (
+                        <SelectItem key={m.value} value={m.value}>
+                          {m.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  <Select value={historyYear} onValueChange={setHistoryYear} disabled={submitting}>
+                    <SelectTrigger className="w-[95px]">
+                      <SelectValue placeholder="Year" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Years</SelectItem>
+                      {YEARS.map((y) => (
+                        <SelectItem key={y} value={y}>
+                          {y}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
                   <Select value={historyLimit} onValueChange={setHistoryLimit} disabled={submitting}>
-                    <SelectTrigger className="w-[100px]">
+                    <SelectTrigger className="w-[85px]">
                       <SelectValue placeholder="Limit" />
                     </SelectTrigger>
                     <SelectContent>
@@ -721,6 +1493,20 @@ export default function DailyWagerPage() {
                       <SelectItem value="All">All</SelectItem>
                     </SelectContent>
                   </Select>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500 dark:text-emerald-400 font-medium"
+                    onClick={() => {
+                      if (historyMonth !== "all") setExportMonth(historyMonth);
+                      if (historyYear !== "all") setExportYear(historyYear);
+                      setIsExportOpen(true);
+                    }}
+                    disabled={submitting}
+                  >
+                    <FileSpreadsheet className="w-4 h-4 mr-1.5 text-emerald-600" /> Export Excel
+                  </Button>
                 </div>
               </CardHeader>
               <CardContent>

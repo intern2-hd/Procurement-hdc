@@ -296,10 +296,11 @@ export class GateEntryPointService {
       },
     });
   }
-  public static getPoSkusForQc(poNumber: string): CancelablePromise<any> {
+  public static getPoSkusForQc(poNumber: string, gateEntryId?: number): CancelablePromise<any> {
+    const query = gateEntryId ? `?gate_entry_id=${gateEntryId}` : "";
     return __request(OpenAPI, {
       method: "GET",
-      url: `/procurement/gate-entry/qc/get-po-skus/${poNumber}`,
+      url: `/procurement/gate-entry/qc/get-po-skus/${poNumber}${query}`,
       errors: {
         404: "PO not found",
         500: "Internal Server Error",

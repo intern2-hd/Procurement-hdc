@@ -328,6 +328,7 @@ function NPDProjectDetailPage() {
               sku: bomItem.sku,
               unit_of_measure: bomItem.unit_of_measure,
               quantity: Number(bomItem.quantity),
+              level: Number(bomItem.level) || 1,
               image_url: bomItem.image_url,
             }),
           ),

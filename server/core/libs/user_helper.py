@@ -19,13 +19,13 @@ def check_password(password: str, user_password_hash: str):
     return bcrypt.check_password_hash(user_password_hash, password)
 
 
-def role_required(required_role: list[int]):
-    """Decorator to restrict access based on user role."""
+def role_required(required_role: list[int], allowed_users: list[int] = None):
+    """Decorator to restrict access based on user role or specific user ids."""
 
     def decorator(f):
         @wraps(f)
         def decorated_function(user, user_role, *args, **kwargs):
-            if user_role in required_role:
+            if user_role in required_role or (allowed_users and user in allowed_users):
                 return f(user, user_role, *args, **kwargs)
             return APIResponse.respond({"message": "Insufficient permissions"}, 403)
 

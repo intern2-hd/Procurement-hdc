@@ -216,20 +216,23 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
         response = []
 
         # =========================================
-        # APPROVED BOM
+        # 1. PRIMARY SOURCE: BOMMaterial table
+        # (Always check BOMMaterial first so configured BOM and levels are never lost)
         # =========================================
 
-        if product.is_bom_approved:
+        records = (
+            BOMMaterial.query.filter_by(parent_id=product_id)
+            .order_by(BOMMaterial.level.asc())
+            .all()
+        )
 
-            records = (
-                BOMMaterial.query.filter_by(parent_id=product_id)
-                .order_by(BOMMaterial.level.asc())
-                .all()
-            )
+        if records:
 
             for row in records:
 
                 component = row.component
+                if not component:
+                    continue
 
                 has_child_bom = (
                     BOMMaterial.query.filter_by(parent_id=component.id).first()
@@ -254,17 +257,17 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                         # bom info
                         "quantity": row.qty_per_unit,
                         "unit_of_measure": (row.uom or component.unit_of_measure),
-                        "level": row.level,
+                        "level": row.level if row.level is not None else 1,
                         # hierarchy
                         "has_child_bom": has_child_bom,
                         # state
                         "source": "bom_material",
-                        "is_bom_approved": True,
+                        "is_bom_approved": bool(product.is_bom_approved),
                     }
                 )
 
         # =========================================
-        # DRAFT / LEGACY BOM
+        # 2. FALLBACK: DRAFT / LEGACY BOM (ProductBombing)
         # =========================================
 
         else:
@@ -293,7 +296,6 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                         # product info
                         "sku": row.sku,
                         "name": (component.name if component else None),
-                        # IMPORTANT
                         # fetch image from products table
                         "image_url": (
                             get_sas_url(component.image_url, is_image=True)
@@ -311,7 +313,6 @@ def get_NewBomingByProductId(user_id, user_role, product_id):
                         ),
                         # bom info
                         "quantity": row.quantity,
-                        # IMPORTANT
                         # fetch UOM from products
                         "unit_of_measure": (
                             component.unit_of_measure
@@ -459,13 +460,17 @@ def edit_bombing(user_id, user_role):
             )
 
         existing_map = {row.id: row for row in existing_rows}
+        existing_by_comp_id = {row.component_id: row for row in existing_rows}
 
         # =========================================
-        # INCOMING IDS
+        # INCOMING IDENTIFIERS
         # =========================================
 
         incoming_ids = {
             item.get("id") for item in incoming_boming_list if item.get("id")
+        }
+        incoming_skus = {
+            item.get("sku") for item in incoming_boming_list if item.get("sku")
         }
 
         # =========================================
@@ -477,12 +482,13 @@ def edit_bombing(user_id, user_role):
         bom_changed = False
 
         # =========================================
-        # DELETE REMOVED ROWS
+        # DELETE REMOVED ROWS (Safe delete: only if neither ID nor component SKU is in incoming)
         # =========================================
 
         for existing_id, existing_row in existing_map.items():
 
-            if existing_id not in incoming_ids:
+            comp_sku = existing_row.component.sku if existing_row.component else None
+            if existing_id not in incoming_ids and comp_sku not in incoming_skus:
 
                 db.session.delete(existing_row)
                 bom_changed = True
@@ -520,12 +526,20 @@ def edit_bombing(user_id, user_role):
                 quantity = 0
 
             # =====================================
+            # MATCH EXISTING (by id or component_id)
+            # =====================================
+
+            record = None
+            if bom_id and bom_id in existing_map:
+                record = existing_map[bom_id]
+            elif component_product.id in existing_by_comp_id:
+                record = existing_by_comp_id[component_product.id]
+
+            # =====================================
             # UPDATE EXISTING
             # =====================================
 
-            if bom_id and bom_id in existing_map:
-
-                record = existing_map[bom_id]
+            if record:
 
                 # detect real changes
                 old_component = record.component_id
@@ -536,10 +550,15 @@ def edit_bombing(user_id, user_role):
                 new_uom = (
                     item.get("unit_of_measure") or component_product.unit_of_measure
                 )
-                new_level = item.get(
-                    "level",
-                    record.level,
-                )
+                raw_level = item.get("level")
+                try:
+                    new_level = (
+                        int(raw_level)
+                        if raw_level is not None and str(raw_level).strip() != ""
+                        else record.level
+                    )
+                except (ValueError, TypeError):
+                    new_level = record.level
 
                 if (
                     old_component != component_product.id
@@ -555,7 +574,7 @@ def edit_bombing(user_id, user_role):
 
                 record.uom = new_uom
 
-                record.level = new_level
+                record.level = new_level if new_level is not None else 1
 
                 record.updated_by = user_id
 
@@ -569,6 +588,16 @@ def edit_bombing(user_id, user_role):
 
                 bom_changed = True
 
+                raw_level = item.get("level")
+                try:
+                    final_level = (
+                        int(raw_level)
+                        if raw_level is not None and str(raw_level).strip() != ""
+                        else 1
+                    )
+                except (ValueError, TypeError):
+                    final_level = 1
+
                 new_row = BOMMaterial(
                     # parent
                     parent_id=product_id,
@@ -580,10 +609,7 @@ def edit_bombing(user_id, user_role):
                     uom=(
                         item.get("unit_of_measure") or component_product.unit_of_measure
                     ),
-                    level=item.get(
-                        "level",
-                        1,
-                    ),
+                    level=final_level,
                     created_by=user_id,
                     created_at=(get_ist_now()),
                 )
@@ -707,15 +733,16 @@ def approve_bom(user_id, user_role, product_id):
         # APPROVE BOM
         # =====================================================
 
-        parent_product.is_bom_approved = True
-        parent_product.bom_approved_by = user_id
-        parent_product.bom_approved_at = get_ist_now()
+        product.is_bom_approved = True
+        product.bom_approved_by = user_id
+        product.bom_approved_at = get_ist_now()
+        product.has_bom = True
 
         # Track approval events before commit to capture history
         try:
             from core.libs.approval_tracking import track_product_approval_events
 
-            track_product_approval_events(parent_product, user_id)
+            track_product_approval_events(product, user_id)
         except Exception as track_err:
             print(f"Tracking error: {str(track_err)}")
 

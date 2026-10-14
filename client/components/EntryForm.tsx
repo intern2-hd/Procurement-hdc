@@ -35,7 +35,7 @@ import { Combobox } from "./ui/combobox";
 // ---------------------
 const gateEntrySchema = z.object({
   is_inward: z.preprocess((val) => val === "true" || val === true, z.boolean()),
-  location: z.string().min(1, "Location is required"),
+  location: z.enum(["Ahmedabad", "Delhi"]),
   parcel_name: z.string().min(1, "Vendor Name is required"),
   packet_count: z.coerce.number().min(1, "Minimum 1 packet").max(9999),
   bill_no: z.string().min(1, "Bill number is required"),
@@ -77,12 +77,14 @@ export default function EntryForm() {
     },
   });
 
-  // Default to stored location from localStorage
+  // Default to stored location from localStorage (only if valid specific location, never 'All')
   useEffect(() => {
     if (typeof window !== "undefined") {
       const storedLoc = localStorage.getItem("procurement_process_location");
-      if (storedLoc) {
+      if (storedLoc && (storedLoc === "Ahmedabad" || storedLoc === "Delhi")) {
         form.setValue("location", storedLoc);
+      } else {
+        form.setValue("location", "Ahmedabad");
       }
     }
   }, [form]);
@@ -133,7 +135,7 @@ export default function EntryForm() {
             render={({ field }) => (
               <FormItem>
                 <FormLabel className="text-sm font-medium">Location *</FormLabel>
-                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                <Select onValueChange={field.onChange} value={field.value || "Ahmedabad"}>
                   <FormControl>
                     <SelectTrigger className="w-full bg-white dark:bg-slate-950 border-slate-300">
                       <SelectValue placeholder="Select Location" />

@@ -32,6 +32,7 @@ export interface JobWorkPlanItemResponse {
   plan_id: number;
   sku_id: number;
   sku_code: string;
+  image_url?: string | null;
   qty: number;
   vendor_id: number | null;
   vendor_name: string | null;
@@ -39,6 +40,9 @@ export interface JobWorkPlanItemResponse {
   process_type: string | null;
   deadline: string | null;
   completed_qty: number;
+  settled_shortage_qty?: number;
+  settlement_note?: string | null;
+  is_settled?: boolean;
   status: string;
   material_issue_status?: "Pending" | "Draft" | "Final Issued";
   created_at: string;
@@ -77,6 +81,7 @@ export interface MaterialAllocationItem {
   component_id: number;
   component_sku: string;
   component_name: string | null;
+  image_url?: string | null;
   uom: string;
   unit_bom_qty: number;
   total_required_qty: number;
@@ -86,6 +91,7 @@ export interface MaterialAllocationItem {
   allocations: {
     sku_id: number;
     sku_code: string | null;
+    image_url?: string | null;
     plan_qty: number;
     vendor_id: number | null;
     vendor_name: string | null;
@@ -377,6 +383,171 @@ export class JobWorkPlanService {
       },
     });
   }
+
+  /**
+   * Fetch gate receipts linked to this Job Work Plan, including BOM requirements per received qty.
+   * GET /worker/job-work-plan/<plan_id>/gate-receipts
+   */
+  public static getGateReceipts(
+    planId: number
+  ): CancelablePromise<{
+    data: JobWorkGateReceiptItem[];
+    total: number;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/worker/job-work-plan/${planId}/gate-receipts`,
+      errors: {
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Update production voucher number on a single gate receipt.
+   * PATCH /worker/job-work-plan/gate-receipt/<receipt_id>/production-voucher
+   */
+  public static updateProductionVoucher(
+    receiptId: number,
+    voucherNo: string,
+    extra?: {
+      gate_entry_id?: number;
+      plan_id?: number;
+      plan_item_id?: number;
+      received_qty?: number;
+      notes?: string;
+    }
+  ): CancelablePromise<{ message: string; receipt_id: number; production_voucher_no: string }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/job-work-plan/gate-receipt/${receiptId}/production-voucher`,
+      body: {
+        production_voucher_no: voucherNo,
+        notes: extra?.notes,
+        gate_entry_id: extra?.gate_entry_id,
+        plan_id: extra?.plan_id,
+        plan_item_id: extra?.plan_item_id,
+        received_qty: extra?.received_qty,
+      },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Receipt Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Update production voucher number for all receipts under a Gate Entry.
+   * PATCH /worker/job-work-plan/gate-entry/<gate_entry_id>/production-voucher
+   */
+  public static updateGateEntryProductionVoucher(
+    gateEntryId: number,
+    voucherNo: string,
+    planId?: number,
+    notes?: string
+  ): CancelablePromise<{ message: string; gate_entry_id: number; production_voucher_no: string; updated_count: number }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/job-work-plan/gate-entry/${gateEntryId}/production-voucher`,
+      body: { production_voucher_no: voucherNo, plan_id: planId, notes },
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Gate Entry Receipts Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Settle shortage on a JobWorkPlanItem (shortage write-off).
+   * PATCH /worker/job-work-plan/<plan_id>/items/<item_id>/settle
+   */
+  public static settlePlanItem(
+    planId: number,
+    itemId: number,
+    note: string,
+    shortageQty?: number
+  ): CancelablePromise<{
+    message: string;
+    item_id: number;
+    completed_qty: number;
+    settled_shortage_qty: number;
+    settlement_note: string;
+    status: string;
+    plan_status?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/worker/job-work-plan/${planId}/items/${itemId}/settle`,
+      body: { note, shortage_qty: shortageQty },
+      mediaType: "application/json",
+      errors: {
+        404: "Plan or item not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Remove a raw material component from BOM for this SKU & plan.
+   * DELETE /worker/job-work-plan/<plan_id>/items/<item_id>/components/<component_sku>
+   */
+  public static deletePlanComponent(
+    planId: number,
+    itemId: number,
+    componentSku: string,
+    deleteFromMaster: boolean = true
+  ): CancelablePromise<{
+    message: string;
+    component_sku: string;
+    plan_item_id: number;
+  }> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/worker/job-work-plan/${planId}/items/${itemId}/components/${encodeURIComponent(componentSku)}`,
+      query: { delete_from_master: deleteFromMaster },
+      errors: {
+        404: "Plan or item not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+}
+
+export interface GateReceiptBomRequirement {
+  component_id?: number;
+  component_sku: string;
+  component_name?: string | null;
+  unit_bom_qty: number;
+  required_qty: number;
+  uom: string;
+}
+
+export interface JobWorkGateReceiptItem {
+  id: number;
+  plan_id: number;
+  plan_item_id: number | null;
+  gate_entry_id: number;
+  gate_entry_no?: string;
+  in_time?: string | null;
+  status?: string;
+  vendor_name?: string | null;
+  sku_code?: string | null;
+  product_name?: string | null;
+  plan_qty?: number;
+  received_qty: number;
+  completed_qty?: number;
+  remaining_qty?: number;
+  is_settled?: boolean;
+  settled_shortage_qty?: number;
+  settlement_note?: string | null;
+  production_voucher_no?: string | null;
+  notes?: string | null;
+  bom_requirements: GateReceiptBomRequirement[];
 }
 
 export interface JobWorkTallyComponentRow {
@@ -404,6 +575,8 @@ export interface InwardGateEntry {
   bill_no: string | null;
   grn_number: string | null;
   purchase_booking_number: string | null;
+  production_voucher_no?: string | null;
+  gate_receipts?: JobWorkGateReceiptItem[];
   material_type: string | null;
   total_grn_qty: number | null;
   is_received_by_owner?: boolean;

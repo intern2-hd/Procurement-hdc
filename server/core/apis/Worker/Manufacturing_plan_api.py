@@ -602,6 +602,55 @@ def get_plan_details(user_id, user_role):
             )
             skus_with_bom = {row[0] for row in bom_parents}
 
+        # =====================================================
+        # WORKER ASSIGNED QUANTITIES (PARALLEL & SEQUENTIAL)
+        # =====================================================
+        all_plan_links = (
+            db.session.query(ManufacturingTicketLink)
+            .filter(ManufacturingTicketLink.plan_id == plan.id)
+            .all()
+        )
+        all_plan_link_ids = [l.id for l in all_plan_links]
+        all_plan_ticket_ids = [l.ticket_id for l in all_plan_links if l.ticket_id]
+
+        task_filters = []
+        if all_plan_link_ids:
+            task_filters.append(ProductionTask.mfg_link_id.in_(all_plan_link_ids))
+        if all_plan_ticket_ids:
+            task_filters.append(ProductionTask.ticket_id.in_(all_plan_ticket_ids))
+
+        plan_tasks = []
+        if task_filters:
+            plan_tasks = (
+                db.session.query(ProductionTask)
+                .filter(
+                    db.or_(*task_filters),
+                    ProductionTask.status != "cancelled",
+                    ProductionTask.is_replaced != True,
+                    ProductionTask.work_type != "qc_rework",
+                )
+                .all()
+            )
+
+        from collections import defaultdict
+        tasks_by_sku = defaultdict(list)
+        for t in plan_tasks:
+            tasks_by_sku[t.sku_id].append(t)
+
+        assigned_by_sku = {}
+        for s_id, s_tasks in tasks_by_sku.items():
+            total_assigned = 0.0
+            seq_groups = defaultdict(list)
+            for t in s_tasks:
+                if t.flow_type == "sequential":
+                    gid = t.group_id or f"single_{t.id}"
+                    seq_groups[gid].append(t.assigned_qty or 0)
+                else:
+                    total_assigned += float(t.assigned_qty or 0)
+            for gid, qtys in seq_groups.items():
+                total_assigned += float(max(qtys) if qtys else 0)
+            assigned_by_sku[s_id] = total_assigned
+
         items_data = []
 
         for item in plan.items:
@@ -639,7 +688,7 @@ def get_plan_details(user_id, user_role):
                     ),
                     "has_bom": item.sku_id in skus_with_bom,
                     "is_sfg": False,
-                    "already_worker_assigned": 0,  # Provide default so frontend doesn't crash
+                    "already_worker_assigned": assigned_by_sku.get(item.sku_id, 0.0),
                 }
             )
 
@@ -686,7 +735,7 @@ def get_plan_details(user_id, user_role):
                     "is_production_complete": sfg_link.is_production_complete,
                     "has_bom": False,
                     "is_sfg": True,
-                    "already_worker_assigned": 0,
+                    "already_worker_assigned": assigned_by_sku.get(sfg_link.sku_id, 0.0),
                 }
             )
 
@@ -3340,6 +3389,9 @@ def force_complete_production(user_id, user_role):
                 for manifest in manifests:
                     manifest.status = "Completed"
 
+            from core.apis.Worker.ProductionTask import send_production_completed_email_async
+            send_production_completed_email_async(link.id)
+
         db.session.commit()
         return APIResponse.respond(
             {"message": f"Force completion successful at {level} level"}, 200
@@ -3499,42 +3551,121 @@ class BOMApprovalService:
             direct_materials = payload.get("direct_materials", [])
 
             # --- PART A: UPDATE MASTER BOM (The Standard Recipe) ---
-            # This remains the "Standard" Kusum Ji wants to set for the product
-            BOMMaterial.query.filter_by(parent_id=link.sku_id).delete()
+            # Preserve existing levels and materials so master BOM does not vanish or revert to level 1
+            existing_boms = {
+                b.component_id: b
+                for b in BOMMaterial.query.filter_by(parent_id=link.sku_id).all()
+            }
 
             for item in direct_materials:
-                new_bom_item = BOMMaterial(
-                    parent_id=link.sku_id,
-                    component_id=item["component_id"],
-                    # Saving the "Per Piece" requirement Kusum Ji entered
-                    qty_per_unit=item.get("qty_per_piece", 1),
-                    level=1,
-                    created_by=user_id,
-                )
-                db.session.add(new_bom_item)
+                comp_id = item["component_id"]
+                existing_entry = existing_boms.get(comp_id)
+                raw_level = item.get("level")
+                if raw_level is not None and str(raw_level).strip() != "":
+                    try:
+                        lvl = int(raw_level)
+                    except (ValueError, TypeError):
+                        lvl = existing_entry.level if existing_entry and existing_entry.level else 1
+                elif existing_entry and existing_entry.level:
+                    lvl = existing_entry.level
+                else:
+                    lvl = 1
+
+                qty = item.get("qty_per_piece", 1)
+
+                if existing_entry:
+                    existing_entry.qty_per_unit = qty
+                    existing_entry.level = lvl
+                    if item.get("uom"):
+                        existing_entry.uom = item.get("uom")
+                    existing_entry.updated_by = user_id
+                    existing_entry.updated_at = helpers.get_ist_now()
+                else:
+                    new_bom_item = BOMMaterial(
+                        parent_id=link.sku_id,
+                        component_id=comp_id,
+                        qty_per_unit=qty,
+                        level=lvl,
+                        uom=item.get("uom"),
+                        created_by=user_id,
+                        created_at=helpers.get_ist_now(),
+                    )
+                    db.session.add(new_bom_item)
 
             for wip in hierarchy:
-                new_wip_link = BOMMaterial(
-                    parent_id=link.sku_id,
-                    component_id=wip["component_id"],
-                    qty_per_unit=wip.get("qty_per_unit", 1),
-                    level=2,
-                    created_by=user_id,
-                )
-                db.session.add(new_wip_link)
+                wip_comp_id = wip["component_id"]
+                existing_wip_entry = existing_boms.get(wip_comp_id)
+                raw_level = wip.get("level")
+                if raw_level is not None and str(raw_level).strip() != "":
+                    try:
+                        wip_lvl = int(raw_level)
+                    except (ValueError, TypeError):
+                        wip_lvl = existing_wip_entry.level if existing_wip_entry and existing_wip_entry.level else 2
+                elif existing_wip_entry and existing_wip_entry.level:
+                    wip_lvl = existing_wip_entry.level
+                else:
+                    wip_lvl = 2
+
+                wip_qty = wip.get("qty_per_unit", 1)
+
+                if existing_wip_entry:
+                    existing_wip_entry.qty_per_unit = wip_qty
+                    existing_wip_entry.level = wip_lvl
+                    if wip.get("uom"):
+                        existing_wip_entry.uom = wip.get("uom")
+                    existing_wip_entry.updated_by = user_id
+                    existing_wip_entry.updated_at = helpers.get_ist_now()
+                else:
+                    new_wip_link = BOMMaterial(
+                        parent_id=link.sku_id,
+                        component_id=wip_comp_id,
+                        qty_per_unit=wip_qty,
+                        level=wip_lvl,
+                        uom=wip.get("uom"),
+                        created_by=user_id,
+                        created_at=helpers.get_ist_now(),
+                    )
+                    db.session.add(new_wip_link)
 
                 children_payload = wip.get("children", [])
                 if children_payload:
-                    BOMMaterial.query.filter_by(parent_id=wip["component_id"]).delete()
+                    existing_children_map = {
+                        c.component_id: c
+                        for c in BOMMaterial.query.filter_by(parent_id=wip["component_id"]).all()
+                    }
                     for child in children_payload:
-                        child_bom = BOMMaterial(
-                            parent_id=wip["component_id"],
-                            component_id=child["component_id"],
-                            qty_per_unit=child.get("qty_per_piece", 1),
-                            level=1,
-                            created_by=user_id,
-                        )
-                        db.session.add(child_bom)
+                        child_comp_id = child["component_id"]
+                        child_qty = child.get("qty_per_piece", 1)
+                        existing_child = existing_children_map.get(child_comp_id)
+                        child_raw_lvl = child.get("level")
+                        if child_raw_lvl is not None and str(child_raw_lvl).strip() != "":
+                            try:
+                                child_lvl = int(child_raw_lvl)
+                            except (ValueError, TypeError):
+                                child_lvl = existing_child.level if existing_child and existing_child.level else 1
+                        elif existing_child and existing_child.level:
+                            child_lvl = existing_child.level
+                        else:
+                            child_lvl = 1
+
+                        if existing_child:
+                            existing_child.qty_per_unit = child_qty
+                            existing_child.level = child_lvl
+                            if child.get("uom"):
+                                existing_child.uom = child.get("uom")
+                            existing_child.updated_by = user_id
+                            existing_child.updated_at = helpers.get_ist_now()
+                        else:
+                            child_bom = BOMMaterial(
+                                parent_id=wip["component_id"],
+                                component_id=child_comp_id,
+                                qty_per_unit=child_qty,
+                                level=child_lvl,
+                                uom=child.get("uom"),
+                                created_by=user_id,
+                                created_at=helpers.get_ist_now(),
+                            )
+                            db.session.add(child_bom)
 
                 # Approve WIP Product
                 wip_product = db.session.get(Product, wip["component_id"])

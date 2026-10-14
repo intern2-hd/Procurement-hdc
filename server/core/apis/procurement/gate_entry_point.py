@@ -137,20 +137,21 @@ def sync_gate_entry_status(entry, user_id):
         elif entry.purchase_booking_number and entry.purchase_booking_number.strip():
             entry.status = "closed"
 
-        # Check for GRN (Middle step)
+        # 🚨 Enforce Parcel / Invoice Identification: must be verified first!
+        elif not entry.is_physical_invoice_checked:
+            entry.status = "pending_verification"
+
+        # Check for GRN (Middle step - only after physical invoice is checked)
         elif entry.grn_number and entry.grn_number.strip():
-            if (
-                entry.is_qc_required is False
-                and entry.material_type
-                and not entry.is_received_by_owner
-            ):
-                entry.status = "pending_receipt_approval"
+            is_grn_skipped = "grn-skipped" in (entry.grn_number or "").lower()
+            if entry.is_qc_required is False:
+                entry.status = "pending_pb"
             elif entry.is_qc_required is True and not entry.qc_completed:
                 if entry.status != "qc_receipient_pending":
                     entry.status = "grn_done"
             elif is_challan:
                 entry.status = "invoice_pending"
-            elif entry.grn_number == "Not Required":
+            elif entry.grn_number == "Not Required" or is_grn_skipped:
                 entry.status = "pending_pb"
             else:
                 entry.status = "grn_done"
@@ -433,7 +434,9 @@ def create_gate_entry(user_id, user_role):
         print(data)
 
         is_inward = data.get("is_inward", True)
-        location = data.get("location", "Ahmedabad")
+        location = str(data.get("location") or "Ahmedabad").strip()
+        if location not in ["Ahmedabad", "Delhi"]:
+            location = "Ahmedabad"
         parcel_name = data.get("parcel_name")
         packet_count = data.get("packet_count")
         bill_no = data.get("bill_no")
@@ -1186,6 +1189,47 @@ def gate_entry_detail(user_id, user_role, id):
         if not gate_entry:
             return APIResponse.respond({"message": "Gate Entry not found"}, 404)
 
+        has_job_work_plan = False
+        job_work_plan_id = None
+        try:
+            from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
+            from core.models.Worker.JobWorkPlan import JobWorkPlan
+            receipt = JobWorkGateReceipt.query.filter_by(gate_entry_id=gate_entry.id).first()
+            if receipt:
+                has_job_work_plan = True
+                job_work_plan_id = receipt.plan_id
+            elif gate_entry.po_number:
+                po_clean = str(gate_entry.po_number).strip()
+                p = JobWorkPlan.query.filter(
+                    or_(
+                        func.lower(func.trim(JobWorkPlan.po_number)) == po_clean.lower(),
+                        JobWorkPlan.id == int(po_clean) if po_clean.isdigit() else False,
+                    )
+                ).first()
+                if p:
+                    has_job_work_plan = True
+                    job_work_plan_id = p.id
+                else:
+                    from core.models.procurement.mr import MR
+                    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+                    mr_matches = MR.query.filter(
+                        or_(
+                            func.trim(MR.po_number) == po_clean,
+                            MR.id == int(po_clean) if po_clean.isdigit() else False,
+                        )
+                    ).all()
+                    for mr in mr_matches:
+                        bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
+                        pr_ids = [b.prid for b in bifs if b.prid]
+                        if pr_ids:
+                            matching = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).first()
+                            if matching:
+                                has_job_work_plan = True
+                                job_work_plan_id = matching.id
+                                break
+        except Exception as plan_err:
+            print("Error checking job work plan linkage:", plan_err)
+
         serilized = {
             "id": gate_entry.id,
             "gate_entry_no": gate_entry.gate_entry_no,
@@ -1221,6 +1265,8 @@ def gate_entry_detail(user_id, user_role, id):
             "qc_completed": gate_entry.qc_completed,
             "total_grn_qty": gate_entry.total_grn_qty,
             "is_challan_flow": gate_entry.is_challan_flow,
+            "has_job_work_plan": has_job_work_plan,
+            "job_work_plan_id": job_work_plan_id,
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -1632,6 +1678,18 @@ def update_gate_entry_status(user_id, user_role, id):
         if owner_id:
             entry.owner = owner_id
 
+        if gate_data.get("material_type") is not None:
+            entry.material_type = gate_data.get("material_type")
+
+        if gate_data.get("total_grn_qty") is not None:
+            try:
+                entry.total_grn_qty = float(gate_data.get("total_grn_qty") or 0.0)
+            except Exception:
+                pass
+
+        if is_qc_required_val is not None:
+            entry.is_qc_required = bool(is_qc_required_val)
+
         if is_grn_required_val is not None:
             # Only update timestamp if it wasn't set before or if value changed
             if entry.is_grn_required_checked_at is None:
@@ -1642,18 +1700,31 @@ def update_gate_entry_status(user_id, user_role, id):
 
             # Auto-fill logic if GRN not required
             if is_grn_required_val is False:
-                entry.grn_number = "Not Required"
+                if entry.process_type == "job_work":
+                    # Only populate grn_number if physical invoice is checked or explicitly provided
+                    if is_verified or entry.is_physical_invoice_checked or gate_data.get("grn_number"):
+                        entry.grn_number = gate_data.get("grn_number") or "grn-skipped production job work"
+                        if is_qc_required_val is not None:
+                            entry.is_qc_required = bool(is_qc_required_val)
+                        linked_invoices = PoInvoice.query.filter_by(
+                            gate_entry_id=entry.id
+                        ).all()
+                        for inv in linked_invoices:
+                            inv.grn_number = entry.grn_number
+                            inv.grn_date = helpers.get_ist_now()
+                            inv.grn_uploaded_by = user_id
+                else:
+                    if is_verified or entry.is_physical_invoice_checked or gate_data.get("grn_number"):
+                        entry.grn_number = "Not Required"
+                        entry.is_qc_required = False
 
-                # If GRN is not required, QC is always bypassed to prevent items getting stuck
-                entry.is_qc_required = False
-
-                linked_invoice = PoInvoice.query.filter_by(
-                    gate_entry_id=entry.id
-                ).first()
-                if linked_invoice:
-                    linked_invoice.grn_number = "Not Required"
-                    linked_invoice.grn_date = helpers.get_ist_now()
-                    linked_invoice.grn_uploaded_by = user_id
+                        linked_invoice = PoInvoice.query.filter_by(
+                            gate_entry_id=entry.id
+                        ).first()
+                        if linked_invoice:
+                            linked_invoice.grn_number = "Not Required"
+                            linked_invoice.grn_date = helpers.get_ist_now()
+                            linked_invoice.grn_uploaded_by = user_id
 
         # -------------------------
         # Handle Physical Invoice Timestamp
@@ -1724,6 +1795,16 @@ def update_gate_entry_status(user_id, user_role, id):
             )
 
             db.session.add(payment)
+
+        # ---------------------------------------------------------
+        # 🔗 SYNC JOB WORK GATE RECEIPTS IF PROCESS_TYPE == "job_work"
+        # ---------------------------------------------------------
+        if entry.process_type == "job_work" or process_type == "job_work":
+            try:
+                from core.apis.Worker.job_work_plan_api import sync_jobwork_gate_receipts
+                sync_jobwork_gate_receipts(entry, user_id)
+            except Exception as jw_err:
+                print(f"[JobWork Sync Error] Gate Entry #{entry.id}: {jw_err}")
 
         db.session.commit()
         # --- EMAIL TRIGGER LOGIC END ---
@@ -2709,7 +2790,58 @@ def dashboard_overview(user_id, user_role):
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def get_po_skus_for_qc(user_id, user_role, po_number):
     try:
-        # 1. Find the MR record
+        # Check if gate_entry_id or po_number has identified_items (e.g. Job Work or parcel-verified items)
+        gate_entry_id = request.args.get("gate_entry_id")
+        gate_entry = None
+        if gate_entry_id:
+            try:
+                gate_entry = GateEntry.query.get(int(gate_entry_id))
+            except Exception:
+                pass
+        if not gate_entry and po_number:
+            gate_entry = GateEntry.query.filter_by(po_number=po_number).order_by(GateEntry.id.desc()).first()
+
+        if gate_entry and gate_entry.identified_items:
+            items = gate_entry.identified_items
+            if isinstance(items, str):
+                import json
+                try:
+                    items = json.loads(items)
+                except Exception:
+                    items = []
+            if isinstance(items, list) and len(items) > 0:
+                result = []
+                for idx, it in enumerate(items):
+                    sku_name = (it.get("sku") or it.get("sku_code") or "").strip()
+                    if not sku_name:
+                        continue
+                    prod = Product.query.filter_by(sku=sku_name).first()
+                    qty = (
+                        it.get("verified_quantity")
+                        or it.get("verified_qty")
+                        or it.get("received_quantity")
+                        or it.get("expected_quantity")
+                        or it.get("qty")
+                        or 0
+                    )
+                    result.append(
+                        {
+                            "id": prod.id if prod else (idx + 1),
+                            "skuid": prod.id if prod else (idx + 1),
+                            "sku_code": sku_name,
+                            "product_name": (prod.name if prod else None)
+                            or it.get("product_name")
+                            or sku_name,
+                            "image_url": safe_image_url(prod.image_url if prod else None),
+                            "expected_qty": qty,
+                            "rate": it.get("rate") or 0,
+                            "is_bom_item": False,
+                        }
+                    )
+                if result:
+                    return APIResponse.respond(result, 200)
+
+        # 1. Fallback: Find the MR record
         mr_record = MR.query.filter_by(po_number=po_number).first()
         if not mr_record:
             return APIResponse.respond(
@@ -3238,7 +3370,10 @@ def save_batch_items(user_id, user_role):
                         "sabina.shaikh@hairdramacompany.com",
                         "utsav@hairdramacompany.com",
                     ],
-                    "4": ["inv.ahmd@hairdramacompany.com"],
+                    "4": [
+                        "sabina.shaikh@hairdramacompany.com",
+                        "utsav@hairdramacompany.com",
+                    ],
                     "5": ["nagji@hairdramacompany.com"],
                 }
                 prefix = str(entry.material_type).split(":")[0].strip()
@@ -3353,6 +3488,111 @@ def save_batch_items(user_id, user_role):
         traceback.print_exc()  # Check terminal for the exa
 
 
+def send_jobwork_vinculum_email(batch, entry):
+    """Sends Vinculum Stock Inward Confirmation email for Job Work FG QC Batch."""
+    try:
+        from core.models.product import Product
+        from core.libs.helpers import send_warehouse_email, get_view_timestamp, get_ist_now
+
+        vinculum_rows = ""
+        total_passed_qty = 0
+        for b_item in batch.items:
+            prod = Product.query.get(b_item.sku_id)
+            sku_code = prod.sku if prod else f"SKU-{b_item.sku_id}"
+            bin_loc = prod.bin if prod and prod.bin else "-"
+            passed = int(b_item.passed_qty or 0)
+            total_passed_qty += passed
+
+            vinculum_rows += f"""
+            <tr>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">Inventory Increase</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">{sku_code}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">{bin_loc}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;"></td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">{passed}</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">Misc</td>
+                <td style="padding: 8px; border: 1px solid #ddd; text-align: center;">Increase Inventory</td>
+            </tr>
+            """
+
+        formatted_date = get_view_timestamp(get_ist_now())
+
+        vinculum_html = f"""
+        <div style="font-family: Arial, sans-serif; color: #333; max-width: 800px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+            <h3 style="color: #0f172a; border-bottom: 2px solid #3b82f6; padding-bottom: 8px; margin-top: 0;">
+                Vinculum Stock Inward Confirmation - Job Work FG
+            </h3>
+            <p>Dear Team,</p>
+            <p>QC Batch <b>{batch.batch_no}</b> for Gate Entry <b>{entry.gate_entry_no}</b> (PO: <b>{entry.po_number or 'N/A'}</b>) has been approved and received by Drashty (Warehouse).</p>
+            <p>The following finished goods quantities have been confirmed and are ready for Vinculum Stock Inward:</p>
+
+            <table style="width: 100%; border-collapse: collapse; font-family: sans-serif; margin-top: 15px; font-size: 13px;">
+                <thead>
+                    <tr style="background-color: #f1f5f9; color: #334155;">
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Stock adj Mode</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: left;">SKU</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Adjusted Bin</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">ID</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Qty</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Reason</th>
+                        <th style="padding: 8px; border: 1px solid #ddd; text-align: center;">Remarks</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {vinculum_rows}
+                </tbody>
+            </table>
+
+            <div style="margin-top: 20px; font-size: 13px; color: #475569; background-color: #f8fafc; padding: 12px; border-radius: 6px; border: 1px solid #e2e8f0;">
+                <div><b>Total Passed Quantity:</b> <span style="color: #28a745; font-weight: bold;">{total_passed_qty} units</span></div>
+                <div><b>Vendor:</b> {entry.vendor_name or 'N/A'}</div>
+                <div><b>Confirmed At:</b> {formatted_date}</div>
+            </div>
+
+            <p style="margin-top: 25px; font-size: 13px;">
+                Thanks,<br/>
+                <b>Production & Warehouse Operations - HDC</b>
+            </p>
+        </div>
+        """
+
+        v_recipients = [
+            "sabina.shaikh@hairdramacompany.com",  # Drashty
+            "Preksha@hairdramacompany.com",        # Preksha Ma'am
+            "utsav@hairdramacompany.com",          # Utsav
+        ]
+
+        sent = send_warehouse_email(
+            subject=f"Vinculum Stock Inward Confirmation - Job Work FG: GE #{entry.gate_entry_no} ({batch.batch_no})",
+            recipients=v_recipients,
+            html=vinculum_html,
+        )
+        print(f"[EMAIL] send_jobwork_vinculum_email result: {sent} to {v_recipients}")
+        return sent
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        print(f"Failed to send Vinculum confirmation email: {e}")
+        return False
+
+
+@gate_entry_resource.route("/qc/batch/<int:batch_id>/send-vinculum-email", methods=["POST", "GET"])
+def trigger_vinculum_email(batch_id):
+    try:
+        from core.models.procurement.QC_Batch import QCBatch
+        batch = QCBatch.query.get(batch_id)
+        if not batch:
+            return APIResponse.respond({"error": "Batch not found"}, 404)
+        entry = GateEntry.query.get(batch.gate_entry_id)
+        success = send_jobwork_vinculum_email(batch, entry)
+        if success:
+            return APIResponse.respond({"message": "Vinculum Stock Inward Confirmation email sent successfully!"}, 200)
+        else:
+            return APIResponse.respond({"error": "Failed to send email. Check logs."}, 500)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
 @gate_entry_resource.route("/qc/batch-mark-received/<int:batch_id>", methods=["GET"])
 def mark_qc_batch_received(batch_id):
     try:
@@ -3362,17 +3602,46 @@ def mark_qc_batch_received(batch_id):
         if not batch:
             return "<h1>Error: Batch not found</h1>", 404
 
+        entry = GateEntry.query.get(batch.gate_entry_id)
+
         if batch.is_received_by_owner:
+            # If Job Work FG, re-send the Vinculum email if requested or if already received
+            mat_type_str = str(entry.material_type or "").strip() if entry else ""
+            is_job_work_fg = mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
+            if is_job_work_fg:
+                sent = send_jobwork_vinculum_email(batch, entry)
+                status_text = "<b>sent successfully</b> to Drashty, Preksha Ma'am, and Utsav" if sent else '<b style="color:red;">attempted</b>'
+                return f"""
+                <div style="font-family: Arial, sans-serif; padding: 30px; text-align: center;">
+                    <h2 style="color: #28a745;">QC Batch {batch.batch_no} is Confirmed!</h2>
+                    <p>Vinculum Stock Inward Confirmation email has been {status_text}.</p>
+                </div>
+                """, 200
             return "<h1>This Batch has already been marked as received.</h1>", 200
 
         batch.is_received_by_owner = True
         batch.is_received_by_owner_at = helpers.get_ist_now()
 
-        # 🆕 Check if the Gate Entry is waiting for this batch
-        entry = GateEntry.query.get(batch.gate_entry_id)
         message = "Success! QC Batch receipt confirmed successfully."
 
-        if entry and entry.status == "qc_receipient_pending":
+        # 🆕 Handle Job Work FG Vinculum Stock Inward Email Notification
+        mat_type_str = str(entry.material_type or "").strip() if entry else ""
+        is_job_work_fg = mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
+
+        if is_job_work_fg and batch.items:
+            # 1. Update batch items vinculum flags
+            for b_item in batch.items:
+                b_item.is_vinculum_updated = True
+                b_item.vinculum_updated_at = helpers.get_ist_now()
+                b_item.vinculum_qty_added = b_item.passed_qty
+
+            # 2. Send Vinculum Stock Inward email
+            email_sent = send_jobwork_vinculum_email(batch, entry)
+            if email_sent:
+                message += "<br/><br/><b>Vinculum Stock Inward notification sent to Preksha Ma'am and Warehouse team.</b>"
+
+        # 🆕 Check if the Gate Entry is waiting for this batch
+        if entry and entry.status in ["qc_receipient_pending", "qc_pending"]:
             # Are ALL completed batches now received by the owner?
             all_received = all(
                 [
@@ -3397,7 +3666,22 @@ def mark_qc_batch_received(batch_id):
 
         db.session.commit()
 
-        return f"<h1>{message}</h1>", 200
+        styled_response = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 40px; display: flex; justify-content: center; align-items: center;">
+            <div style="background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); max-width: 600px; width: 100%; border: 1px solid #e2e8f0;">
+                <div style="text-align: center; margin-bottom: 20px;">
+                    <div style="display: inline-block; width: 48px; height: 48px; background-color: #dcfce7; border-radius: 50%; line-height: 48px; font-size: 24px; color: #16a34a;">✓</div>
+                </div>
+                <h2 style="color: #0f172a; text-align: center; margin-top: 0;">QC Batch Confirmed</h2>
+                <div style="color: #334155; font-size: 14px; line-height: 1.6; margin-top: 15px;">
+                    {message}
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        return styled_response, 200
 
     except Exception as e:
         db.session.rollback()

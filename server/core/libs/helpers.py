@@ -252,14 +252,14 @@ def send_warehouse_email(subject, recipients, html=None, body=None, attachments=
             for att in attachments:
                 msg.attach(att["filename"], att["content_type"], att["data"])
 
-        print(f"📧 Sending warehouse-only email to: {recipients}")
+        print(f"[EMAIL] Sending warehouse-only email to: {recipients}")
         with mail.connect() as conn:
             conn.send(msg)
 
-        print("✅ Warehouse email sent successfully")
+        print("[EMAIL] Warehouse email sent successfully")
         return True
     except Exception as e:
-        print(f"❌ Warehouse email failed: {e}")
+        print(f"[EMAIL] Warehouse email failed: {e}")
         return False
 
 
@@ -274,12 +274,12 @@ def send_email_ticket(subject, recipients, body=None, html=None, sender=None):
         if html:
             msg.html = html
 
-        print("📧 Preparing to send email...")
+        print("[EMAIL] Preparing to send email...")
         with mail.connect() as conn:
 
             conn.send(msg)
 
-        print("✅ Email sent successfully")
+        print("[EMAIL] Email sent successfully")
         return True
     except Exception as e:
         print(f"Email sending failed: {e}")
