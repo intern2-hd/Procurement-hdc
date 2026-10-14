@@ -219,28 +219,34 @@ def microsoft_callback():
             elif user.status == "blocked":
                 return _entra_frontend_redirect(status="account_blocked")
             elif user.status == "active":
-                # Active user: issue JWT
-                procure_jwt = create_jwt(user_id=user.id, role=user.role)
+                # Store only the user ID in Redis. The exchange endpoint rechecks
+                # the live account before issuing a JWT, closing the delete race.
                 login_code = secrets.token_urlsafe(32)
-                redis.setex(f"entra_login_code:{login_code}", 60, procure_jwt)
+                redis.setex(
+                    f"entra_login_code:{login_code}", 60, f"user:{user.id}"
+                )
                 return _entra_frontend_redirect(code=login_code)
         else:
-            # Unknown user: create or update pending access request
+            # A prior approved request is historical only. If its user was
+            # deleted, create a fresh pending request while retaining that history.
             from core.models.user import AccessRequest
 
             try:
-                existing_request = AccessRequest.get_by_entra_identity(tenant_id, object_id)
-                if existing_request:
-                    # Update existing request
-                    existing_request.email = email
-                    existing_request.display_name = display_name
+                pending_request = AccessRequest.get_pending_by_entra_identity(
+                    tenant_id, object_id
+                )
+                latest_request = AccessRequest.get_latest_by_entra_identity(
+                    tenant_id, object_id
+                )
+                if pending_request:
+                    pending_request.email = email
+                    pending_request.display_name = display_name
                     db.session.commit()
-                    if existing_request.status == "blocked":
-                        return _entra_frontend_redirect(
-                            status="access_request_blocked"
-                        )
+                elif latest_request and latest_request.status == "blocked":
+                    return _entra_frontend_redirect(status="access_request_blocked")
                 else:
-                    # Create new pending request
+                    # A prior approved row is history. If its user was deleted,
+                    # create a fresh pending request while keeping the approval.
                     access_req = AccessRequest(
                         email=email,
                         display_name=display_name,
@@ -253,6 +259,13 @@ def microsoft_callback():
             except Exception as e:
                 app.logger.exception(f"Error creating access request: {e}")
                 db.session.rollback()
+                # A parallel callback may have created the same pending row.
+                # Treat that as an existing request instead of a false failure.
+                pending_request = AccessRequest.get_pending_by_entra_identity(
+                    tenant_id, object_id
+                )
+                if pending_request:
+                    return _entra_frontend_redirect(status="request_pending")
                 return _entra_frontend_redirect(status="access_request_failed")
             
             return _entra_frontend_redirect(status="request_pending")
@@ -274,7 +287,7 @@ def exchange_microsoft_login_code():
         return APIResponse.respond({"message": "Login code is required."}, 400)
 
     # Read and delete atomically so the temporary code can only be used once.
-    procure_jwt = redis.eval(
+    identity_ref = redis.eval(
         """
         local value = redis.call('GET', KEYS[1])
         if value then
@@ -286,13 +299,33 @@ def exchange_microsoft_login_code():
         f"entra_login_code:{login_code}",
     )
 
-    if not procure_jwt:
+    if not identity_ref:
         return APIResponse.respond(
             {"message": "Login code is invalid or expired."}, 401
         )
 
-    if isinstance(procure_jwt, bytes):
-        procure_jwt = procure_jwt.decode("utf-8")
+    if isinstance(identity_ref, bytes):
+        identity_ref = identity_ref.decode("utf-8")
+
+    # Never accept a JWT from Redis. Resolve the user again so deletion or a
+    # status change between the Entra callback and code exchange blocks sign-in.
+    if not identity_ref.startswith("user:"):
+        app.logger.warning("Rejected legacy or malformed Entra login handoff")
+        return APIResponse.respond(
+            {"message": "Login code is invalid or expired."}, 401
+        )
+
+    try:
+        user = User.get_by_id(int(identity_ref.removeprefix("user:")))
+    except (TypeError, ValueError):
+        user = None
+
+    if not user or user.status != "active" or user.role == 6:
+        return APIResponse.respond(
+            {"message": "This account is not authorized to sign in."}, 403
+        )
+
+    procure_jwt = create_jwt(user_id=user.id, role=user.role)
 
     return APIResponse.respond({"token": procure_jwt}, 200)
 
@@ -1002,7 +1035,7 @@ def _lock_active_super_admins():
     )
 
 
-# Returns filtered access requests to an authenticated Super Admin.
+# Returns pending access requests to an authenticated Super Admin.
 @user_resources.route("/access-requests/list", methods=["GET"], strict_slashes=False)
 @check_jwt
 def list_access_requests(user_id, user_role):
@@ -1015,13 +1048,11 @@ def list_access_requests(user_id, user_role):
         return APIResponse.respond({"message": "Insufficient permissions"}, 403)
 
     try:
-        status_filter = request.args.get("status")  # pending, approved, blocked
         search_term = request.args.get("search", "").strip().lower()
 
-        query = AccessRequest.query
-        
-        if status_filter:
-            query = query.filter(AccessRequest.status == status_filter)
+        # This is the Super Admin's action inbox, not an audit-history view.
+        # Completed requests remain in the database but are no longer listed.
+        query = AccessRequest.query.filter(AccessRequest.status == "pending")
         
         if search_term:
             query = query.filter(
@@ -1029,10 +1060,7 @@ def list_access_requests(user_id, user_role):
                 (func.lower(AccessRequest.display_name).contains(search_term))
             )
 
-        requests = query.order_by(
-            AccessRequest.status != "pending",
-            AccessRequest.requested_at.desc()
-        ).all()
+        requests = query.order_by(AccessRequest.requested_at.desc()).all()
 
         return APIResponse.respond(
             [

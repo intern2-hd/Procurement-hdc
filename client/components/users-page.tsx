@@ -52,7 +52,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Ban,
-  CheckCircle2,
   Clock3,
   MoreHorizontal,
   RotateCcw,
@@ -101,7 +100,6 @@ export default function UsersPage() {
   // Access Requests state
   const [accessRequests, setAccessRequests] = useState<any[]>([]);
   const [loadingRequests, setLoadingRequests] = useState(false);
-  const [requestStatusFilter, setRequestStatusFilter] = useState<string>("all");
   const [requestSearchTerm, setRequestSearchTerm] = useState<string>("");
   const [selectedRole, setSelectedRole] = useState<string>("");
   const [processingRequestId, setProcessingRequestId] = useState<number | null>(null);
@@ -155,13 +153,12 @@ export default function UsersPage() {
     }
   };
 
-  // Loads requests using the selected status and search filters.
+  // The Super Admin tab is an action inbox: only unresolved requests are listed.
   const loadAccessRequests = async () => {
     if (!userIsSuperAdmin) return;
     setLoadingRequests(true);
     try {
-      const status = requestStatusFilter === "all" ? undefined : requestStatusFilter;
-      const res = await UsersService.getAccessRequestsList(status, requestSearchTerm);
+      const res = await UsersService.getAccessRequestsList("pending", requestSearchTerm);
       setAccessRequests(res);
     } catch (error: any) {
       console.error("Failed to fetch access requests", error);
@@ -175,7 +172,7 @@ export default function UsersPage() {
     if (activeTab === "access-requests" && userIsSuperAdmin) {
       loadAccessRequests();
     }
-  }, [activeTab, userIsSuperAdmin, requestStatusFilter, requestSearchTerm]);
+  }, [activeTab, userIsSuperAdmin, requestSearchTerm]);
   useEffect(() => {
     loadData();
     loadVendors();
@@ -1277,20 +1274,6 @@ export default function UsersPage() {
                     aria-label="Search access requests by email or name"
                     className="flex-1 border-slate-400 focus-visible:border-slate-600 focus-visible:ring-slate-400 dark:border-slate-600 dark:focus-visible:border-slate-400"
                   />
-                  <Select
-                    value={requestStatusFilter}
-                    onValueChange={setRequestStatusFilter}
-                  >
-                    <SelectTrigger className="w-40 border-slate-400 dark:border-slate-600">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All</SelectItem>
-                      <SelectItem value="pending">Pending</SelectItem>
-                      <SelectItem value="approved">Approved</SelectItem>
-                      <SelectItem value="blocked">Blocked</SelectItem>
-                    </SelectContent>
-                  </Select>
                 </div>
 
                 {loadingRequests ? (
@@ -1309,13 +1292,7 @@ export default function UsersPage() {
                       accessRequests.map((req) => (
                         <div
                           key={req.id}
-                          className={`flex items-center justify-between rounded-xl border p-4 ${
-                            req.status === "pending"
-                              ? "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/30"
-                              : req.status === "approved"
-                                ? "border-emerald-300 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-950/30"
-                                : "border-rose-300 bg-rose-50 dark:border-rose-800 dark:bg-rose-950/30"
-                          }`}
+                          className="flex items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30"
                         >
                           <div className="flex-1">
                             <div className="text-base font-semibold text-slate-950 dark:text-slate-100">
@@ -1329,21 +1306,9 @@ export default function UsersPage() {
                             </div>
                             <Badge
                               variant="outline"
-                              className={`mt-2 px-3 py-1 text-sm font-semibold capitalize ${
-                                req.status === "pending"
-                                  ? "border-amber-400 bg-amber-100 text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
-                                  : req.status === "approved"
-                                    ? "border-emerald-400 bg-emerald-100 text-emerald-950 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-100"
-                                    : "border-rose-400 bg-rose-100 text-rose-950 dark:border-rose-700 dark:bg-rose-950 dark:text-rose-100"
-                              }`}
+                              className="mt-2 border-amber-400 bg-amber-100 px-3 py-1 text-sm font-semibold capitalize text-amber-950 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-100"
                             >
-                              {req.status === "pending" ? (
-                                <Clock3 className="mr-1 h-3.5 w-3.5" />
-                              ) : req.status === "approved" ? (
-                                <CheckCircle2 className="mr-1 h-3.5 w-3.5" />
-                              ) : (
-                                <Ban className="mr-1 h-3.5 w-3.5" />
-                              )}
+                              <Clock3 className="mr-1 h-3.5 w-3.5" />
                               {req.status}
                             </Badge>
                           </div>

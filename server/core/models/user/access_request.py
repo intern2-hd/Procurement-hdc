@@ -1,6 +1,6 @@
 from core import db
 from core.libs import helpers
-from sqlalchemy import CheckConstraint, Identity, Index, UniqueConstraint, func, text
+from sqlalchemy import CheckConstraint, Identity, Index, func, text
 
 
 # Stores verified Entra identities and their access-review decisions.
@@ -33,15 +33,18 @@ class AccessRequest(db.Model):
     reviewed_at = db.Column(db.DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        UniqueConstraint(
+        Index(
+            "uq_access_requests_pending_entra_identity",
             "entra_tenant_id",
             "entra_object_id",
-            name="uq_access_requests_entra_identity",
+            unique=True,
+            postgresql_where=text("status = 'pending'"),
         ),
         Index(
-            "uq_access_requests_normalized_email",
+            "uq_access_requests_pending_normalized_email",
             func.lower(func.btrim(email)),
             unique=True,
+            postgresql_where=text("status = 'pending'"),
         ),
         Index(
             "ix_access_requests_status_requested_at",
@@ -63,6 +66,21 @@ class AccessRequest(db.Model):
         return cls.query.filter(
             (cls.entra_tenant_id == tenant_id) & (cls.entra_object_id == object_id)
         ).first()
+
+    @classmethod
+    def get_pending_by_entra_identity(cls, tenant_id: str, object_id: str):
+        return cls.query.filter(
+            cls.entra_tenant_id == tenant_id,
+            cls.entra_object_id == object_id,
+            cls.status == "pending",
+        ).order_by(cls.requested_at.desc()).first()
+
+    @classmethod
+    def get_latest_by_entra_identity(cls, tenant_id: str, object_id: str):
+        return cls.query.filter(
+            cls.entra_tenant_id == tenant_id,
+            cls.entra_object_id == object_id,
+        ).order_by(cls.requested_at.desc(), cls.id.desc()).first()
 
     @classmethod
     def get_by_email(cls, email: str):

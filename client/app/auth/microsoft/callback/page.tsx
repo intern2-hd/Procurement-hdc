@@ -2,8 +2,13 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import useStore from "@/stores/authStore";
+
+type SignInNotice = {
+  title: string;
+  message: string;
+  kind: "pending" | "blocked" | "error";
+};
 
 // Handles the Entra callback result and completes or rejects client sign-in.
 export default function MicrosoftCallbackPage() {
@@ -11,6 +16,7 @@ export default function MicrosoftCallbackPage() {
   const loginWithMicrosoftCode = useStore(
     (state) => state.loginWithMicrosoftCode,
   );
+  const clearAuth = useStore((state) => state.clearAuth);
   const started = useRef(false);
 
   useEffect(() => {
@@ -22,50 +28,86 @@ export default function MicrosoftCallbackPage() {
     const error = params.get("error");
     const status = params.get("status");
 
+    // A Microsoft callback starts a new authentication decision. Do not carry
+    // a previously cached Procure session into this decision.
+    clearAuth();
+
+    const returnToLogin = (notice: SignInNotice) => {
+      // Remove any cached Procure session before returning to the login page.
+      clearAuth();
+      sessionStorage.setItem("entra_access_notice", JSON.stringify(notice));
+      router.replace("/auth/login");
+    };
+
     // Remove the temporary code from the address bar immediately.
     window.history.replaceState({}, document.title, window.location.pathname);
 
     // Handle pending access request
     if (status === "request_pending") {
-      toast.info(
-        "Your access request has been sent for review. Please try again later.",
+      returnToLogin(
+        {
+          kind: "pending",
+          title: "Access request submitted",
+          message:
+            "Your Microsoft identity was verified, but you do not yet have a Procure account. Your access request is with the Super Admin for review. You can sign in after it is approved. Contact your administrator if you need an update.",
+        },
       );
-      router.replace("/auth/login");
       return;
     }
 
     if (status === "access_request_failed") {
-      toast.error(
-        "We couldn't submit your access request. Please try again or contact your administrator.",
+      returnToLogin(
+        {
+          kind: "error",
+          title: "Request could not be submitted",
+          message:
+            "We could not submit your Procure access request. Please try again. If the problem continues, contact your administrator.",
+        },
       );
-      router.replace("/auth/login");
       return;
     }
 
     if (status === "access_request_blocked") {
-      toast.error(
-        "Your access request was blocked. Please contact your administrator if you need access.",
+      returnToLogin(
+        {
+          kind: "blocked",
+          title: "Access request declined",
+          message:
+            "Your request for Procure access was declined, so sign-in is unavailable. Contact your administrator if you believe this decision should be reviewed.",
+        },
       );
-      router.replace("/auth/login");
       return;
     }
 
     // Handle blocked account
     if (status === "account_blocked") {
-      toast.error(
-        "Your account is not active. Please contact your administrator for assistance.",
+      returnToLogin(
+        {
+          kind: "blocked",
+          title: "Procure account blocked",
+          message:
+            "Sign-in is disabled for this Procure account. Contact your administrator to review or restore access.",
+        },
       );
-      router.replace("/auth/login");
       return;
     }
 
     if (!code) {
-      toast.error(
+      returnToLogin(
         error === "account_not_authorized"
-          ? "Your Procure account is not authorized for Microsoft sign-in."
-          : "Microsoft sign-in failed. Please try again.",
+          ? {
+              kind: "error",
+              title: "Microsoft sign-in unavailable",
+              message:
+                "This account is not enabled for Microsoft sign-in. Vendor accounts should use the vendor sign-in method. Contact your administrator if you need help.",
+            }
+          : {
+              kind: "error",
+              title: "Microsoft sign-in failed",
+              message:
+                "We could not complete Microsoft sign-in. Please try again. If the problem continues, contact your administrator.",
+            },
       );
-      router.replace("/auth/login");
       return;
     }
 
@@ -83,13 +125,15 @@ export default function MicrosoftCallbackPage() {
           router.replace("/");
         }
       })
-      .catch((err: unknown) => {
-        const message =
-          err instanceof Error ? err.message : "Microsoft sign-in failed.";
-        toast.error(message);
-        router.replace("/auth/login");
+      .catch(() => {
+        returnToLogin({
+          kind: "error",
+          title: "Microsoft sign-in could not be completed",
+          message:
+            "Your sign-in could not be validated against an active Procure account. No session was created. Contact your administrator if you believe you should have access.",
+        });
       });
-  }, [loginWithMicrosoftCode, router]);
+  }, [clearAuth, loginWithMicrosoftCode, router]);
 
   return (
     <main className="flex min-h-svh items-center justify-center p-6">

@@ -18,16 +18,24 @@ import { toast } from "sonner";
 import { UsersService } from "@/middleware";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
+type AccessNotice = {
+    title: string;
+    message: string;
+    kind: "pending" | "blocked" | "error";
+};
+
 export function LoginForm({ className, ...props }: React.ComponentProps<"div">) {
     const router = useRouter();
     const login = useStore((state) => state.login);
     const token = useStore((state) => state.token);
+    const clearAuth = useStore((state) => state.clearAuth);
     // 💡 Add fetchUser (if needed) and user access from store
     // const fetchUser = useStore((state) => state.fetchUser); 
     // const userRole = useStore((state) => state.user?.role); 
 
     const [isLoading, setIsLoading] = useState(false);
     const [loginError, setLoginError] = useState<string | null>(null);
+    const [accessNotice, setAccessNotice] = useState<AccessNotice | null>(null);
     const [loginMode, setLoginMode] = useState<"password" | "magicLink">("password");
     const [authRequest, setAuthRequest] = useState({
         identifier: "",
@@ -37,13 +45,28 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
     const identifierRef = useRef<HTMLInputElement>(null);
     const passwordRef = useRef<HTMLInputElement>(null);
 
-    // Initial check: if token exists, navigate to home (or re-check role later)
+    // Read the durable Entra result message after returning from Microsoft.
     useEffect(() => {
-        if (token) {
-            // Note: If you want to enforce role-based redirect here too, 
-            // you'd need the role immediately in the store state.
-            router.push("/");
+        const storedNotice = sessionStorage.getItem("entra_access_notice");
+        if (!storedNotice) return;
+        try {
+            setAccessNotice(JSON.parse(storedNotice) as AccessNotice);
+        } catch {
+            sessionStorage.removeItem("entra_access_notice");
         }
+    }, []);
+
+    // Never route based only on a JWT in local storage. Validate it against the
+    // current user row first; deleted or suspended users stay on the login page.
+    useEffect(() => {
+        if (!token) return;
+        let cancelled = false;
+        void useStore.getState().validationToken().then((valid) => {
+            if (!cancelled && valid) router.replace("/");
+        });
+        return () => {
+            cancelled = true;
+        };
     }, [token, router]);
 
     // Focus and sync autofill values
@@ -151,6 +174,15 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                             <AlertDescription className="text-center">{loginError}</AlertDescription>
                         </Alert>
                     )}
+                    {accessNotice && (
+                        <Alert
+                            variant={accessNotice.kind === "error" || accessNotice.kind === "blocked" ? "destructive" : "default"}
+                            className="mb-4 text-left"
+                        >
+                            <AlertTitle>{accessNotice.title}</AlertTitle>
+                            <AlertDescription>{accessNotice.message}</AlertDescription>
+                        </Alert>
+                    )}
                     <form
                         onSubmit={
                             loginMode === "password"
@@ -254,6 +286,11 @@ export function LoginForm({ className, ...props }: React.ComponentProps<"div">) 
                         variant="outline"
                         className="mt-3 w-full"
                         onClick={() => {
+                            // A new sign-in attempt should not leave an old session
+                            // or an earlier request message visible.
+                            clearAuth();
+                            sessionStorage.removeItem("entra_access_notice");
+                            setAccessNotice(null);
                             const apiBase = (
                                 process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
                             ).replace(/\/$/, "");

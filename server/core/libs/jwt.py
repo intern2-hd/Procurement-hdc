@@ -102,8 +102,9 @@ def check_jwt(f: Callable) -> Callable:
             _audit("jwt_user_not_found", user_id=user_id)
             return APIResponse.respond({"message": "User not found"}, 404)
 
-        # Check user status: reject pending or blocked users
-        if hasattr(user, "status") and user.status in ("pending", "blocked"):
+        # The database is authoritative for account status. Reject anything
+        # other than active, including future or unexpected status values.
+        if user.status != "active":
             _audit(
                 "jwt_user_account_suspended",
                 user_id=user.id,
@@ -114,6 +115,8 @@ def check_jwt(f: Callable) -> Callable:
             )
 
         _audit("jwt_valid_user", user_id=user.id)
-        return f(user.id, role, *args, **kwargs)
+        # Role changes take effect immediately instead of waiting for an older
+        # JWT's role claim to expire.
+        return f(user.id, user.role, *args, **kwargs)
 
     return decorated

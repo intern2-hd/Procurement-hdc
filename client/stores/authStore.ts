@@ -249,6 +249,10 @@ const useStore = create<AuthStore>()(
             return false;
           }
 
+          // Keep the request bound to the token being validated. An Entra
+          // callback may replace or clear auth while this request is in flight.
+          tokenService.token = currentToken;
+
           // Call backend to validate the token
           const response = (await UsersService.postUserCheckjwt()) as {
             id?: number;
@@ -259,6 +263,10 @@ const useStore = create<AuthStore>()(
             status?: string;
             is_super_admin?: boolean;
           };
+
+          if (get().token !== currentToken) {
+            return false;
+          }
 
           if (response && response?.email) {
             // Update user state with fresh data from backend
@@ -289,6 +297,9 @@ const useStore = create<AuthStore>()(
             return false;
           }
         } catch (error: any) {
+          if (get().token !== currentToken) {
+            return false;
+          }
           console.error("Token validation API error:", error);
           const message =
             error.response?.message || error.message || "Token validation failed";
