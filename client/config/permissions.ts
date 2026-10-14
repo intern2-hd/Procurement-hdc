@@ -243,6 +243,11 @@ export const procurementNavLinks: NavLink[] = [
 
   { name: "Pay", url: "/procurement/pay", roles: [1, 2, 7, 10] },
   {
+    name: "PO Tracker & Splits",
+    url: "/procurement/po-timeline-monitor",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
+  {
     name: "Porter Tracker",
     url: "/procurement/porter-tracker",
     roles: [1, 2, 4, 7, 10],
