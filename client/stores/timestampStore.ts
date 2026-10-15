@@ -51,6 +51,8 @@ const useTimestampStore = create<TimestampStore>()(
               }),
               wrap(OrderSkuService.getLastTallySyncTime(), {
                 last_sync_time: null,
+                tally_connector_sync_time: null,
+                tally_connector_sync_status: null,
               }),
               wrap(OpenPurchaseOrderService.getLastUploadTime(), {
                 last_upload_time: null,
