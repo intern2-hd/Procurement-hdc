@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import useTimestampStore from "@/stores/timestampStore";
-import { formatDistanceToNow, differenceInHours } from "date-fns";
+import { differenceInHours } from "date-fns";
+import { parseFlexibleDate, formatRelativeTime } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -23,7 +24,7 @@ export function StaleDataWarning() {
 
   const {
     inventoryTime,
-    poTime,
+    tallySyncTime,
     vinculumTime,
     pendencyTime,
     tallyConnectorSyncStatus,
@@ -46,14 +47,16 @@ export function StaleDataWarning() {
 
     const items = [
       { name: "Ageing analysis", time: inventoryTime, owner: "Bhaskar" },
-      { name: "POs Uploaded", time: poTime, owner: "Bhaskar" },
+      { name: "Tally Sync", time: tallySyncTime, owner: "No owner" },
       { name: "Vinculum Sync", time: vinculumTime, owner: "No owner" },
       { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
     ];
 
     const stale = items.filter((item) => {
       if (!item.time) return false;
-      const diff = differenceInHours(new Date(), new Date(item.time));
+      const parsedDate = parseFlexibleDate(item.time);
+      if (!parsedDate) return false;
+      const diff = differenceInHours(new Date(), parsedDate);
       return diff > 24;
     });
 
@@ -69,7 +72,15 @@ export function StaleDataWarning() {
       setStaleItems(stale);
       setOpen(true);
     }
-  }, [hasFetched, inventoryTime, poTime, vinculumTime, pendencyTime]);
+  }, [
+    hasFetched,
+    inventoryTime,
+    tallySyncTime,
+    vinculumTime,
+    pendencyTime,
+    tallyConnectorSyncStatus,
+    tallyConnectorSyncTime,
+  ]);
 
   return (
     <Dialog open={open}>
@@ -99,10 +110,7 @@ export function StaleDataWarning() {
               </div>
               <div className="text-sm flex justify-between mt-1">
                 <span className="font-bold text-red-600 dark:text-red-400">
-                  Updated:{" "}
-                  {item.time
-                    ? formatDistanceToNow(new Date(item.time), { addSuffix: true })
-                    : "N/A"}
+                  Updated: {formatRelativeTime(item.time)}
                 </span>
                 <span className="font-medium text-foreground">
                   Responsible: {item.owner}
