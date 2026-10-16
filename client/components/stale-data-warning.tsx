@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import useTimestampStore from "@/stores/timestampStore";
-import { formatDistanceToNow, differenceInHours } from "date-fns";
+import { formatDistanceToNow, differenceInHours, isValid } from "date-fns";
 import {
   Dialog,
   DialogContent,
@@ -51,10 +51,35 @@ export function StaleDataWarning() {
       { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
     ];
 
+    const parseDateSafe = (val: string | null | undefined): Date | null => {
+      if (!val) return null;
+      try {
+        const str = String(val).trim();
+        // If "DD/MM/YYYY, HH:MM:SS" (Tally format)
+        if (str.includes("/")) {
+          const [datePart, timePart] = str.split(",");
+          const [d, m, y] = datePart.trim().split("/").map(Number);
+          const parsed = timePart ? new Date(`${m}/${d}/${y} ${timePart.trim()}`) : new Date(y, m - 1, d);
+          if (isValid(parsed)) return parsed;
+        }
+        const d = new Date(str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str);
+        if (isValid(d)) return d;
+        const dFallback = new Date(str);
+        if (isValid(dFallback)) return dFallback;
+      } catch {}
+      return null;
+    };
+
     const stale = items.filter((item) => {
       if (!item.time) return false;
-      const diff = differenceInHours(new Date(), new Date(item.time));
-      return diff > 24;
+      const parsed = parseDateSafe(item.time);
+      if (!parsed) return false;
+      try {
+        const diff = differenceInHours(new Date(), parsed);
+        return diff > 24;
+      } catch {
+        return false;
+      }
     });
 
     if (tallyConnectorSyncStatus === "failed") {
@@ -70,6 +95,26 @@ export function StaleDataWarning() {
       setOpen(true);
     }
   }, [hasFetched, inventoryTime, poTime, vinculumTime, pendencyTime]);
+
+  const renderRelativeTime = (timeStr: string | null | undefined) => {
+    if (!timeStr) return "N/A";
+    try {
+      const str = String(timeStr).trim();
+      let d: Date | null = null;
+      if (str.includes("/")) {
+        const [datePart, timePart] = str.split(",");
+        const [day, m, y] = datePart.trim().split("/").map(Number);
+        d = timePart ? new Date(`${m}/${day}/${y} ${timePart.trim()}`) : new Date(y, m - 1, day);
+      } else {
+        d = new Date(str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str);
+        if (!isValid(d)) d = new Date(str);
+      }
+      if (d && isValid(d)) {
+        return formatDistanceToNow(d, { addSuffix: true });
+      }
+    } catch {}
+    return "N/A";
+  };
 
   return (
     <Dialog open={open}>
@@ -99,10 +144,7 @@ export function StaleDataWarning() {
               </div>
               <div className="text-sm flex justify-between mt-1">
                 <span className="font-bold text-red-600 dark:text-red-400">
-                  Updated:{" "}
-                  {item.time
-                    ? formatDistanceToNow(new Date(item.time), { addSuffix: true })
-                    : "N/A"}
+                  Updated: {renderRelativeTime(item.time)}
                 </span>
                 <span className="font-medium text-foreground">
                   Responsible: {item.owner}

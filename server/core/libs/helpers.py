@@ -6363,10 +6363,20 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     <tr>
       <td>
         <div class="brand-title">HAIR DRAMA CO.</div>
-        <div class="brand-subtitle">Purchase Order Review &amp; Official Terms Acceptance Record</div>
+        <div class="brand-subtitle">
+          {% if has_terms %}
+          Purchase Order Review &amp; Official Terms Acceptance Record
+          {% else %}
+          Purchase Order Delivery &amp; Payment Schedule Annexure
+          {% endif %}
+        </div>
       </td>
       <td class="text-r">
+        {% if has_terms %}
         <span class="badge-accepted">[ACCEPTED] Terms Officially Accepted</span>
+        {% else %}
+        <span class="badge-accepted" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">Official Schedule Annexure</span>
+        {% endif %}
       </td>
     </tr>
   </table>
@@ -6502,8 +6512,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- Section: Delivery Timelines (if multi-delivery) -->
-  {% if delivery_timelines and delivery_timelines|length > 1 %}
+  <!-- Section: Delivery Timelines (if delivery parts exist) -->
+  {% if delivery_timelines and delivery_timelines|length > 0 %}
   <div class="card">
     <div class="card-hdr">{{ "4" if (extra_charges and extra_charges|length > 0) else "3" }}. Delivery Schedule Breakdown</div>
     <div style="padding:0;">
@@ -6564,7 +6574,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
   {% endif %}
 
-  <!-- Section: Quality, Return & Logistic Terms -->
+  <!-- Section: Quality, Return & Logistic Terms (only if Quality Terms were configured) -->
+  {% if has_terms %}
   <div class="card">
     <div class="card-hdr">Quality, Return &amp; Transportation Policy</div>
     <div style="padding:0;">
@@ -6612,10 +6623,19 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
     {% endif %}
   </div>
+  {% else %}
+  <!-- Notice Box for Standard Schedule Annexure -->
+  <div class="accept-box" style="background:#f8fafc;border:1.5px solid #cbd5e1;">
+    <div class="accept-title" style="color:#0f172a;">Official Purchase Order Delivery &amp; Payment Schedule</div>
+    <div class="accept-desc" style="color:#334155;">
+      This schedule forms an official annexure to Purchase Order <strong>{{ po_number or ("MR #" ~ mrid) }}</strong> issued by Hair Drama Company to <strong>{{ vendor_name }}</strong>. Please adhere strictly to the scheduled delivery parts, item quantities, and payment milestones specified above.
+    </div>
+  </div>
+  {% endif %}
 
   <!-- Footer -->
   <div class="ftr">
-    Hair Drama Company &middot; Official Procurement &amp; Vendor Acceptance Record &middot; Generated on {{ accepted_at }}
+    Hair Drama Company &middot; Official Procurement &middot; Generated on {{ accepted_at }}
   </div>
 </body>
 </html>"""
@@ -6663,11 +6683,11 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
 
     accepted_at = (
         q_terms.vendor_response_at.strftime("%d %b %Y, %I:%M %p")
-        if getattr(q_terms, "vendor_response_at", None)
+        if q_terms and getattr(q_terms, "vendor_response_at", None)
         else datetime.datetime.now().strftime("%d %b %Y, %I:%M %p")
     )
     transport_responsibility = None
-    if getattr(q_terms, "transport_cost_responsibility", None):
+    if q_terms and getattr(q_terms, "transport_cost_responsibility", None):
         raw = q_terms.transport_cost_responsibility
         transport_responsibility = raw.value if hasattr(raw, "value") else str(raw)
 
@@ -6797,24 +6817,25 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
         "payment_timelines": formatted_payments,
         "payment_terms": extra_context.get("payment_terms") or getattr(mr, "payment_terms", "Standard"),
         "advances": formatted_advances,
-        "return_allowed": getattr(q_terms, "return_allowed", True),
-        "replacement_allowed": getattr(q_terms, "replacement_allowed", True),
-        "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None),
+        "has_terms": q_terms is not None,
+        "return_allowed": getattr(q_terms, "return_allowed", True) if q_terms else None,
+        "replacement_allowed": getattr(q_terms, "replacement_allowed", True) if q_terms else None,
+        "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None) if q_terms else None,
         "fault_tolerance_percentage_formatted": (
             _fmt_pct(q_terms.fault_tolerance_percentage)
-            if getattr(q_terms, "fault_tolerance_percentage", None) is not None else None
+            if q_terms and getattr(q_terms, "fault_tolerance_percentage", None) is not None else None
         ),
         "transport_cost_responsibility": transport_responsibility,
         "vendor_transport_percentage_formatted": (
             _fmt_pct(q_terms.vendor_transport_percentage)
-            if getattr(q_terms, "vendor_transport_percentage", None) is not None else None
+            if q_terms and getattr(q_terms, "vendor_transport_percentage", None) is not None else None
         ),
         "company_transport_percentage_formatted": (
             _fmt_pct(q_terms.company_transport_percentage)
-            if getattr(q_terms, "company_transport_percentage", None) is not None else None
+            if q_terms and getattr(q_terms, "company_transport_percentage", None) is not None else None
         ),
-        "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None),
-        "vendor_remarks": getattr(q_terms, "vendor_remarks", None),
+        "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None) if q_terms else None,
+        "vendor_remarks": getattr(q_terms, "vendor_remarks", None) if q_terms else None,
     }
     return Template(VENDOR_TERMS_HTML_TEMPLATE).render(**context)
 
@@ -8805,4 +8826,210 @@ def append_jobwork_html_to_po_pdf(
                 os.remove(annex_pdf_path)
         except OSError:
             pass
+
+
+def append_schedule_annexure_to_po_pdf(po_filepath: str, mr, vendor_name: str) -> str:
+    """
+    Appends the official 'Delivery & Payment Schedule Annexure' page to the PO PDF
+    if the MR has delivery or payment timelines configured, and Quality & Return
+    terms were NOT set (since terms flow handles this upon vendor acceptance).
+
+    SAFEGUARDS:
+    1. If Quality & Return terms exist for this MR, returns po_filepath untouched.
+    2. If neither delivery_timeline nor payment_timeline has records (e.g. legacy PO),
+       returns po_filepath untouched.
+    3. Entire process is wrapped in try/except; on any failure, logs the error and
+       returns original po_filepath so PO release NEVER fails or crashes.
+    """
+    import logging
+    from core.models.procurement.MRDeliveryTimeline import MRDeliveryTimeline
+    from core.models.procurement.MRPaymentTimeline import MRPaymentTimeline
+    from core.models.procurement.QualityReturnTerms import QualityReturnTerms
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.ExtraChargesBifurcation import ExtraChargesBifurcation
+    from core.models.procurement.po_advance import POAdvance
+    from core.models.product.product import Product
+
+    try:
+        if not po_filepath or not os.path.exists(po_filepath) or not mr:
+            return po_filepath
+
+        # Safeguard 1: If Quality & Return terms exist, terms pipeline handles this upon acceptance
+        q_terms = QualityReturnTerms.query.filter_by(mrid=mr.id).first()
+        if q_terms:
+            return po_filepath
+
+        # Safeguard 2: Fetch timelines; if both empty (legacy PO), do nothing
+        timelines = MRDeliveryTimeline.get_by_mrid(mr.id) or []
+        payment_timelines = MRPaymentTimeline.get_by_mrid(mr.id) or []
+
+        if not timelines and not payment_timelines:
+            logging.info(
+                f"[POScheduleAnnex] MR #{mr.id} has no delivery/payment timelines (legacy PO) — skipping annexure."
+            )
+            return po_filepath
+
+        logging.info(
+            f"[POScheduleAnnex] MR #{mr.id} has {len(timelines)} delivery parts, "
+            f"{len(payment_timelines)} payment milestones. Generating Schedule Annexure..."
+        )
+
+        # Products map for SKU descriptions
+        prod_map = {}
+        try:
+            all_prods = Product.query.all()
+            prod_map = {p.id: p for p in all_prods}
+        except Exception as p_err:
+            logging.warning(f"[POScheduleAnnex] Product fetch warning: {p_err}")
+
+        # SKUs data
+        skus_data = []
+        try:
+            bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
+            for b in bifs:
+                prod = prod_map.get(b.skuid) if b.skuid in prod_map else None
+                rate_val = float(b.rate) if b.rate is not None else 0.0
+                qty_val = float(b.qty) if b.qty is not None else 0.0
+                tax_val = float(b.tax) if b.tax is not None and float(b.tax) >= 0 else 0.0
+                amt_before = float(b.amount_before_tax) if b.amount_before_tax is not None else round(rate_val * qty_val, 2)
+                amt_after = float(b.amount_after_tax) if b.amount_after_tax is not None else round(amt_before * (1 + (tax_val / 100.0)), 2)
+                uom_val = b.uom or (getattr(prod, "unit_of_measure", None) or getattr(prod, "uom", None)) or "Units"
+                skus_data.append({
+                    "skuid": b.skuid,
+                    "sku": b.sku or (prod.sku if prod else f"SKU-{b.skuid}"),
+                    "name": prod.name if prod else (b.sku or "Item"),
+                    "qty": qty_val,
+                    "rate": rate_val,
+                    "tax": tax_val,
+                    "uom": uom_val,
+                    "amount_before_tax": amt_before,
+                    "amount_after_tax": amt_after,
+                })
+        except Exception as sku_err:
+            logging.warning(f"[POScheduleAnnex] SKU fetch warning: {sku_err}")
+
+        # Delivery timelines data
+        delivery_timelines_data = []
+        delivery_date_display = None
+        try:
+            for tl in timelines:
+                tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
+                delivery_timelines_data.append({
+                    "id": tl.id,
+                    "delivery_label": tl.delivery_label or "Delivery",
+                    "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
+                    "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
+                    "skuid": tl.skuid,
+                    "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
+                })
+            valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
+            if valid_dates:
+                min_date = min(valid_dates)
+                max_date = max(valid_dates)
+                delivery_date_display = min_date.strftime("%b %d, %Y") if min_date == max_date else f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
+        except Exception as dt_err:
+            logging.warning(f"[POScheduleAnnex] Delivery timeline formatting warning: {dt_err}")
+
+        if not delivery_date_display:
+            if getattr(mr, "po_due_date", None):
+                delivery_date_display = mr.po_due_date.strftime("%b %d, %Y")
+            elif getattr(mr, "revised_po_due_date", None):
+                delivery_date_display = mr.revised_po_due_date.strftime("%b %d, %Y")
+            else:
+                delivery_date_display = "To be scheduled"
+
+        # Payment timelines data
+        payment_timelines_data = []
+        try:
+            for pt in payment_timelines:
+                payment_timelines_data.append({
+                    "id": pt.id,
+                    "payment_label": pt.payment_label or "Payment",
+                    "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
+                    "amount": float(pt.amount) if pt.amount is not None else 0.0,
+                })
+        except Exception as pt_err:
+            logging.warning(f"[POScheduleAnnex] Payment timeline formatting warning: {pt_err}")
+
+        # Extra charges data
+        extra_charges_data = []
+        try:
+            ecs = ExtraChargesBifurcation.get_by_mrid(mr.id) or []
+            for ec in ecs:
+                amt = float(ec.amount) if ec.amount is not None else 0.0
+                tax = float(ec.tax) if ec.tax is not None else 0.0
+                extra_charges_data.append({
+                    "id": ec.id,
+                    "remarks": ec.remarks or "Extra Charge",
+                    "amount": amt,
+                    "tax": tax,
+                    "amount_after_tax": round(amt * (1 + (tax / 100.0)), 2),
+                })
+        except Exception as ec_err:
+            logging.warning(f"[POScheduleAnnex] Extra charges warning: {ec_err}")
+
+        # Advances data
+        advances_data = []
+        try:
+            advs = POAdvance.query.filter_by(mr_id=mr.id).all() if hasattr(POAdvance, "mr_id") else []
+            for adv in advs:
+                advances_data.append({
+                    "id": adv.id,
+                    "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
+                    "value": float(adv.value) if adv.value is not None else 0.0,
+                    "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
+                    "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+                })
+        except Exception as adv_err:
+            logging.warning(f"[POScheduleAnnex] Advances warning: {adv_err}")
+
+        date_issued = mr.date.strftime("%b %d, %Y") if getattr(mr, "date", None) else None
+
+        extra_context = {
+            "vendor_code": mr.vendor_code,
+            "date_issued": date_issued,
+            "delivery_date": delivery_date_display,
+            "delivery_timelines": delivery_timelines_data,
+            "payment_timelines": payment_timelines_data,
+            "extra_charges": extra_charges_data,
+            "advances": advances_data,
+            "payment_terms": mr.payment_terms or "Standard",
+            "total_amount": float(mr.total_amount) if mr.total_amount is not None else 0.0,
+        }
+
+        # Generate schedule images (PNGs)
+        temp_files = []
+        try:
+            image_paths = generate_terms_images(
+                None, mr, vendor_name, skus_data, **extra_context
+            )
+            temp_files.extend(image_paths)
+
+            if image_paths:
+                merged_pdf_path = build_accepted_terms_pdf(
+                    po_filepath,
+                    image_paths,
+                    mr.po_number,
+                )
+                logging.info(
+                    f"[POScheduleAnnex] Successfully merged Delivery & Payment Schedule to PO PDF for MR #{mr.id}: {merged_pdf_path}"
+                )
+                return merged_pdf_path
+        finally:
+            for tf in temp_files:
+                try:
+                    if tf and os.path.exists(tf):
+                        os.remove(tf)
+                except OSError:
+                    pass
+
+    except Exception as annex_err:
+        logging.error(
+            f"[POScheduleAnnex] Failed to append schedule annexure to PO PDF for MR #{getattr(mr, 'id', None)}: {annex_err}",
+            exc_info=True,
+        )
+
+    # Return original file on any error or if no changes made
+    return po_filepath
+
 

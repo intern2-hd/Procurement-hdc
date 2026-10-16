@@ -45,7 +45,7 @@ import {
   Search,
   ArrowUpDown,
 } from "lucide-react";
-import { format, differenceInMinutes } from "date-fns";
+import { format, differenceInMinutes, isValid } from "date-fns";
 import useSearchStore from "@/stores/searchStore";
 import * as XLSX from "xlsx";
 
@@ -423,18 +423,33 @@ export default function DailyWagerPage() {
   const openHistoryEditPopup = (entry: WorkerAttendanceRecord) => {
     setEditingHistoryId(entry.id);
 
-    // Date
+    // Date (YYYY-MM-DD)
     let dateVal = "";
     if (entry.date) {
-      dateVal = entry.date;
+      dateVal = entry.date.split("T")[0];
     } else if (entry.clock_in) {
       dateVal = entry.clock_in.substring(0, 10);
     }
     setEditHistoryDate(dateVal);
 
-    // Extract time-only (HH:MM) from datetime strings
-    setEditHistoryClockIn(entry.clock_in ? entry.clock_in.substring(11, 16) : "");
-    setEditHistoryClockOut(entry.clock_out ? entry.clock_out.substring(11, 16) : "");
+    // Extract time-only (HH:MM) from datetime or time strings
+    const extractHHMM = (val: string | null | undefined) => {
+      if (!val) return "";
+      const str = String(val).trim();
+      if (/^\d{1,2}:\d{2}/.test(str) && !str.includes("T") && !str.includes("-")) {
+        return str.substring(0, 5);
+      }
+      if (str.includes("T")) {
+        return str.split("T")[1]?.substring(0, 5) || "";
+      }
+      if (str.includes(" ")) {
+        return str.split(" ")[1]?.substring(0, 5) || "";
+      }
+      return "";
+    };
+
+    setEditHistoryClockIn(extractHHMM(entry.clock_in));
+    setEditHistoryClockOut(extractHHMM(entry.clock_out));
 
     // Worker info
     setEditHistoryWorkerName(entry.worker_name || "");
@@ -478,23 +493,92 @@ export default function DailyWagerPage() {
     setIsEditWorkerOpen(true);
   };
 
-  const formatTime = (dateStr: string | null) => {
-    if (!dateStr) return "--";
-    return format(new Date(dateStr), "hh:mm a");
+  const safeParseDate = (dateVal: string | Date | null | undefined): Date | null => {
+    if (!dateVal) return null;
+    if (dateVal instanceof Date) {
+      return isNaN(dateVal.getTime()) ? null : dateVal;
+    }
+    const str = String(dateVal).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None" || str === "N/A") {
+      return null;
+    }
+
+    // If time-only string like "10:30" or "10:30:00" or "10:30 AM"
+    const timeMatch = str.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?$/i);
+    if (timeMatch) {
+      const today = new Date();
+      let hours = parseInt(timeMatch[1], 10);
+      const minutes = parseInt(timeMatch[2], 10);
+      const modifier = timeMatch[4]?.toUpperCase();
+      if (modifier === "PM" && hours < 12) hours += 12;
+      if (modifier === "AM" && hours === 12) hours = 0;
+      today.setHours(hours, minutes, 0, 0);
+      return isNaN(today.getTime()) ? null : today;
+    }
+
+    // If DD-MM-YYYY or DD/MM/YYYY format
+    if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(str)) {
+      const parts = str.split(/[-/]/).map(Number);
+      if (parts.length >= 3) {
+        const parsed = new Date(parts[2], parts[1] - 1, parts[0]);
+        if (!isNaN(parsed.getTime())) return parsed;
+      }
+    }
+
+    // Normalize space-separated datetimes e.g. "2026-10-14 10:30:00"
+    const normalized = str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str;
+    const d1 = new Date(normalized);
+    if (!isNaN(d1.getTime())) return d1;
+
+    const d2 = new Date(str);
+    if (!isNaN(d2.getTime())) return d2;
+
+    return null;
   };
 
-  const formatDate = (dateStr: string | null) => {
+  const formatTime = (dateStr: string | null | undefined) => {
     if (!dateStr) return "--";
-    return format(new Date(dateStr), "MMM dd, yyyy");
+    const str = String(dateStr).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None") return "--";
+    if (/^\d{1,2}:\d{2}\s*(AM|PM)$/i.test(str)) {
+      return str;
+    }
+    try {
+      const d = safeParseDate(str);
+      if (!d || !isValid(d)) return "--";
+      return format(d, "hh:mm a");
+    } catch {
+      return "--";
+    }
   };
 
-  const getGrossHours = (clockIn: string | null, clockOut: string | null) => {
+  const formatDate = (dateStr: string | null | undefined) => {
+    if (!dateStr) return "--";
+    const str = String(dateStr).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None") return "--";
+    try {
+      const d = safeParseDate(str);
+      if (!d || !isValid(d)) return "--";
+      return format(d, "MMM dd, yyyy");
+    } catch {
+      return "--";
+    }
+  };
+
+  const getGrossHours = (clockIn: string | null | undefined, clockOut: string | null | undefined) => {
     if (!clockIn || !clockOut) return "--";
-    const mins = differenceInMinutes(new Date(clockOut), new Date(clockIn));
-    if (mins < 0) return "--";
-    const hrs = Math.floor(mins / 60);
-    const rmins = mins % 60;
-    return `${hrs}h ${rmins}m`;
+    try {
+      const inDate = safeParseDate(clockIn);
+      const outDate = safeParseDate(clockOut);
+      if (!inDate || !outDate || !isValid(inDate) || !isValid(outDate)) return "--";
+      const mins = differenceInMinutes(outDate, inDate);
+      if (mins < 0) return "--";
+      const hrs = Math.floor(mins / 60);
+      const rmins = mins % 60;
+      return `${hrs}h ${rmins}m`;
+    } catch {
+      return "--";
+    }
   };
 
   const isWorkerClockedIn = (workerId: number) => {

@@ -14,6 +14,7 @@ import {
   SelectItem,
 } from "./ui/select";
 import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { Minus, Plus, Eye } from "lucide-react";
 import { UseFormReturn } from "react-hook-form";
@@ -648,7 +649,7 @@ const MrSkuBifurcationRowComponent = ({
       </div>
 
       {/* Remarks */}
-      <div className="w-full">
+      <div className="w-full col-span-1 md:col-span-2 lg:col-span-4">
         <FormField
           control={form.control}
           name={`sku_bifurcation.${index}.remarks`}
@@ -656,8 +657,10 @@ const MrSkuBifurcationRowComponent = ({
             <FormItem>
               <FormLabel>Remarks</FormLabel>
               <FormControl>
-                <Input
-                  placeholder="Remarks"
+                <Textarea
+                  placeholder="Remarks from PR / notes"
+                  rows={3}
+                  className="min-h-[72px] resize-y text-xs font-normal"
                   {...field}
                   value={field.value ?? ""}
                 />
@@ -669,7 +672,7 @@ const MrSkuBifurcationRowComponent = ({
       </div>
 
       {/* Action Buttons */}
-      <div className="flex gap-2">
+      <div className="flex gap-2 pb-1 lg:col-span-1">
         <Button
           type="button"
           variant="outline"

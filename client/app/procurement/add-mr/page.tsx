@@ -35,6 +35,7 @@ function AddMRPage() {
   const [allLocations, setAllLocations] = useState<Array<MRLocation>>([]);
   const [allInventory, setAllInventory] = useState<Array<Inventory>>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [allUsers, setAllUsers] = useState<Array<User>>([]);
   const [pendingMRs, setPendingMRs] = useState<any[]>([]);
 
   const {
@@ -73,6 +74,7 @@ function AddMRPage() {
         mrlocationsRes,
         inventoryRes,
         mrPendingRes,
+        usersRes,
       ] = await Promise.all([
         fetchIfEmpty(vendors, UsersService.getAllVendors),
         fetchIfEmpty(skus, ProductsService.getAllProducts),
@@ -82,6 +84,7 @@ function AddMRPage() {
         fetchIfEmpty(mrlocations, MRLocationService.getAllMRLocations),
         InventoryService.getAllInventory(),
         PRService.getApprovedRfqCompletedPendingMrs(),
+        UsersService.getAllUser().catch(() => []),
       ]);
 
       // Assign updated values
@@ -110,6 +113,7 @@ function AddMRPage() {
       setAllReasons(mrreasons);
       setAllLocations(mrlocations);
       setAllInventory(inventory);
+      setAllUsers(Array.isArray(usersRes) ? usersRes : usersRes?.users || []);
       setPendingMRs(mrPendingRes);
     } catch (error) {
       if (
@@ -169,6 +173,7 @@ function AddMRPage() {
         allReasons={allReasons}
         allLocations={allLocations}
         allInventory={allInventory}
+        allUsers={allUsers}
         pendingMRs={pendingMRs}
       />
     </>

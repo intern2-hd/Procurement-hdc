@@ -777,3 +777,100 @@ def send_whatsapp_failure_alert(
         print(f"[AlertEmail] WhatsApp failure alert sent to {recipient} for MR {mrid} (Reason: {error_reason})")
     except Exception as e:
         print(f"[AlertEmail] Failed to send alert email: {e}")
+
+
+def send_vendor_coordinator_assignment_email(
+    mrid,
+    coordinator_name,
+    coordinator_email,
+    vendor_name,
+    po_type,
+    total_amount,
+    creator_email=None,
+):
+    """
+    Sends an email to the assigned Vendor Coordinator immediately upon MR creation,
+    notifying them to add Quality & Return Terms, Delivery Timeline, and Payment Timeline.
+    """
+    try:
+        import os
+        from flask_mail import Message
+        mail = setup_mail()
+
+        subject = f"Action Required: Add Terms & Timelines for MR #{mrid} ({vendor_name})"
+
+        portal_url = os.getenv("PORTAL_URL", "http://localhost:3000")
+        mr_url = f"{portal_url}/procurement/mrs/{mrid}"
+
+        amt = float(total_amount or 0)
+        body = f"""
+        <div style="font-family: Arial, sans-serif; padding: 24px; color: #1e293b; background-color: #f8fafc; border-radius: 8px; line-height: 1.6;">
+            <div style="background-color: #ffffff; padding: 24px; border-radius: 8px; border: 1px solid #e2e8f0; max-width: 600px; margin: 0 auto; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
+                <div style="border-bottom: 2px solid #ec4899; padding-bottom: 12px; margin-bottom: 20px;">
+                    <h2 style="color: #be185d; margin: 0; font-size: 20px;">Hair Drama Co. — Vendor Coordinator Action Required</h2>
+                    <p style="color: #64748b; font-size: 13px; margin: 4px 0 0 0;">PO Requisition #{mrid} Assigned to You</p>
+                </div>
+                
+                <p>Hello <b>{coordinator_name}</b>,</p>
+                
+                <p>A new PO Requisition has been created and requires your review to finalize timelines and quality terms:</p>
+                
+                <table style="border-collapse: collapse; width: 100%; margin: 16px 0; background-color: #fdf2f8; border-radius: 6px; overflow: hidden; border: 1px solid #fbcfe8;">
+                    <tr>
+                        <td style="padding: 10px 14px; font-weight: bold; width: 35%; color: #831843; border-bottom: 1px solid #fbcfe8;">MR ID:</td>
+                        <td style="padding: 10px 14px; color: #1e293b; border-bottom: 1px solid #fbcfe8;">#{mrid}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 10px 14px; font-weight: bold; color: #831843; border-bottom: 1px solid #fbcfe8;">Vendor:</td>
+                        <td style="padding: 10px 14px; color: #1e293b; border-bottom: 1px solid #fbcfe8;">{vendor_name}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 10px 14px; font-weight: bold; color: #831843; border-bottom: 1px solid #fbcfe8;">PO Type:</td>
+                        <td style="padding: 10px 14px; color: #1e293b; border-bottom: 1px solid #fbcfe8;">{po_type}</td>
+                    </tr>
+                    <tr>
+                        <td style="padding: 10px 14px; font-weight: bold; color: #831843;">Total Amount:</td>
+                        <td style="padding: 10px 14px; color: #1e293b; font-weight: bold;">₹{amt:,.2f}</td>
+                    </tr>
+                </table>
+                
+                <div style="background-color: #fff1f2; border-left: 4px solid #e11d48; padding: 12px 16px; border-radius: 4px; margin: 20px 0;">
+                    <p style="margin: 0; font-weight: bold; color: #9f1239; font-size: 14px;">Next Steps for Vendor Coordinator:</p>
+                    <ul style="margin: 8px 0 0 0; padding-left: 20px; color: #4c0519; font-size: 13px;">
+                        <li>Verify if Quality & Return Terms are required.</li>
+                        <li>Add the Delivery Timeline (groups, parts, planned dates).</li>
+                        <li>Add the Payment Timeline (milestones, credit terms).</li>
+                    </ul>
+                </div>
+                
+                <p style="text-align: center; margin: 24px 0;">
+                    <a href="{mr_url}" style="display: inline-block; background-color: #be185d; color: #ffffff; padding: 12px 28px; border-radius: 6px; text-decoration: none; font-weight: bold; font-size: 14px;">
+                        Review MR #{mrid} & Fill Timelines
+                    </a>
+                </p>
+                
+                <p style="color: #64748b; font-size: 12px; margin-top: 24px; border-top: 1px solid #e2e8f0; padding-top: 12px;">
+                    This is an automated notification. PO creation will remain pending until your review is completed.
+                </p>
+            </div>
+        </div>
+        """
+
+        recipients = [coordinator_email] if coordinator_email else []
+        if not recipients:
+            recipients = [os.getenv("MAIL_RECIPIENT", "utsav@hairdramacompany.com")]
+
+        cc_list = []
+        if os.getenv("CC"):
+            cc_list.extend([e.strip() for e in os.getenv("CC").split(",") if e.strip()])
+        if creator_email and creator_email not in recipients:
+            cc_list.append(creator_email)
+
+        recipients = list(set(filter(None, recipients)))
+        cc_list = list(set(filter(None, cc_list)))
+
+        msg = Message(subject=subject, recipients=recipients, cc=cc_list, html=body)
+        mail.send(msg)
+        print(f"[CoordinatorEmail] ✅ Sent assignment email to {coordinator_email} for MR #{mrid}")
+    except Exception as e:
+        print(f"[CoordinatorEmail] ❌ Failed to send assignment email: {e}")
