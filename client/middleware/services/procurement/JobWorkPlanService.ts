@@ -75,6 +75,16 @@ export interface JobWorkPlanResponse {
   mr_id?: number | null;
   po_number?: string | null;
   released_pos?: ReleasedPOInfo[];
+  gate_entries_count?: number;
+  inward_action_label?: string;
+  inward_action_badge?: string;
+  is_returns_confirmed?: boolean;
+  returns_confirmed_at?: string | null;
+  returns_confirmed_by?: number | null;
+  returns_notes?: string | null;
+  closed_at?: string | null;
+  closed_by?: number | null;
+  closure_notes?: string | null;
 }
 
 export interface MaterialAllocationItem {
@@ -512,6 +522,70 @@ export class JobWorkPlanService {
       query: { delete_from_master: deleteFromMaster },
       errors: {
         404: "Plan or item not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Confirm raw material returns reconciliation (Prahlad).
+   * POST /worker/job-work-plan/<plan_id>/confirm-returns
+   */
+  public static confirmReturns(
+    planId: number,
+    data: { note?: string; issues?: MaterialIssueUpsert[] }
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/confirm-returns`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Formally close a Job Work Plan.
+   * POST /worker/job-work-plan/<plan_id>/close
+   */
+  public static closePlan(
+    planId: number,
+    data: { closure_note?: string; settle_shortages?: boolean; force?: boolean }
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/close`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Trigger an email reminder from Bhuvi to Prahlad requesting Return Material entry.
+   * POST /worker/job-work-plan/<plan_id>/gate-entry/<gate_entry_id>/request-return-email
+   */
+  public static requestReturnMaterialEmail(
+    planId: number,
+    gateEntryId: number,
+    data: { note?: string; sku_code?: string } = {}
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/gate-entry/${gateEntryId}/request-return-email`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan or Gate Entry not found",
         500: "Internal Server Error",
       },
     });

@@ -77,6 +77,40 @@ type GateEntry = {
   gate_entry_id?: number;
   grn_qty?: number;
   owner?: string | number;
+  material_type?: string;
+  pending_approval?: {
+    is_waiting: boolean;
+    approver_name: string;
+    approver_email: string;
+    approver_role: string;
+    stage: string;
+    message: string;
+    is_approved: boolean;
+    approved_at?: string | null;
+  };
+};
+
+const getWaitingOwnerLabel = (e: GateEntry) => {
+  if (e.pending_approval?.approver_name) {
+    return e.pending_approval.approver_name.split(" ")[0].toUpperCase();
+  }
+  return e.location === "Delhi" ? "VEERENDRA" : "DRASHTY";
+};
+
+const getWaitingOwnerTooltip = (e: GateEntry) => {
+  const name =
+    e.pending_approval?.approver_name ||
+    (e.location === "Delhi" ? "Veerendra Kumar (Delhi)" : "Drashty (Warehouse)");
+  const email =
+    e.pending_approval?.approver_email ||
+    (e.location === "Delhi"
+      ? "veerendra.kumar@hairdramacompany.com"
+      : "sabina.shaikh@hairdramacompany.com");
+  const action =
+    e.status === "qc_receipient_pending"
+      ? "QC Batch Approval"
+      : "GRN Warehouse Receipt Confirmation";
+  return `Pending Action: ${action}\nOwner to approve: ${name} (${email})\nAwaiting click on approval link sent via email.`;
 };
 
 export default function GateEntryList({
@@ -568,9 +602,19 @@ export default function GateEntryList({
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>{formatDateGlobal(e.created_at)}</TableCell>
                     <TableCell className="font-semibold text-blue-700">
-                      {e.owner ? userMap[String(e.owner)] || e.owner : "—"}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span>{e.owner ? userMap[String(e.owner)] || e.owner : "—"}</span>
+                        {(e.status === "qc_receipient_pending" ||
+                          e.status === "pending_receipt_approval") && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 cursor-help"
+                            title={getWaitingOwnerTooltip(e)}
+                          >
+                            ⏳ {getWaitingOwnerLabel(e)}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>{e.process_type}</TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
@@ -615,7 +659,7 @@ export default function GateEntryList({
                       title={
                         e.status === "qc_receipient_pending" ||
                           e.status === "pending_receipt_approval"
-                          ? "Pending Batch Approval"
+                          ? getWaitingOwnerTooltip(e)
                           : e.qc_completed
                             ? "QC Completed"
                             : "QC Pending"
@@ -625,8 +669,11 @@ export default function GateEntryList({
                         {e.status === "qc_receipient_pending" ||
                           e.status === "pending_receipt_approval" ? (
                           <>
-                            <span className="bg-orange-100 text-orange-800 border border-orange-200 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse">
-                              WAITING OWNER
+                            <span
+                              className="bg-orange-100 text-orange-900 border border-orange-300 text-[10px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap animate-pulse cursor-help hover:bg-orange-200 transition-colors"
+                              title={getWaitingOwnerTooltip(e)}
+                            >
+                              WAITING {getWaitingOwnerLabel(e)}
                             </span>
                             {e.timing?.owner_receipt &&
                               e.timing.owner_receipt !== "N/A" && (

@@ -216,12 +216,12 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         if html:
             msg.html = html
 
-        print("📧 Preparing to send email...")
+        print("[EMAIL] Preparing to send email...")
         with mail.connect() as conn:
 
             conn.send(msg)
 
-        print("✅ Email sent successfully")
+        print("[EMAIL] Email sent successfully")
         return True
     except Exception as e:
         print(f"Email sending failed: {e}")

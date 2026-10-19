@@ -7,7 +7,7 @@ from core.libs import helpers
 from core.models.security.daily_wager import Worker, WorkerAttendance
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
-from datetime import datetime, date as date_type
+from datetime import datetime, date as date_type, timedelta
 
 daily_wager_resources = Blueprint("daily_wager_resources", __name__)
 
@@ -279,8 +279,15 @@ def get_history(user_id, user_role):
         total = query.count()
         attendances = query.offset(offset).limit(limit).all()
 
-        result = [
-            {
+        result = []
+        for a in attendances:
+            is_night = False
+            if a.clock_in and a.clock_out:
+                diff_sec = (a.clock_out - a.clock_in).total_seconds()
+                if diff_sec < 0 or (a.clock_out.date() > a.clock_in.date()) or (a.clock_in.hour >= 18 and a.clock_out.hour <= 10):
+                    is_night = True
+
+            result.append({
                 "id": a.id,
                 "worker_id": a.worker.id,
                 "worker_name": a.worker.name,
@@ -289,9 +296,8 @@ def get_history(user_id, user_role):
                 "date": a.date.isoformat() if a.date else (a.clock_in.date().isoformat() if a.clock_in else None),
                 "clock_in": a.clock_in.isoformat() if a.clock_in else None,
                 "clock_out": a.clock_out.isoformat() if a.clock_out else None,
-            }
-            for a in attendances
-        ]
+                "is_night_shift": is_night,
+            })
         
         return APIResponse.respond({
             "entries": result,
@@ -371,6 +377,9 @@ def edit_history(user_id, user_role, attendance_id):
             base_date = attendance.date or (attendance.clock_in.date() if attendance.clock_in else datetime.today().date())
             h, m = map(int, data["clock_out_time"].split(":"))
             attendance.clock_out = datetime.combine(base_date, datetime.min.time().replace(hour=h, minute=m))
+            is_night = data.get("is_night_shift", False)
+            if attendance.clock_in and (attendance.clock_out < attendance.clock_in or is_night):
+                attendance.clock_out += timedelta(days=1)
             _handle_worker_clock_out_tasks(attendance.worker_id, attendance.clock_out)
             
         db.session.commit()
@@ -465,9 +474,12 @@ def batch_attendance(user_id, user_role):
                 clock_in_dt = datetime.combine(entry_date, datetime.min.time().replace(hour=h_in, minute=m_in))
 
             clock_out_dt = None
+            is_night = item.get("is_night_shift", False)
             if clock_out_str:
                 h_out, m_out = map(int, clock_out_str.split(":"))
                 clock_out_dt = datetime.combine(entry_date, datetime.min.time().replace(hour=h_out, minute=m_out))
+                if clock_in_dt and (clock_out_dt < clock_in_dt or is_night):
+                    clock_out_dt += timedelta(days=1)
 
             # Check if attendance already exists for this worker on this date
             existing_att = WorkerAttendance.query.filter(
@@ -547,9 +559,21 @@ def get_monthly_report(user_id, user_role):
             day_name = att_date.strftime("%A") if att_date else ""
 
             hours_worked = 0.0
+            is_night = False
+            clock_out_formatted = a.clock_out.strftime("%I:%M %p") if a.clock_out else "--"
+
             if a.clock_in and a.clock_out:
                 diff_sec = (a.clock_out - a.clock_in).total_seconds()
+                # Cross-midnight healing if saved with same calendar date
+                if diff_sec < 0 and diff_sec > -86400:
+                    diff_sec += 86400
+                    is_night = True
+                elif (a.clock_out.date() > a.clock_in.date()) or (a.clock_in.hour >= 18 and a.clock_out.hour <= 10):
+                    is_night = True
+
                 hours_worked = round(max(diff_sec, 0) / 3600.0, 2)
+                if is_night and a.clock_out:
+                    clock_out_formatted += " (+1 Day)"
 
             entries.append({
                 "id": a.id,
@@ -562,8 +586,10 @@ def get_monthly_report(user_id, user_role):
                 "clock_in": a.clock_in.isoformat() if a.clock_in else None,
                 "clock_out": a.clock_out.isoformat() if a.clock_out else None,
                 "clock_in_time": a.clock_in.strftime("%I:%M %p") if a.clock_in else "--",
-                "clock_out_time": a.clock_out.strftime("%I:%M %p") if a.clock_out else "--",
+                "clock_out_time": clock_out_formatted,
                 "total_hours": hours_worked,
+                "is_night_shift": is_night,
+                "shift_type": "Night Shift 🌙" if is_night else "Day Shift ☀️",
                 "status": "Completed" if a.clock_out else ("Clocked In" if a.clock_in else "Absent")
             })
 
