@@ -1760,6 +1760,8 @@ export default function POTimelineMonitoringDashboard() {
                     <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-500 uppercase text-[10px]">
                       <tr>
                         <th className="py-2 px-3">Milestone</th>
+                        <th className="py-2 px-3">Linked Delivery Part</th>
+                        <th className="py-2 px-3">Credit Days</th>
                         <th className="py-2 px-3">Amount</th>
                         <th className="py-2 px-3">Due Date</th>
                         <th className="py-2 px-3">Status</th>
@@ -1770,6 +1772,18 @@ export default function POTimelineMonitoringDashboard() {
                       {poDetailData.payments.map((p: any) => (
                         <tr key={p.id}>
                           <td className="py-2 px-3 font-medium">{p.milestone}</td>
+                          <td className="py-2 px-3 font-medium text-pink-700 dark:text-pink-400">
+                            {p.linked_delivery_label || "—"}
+                          </td>
+                          <td className="py-2 px-3 font-medium">
+                            {p.credit_days !== undefined && p.credit_days !== null ? (
+                              <Badge variant="outline" className="text-[10px] font-bold">
+                                {p.credit_days}d
+                              </Badge>
+                            ) : (
+                              <span className="text-zinc-400">—</span>
+                            )}
+                          </td>
                           <td className="py-2 px-3 font-bold text-emerald-700 dark:text-emerald-400">{formatINR(p.amount)}</td>
                           <td className="py-2 px-3">{p.due_date}</td>
                           <td className="py-2 px-3">

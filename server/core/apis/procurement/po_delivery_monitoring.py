@@ -118,6 +118,16 @@ def get_timeline_audit_aggregates():
     return agg
 
 
+def get_released_or_completed_mr_filter():
+    """Only include POs that are released or completed."""
+    return or_(
+        MR.po_released_date.isnot(None),
+        MR.po_drive_id.isnot(None),
+        MR.vendor_informed.is_(True),
+        MR.purchase_booking_ref_number.isnot(None),
+    )
+
+
 # ==============================================================================
 # 1. CONTROL TOWER / DASHBOARD METRICS
 # ==============================================================================
@@ -128,13 +138,14 @@ def get_control_tower_metrics():
         seven_days_later = today + timedelta(days=7)
         agg = get_timeline_audit_aggregates()
 
-        # Query all real delivery timelines connected to MR, MRType, Product, User
+        # Query all real delivery timelines connected to released or completed MRs
         timelines_query = (
             db.session.query(MRDeliveryTimeline, MR, Product, User, MRType)
             .join(MR, MRDeliveryTimeline.mrid == MR.id)
             .join(Product, MRDeliveryTimeline.skuid == Product.id)
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
+            .filter(get_released_or_completed_mr_filter())
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )
@@ -208,11 +219,14 @@ def get_control_tower_metrics():
         # Sort needs action today by delay days desc
         needs_action_today.sort(key=lambda x: (x["delay_days"], x["status"] == "Due Today"), reverse=True)
 
-        # Real payment timeline query from MRPaymentTimeline
+        # Real payment timeline query from MRPaymentTimeline (for released or completed POs)
         payments_query = (
             db.session.query(MRPaymentTimeline, MR)
             .join(MR, MRPaymentTimeline.mrid == MR.id)
-            .filter(MRPaymentTimeline.payment_date <= seven_days_later)
+            .filter(
+                get_released_or_completed_mr_filter(),
+                MRPaymentTimeline.payment_date <= seven_days_later,
+            )
             .all()
         )
         payments_due_count = len(payments_query)
@@ -341,6 +355,7 @@ def list_delivery_schedules():
             .join(Product, MRDeliveryTimeline.skuid == Product.id)
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
+            .filter(get_released_or_completed_mr_filter())
         )
 
         if vendor_filter and vendor_filter.lower() != "all":
@@ -530,6 +545,8 @@ def get_po_detail(po_number=None):
             payments_data.append({
                 "id": p.id,
                 "milestone": p.payment_label or "Milestone",
+                "linked_delivery_label": p.linked_delivery_label,
+                "credit_days": p.credit_days,
                 "amount": float(p.amount or 0),
                 "due_date": p.payment_date.strftime("%d-%m-%Y") if p.payment_date else "",
                 "status": "Overdue" if is_overdue else "Pending",
@@ -867,6 +884,7 @@ def export_csv():
             .join(Product, MRDeliveryTimeline.skuid == Product.id)
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
+            .filter(get_released_or_completed_mr_filter())
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )

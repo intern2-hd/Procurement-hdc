@@ -144,7 +144,13 @@ def sync_gate_entry_status(entry, user_id):
         # Check for GRN (Middle step - only after physical invoice is checked)
         elif entry.grn_number and entry.grn_number.strip():
             is_grn_skipped = "grn-skipped" in (entry.grn_number or "").lower()
-            if entry.is_qc_required is False:
+            if (
+                entry.is_qc_required is False
+                and entry.material_type
+                and not entry.is_received_by_owner
+            ):
+                entry.status = "pending_receipt_approval"
+            elif entry.is_qc_required is False:
                 entry.status = "pending_pb"
             elif entry.is_qc_required is True and not entry.qc_completed:
                 if entry.status != "qc_receipient_pending":
@@ -300,6 +306,84 @@ def sync_gate_entry_status(entry, user_id):
                 )
 
 
+def get_pending_approval_details(entry):
+    """
+    Returns structured info about which owner needs to approve the mail
+    for this Gate Entry, their email, role, and the current approval state.
+    """
+    if not entry:
+        return None
+
+    # Determine approver persona based on location and material_type
+    approver_name = "Drashty (Warehouse)"
+    approver_email = "sabina.shaikh@hairdramacompany.com"
+    approver_role = "Warehouse Inward Confirmation"
+
+    if entry.location == "Delhi":
+        approver_name = "Veerendra Kumar (Delhi)"
+        approver_email = "veerendra.kumar@hairdramacompany.com"
+        approver_role = "Delhi Operations Inward Confirmation"
+    elif entry.material_type:
+        prefix = str(entry.material_type).split(":")[0].strip()
+        if prefix in ["1", "3", "4"]:
+            approver_name = "Drashty (Warehouse)"
+            approver_email = "sabina.shaikh@hairdramacompany.com"
+            approver_role = "Warehouse Finished Goods / SFG Inward"
+        elif prefix == "2":
+            approver_name = "Inventory Team (Ahmedabad)"
+            approver_email = "inv.ahmd@hairdramacompany.com"
+            approver_role = "Raw Material Inward"
+        elif prefix == "5":
+            approver_name = "Nagji (Packaging)"
+            approver_email = "nagji@hairdramacompany.com"
+            approver_role = "Packaging Material Inward"
+
+    is_waiting = False
+    message = ""
+    stage = None
+    unapproved_batches = []
+
+    if entry.status == "pending_receipt_approval":
+        is_waiting = True
+        stage = "grn_receipt"
+        message = f"GRN completed. Awaiting receipt approval from {approver_name} ({approver_email}) via mail."
+    elif entry.status == "qc_receipient_pending":
+        is_waiting = True
+        stage = "qc_batch"
+        try:
+            unapproved_batches = [
+                b.batch_no for b in (entry.qc_batches or [])
+                if b.status == "completed" and not b.is_received_by_owner
+            ]
+        except Exception:
+            unapproved_batches = []
+        batch_text = f" for {', '.join(unapproved_batches)}" if unapproved_batches else ""
+        message = f"QC completed{batch_text}. Awaiting batch approval from {approver_name} ({approver_email}) via mail."
+    elif entry.is_received_by_owner:
+        approved_time = (
+            entry.is_received_by_owner_at.isoformat()
+            if entry.is_received_by_owner_at
+            else ""
+        )
+        message = f"Receipt confirmed by {approver_name}."
+
+    return {
+        "is_waiting": is_waiting,
+        "approver_name": approver_name,
+        "approver_email": approver_email,
+        "approver_role": approver_role,
+        "stage": stage,
+        "pending_batches": unapproved_batches,
+        "message": message,
+        "is_approved": bool(entry.is_received_by_owner),
+        "approved_at": (
+            entry.is_received_by_owner_at.isoformat()
+            if entry.is_received_by_owner_at
+            else None
+        ),
+    }
+
+
 def serialize_gate_entry(g):
 
     linked_invoice = None
@@ -414,6 +498,14 @@ def serialize_gate_entry(g):
         "is_qc_required": g.is_qc_required,
         "qc_completed": g.qc_completed,
         "total_grn_qty": g.total_grn_qty,
+        "material_type": g.material_type,
+        "is_received_by_owner": g.is_received_by_owner,
+        "is_received_by_owner_at": (
+            g.is_received_by_owner_at.isoformat()
+            if g.is_received_by_owner_at
+            else None
+        ),
+        "pending_approval": get_pending_approval_details(g),
         "qc_stats": {
             "total_batches": qc_batches_count,
             "total_passed": total_passed,
@@ -1267,6 +1359,14 @@ def gate_entry_detail(user_id, user_role, id):
             "is_challan_flow": gate_entry.is_challan_flow,
             "has_job_work_plan": has_job_work_plan,
             "job_work_plan_id": job_work_plan_id,
+            "material_type": gate_entry.material_type,
+            "is_received_by_owner": gate_entry.is_received_by_owner,
+            "is_received_by_owner_at": (
+                gate_entry.is_received_by_owner_at.isoformat()
+                if gate_entry.is_received_by_owner_at
+                else None
+            ),
+            "pending_approval": get_pending_approval_details(gate_entry),
         }
 
         return APIResponse.respond({"gate_entry": serilized}, 200)
@@ -1925,7 +2025,10 @@ def update_gate_entry_extra(user_id, user_role, id):
                     "sabina.shaikh@hairdramacompany.com",
                     "utsav@hairdramacompany.com",
                 ],
-                "4": ["inv.ahmd@hairdramacompany.com"],
+                "4": [
+                    "sabina.shaikh@hairdramacompany.com",
+                    "utsav@hairdramacompany.com",
+                ],
                 "5": ["nagji@hairdramacompany.com"],
             }
             # The dropdown will likely send "1: Finished good"
@@ -1963,7 +2066,9 @@ def update_gate_entry_extra(user_id, user_role, id):
 
                     # Add personalized greeting based on material type
                     greeting = ""
-                    if prefix in ["1", "3"]:
+                    if entry.location == "Delhi":
+                        greeting = "<p>Hi Veerendra,</p>"
+                    elif prefix in ["1", "3", "4"]:
                         greeting = "<p>Hi Drashty,</p>"
 
                     # Build email content
@@ -3770,6 +3875,12 @@ def list_entry_batches(user_id, user_role, gate_entry_id):
                         helpers.format_seconds_to_hms(b.duration_seconds)
                         if hasattr(helpers, "format_seconds_to_hms")
                         else f"{b.duration_seconds // 60}m {b.duration_seconds % 60}s"
+                    ),
+                    "is_received_by_owner": b.is_received_by_owner,
+                    "is_received_by_owner_at": (
+                        b.is_received_by_owner_at.isoformat()
+                        if b.is_received_by_owner_at
+                        else None
                     ),
                     "items": items_list,
                 }

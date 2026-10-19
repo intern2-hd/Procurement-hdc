@@ -58,6 +58,9 @@ import {
   Trash2,
   ZoomIn,
   Eye,
+  Lock,
+  Unlock,
+  Mail,
 } from "lucide-react";
 import { CachedImage } from "@/components/ui/cached-image";
 import {
@@ -67,6 +70,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   JobWorkPlanResponse,
@@ -107,6 +111,35 @@ interface JobWorkPlanDetailViewProps {
 // ── helpers ────────────────────────────────────────────────────
 function fmtQty(n: number) {
   return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+/**
+ * Returns location-specific team persona labels for a given plan location.
+ * Ahmedabad → Prahlad/Abhishek/Bhuvi/Preksha
+ * Delhi     → Pankaj/Veerendra/Bhaskar/Veerendra
+ */
+function getLocationConfig(location?: string | null) {
+  const isDelhi = location && location.toLowerCase().includes("delhi");
+  if (isDelhi) {
+    return {
+      locationLabel: "Delhi",
+      materialsPersons: "Pankaj",
+      returnsPersons: "Pankaj",
+      invoicePerson: "Veerendra",
+      inwardPerson: "Veerendra",
+      productionPerson: "Bhaskar",
+      oversightPerson: "Veerendra",
+    };
+  }
+  return {
+    locationLabel: "Ahmedabad",
+    materialsPersons: "Prahlad",
+    returnsPersons: "Prahlad",
+    invoicePerson: "Abhishek",
+    inwardPerson: "Prahlad",
+    productionPerson: "Bhuvi",
+    oversightPerson: "Preksha",
+  };
 }
 
 // ── Image Preview Dialog Component ─────────────────────────────
@@ -339,7 +372,7 @@ function MaterialIssueAllocator({
     const existing = getLocalOrServer(planItemId, componentSku, bomTargetQty);
     setLocalEdits((prev) => ({
       ...prev,
-      [key]: { ...existing, [field]: value },
+      [key]: { ...existing, [field]: value } as LocalIssueMap[string],
     }));
   };
 
@@ -392,7 +425,11 @@ function MaterialIssueAllocator({
           matched.component_sku,
           matched.required_qty_for_item
         );
-        const nextIssued = (currentLocal.issued_qty || 0) + (matched.unit_bom_qty || 1);
+        const currentIssued =
+          typeof currentLocal.issued_qty === "number"
+            ? currentLocal.issued_qty
+            : Number(currentLocal.issued_qty) || 0;
+        const nextIssued = currentIssued + (matched.unit_bom_qty || 1);
         updateLocal(
           selectedItemId,
           matched.component_sku,
@@ -576,6 +613,56 @@ function MaterialIssueAllocator({
       toast.error(e?.message || "Failed to mark as Final Issued");
     } finally {
       setIsFinalIssuing(false);
+    }
+  };
+
+  const [isConfirmingReturns, setIsConfirmingReturns] = useState(false);
+
+  const handleConfirmReturns = async () => {
+    if (!selectedItemId) return;
+    setIsConfirmingReturns(true);
+    try {
+      const toSave: MaterialIssueUpsert[] = selectedItemMaterials.map((mat) => {
+        const local = getLocalOrServer(
+          selectedItemId,
+          mat.component_sku,
+          mat.required_qty_for_item
+        );
+        return {
+          plan_item_id: selectedItemId,
+          component_sku: mat.component_sku,
+          bom_target_qty: mat.required_qty_for_item,
+          issued_qty:
+            local.issued_qty === "" || isNaN(Number(local.issued_qty))
+              ? 0
+              : Number(local.issued_qty),
+          extra_issued_qty:
+            local.extra_issued_qty === "" || isNaN(Number(local.extra_issued_qty))
+              ? 0
+              : Number(local.extra_issued_qty),
+          tally_voucher_no: local.tally_voucher_no || null,
+          tally_return_voucher_no: local.tally_return_voucher_no || null,
+          returned_qty:
+            local.returned_qty === "" || isNaN(Number(local.returned_qty))
+              ? 0
+              : Number(local.returned_qty),
+        };
+      });
+
+      await JobWorkPlanService.confirmReturns(plan.id, {
+        note: `Raw material returns confirmed by ${getLocationConfig(plan.location).returnsPersons} for ${plan.plan_name}`,
+        issues: toSave,
+      });
+
+      const _lc = getLocationConfig(plan.location);
+      toast.success(
+        `Raw material returns confirmed by ${_lc.returnsPersons} ✓. ${_lc.productionPerson} is now unlocked to add production entries.`
+      );
+      onSaved();
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to confirm material returns");
+    } finally {
+      setIsConfirmingReturns(false);
     }
   };
 
@@ -865,11 +952,18 @@ function MaterialIssueAllocator({
                   <h2 className="text-xl font-black uppercase tracking-tight text-slate-900 truncate">
                     {selectedItem.sku_code}
                   </h2>
-                  <p className="text-xs text-slate-500 font-semibold mt-0.5">
-                    TARGET:{" "}
-                    <span className="font-black text-slate-800">
-                      {fmtQty(selectedItem.qty)} UNITS
+                  <p className="text-xs text-slate-500 font-semibold mt-0.5 flex items-center gap-1.5 flex-wrap">
+                    <span>
+                      TARGET:{" "}
+                      <span className="font-black text-slate-800">
+                        {fmtQty(selectedItem.qty)} UNITS
+                      </span>
                     </span>
+                    {selectedItem.is_settled && (
+                      <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
+                        Settled Final: {fmtQty(selectedItem.completed_qty || 0)} Units (Shortage {fmtQty(selectedItem.settled_shortage_qty || 0)})
+                      </span>
+                    )}
                     {selectedItem.vendor_name && (
                       <>
                         {" · "}
@@ -926,16 +1020,55 @@ function MaterialIssueAllocator({
 
               {/* ── RETURN MATERIAL HELPER BANNER FOR PRAHLAD (WHEN FINAL ISSUED) ── */}
               {isItemFinalIssued && (
-                <div className="mx-5 mt-2 px-4 py-2.5 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl flex items-center justify-between text-xs text-amber-950 shadow-2xs">
-                  <span className="flex items-center gap-2 font-bold">
-                    <RotateCcw className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>
-                      <strong>Prahlad:</strong> Enter Returned Material Qty (0 or &gt; 0) &amp; Tally Return Voucher below. Net Consumption will update for Tally production entry.
-                    </span>
-                  </span>
-                  <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black uppercase shrink-0">
-                    Return Material Reconcile
-                  </Badge>
+                <div
+                  className={cn(
+                    "mx-5 mt-2 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-2xs border transition-all",
+                    plan.is_returns_confirmed
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                      : "bg-gradient-to-r from-amber-50 to-orange-50 border-amber-300 text-amber-950"
+                  )}
+                >
+                  <div className="flex items-center gap-2.5 font-bold">
+                    {plan.is_returns_confirmed ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    ) : (
+                      <RotateCcw className="w-5 h-5 text-amber-600 shrink-0" />
+                    )}
+                    <div>
+                      <span>
+                        <strong>{getLocationConfig(plan.location).returnsPersons}:</strong>{" "}
+                        {plan.is_returns_confirmed
+                          ? `Raw Material Returns Confirmed & Reconciled ✓ (${getLocationConfig(plan.location).productionPerson} is unlocked for Tally production entry)`
+                          : `Enter Returned Material Qty (0 or > 0) & Tally Return Voucher below. Click Confirm Returns to unlock ${getLocationConfig(plan.location).productionPerson}.`}
+                      </span>
+                      {plan.returns_confirmed_at && (
+                        <p className="text-[10px] font-medium text-emerald-700 mt-0.5">
+                          Confirmed on {new Date(plan.returns_confirmed_at).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {plan.is_returns_confirmed ? (
+                      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
+                        Returns Reconciled ✓
+                      </Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={isConfirmingReturns || isSaving}
+                        onClick={handleConfirmReturns}
+                        className="bg-amber-600 hover:bg-amber-700 text-white font-black text-xs h-8 px-3.5 rounded-xl shadow-xs flex items-center gap-1.5"
+                      >
+                        {isConfirmingReturns ? (
+                          <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>Confirm Returns ({getLocationConfig(plan.location).returnsPersons}) ✓</span>
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -962,7 +1095,7 @@ function MaterialIssueAllocator({
                     ref={scannerRef}
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
-                    placeholder="Prahlad, scan raw material barcode here..."
+                    placeholder={`${getLocationConfig(plan.location).materialsPersons}, scan raw material barcode here...`}
                     className="w-full bg-transparent border-none p-0 text-base md:text-lg font-mono text-white placeholder:text-slate-600 focus:outline-hidden focus:ring-0 uppercase tracking-widest"
                   />
                 </form>
@@ -992,9 +1125,10 @@ function MaterialIssueAllocator({
                             Component Material
                           </th>
                           <th className="text-center text-[10px] font-black uppercase text-slate-400 tracking-wider py-3">
-                            <span>BOM</span>
-                            <br />
-                            <span>Target</span>
+                            <span>BOM Target</span>
+                            {selectedItem.is_settled && (
+                              <span className="block text-[8px] text-rose-600 font-bold leading-none mt-0.5">(Settled)</span>
+                            )}
                           </th>
                           <th className="text-center text-[10px] font-black uppercase text-slate-400 tracking-wider py-3">
                             Issued
@@ -1015,8 +1149,9 @@ function MaterialIssueAllocator({
                             <br />
                             Voucher
                           </th>
-                          <th className="text-center text-[10px] font-black uppercase text-emerald-600 tracking-wider py-3">
-                            Consumption
+                          <th className="text-center text-[10px] font-black uppercase text-emerald-700 tracking-wider py-3">
+                            <span>Actual Consumption</span>
+                            <span className="block text-[8px] text-slate-400 font-normal tracking-tight leading-none mt-0.5">(Issued + Extra - Ret)</span>
                           </th>
                           <th className="text-center text-[10px] font-black uppercase text-rose-500 tracking-wider py-3 pr-4">
                             Action
@@ -1280,7 +1415,7 @@ function MaterialIssueAllocator({
                                 />
                               </td>
 
-                              {/* Consumption */}
+                              {/* Actual Consumption */}
                               <td className="text-center py-4 px-3">
                                 <div
                                   className={cn(
@@ -1290,11 +1425,27 @@ function MaterialIssueAllocator({
                                       : "text-slate-600"
                                   )}
                                 >
-                                  {fmtQty(calculatedConsumption)}
+                                  {fmtQty(calculatedConsumption)}{" "}
+                                  <span className="text-[10px] font-semibold text-slate-400">
+                                    {mat.uom}
+                                  </span>
                                 </div>
-                                <div className="text-[10px] text-slate-400 font-semibold mt-0.5">
-                                  {mat.uom}
+                                <div className="text-[9px] text-slate-500 font-mono mt-1 whitespace-nowrap">
+                                  {nIssued} + {nExtra} - {nReturned} = <strong>{calculatedConsumption}</strong>
                                 </div>
+                                {calculatedConsumption === mat.required_qty_for_item ? (
+                                  <span className="inline-block mt-1 text-[8.5px] font-black text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-full uppercase">
+                                    Balanced ✓
+                                  </span>
+                                ) : calculatedConsumption > mat.required_qty_for_item ? (
+                                  <span className="inline-block mt-1 text-[8.5px] font-black text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded-full uppercase">
+                                    +{(calculatedConsumption - mat.required_qty_for_item).toFixed(2)} Excess
+                                  </span>
+                                ) : (
+                                  <span className="inline-block mt-1 text-[8.5px] font-black text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded-full uppercase">
+                                    -{(mat.required_qty_for_item - calculatedConsumption).toFixed(2)} Remaining
+                                  </span>
+                                )}
                               </td>
 
                               {/* Action: Delete BOM Component */}
@@ -1688,6 +1839,87 @@ function InwardFlowDashboard({
   const [routingMaterialType, setRoutingMaterialType] = useState<string>("3: Job Work FG");
   const [routingIsQcRequired, setRoutingIsQcRequired] = useState<boolean>(true);
   const [isUpdatingRouting, setIsUpdatingRouting] = useState(false);
+  const [isEditingRouting, setIsEditingRouting] = useState(false);
+
+  // Check if overall plan target quantity is reached (including settled shortages)
+  const isPlanFinalQtyCompleted = useMemo(() => {
+    if (!plan.items || plan.items.length === 0) return false;
+    const totalTarget = plan.items.reduce((s, it) => s + (Number(it.qty) || 0), 0);
+    const totalDone = plan.items.reduce(
+      (s, it) => s + (Number(it.completed_qty) || 0) + (Number(it.settled_shortage_qty) || 0),
+      0
+    );
+    return totalDone >= totalTarget && totalTarget > 0;
+  }, [plan.items]);
+
+  const isReturnsConfirmed = Boolean(plan.is_returns_confirmed);
+  const isProductionEntryLocked = isPlanFinalQtyCompleted && !isReturnsConfirmed;
+
+  // ✉ State & trigger for Bhuvi requesting Prahlad to enter Return Material
+  const [isRequestingEmail, setIsRequestingEmail] = useState<Record<string, boolean>>({});
+
+  const handleRequestReturnEmail = async (gateEntryId: number, skuCode?: string) => {
+    setIsRequestingEmail((prev) => ({ ...prev, [String(gateEntryId)]: true }));
+    try {
+      const res = await JobWorkPlanService.requestReturnMaterialEmail(plan.id, gateEntryId, {
+        sku_code: skuCode,
+      });
+      toast.success(res.message || `Email reminder sent to ${getLocationConfig(plan.location).returnsPersons} requesting return material entry ✓`);
+    } catch (e: any) {
+      toast.error(e?.message || `Failed to send email to ${getLocationConfig(plan.location).returnsPersons}`);
+    } finally {
+      setIsRequestingEmail((prev) => ({ ...prev, [String(gateEntryId)]: false }));
+    }
+  };
+
+  const getGateEntryActionInfo = (entry: InwardGateEntry) => {
+    const invoiceVerified = Boolean(
+      entry.is_physical_invoice_checked || entry.physical_invoice_checked_at
+    );
+    if (!invoiceVerified) {
+      return {
+        label: `${getLocationConfig(plan?.location).invoicePerson}: Invoice Pending`,
+        badgeClass: "bg-rose-100 text-rose-800 border-rose-300",
+        dotClass: "bg-rose-500",
+      };
+    }
+    const routingDone = Boolean(
+      entry.material_type && typeof entry.is_qc_required === "boolean"
+    );
+    if (!routingDone) {
+      return {
+        label: `${getLocationConfig(plan?.location).inwardPerson}: Set FG/SFG & QC`,
+        badgeClass: "bg-amber-100 text-amber-800 border-amber-300",
+        dotClass: "bg-amber-500",
+      };
+    }
+    if (entry.is_qc_required && !entry.qc_completed) {
+      return {
+        label: "QC Team: Inspection Pending",
+        badgeClass: "bg-orange-100 text-orange-800 border-orange-300",
+        dotClass: "bg-orange-500",
+      };
+    }
+    if (isPlanFinalQtyCompleted && !isReturnsConfirmed) {
+      return {
+        label: `${getLocationConfig(plan?.location).returnsPersons}: Return Material`,
+        badgeClass: "bg-blue-100 text-blue-800 border-blue-300",
+        dotClass: "bg-blue-500",
+      };
+    }
+    if (!entry.production_voucher_no) {
+      return {
+        label: `${getLocationConfig(plan?.location).productionPerson}: Prod. Voucher`,
+        badgeClass: "bg-purple-100 text-purple-800 border-purple-300",
+        dotClass: "bg-purple-500",
+      };
+    }
+    return {
+      label: "Completed ✓",
+      badgeClass: "bg-emerald-100 text-emerald-800 border-emerald-300",
+      dotClass: "bg-emerald-500",
+    };
+  };
 
   useEffect(() => {
     if (activeGateEntry) {
@@ -1716,7 +1948,7 @@ function InwardFlowDashboard({
       const res = await JobWorkPlanService.updateProductionVoucher(rcpt.id, voucher, {
         gate_entry_id: activeGateEntry.id,
         plan_id: plan.id,
-        plan_item_id: rcpt.plan_item_id,
+        plan_item_id: rcpt.plan_item_id || undefined,
         received_qty: rcpt.received_qty,
       });
       toast.success(res.message || `Production voucher saved for ${rcpt.sku_code} ✓`);
@@ -1744,6 +1976,7 @@ function InwardFlowDashboard({
         material_type: matType,
         is_qc_required: qcVal,
       });
+      setIsEditingRouting(false);
       toast.success(
         qcVal
           ? `Gate Entry #${activeGateEntry.gate_entry_no} routed to QC Pending Tab ✓`
@@ -2282,24 +2515,37 @@ function InwardFlowDashboard({
           <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 px-3 shrink-0">
             Select Gate Inward Shipment:
           </span>
-          {inwardGateEntries.map((entry, idx) => (
-            <button
-              key={entry.id}
-              onClick={() => setSelectedGateEntryId(entry.id)}
-              className={cn(
-                "px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2",
-                (selectedGateEntryId === entry.id || (!selectedGateEntryId && idx === 0))
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-white text-slate-700 hover:bg-slate-200/70"
-              )}
-            >
-              <Truck className="w-3.5 h-3.5 text-indigo-400" />
-              Gate #{entry.gate_entry_no} ({entry.vendor_name || "Vendor"})
-              <Badge className="bg-white/20 text-white text-[9px] font-black py-0">
-                {entry.status || "Received"}
-              </Badge>
-            </button>
-          ))}
+          {inwardGateEntries.map((entry, idx) => {
+            const isSelected =
+              selectedGateEntryId === entry.id || (!selectedGateEntryId && idx === 0);
+            const actionInfo = getGateEntryActionInfo(entry);
+            return (
+              <button
+                key={entry.id}
+                onClick={() => setSelectedGateEntryId(entry.id)}
+                className={cn(
+                  "px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-2.5",
+                  isSelected
+                    ? "bg-slate-900 text-white shadow-sm"
+                    : "bg-white text-slate-700 hover:bg-slate-200/70"
+                )}
+              >
+                <Truck className={cn("w-3.5 h-3.5", isSelected ? "text-indigo-400" : "text-slate-500")} />
+                <span>Gate #{entry.gate_entry_no}</span>
+                <span
+                  className={cn(
+                    "text-[9px] font-black uppercase px-2 py-0.5 rounded-full border flex items-center gap-1",
+                    isSelected
+                      ? "bg-white/20 text-white border-white/30"
+                      : `${actionInfo.badgeClass}`
+                  )}
+                >
+                  <span className={cn("w-1.5 h-1.5 rounded-full", actionInfo.dotClass)} />
+                  {actionInfo.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -2651,151 +2897,291 @@ function InwardFlowDashboard({
               </p>
             </div>
 
-            {/* Informational Guidance Badge */}
-            <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200/80 px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-indigo-900 shrink-0">
-              <Receipt className="w-4 h-4 text-indigo-600 shrink-0" />
-              <span>Enter individual Tally Production Vouchers per SKU below</span>
+            {/* Informational Guidance & Email Trigger Actions */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {(!plan.is_returns_confirmed || isProductionEntryLocked) && (
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  onClick={() => handleRequestReturnEmail(ge.id)}
+                  disabled={isRequestingEmail[String(ge.id)]}
+                  className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200 text-xs font-bold rounded-xl h-9 px-3 flex items-center gap-1.5 shadow-2xs transition-all active:scale-95"
+                  title={`Click to send an email to ${getLocationConfig(plan.location).returnsPersons} requesting return material entry`}
+                >
+                  {isRequestingEmail[String(ge.id)] ? (
+                    <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Mail className="w-3.5 h-3.5 text-indigo-600" />
+                  )}
+                  <span>{isRequestingEmail[String(ge.id)] ? "Sending Mail..." : `Remind ${getLocationConfig(plan.location).returnsPersons} for Returns (Email)`}</span>
+                </Button>
+              )}
+              <div className="flex items-center gap-2 bg-indigo-50 border border-indigo-200/80 px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-indigo-900 shrink-0">
+                <Receipt className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>Enter individual Tally Production Vouchers per SKU below</span>
+              </div>
             </div>
           </div>
 
           {/* ── JOB WORK INWARD ROUTING & CLASSIFICATION (PRODUCTION MANAGER CONTROL) ── */}
-          <div className="bg-gradient-to-r from-indigo-50/70 via-purple-50/50 to-slate-50 border-2 border-indigo-200/90 rounded-2xl p-5 space-y-4 shadow-2xs">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
-                  <ShieldCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="font-black text-sm uppercase text-slate-900 tracking-tight flex items-center gap-2">
-                    Job Work Quality &amp; Warehouse Destination Routing
-                    {ge.is_qc_required === true ? (
-                      <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black uppercase">
-                        QC Pending Flow
-                      </Badge>
-                    ) : ge.is_qc_required === false ? (
-                      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
-                        QC Skipped (Direct PB)
-                      </Badge>
-                    ) : (
-                      <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-bold uppercase">
-                        Pending Routing
-                      </Badge>
-                    )}
-                  </h4>
-                  <p className="text-[11px] text-slate-500 font-medium">
-                    Select material type classification and choose whether this inward batch requires inspection in QC Pending or bypasses QC directly to Purchase Booking.
-                  </p>
-                </div>
-              </div>
-              <Button
-                size="sm"
-                disabled={isUpdatingRouting}
-                onClick={() => handleUpdateRouting()}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-9 px-4 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
-              >
-                {isUpdatingRouting ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Save className="w-3.5 h-3.5" />
-                )}
-                <span>Apply Routing Decision</span>
-              </Button>
-            </div>
+          {(() => {
+            const isInvoiceVerifiedByAbhishek = Boolean(
+              ge.is_physical_invoice_checked || ge.physical_invoice_checked_at
+            );
+            const isRoutingDone = Boolean(
+              ge.material_type && typeof ge.is_qc_required === "boolean"
+            );
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Material Type Selector */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
-                  <Layers className="w-3.5 h-3.5 text-indigo-600" />
-                  Material Type Classification <span className="text-rose-500">*</span>
-                </Label>
-                <Select
-                  value={routingMaterialType}
-                  onValueChange={(val) => {
-                    setRoutingMaterialType(val);
-                    handleUpdateRouting(undefined, val);
-                  }}
-                  disabled={isUpdatingRouting}
-                >
-                  <SelectTrigger className="h-10 bg-white border-slate-200 text-xs font-bold">
-                    <SelectValue placeholder="Select Material Type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="3: Job Work FG" className="text-xs font-bold">
-                      3: Job Work FG (Finished Goods - Vinculum Stock)
-                    </SelectItem>
-                    <SelectItem value="4: Job Work SFG" className="text-xs font-bold">
-                      4: Job Work SFG (Semi-Finished Goods - In-House Assembly)
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-                <p className="text-[10px] text-slate-500">
-                  {routingMaterialType.startsWith("3")
-                    ? "FG triggers warehouse approval email to Drashty & Preksha Ma'am for Vinculum stock receipt."
-                    : "SFG stays on the production floor; no Vinculum stock inward email will be triggered."}
-                </p>
-              </div>
+            // 1. Locked if Abhishek has not verified physical invoice
+            if (!isInvoiceVerifiedByAbhishek) {
+              return (
+                <div className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2.5 bg-amber-500 text-white rounded-xl shadow-xs shrink-0">
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm uppercase text-amber-950 tracking-tight flex items-center gap-2">
+                        Awaiting Gate Invoice Verification ({getLocationConfig(plan.location).invoicePerson})
+                        <Badge className="bg-amber-200/80 text-amber-900 border-amber-300 text-[10px] font-black uppercase">
+                          Locked
+                        </Badge>
+                      </h4>
+                      <p className="text-xs text-amber-900/90 font-medium mt-0.5">
+                        {getLocationConfig(plan.location).invoicePerson} must verify the physical paper invoice for Gate Entry #{ge.gate_entry_no} at the factory gate before Production ({getLocationConfig(plan.location).inwardPerson} / {getLocationConfig(plan.location).productionPerson}) can classify Material Type (FG/SFG) or configure QC routing.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
-              {/* QC Routing Choice */}
-              <div className="space-y-1.5">
-                <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
-                  QC Routing Decision <span className="text-rose-500">*</span>
-                </Label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={isUpdatingRouting}
-                    onClick={() => {
-                      setRoutingIsQcRequired(true);
-                      handleUpdateRouting(true);
-                    }}
-                    className={cn(
-                      "p-2.5 rounded-xl border text-left transition-all",
-                      routingIsQcRequired
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
-                    )}
-                  >
-                    <span className="text-xs font-black uppercase block">Route to QC</span>
-                    <span
-                      className={cn(
-                        "text-[10px] font-medium block mt-0.5",
-                        routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
-                      )}
+            // 2. Completed & Locked state if already submitted and not in edit mode
+            if (isRoutingDone && !isEditingRouting) {
+              return (
+                <div className="bg-gradient-to-r from-emerald-50/90 via-teal-50/50 to-emerald-50 border-2 border-emerald-300 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-200/70 pb-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 bg-emerald-600 text-white rounded-xl shadow-xs shrink-0">
+                        <ShieldCheck className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="font-black text-sm uppercase text-emerald-950 tracking-tight flex items-center gap-2">
+                          Inward Routing &amp; Quality Decision Completed ✓
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
+                            Configured &amp; Locked
+                          </Badge>
+                        </h4>
+                        <p className="text-[11px] text-emerald-800/80 font-medium">
+                          Configured by Production for Gate #{ge.gate_entry_no}. User doesn&apos;t need to re-configure this.
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setIsEditingRouting(true)}
+                      className="bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300 font-bold text-xs h-8 px-3 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
                     >
-                      Inspect in QC Pending Tab
-                    </span>
-                  </button>
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Change Routing</span>
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="bg-white/80 p-3 rounded-xl border border-emerald-200/80">
+                      <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
+                        Material Classification
+                      </span>
+                      <span className="text-xs font-black text-slate-900">
+                        {ge.material_type || "3: Job Work FG"}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        {String(ge.material_type).startsWith("3")
+                          ? "Finished Goods ➔ Vinculum Stock Inward"
+                          : "Semi-Finished Goods ➔ In-House Production Floor"}
+                      </span>
+                    </div>
+                    <div className="bg-white/80 p-3 rounded-xl border border-emerald-200/80">
+                      <span className="text-[10px] font-black uppercase text-slate-400 block mb-0.5">
+                        Quality Control Routing
+                      </span>
+                      <span
+                        className={cn(
+                          "text-xs font-black",
+                          ge.is_qc_required ? "text-amber-700" : "text-emerald-700"
+                        )}
+                      >
+                        {ge.is_qc_required
+                          ? ge.qc_completed
+                            ? "QC Inspection Passed ✓"
+                            : "QC Inspection Pending (QC Tab)"
+                          : "QC Skipped (Direct to Purchase Booking)"}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        {ge.is_qc_required
+                          ? "Batch routed to Quality Control for physical inspection"
+                          : "Pre-approved / direct to purchase booking without QC"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
 
-                  <button
-                    type="button"
-                    disabled={isUpdatingRouting}
-                    onClick={() => {
-                      setRoutingIsQcRequired(false);
-                      handleUpdateRouting(false);
-                    }}
-                    className={cn(
-                      "p-2.5 rounded-xl border text-left transition-all",
-                      !routingIsQcRequired
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                        : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+            // 3. Active editable state (if routing not yet chosen or user clicked Change Routing)
+            return (
+              <div className="bg-gradient-to-r from-indigo-50/70 via-purple-50/50 to-slate-50 border-2 border-indigo-200/90 rounded-2xl p-5 space-y-4 shadow-2xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
+                      <ShieldCheck className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="font-black text-sm uppercase text-slate-900 tracking-tight flex items-center gap-2">
+                        Job Work Quality &amp; Warehouse Destination Routing
+                        {ge.is_qc_required === true ? (
+                          <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-black uppercase">
+                            QC Pending Flow
+                          </Badge>
+                        ) : ge.is_qc_required === false ? (
+                          <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-black uppercase">
+                            QC Skipped (Direct PB)
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-slate-100 text-slate-700 border-slate-200 text-[10px] font-bold uppercase">
+                            Pending Routing
+                          </Badge>
+                        )}
+                      </h4>
+                      <p className="text-[11px] text-slate-500 font-medium">
+                        Select material type classification and choose whether this inward batch requires inspection in QC Pending or bypasses QC directly to Purchase Booking.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isRoutingDone && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setIsEditingRouting(false)}
+                        className="text-slate-500 text-xs h-9 px-3 rounded-xl"
+                      >
+                        Cancel
+                      </Button>
                     )}
-                  >
-                    <span className="text-xs font-black uppercase block">Skip QC</span>
-                    <span
-                      className={cn(
-                        "text-[10px] font-medium block mt-0.5",
-                        !routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
-                      )}
+                    <Button
+                      size="sm"
+                      disabled={isUpdatingRouting}
+                      onClick={() => handleUpdateRouting()}
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs h-9 px-4 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
                     >
-                      Go directly to Purchase Booking
-                    </span>
-                  </button>
+                      {isUpdatingRouting ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      <span>Save &amp; Lock Routing</span>
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Material Type Selector */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
+                      <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                      Material Type Classification <span className="text-rose-500">*</span>
+                    </Label>
+                    <Select
+                      value={routingMaterialType}
+                      onValueChange={(val) => {
+                        setRoutingMaterialType(val);
+                        handleUpdateRouting(undefined, val);
+                      }}
+                      disabled={isUpdatingRouting}
+                    >
+                      <SelectTrigger className="h-10 bg-white border-slate-200 text-xs font-bold">
+                        <SelectValue placeholder="Select Material Type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="3: Job Work FG" className="text-xs font-bold">
+                          3: Job Work FG (Finished Goods - Vinculum Stock)
+                        </SelectItem>
+                        <SelectItem value="4: Job Work SFG" className="text-xs font-bold">
+                          4: Job Work SFG (Semi-Finished Goods - In-House Assembly)
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-slate-500">
+                      {routingMaterialType.startsWith("3")
+                        ? "FG triggers warehouse approval email to Drashty & Preksha Ma'am for Vinculum stock receipt."
+                        : "SFG stays on the production floor; no Vinculum stock inward email will be triggered."}
+                    </p>
+                  </div>
+
+                  {/* QC Routing Choice */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-black uppercase text-slate-700 flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-indigo-600" />
+                      QC Routing Decision <span className="text-rose-500">*</span>
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={isUpdatingRouting}
+                        onClick={() => {
+                          setRoutingIsQcRequired(true);
+                          handleUpdateRouting(true);
+                        }}
+                        className={cn(
+                          "p-2.5 rounded-xl border text-left transition-all",
+                          routingIsQcRequired
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                        )}
+                      >
+                        <span className="text-xs font-black uppercase block">Route to QC</span>
+                        <span
+                          className={cn(
+                            "text-[10px] font-medium block mt-0.5",
+                            routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
+                          )}
+                        >
+                          Inspect in QC Pending Tab
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isUpdatingRouting}
+                        onClick={() => {
+                          setRoutingIsQcRequired(false);
+                          handleUpdateRouting(false);
+                        }}
+                        className={cn(
+                          "p-2.5 rounded-xl border text-left transition-all",
+                          !routingIsQcRequired
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                            : "bg-white text-slate-700 border-slate-200 hover:border-slate-300"
+                        )}
+                      >
+                        <span className="text-xs font-black uppercase block">Skip QC</span>
+                        <span
+                          className={cn(
+                            "text-[10px] font-medium block mt-0.5",
+                            !routingIsQcRequired ? "text-indigo-100" : "text-slate-500"
+                          )}
+                        >
+                          Go directly to Purchase Booking
+                        </span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Received Finished Goods Items */}
           {gateReceipts.length === 0 ? (
@@ -2883,40 +3269,69 @@ function InwardFlowDashboard({
                         </div>
 
                         {/* Per-SKU Production Entry Voucher Input Box */}
-                        <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
-                          <Receipt className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                          <div className="flex flex-col">
-                            <span className="text-[9px] font-black uppercase text-slate-400 leading-none mb-0.5">
-                              Tally Voucher
-                            </span>
-                            <input
-                              type="text"
-                              value={skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? ""}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setSkuVoucherInputs((prev) => ({ ...prev, [String(rcpt.id)]: val }));
-                              }}
-                              placeholder="e.g. JW-PROD-001"
-                              className="text-xs font-black text-slate-800 bg-transparent border-none outline-none focus:ring-0 p-0 w-28 sm:w-36 placeholder:font-normal placeholder:text-slate-300"
-                            />
+                        {isProductionEntryLocked ? (
+                          <div className="flex items-center gap-2.5 bg-amber-50 border border-amber-300 text-amber-950 px-3 py-1.5 rounded-xl shadow-2xs">
+                            <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                            <div className="text-left">
+                              <span className="text-[9px] font-black uppercase text-amber-800 block leading-none">
+                                Locked for {getLocationConfig(plan.location).productionPerson}
+                              </span>
+                              <span className="text-[10px] font-semibold text-amber-900 block mt-0.5">
+                                {getLocationConfig(plan.location).returnsPersons} must confirm final return material first
+                              </span>
+                            </div>
+                            <Button
+                              size="sm"
+                              type="button"
+                              onClick={() => handleRequestReturnEmail(ge.id, rcpt.sku_code || undefined)}
+                              disabled={isRequestingEmail[String(ge.id)]}
+                              className="bg-amber-600 hover:bg-amber-700 text-white font-black text-[10px] uppercase tracking-wider rounded-lg h-7 px-2.5 flex items-center gap-1 shadow-2xs transition-all shrink-0 ml-1 active:scale-95"
+                              title={`Click to trigger an email to ${getLocationConfig(plan.location).returnsPersons} requesting return material entry`}
+                            >
+                              {isRequestingEmail[String(ge.id)] ? (
+                                <RefreshCcw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Mail className="w-3 h-3" />
+                              )}
+                              <span>{isRequestingEmail[String(ge.id)] ? "Sending..." : `Notify ${getLocationConfig(plan.location).returnsPersons} (Email)`}</span>
+                            </Button>
                           </div>
-                          <Button
-                            size="sm"
-                            onClick={() => handleSaveSkuVoucher(rcpt)}
-                            disabled={
-                              savingSkuVoucher[String(rcpt.id)] ||
-                              !(skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? "").trim()
-                            }
-                            className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[10px] uppercase tracking-wider rounded-lg transition-all flex items-center gap-1 shadow-2xs"
-                          >
-                            {savingSkuVoucher[String(rcpt.id)] ? (
-                              <RefreshCcw className="w-3 h-3 animate-spin" />
-                            ) : (
-                              <Save className="w-3 h-3" />
-                            )}
-                            <span>Save</span>
-                          </Button>
-                        </div>
+                        ) : (
+                          <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded-xl border border-slate-200 shadow-2xs">
+                            <Receipt className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                            <div className="flex flex-col">
+                              <span className="text-[9px] font-black uppercase text-slate-400 leading-none mb-0.5">
+                                Tally Voucher
+                              </span>
+                              <input
+                                type="text"
+                                value={skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? ""}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSkuVoucherInputs((prev) => ({ ...prev, [String(rcpt.id)]: val }));
+                                }}
+                                placeholder="e.g. JW-PROD-001"
+                                className="text-xs font-black text-slate-800 bg-transparent border-none outline-none focus:ring-0 p-0 w-28 sm:w-36 placeholder:font-normal placeholder:text-slate-300"
+                              />
+                            </div>
+                            <Button
+                              size="sm"
+                              onClick={() => handleSaveSkuVoucher(rcpt)}
+                              disabled={
+                                savingSkuVoucher[String(rcpt.id)] ||
+                                !(skuVoucherInputs[String(rcpt.id)] ?? rcpt.production_voucher_no ?? "").trim()
+                              }
+                              className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-[10px] uppercase tracking-wider rounded-lg transition-all flex items-center gap-1 shadow-2xs"
+                            >
+                              {savingSkuVoucher[String(rcpt.id)] ? (
+                                <RefreshCcw className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Save className="w-3 h-3" />
+                              )}
+                              <span>Save</span>
+                            </Button>
+                          </div>
+                        )}
 
                         {remainingQty > 0 && !isItemSettled && matchingPlanItem && (
                           <Button
@@ -3038,6 +3453,10 @@ function InwardFlowDashboard({
                 </div>
               </div>
 
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-2.5 text-[11px] text-amber-900 font-medium">
+                💡 <strong>Dynamic BOM Recalculation:</strong> Settling shortage will finalize this SKU at {fmtQty(settleModalItem.completed_qty || 0)} units. The BOM required quantities in Raw Material Issue will automatically recalculate from {fmtQty(settleModalItem.qty)} to {fmtQty(settleModalItem.completed_qty || 0)} units, enabling Prahlad to enter the return material entry for the balance unconsumed stock.
+              </div>
+
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold text-slate-700">Shortage Quantity to Settle / Write-off</Label>
                 <Input
@@ -3097,7 +3516,16 @@ export default function JobWorkPlanDetailView({
   onRefresh,
   onIssuesSaved,
 }: JobWorkPlanDetailViewProps) {
-  const [activeTab, setActiveTab] = useState("jw-plan");
+  const searchParams = useSearchParams();
+  const initialTab = searchParams?.get("tab") || "jw-plan";
+  const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    const tabParam = searchParams?.get("tab");
+    if (tabParam && ["jw-plan", "material-issue", "inward-tracking"].includes(tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isCheckingEdit, setIsCheckingEdit] = useState(false);
   const [skuSearch, setSkuSearch] = useState("");
@@ -3114,6 +3542,47 @@ export default function JobWorkPlanDetailView({
     }
     return map;
   }, [products]);
+
+  const [isClosureDialogOpen, setIsClosureDialogOpen] = useState(false);
+  const [closureNote, setClosureNote] = useState("");
+  const [isSettlingShortagesOnClose, setIsSettlingShortagesOnClose] = useState(true);
+  const [isClosingPlan, setIsClosingPlan] = useState(false);
+
+  const totalCompletedUnits = useMemo(
+    () => plan.items.reduce((acc, item) => acc + (Number(item.completed_qty) || 0), 0),
+    [plan.items]
+  );
+  const totalShortageUnits = useMemo(
+    () =>
+      plan.items.reduce(
+        (acc, item) =>
+          acc +
+          Math.max(
+            0,
+            (Number(item.qty) || 0) - (Number(item.completed_qty) || 0)
+          ),
+        0
+      ),
+    [plan.items]
+  );
+
+  const handleConfirmClosePlan = async () => {
+    setIsClosingPlan(true);
+    try {
+      const res = await JobWorkPlanService.closePlan(plan.id, {
+        closure_note: closureNote.trim() || undefined,
+        settle_shortages: isSettlingShortagesOnClose,
+        force: true, // Allow production manager to finalize closure
+      });
+      toast.success(res.message || "Job Work Plan formally closed and completed ✓");
+      setIsClosureDialogOpen(false);
+      onRefresh();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to close plan");
+    } finally {
+      setIsClosingPlan(false);
+    }
+  };
 
   const handleStartEdit = async () => {
     setIsCheckingEdit(true);
@@ -3359,6 +3828,27 @@ export default function JobWorkPlanDetailView({
                   <span>Download PO</span>
                 </Button>
               ))}
+
+            {/* Close Job Work Plan Action */}
+            {plan.status === "Completed" ? (
+              <Button
+                variant="outline"
+                onClick={() => setIsClosureDialogOpen(true)}
+                className="bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold text-xs h-12 px-4 rounded-2xl transition-all flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span>Closed Plan Details</span>
+              </Button>
+            ) : (
+              <Button
+                onClick={() => setIsClosureDialogOpen(true)}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase text-[11px] tracking-wider px-5 h-12 rounded-2xl shadow-lg transition-all active:scale-95 flex items-center gap-2"
+              >
+                <PackageCheck className="w-4 h-4" />
+                <span>Close Plan</span>
+              </Button>
+            )}
+
             <Button
               variant="outline"
               onClick={onRefresh}
@@ -3634,6 +4124,179 @@ export default function JobWorkPlanDetailView({
         item={globalPreviewImage}
         onClose={() => setGlobalPreviewImage(null)}
       />
+
+      {/* ── JOB WORK PLAN CLOSURE DIALOG ───────────────────────── */}
+      <Dialog
+        open={isClosureDialogOpen}
+        onOpenChange={(open) => !open && setIsClosureDialogOpen(false)}
+      >
+        <DialogContent className="max-w-lg rounded-3xl p-6 md:p-8 space-y-4">
+          <DialogHeader className="border-b border-slate-100 pb-4">
+            <DialogTitle className="text-xl font-black uppercase tracking-tight text-slate-900 flex items-center gap-2.5">
+              <PackageCheck className="w-6 h-6 text-emerald-600" />
+              {plan.status === "Completed"
+                ? "Job Work Plan Closure Record"
+                : "Formally Close Job Work Plan"}
+            </DialogTitle>
+          </DialogHeader>
+
+          {plan.status === "Completed" ? (
+            <div className="space-y-4 py-2">
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2">
+                <div className="flex items-center gap-2 text-emerald-900 font-black text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <span>Job Work Plan Successfully Completed &amp; Closed ✓</span>
+                </div>
+                {plan.closed_at && (
+                  <p className="text-xs text-emerald-800 font-medium">
+                    Closed on: {new Date(plan.closed_at).toLocaleString()}
+                  </p>
+                )}
+                {plan.closure_notes && (
+                  <p className="text-xs text-emerald-950 font-semibold bg-white/70 p-2.5 rounded-xl border border-emerald-100 mt-2">
+                    Note: {plan.closure_notes}
+                  </p>
+                )}
+              </div>
+
+              {/* Metrics */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Total Target</span>
+                  <span className="text-base font-black text-slate-800">{fmtQty(totalQuantity)}</span>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Inwarded</span>
+                  <span className="text-base font-black text-emerald-700">{fmtQty(totalCompletedUnits)}</span>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Settled Shortage</span>
+                  <span className="text-base font-black text-rose-600">{fmtQty(totalShortageUnits)}</span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4 py-2 text-xs">
+              <p className="text-slate-600 font-medium">
+                Closing this Job Work Plan locks the subcontracting PR, reconciles finished goods intake, and records final raw material consumption for accounting and Tally.
+              </p>
+
+              {/* Quantities Overview */}
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Target Qty</span>
+                  <span className="text-sm font-black text-slate-800">{fmtQty(totalQuantity)}</span>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Inwarded</span>
+                  <span className="text-sm font-black text-emerald-700">{fmtQty(totalCompletedUnits)}</span>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-slate-400 block">Shortage</span>
+                  <span
+                    className={cn(
+                      "text-sm font-black",
+                      totalShortageUnits > 0 ? "text-rose-600" : "text-slate-500"
+                    )}
+                  >
+                    {fmtQty(totalShortageUnits)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Status Checklist */}
+              <div className="space-y-2.5 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">
+                  Closure Checklist
+                </span>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-700 font-semibold flex items-center gap-2">
+                    <Truck className="w-3.5 h-3.5 text-indigo-600" />
+                    Gate Inwards Received ({inwardGateEntries.length} Gate Entries)
+                  </span>
+                  <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-bold">
+                    ✓ Arrived
+                  </Badge>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-700 font-semibold flex items-center gap-2">
+                    <RotateCcw className="w-3.5 h-3.5 text-amber-600" />
+                    Raw Material Returns Reconciled ({getLocationConfig(plan.location).returnsPersons})
+                  </span>
+                  {plan.is_returns_confirmed ? (
+                    <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 text-[10px] font-bold">
+                      ✓ Confirmed
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-amber-100 text-amber-800 border-amber-300 text-[10px] font-bold">
+                      ⚠️ Pending {getLocationConfig(plan.location).returnsPersons}
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              {/* Auto settle shortages */}
+              {totalShortageUnits > 0 && (
+                <label className="flex items-start gap-2.5 p-3 bg-amber-50/70 border border-amber-200 rounded-xl cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isSettlingShortagesOnClose}
+                    onChange={(e) => setIsSettlingShortagesOnClose(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-amber-950 block">
+                      Auto-settle remaining shortage ({fmtQty(totalShortageUnits)} pcs)
+                    </span>
+                    <span className="text-[10px] text-amber-800 font-medium block">
+                      Marks remaining units as vendor scrap / delivery write-off so all SKUs are completed.
+                    </span>
+                  </div>
+                </label>
+              )}
+
+              {/* Closure Note input */}
+              <div className="space-y-1.5">
+                <Label className="text-xs font-bold text-slate-700">
+                  Closure Remarks / Settlement Reason
+                </Label>
+                <Input
+                  value={closureNote}
+                  onChange={(e) => setClosureNote(e.target.value)}
+                  placeholder="e.g. Work completed by vendor. Physical goods verified & inwarded."
+                  className="h-10 rounded-xl text-xs"
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+            <Button
+              variant="outline"
+              onClick={() => setIsClosureDialogOpen(false)}
+              className="rounded-xl text-xs font-bold"
+            >
+              Close
+            </Button>
+            {plan.status !== "Completed" && (
+              <Button
+                disabled={isClosingPlan}
+                onClick={handleConfirmClosePlan}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs px-5 rounded-xl shadow-xs flex items-center gap-2"
+              >
+                {isClosingPlan ? (
+                  <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <PackageCheck className="w-3.5 h-3.5" />
+                )}
+                <span>Confirm &amp; Close Plan</span>
+              </Button>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

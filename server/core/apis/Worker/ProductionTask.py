@@ -192,9 +192,9 @@ def send_production_completed_email_async(app, link_id, task_id=None):
                 html=html,
                 body=f"Production Completed for Plan #{plan_id} - {plan_name} | SKU: {sku_code} ({product_name}). Batch: {batch_identifier}. Total Completed: {completed_qty}/{target_qty} PCS."
             )
-            print(f"✅ Production completion email sent to {recipients} for link #{link_id}")
+            print(f"[EMAIL] Production completion email sent to {recipients} for link #{link_id}")
         except Exception as e:
-            print(f"❌ Failed to send production completed email for link #{link_id}: {str(e)}")
+            print(f"[EMAIL] Failed to send production completed email for link #{link_id}: {str(e)}")
             traceback.print_exc()
 
 
@@ -203,14 +203,14 @@ def check_and_trigger_production_completion(link, triggering_task_id=None):
     Checks if production is complete for this batch/link:
     1. Either all active tasks for this link are completed
     2. Or link.completed_qty >= target_qty
-    If complete and not already marked:
+    If complete:
     - Marks link.is_production_complete = True
     - Sets link.completed_at
     - Updates associated DispatchManifest to Completed
-    - Triggers email to bhuvi@hairdramacompany.com and inv.ahmd@hairdramacompany.com
+    Returns True if batch completion condition is satisfied.
     """
     if not link:
-        return
+        return False
 
     active_tasks = ProductionTask.query.filter(
         ProductionTask.mfg_link_id == link.id,
@@ -230,11 +230,10 @@ def check_and_trigger_production_completion(link, triggering_task_id=None):
             for t in active_tasks
         )
 
-    was_already_complete = bool(link.is_production_complete)
-
-    if (qty_reached or all_tasks_completed) and not was_already_complete:
+    if qty_reached or all_tasks_completed:
         link.is_production_complete = True
-        link.completed_at = helpers.get_ist_now()
+        if not link.completed_at:
+            link.completed_at = helpers.get_ist_now()
 
         # Also complete associated DispatchManifest if any
         if link.daily_plan_id:
@@ -246,8 +245,9 @@ def check_and_trigger_production_completion(link, triggering_task_id=None):
                 if link.completed_qty:
                     manifest.produced_qty = link.completed_qty
 
-        # Trigger async email
-        send_production_completed_email_async(link.id, triggering_task_id)
+        return True
+
+    return False
 
 
 @Production_Task_Routes.route("/task-created", methods=["POST"], strict_slashes=False)
@@ -783,9 +783,18 @@ def update_task_status(user_id, user_role, task_id):
                 duration = now - session.start_time
                 session.total_seconds = int(duration.total_seconds())
 
+            batch_completion_link_id = None
             if new_status == "completed":
                 # Ensure the quantity is transferred
                 task.completed_qty = task.assigned_qty
+
+                # Auto-heal mfg_link_id if missing
+                if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                    matched_link = ManufacturingTicketLink.query.filter_by(
+                        ticket_id=task.ticket_id, sku_id=task.sku_id
+                    ).first()
+                    if matched_link:
+                        task.mfg_link_id = matched_link.id
 
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
@@ -798,8 +807,10 @@ def update_task_status(user_id, user_role, task_id):
                                 link.completed_qty or 0
                             ) + task.completed_qty
 
-                        # Auto-check production complete and trigger email notification
-                        check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                        # Auto-check production complete
+                        is_complete = check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                        if is_complete:
+                            batch_completion_link_id = link.id
 
                 if task.work_type == "qc_rework":
                     qc_line = (
@@ -820,6 +831,11 @@ def update_task_status(user_id, user_role, task_id):
             task.status = new_status
 
         db.session.commit()
+
+        # Trigger email after successful commit so background thread sees committed data
+        if batch_completion_link_id:
+            send_production_completed_email_async(batch_completion_link_id, task_id)
+
         return APIResponse.respond({"message": "Success"}, 200)
 
     except Exception as e:
@@ -1835,6 +1851,7 @@ def admin_manage_task(user_id, user_role, task_id):
             if new_completed_qty is not None:
                 task.completed_qty = int(new_completed_qty)
 
+            batch_completion_link_id = None
             # Handle Status Change & Session Management
             if new_status and new_status != task.status:
                 now = datetime.utcnow()
@@ -1858,6 +1875,14 @@ def admin_manage_task(user_id, user_role, task_id):
                         # Ensure the quantity is transferred
                         task.completed_qty = task.assigned_qty
 
+                        # Auto-heal mfg_link_id if missing
+                        if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                            matched_link = ManufacturingTicketLink.query.filter_by(
+                                ticket_id=task.ticket_id, sku_id=task.sku_id
+                            ).first()
+                            if matched_link:
+                                task.mfg_link_id = matched_link.id
+
                         if task.mfg_link_id:
                             link = db.session.get(
                                 ManufacturingTicketLink, task.mfg_link_id
@@ -1871,7 +1896,9 @@ def admin_manage_task(user_id, user_role, task_id):
                                     ) + task.completed_qty
 
                                 # Auto-check production complete and trigger email notification
-                                check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                                is_complete = check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                                if is_complete:
+                                    batch_completion_link_id = link.id
 
                         if task.work_type == "qc_rework":
                             qc_line = (
@@ -1920,6 +1947,10 @@ def admin_manage_task(user_id, user_role, task_id):
                 task.status = new_status
 
             db.session.commit()
+
+            # Trigger email after successful commit so background thread sees committed data
+            if batch_completion_link_id:
+                send_production_completed_email_async(batch_completion_link_id, task_id)
             return APIResponse.respond(
                 {
                     "status": "success",

@@ -6,6 +6,7 @@ import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2, Clock, XCircle, Exte
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PoReceivedDialog } from "./PoReceivedDialog";
+import { VendorCoordinatorReviewDialog } from "./VendorCoordinatorReviewDialog";
 import { cn, getSLA } from "@/lib/utils";
 
 export type MR = BaseMR & {
@@ -394,10 +395,90 @@ type MRTableProps = {
   };
 };
 
+const renderVendorCoordinatorCell = (
+  row: { original: MR },
+  onOpenCoordinatorReview: (mr: MR) => void,
+) => {
+  const mr = row.original;
+  const isReviewed = !!mr.vendor_coordinator_review_date;
+  const prevDate = mr.mr_review_date;
+  const doneDate = mr.vendor_coordinator_review_date;
+  const sla = getSLA(prevDate, doneDate);
+
+  const isPoCreatedOrBeyond =
+    !!mr.po_created_date ||
+    !!mr.po_number ||
+    !!mr.po_review_date ||
+    !!mr.po_approved_date ||
+    !!mr.po_drive_id;
+
+  const coordName =
+    mr.vendor_coordinator_name ||
+    (mr.vendor_coordinator ? `Coord #${mr.vendor_coordinator}` : "Unassigned");
+
+  // If this PO was already created in the past (legacy PO before this feature) and coordinator review was not stamped:
+  if (!isReviewed && isPoCreatedOrBeyond) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-0.5">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onOpenCoordinatorReview(mr)}
+          className="h-6 px-2 text-[10px] text-gray-500 hover:text-gray-700 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded font-medium"
+          title="Legacy PO created before coordinator review feature. Click to view/edit terms."
+        >
+          Legacy PO
+        </Button>
+        <span
+          className="text-[9px] text-muted-foreground whitespace-nowrap max-w-[100px] truncate"
+          title={coordName}
+        >
+          {coordName}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-1">
+      <Button
+        variant={isReviewed ? "outline" : "default"}
+        size="sm"
+        onClick={() => onOpenCoordinatorReview(mr)}
+        className={cn(
+          "h-6 px-2 text-[10px] font-semibold flex items-center gap-1",
+          isReviewed
+            ? "border-emerald-300 text-emerald-800 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30"
+            : "bg-rose-600 hover:bg-rose-700 text-white shadow-xs"
+        )}
+      >
+        {isReviewed ? "✅ Reviewed" : "Review Terms"}
+      </Button>
+      <span
+        className="text-[9px] text-muted-foreground whitespace-nowrap max-w-[100px] truncate"
+        title={coordName}
+      >
+        {coordName}
+      </span>
+      {prevDate && (
+        <span
+          className={cn(
+            "text-[9px] font-medium whitespace-nowrap",
+            isReviewed ? "text-gray-500" : "text-rose-600 font-bold"
+          )}
+        >
+          {isReviewed ? sla : `pending ${sla}`}
+        </span>
+      )}
+    </div>
+  );
+};
+
 const getColumns = (
   router: ReturnType<typeof useRouter>,
   setIsDialogOpen: (state: boolean) => void,
   setSelectedMR: (mr: MR) => void,
+  onOpenCoordinatorReview: (mr: MR) => void,
 ): ColumnDef<MR>[] => [
   {
     id: "view",
@@ -479,6 +560,11 @@ const getColumns = (
     },
   },
   {
+    accessorKey: "vendor_coordinator_review",
+    header: "Vendor Coordinator Review",
+    cell: ({ row }) => renderVendorCoordinatorCell(row, onOpenCoordinatorReview),
+  },
+  {
     accessorKey: "po_number",
     header: "PO Number",
   },
@@ -487,12 +573,23 @@ const getColumns = (
     header: "PO Created",
     cell: ({ row }) => {
       const mr = row.original;
+      const isPoCreatedOrBeyond =
+        !!mr.po_created_date ||
+        !!mr.po_number ||
+        !!mr.po_review_date ||
+        !!mr.po_approved_date ||
+        !!mr.po_drive_id;
+
       return (
         <StatusCell
-          done={!!mr.po_created_date}
+          done={!!mr.po_created_date || isPoCreatedOrBeyond}
           date={mr.po_created_date}
-          prevDate={mr.mr_review_date}
-          show={!!mr.mr_review_date}
+          prevDate={mr.vendor_coordinator_review_date || mr.mr_review_date}
+          show={
+            !!mr.vendor_coordinator_review_date ||
+            isPoCreatedOrBeyond ||
+            !!mr.mr_review_date
+          }
         />
       );
     },
@@ -587,7 +684,23 @@ export function MRTable({ data, onVendorInformed, initialState, showPagination, 
   const router = useRouter();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedMR, setSelectedMR] = useState<MR | null>(null);
-  const columns = getColumns(router, setIsDialogOpen, setSelectedMR);
+
+  // Vendor Coordinator Review Dialog State
+  const [isCoordinatorReviewOpen, setIsCoordinatorReviewOpen] = useState(false);
+  const [coordinatorReviewMR, setCoordinatorReviewMR] = useState<MR | null>(null);
+
+  const handleOpenCoordinatorReview = (mr: MR) => {
+    setCoordinatorReviewMR(mr);
+    setIsCoordinatorReviewOpen(true);
+  };
+
+  const columns = getColumns(
+    router,
+    setIsDialogOpen,
+    setSelectedMR,
+    handleOpenCoordinatorReview
+  );
+
   return (
     <div className="w-full pb-6">
       <DataTable columns={columns} data={data} initialState={initialState} showPagination={showPagination} serverPagination={serverPagination} />
@@ -599,6 +712,18 @@ export function MRTable({ data, onVendorInformed, initialState, showPagination, 
           onSuccess={() => {
             setIsDialogOpen(false);
             setSelectedMR(null);
+            onVendorInformed();
+          }}
+        />
+      )}
+      {coordinatorReviewMR && (
+        <VendorCoordinatorReviewDialog
+          mr={coordinatorReviewMR}
+          open={isCoordinatorReviewOpen}
+          onOpenChange={setIsCoordinatorReviewOpen}
+          onSuccess={() => {
+            setIsCoordinatorReviewOpen(false);
+            setCoordinatorReviewMR(null);
             onVendorInformed();
           }}
         />

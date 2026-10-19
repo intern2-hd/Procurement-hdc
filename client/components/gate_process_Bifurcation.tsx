@@ -38,7 +38,16 @@ import {
   Plus,
   Boxes,
   Layers,
+  Mail,
+  Clock,
+  CheckCircle2,
 } from "lucide-react";
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+  TooltipProvider,
+} from "@/components/ui/tooltip";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { InvoiceDialog } from "./ui/InvoiceUpload";
@@ -553,6 +562,48 @@ const InvoiceManagementSection = ({
   );
 };
 
+const getApproverInfo = (entry: any) => {
+  if (entry?.pending_approval) {
+    return {
+      name: entry.pending_approval.approver_name || "Drashty (Warehouse)",
+      email: entry.pending_approval.approver_email || "sabina.shaikh@hairdramacompany.com",
+      role: entry.pending_approval.approver_role || "Warehouse Receipt Inward",
+      message: entry.pending_approval.message || "",
+    };
+  }
+  if (entry?.location === "Delhi") {
+    return {
+      name: "Veerendra Kumar (Delhi)",
+      email: "veerendra.kumar@hairdramacompany.com",
+      role: "Delhi Operations Inward",
+      message: "",
+    };
+  }
+  const prefix = String(entry?.material_type || "").split(":")[0].trim();
+  if (prefix === "2") {
+    return {
+      name: "Inventory Team (Ahmedabad)",
+      email: "inv.ahmd@hairdramacompany.com",
+      role: "Raw Material Inward",
+      message: "",
+    };
+  }
+  if (prefix === "5") {
+    return {
+      name: "Nagji (Packaging)",
+      email: "nagji@hairdramacompany.com",
+      role: "Packaging Material Inward",
+      message: "",
+    };
+  }
+  return {
+    name: "Drashty (Warehouse)",
+    email: "sabina.shaikh@hairdramacompany.com",
+    role: "Warehouse Finished Goods / SFG Inward",
+    message: "",
+  };
+};
+
 // 3. Main Component
 export default function GateEntryBifurcation({ entry }) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
@@ -681,6 +732,15 @@ export default function GateEntryBifurcation({ entry }) {
       po_number: string;
     };
   }>(null);
+
+  const approverDisplay = useMemo(() => getApproverInfo(entry), [entry]);
+  const isWaitingApproval =
+    entry?.status === "pending_receipt_approval" ||
+    entry?.status === "qc_receipient_pending" ||
+    Boolean(entry?.pending_approval?.is_waiting);
+  const isAlreadyApproved = Boolean(
+    entry?.is_received_by_owner || entry?.pending_approval?.is_approved
+  );
 
   const [form, setForm] = useState({
     document_remarks: entry?.document_remarks || "",
@@ -1304,9 +1364,11 @@ export default function GateEntryBifurcation({ entry }) {
 
     // 🚀 NEW LOGIC: Determine if we are allowed to see the PB UI
     // Scenario A: QC was required and it IS finished (qc_completed === true)
-    // Scenario B: QC was NEVER required (is_qc_required === false)
+    // Scenario B: QC was NEVER required (is_qc_required === false), but must not be waiting for owner approval
     const isQcValidForBooking =
-      entry?.is_qc_required === false || entry?.qc_completed === true;
+      entry?.status !== "pending_receipt_approval" &&
+      entry?.status !== "qc_receipient_pending" &&
+      (entry?.is_qc_required === false || entry?.qc_completed === true);
 
     const showPBUpload =
       Boolean(invoiceToProcess) && !isLocked && showPbUI && isQcValidForBooking; // 🚀 Only show if QC is finished or not needed
@@ -1323,6 +1385,7 @@ export default function GateEntryBifurcation({ entry }) {
     isLocked,
     showPbUI,
     entry.id,
+    entry?.status,
     entry?.is_qc_required,
     entry?.qc_completed,
   ]);
@@ -1505,6 +1568,69 @@ export default function GateEntryBifurcation({ entry }) {
               </Badge>
             )}
           </p>
+          {/* OWNER APPROVAL STATE WITH HOVER TOOLTIP */}
+          <div className="sm:col-span-2 pt-3 border-t border-gray-200 dark:border-gray-700 mt-1 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-gray-700 dark:text-gray-300">Owner Receipt Approval:</span>
+              <TooltipProvider delayDuration={100}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <div className="cursor-pointer inline-flex items-center gap-1.5">
+                      {isWaitingApproval ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800 animate-pulse hover:bg-amber-200 transition-colors">
+                          <Clock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                          <span>Waiting Approval: {approverDisplay.name}</span>
+                          <span className="text-[10px] text-amber-700 dark:text-amber-300 underline ml-0.5">(hover info)</span>
+                        </span>
+                      ) : isAlreadyApproved ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800 hover:bg-emerald-200 transition-colors">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span>Approved by {approverDisplay.name}</span>
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-300 underline ml-0.5">(hover info)</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium text-gray-600 bg-gray-100 border border-gray-200 dark:bg-gray-800 dark:text-gray-400 dark:border-gray-700">
+                          <span>Pending Flow Completion</span>
+                        </span>
+                      )}
+                    </div>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" align="start" className="max-w-xs p-3.5 text-xs bg-slate-900 text-white rounded-xl shadow-2xl border border-slate-700 space-y-2 z-50">
+                    <p className="font-bold text-sm text-amber-300 flex items-center gap-1.5 border-b border-slate-700 pb-1.5">
+                      <Mail className="w-4 h-4 text-amber-400" />
+                      Approval Routing Details
+                    </p>
+                    <div className="space-y-1">
+                      <p><span className="text-slate-400">Designated Owner:</span> <strong className="text-white">{approverDisplay.name}</strong></p>
+                      <p><span className="text-slate-400">Email:</span> <span className="font-mono text-amber-200">{approverDisplay.email}</span></p>
+                      <p><span className="text-slate-400">Role:</span> {approverDisplay.role}</p>
+                    </div>
+                    {isWaitingApproval ? (
+                      <div className="pt-2 border-t border-slate-700 text-amber-200 text-[11px] leading-relaxed">
+                        <p className="font-bold text-amber-300 mb-0.5">⚠️ Awaiting Action:</p>
+                        <p>{entry?.pending_approval?.message || `Approval mail was sent to ${approverDisplay.email}. Once ${approverDisplay.name} clicks 'Mark as Received' or 'Approve QC Batch' from the mail, this Gate Entry will unlock Step 3: Purchase Booking.`}</p>
+                      </div>
+                    ) : isAlreadyApproved ? (
+                      <div className="pt-2 border-t border-slate-700 text-emerald-300 text-[11px] leading-relaxed">
+                        <p className="font-bold text-emerald-300 mb-0.5">✅ Confirmed:</p>
+                        <p>Receipt has been approved by {approverDisplay.name}. Purchase booking is unlocked.</p>
+                      </div>
+                    ) : (
+                      <p className="text-slate-400 text-[11px] pt-1 border-t border-slate-700">
+                        Once GRN or QC is completed, an automated mail will be sent to this owner for receipt confirmation.
+                      </p>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
+            </div>
+            {approverDisplay.email && (
+              <span className="text-[11px] text-gray-500 font-mono flex items-center gap-1">
+                <Mail className="w-3 h-3 text-gray-400" />
+                {approverDisplay.email}
+              </span>
+            )}
+          </div>
         </div>
       </div>
       <hr className="dark:border-gray-700" />
@@ -2562,6 +2688,38 @@ export default function GateEntryBifurcation({ entry }) {
             <>
               {/* --- SMART WORKFLOW SECTION --- */}
               <div className="flex flex-col gap-6">
+                {/* 0. WAITING FOR RECEIPT APPROVAL BANNER */}
+                {isWaitingApproval && (
+                  <div className="bg-amber-50 dark:bg-amber-950/40 p-5 rounded-2xl border-2 border-amber-300 dark:border-amber-700 shadow-sm transition-all">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+                      <div className="flex items-center gap-2">
+                        <div className="h-3 w-3 rounded-full bg-amber-500 animate-pulse" />
+                        <h4 className="font-bold text-amber-950 dark:text-amber-100 uppercase tracking-tight text-sm">
+                          Waiting for Warehouse Receipt Approval
+                        </h4>
+                      </div>
+                      <Badge className="bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-900/60 dark:text-amber-200 w-fit text-[11px] font-bold">
+                        {entry?.status === "qc_receipient_pending" ? "QC Batches Pending Confirmation" : "GRN Receipt Pending Confirmation"}
+                      </Badge>
+                    </div>
+
+                    <div className="bg-white dark:bg-black/30 rounded-xl p-3.5 border border-amber-200 dark:border-amber-800 flex items-start gap-3">
+                      <div className="p-2.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 shrink-0">
+                        <Mail className="w-5 h-5" />
+                      </div>
+                      <div className="text-xs space-y-1.5 flex-1">
+                        <p className="text-gray-900 dark:text-gray-100 font-semibold">
+                          Approval Email Dispatched To: <span className="text-amber-700 dark:text-amber-400 font-bold">{approverDisplay.name}</span>{" "}
+                          <span className="font-mono text-gray-500">({approverDisplay.email})</span>
+                        </p>
+                        <p className="text-gray-600 dark:text-gray-400 leading-relaxed">
+                          {entry?.pending_approval?.message || `Awaiting approval click on 'Mark as Received' or 'Approve QC Batch' from ${approverDisplay.name}. Once confirmed via the mail link, Step 3 (Purchase Booking) will unlock automatically.`}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
                 {shouldShowPBUpload && (
                   <div className="space-y-6">
