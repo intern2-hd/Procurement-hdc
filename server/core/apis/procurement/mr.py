@@ -86,47 +86,9 @@ from sqlalchemy.sql import text
 
 from .schemas import mr_schema, mrs_schema, mr_light_schema
 
+
 mr_resources = Blueprint("mr_resources", __name__)
 
-try:
-    with app.app_context():
-        with db.engine.connect() as _conn:
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS apply_quality_return_terms BOOLEAN DEFAULT FALSE;"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_cost_bearer VARCHAR(20);"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_vendor_percentage NUMERIC(5,2);"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_company_percentage NUMERIC(5,2);"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_mode_of_transport VARCHAR(100);"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS vendor_coordinator INTEGER;"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS vendor_coordinator_review_date TIMESTAMP;"))
-            _conn.execute(text("ALTER TABLE mr ADD COLUMN IF NOT EXISTS vendor_coordinator_review_by INTEGER;"))
-            _conn.execute(text("""
-                CREATE TABLE IF NOT EXISTS mr_delivery_timeline (
-                    id SERIAL PRIMARY KEY,
-                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
-                    skuid INTEGER NOT NULL REFERENCES products(id),
-                    delivery_label VARCHAR(100),
-                    delivery_date DATE NOT NULL,
-                    quantity FLOAT NOT NULL,
-                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
-                );
-                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_mrid ON mr_delivery_timeline(mrid);
-                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_skuid ON mr_delivery_timeline(skuid);
-
-                CREATE TABLE IF NOT EXISTS mr_payment_timeline (
-                    id SERIAL PRIMARY KEY,
-                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
-                    payment_label VARCHAR(100),
-                    payment_date DATE NOT NULL,
-                    amount FLOAT NOT NULL,
-                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
-                );
-                CREATE INDEX IF NOT EXISTS ix_mr_payment_timeline_mrid ON mr_payment_timeline(mrid);
-            """))
-            _conn.commit()
-except Exception as _db_err:
-    logging.warning(f"Auto-migration notice for mr table: {_db_err}")
 
 
 def extract_supplier_name(text):
