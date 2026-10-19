@@ -16,6 +16,8 @@ class MRPaymentTimeline(db.Model):
     payment_label = db.Column(db.String(100), nullable=True)  # e.g., "Payment 1", "Advance", "Final"
     payment_date = db.Column(db.Date(), nullable=False)
     amount = db.Column(db.Float, nullable=False)
+    credit_days = db.Column(db.Integer, nullable=True)
+    linked_delivery_label = db.Column(db.String(100), nullable=True)
     created_at = db.Column(
         db.DateTime(), default=helpers.get_ist_now_datetime, nullable=False
     )

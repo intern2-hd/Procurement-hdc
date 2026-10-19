@@ -1142,31 +1142,46 @@ export default function VendorTermsPage() {
                 <div>
                   <span className="text-gray-500 block">Transport Cost Bearer</span>
                   <p className="text-sm font-semibold text-gray-900 mt-0.5">
-                    {data.logistic_details?.logistic_cost_bearer === "VENDOR" ||
-                    data.transport_cost_responsibility === "VENDOR"
-                      ? "Vendor (100%)"
-                      : data.logistic_details?.logistic_cost_bearer === "COMPANY" ||
-                        data.transport_cost_responsibility === "COMPANY"
-                      ? "Company (100%)"
-                      : "Split / Shared Cost"}
+                    {(() => {
+                      const bearer = (
+                        data.transport_cost_responsibility ||
+                        data.logistic_details?.logistic_cost_bearer ||
+                        ""
+                      ).toUpperCase();
+                      if (bearer === "COMPANY") return "Company (100%)";
+                      if (bearer === "SPLIT") return "Split / Shared Cost";
+                      return "Vendor (100%)";
+                    })()}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 mt-2">
-                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
-                    Vendor:{" "}
-                    {data.logistic_details?.logistic_vendor_percentage ??
+                  {(() => {
+                    const bearer = (
+                      data.transport_cost_responsibility ||
+                      data.logistic_details?.logistic_cost_bearer ||
+                      ""
+                    ).toUpperCase();
+                    const vendorPct =
                       data.vendor_transport_percentage ??
-                      (data.transport_cost_responsibility === "COMPANY" ? 0 : 100)}
-                    %
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
-                    Company:{" "}
-                    {data.logistic_details?.logistic_company_percentage ??
+                      data.logistic_details?.logistic_vendor_percentage ??
+                      (bearer === "COMPANY" ? 0 : 100);
+                    const companyPct =
                       data.company_transport_percentage ??
-                      (data.transport_cost_responsibility === "COMPANY" ? 100 : 0)}
-                    %
-                  </span>
+                      data.logistic_details?.logistic_company_percentage ??
+                      (bearer === "COMPANY" ? 100 : 0);
+
+                    return (
+                      <>
+                        <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                          Vendor: {vendorPct}%
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                          Company: {companyPct}%
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

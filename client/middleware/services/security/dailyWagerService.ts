@@ -18,6 +18,57 @@ export type WorkerAttendanceRecord = {
   date: string | null;
   clock_in: string | null;
   clock_out: string | null;
+  is_night_shift?: boolean;
+};
+
+export type BatchAttendanceEntry = {
+  date: string; // YYYY-MM-DD
+  clock_in_time: string; // HH:MM (24h)
+  clock_out_time: string; // HH:MM (24h)
+  is_night_shift?: boolean;
+};
+
+export type BatchAttendancePayload = {
+  worker_id?: number;
+  name?: string;
+  mobile_number?: string;
+  entries: BatchAttendanceEntry[];
+};
+
+export type MonthlyReportEntry = {
+  id: number;
+  worker_id: number;
+  worker_name: string;
+  mobile_number: string;
+  is_daily: boolean;
+  date: string;
+  day_of_week: string;
+  clock_in: string | null;
+  clock_out: string | null;
+  clock_in_time: string;
+  clock_out_time: string;
+  total_hours: number;
+  status: string;
+  is_night_shift?: boolean;
+  shift_type?: string;
+};
+
+export type MonthlyReportWorkerSummary = {
+  worker_id: number;
+  worker_name: string;
+  mobile_number: string;
+  is_daily: boolean;
+  total_days: number;
+  total_hours: number;
+  avg_hours_per_day: number;
+};
+
+export type MonthlyReportResponse = {
+  month: number;
+  year: number;
+  total_entries: number;
+  entries: MonthlyReportEntry[];
+  summary: MonthlyReportWorkerSummary[];
 };
 
 export type BatchAttendanceEntry = {
@@ -128,7 +179,7 @@ export class DailyWagerService {
     });
   }
 
-  public static editHistory(attendanceId: number, data: { date?: string; clock_in_time?: string; clock_out_time?: string; worker_name?: string; mobile_number?: string }): CancelablePromise<any> {
+  public static editHistory(attendanceId: number, data: { date?: string; clock_in_time?: string; clock_out_time?: string; worker_name?: string; mobile_number?: string; is_night_shift?: boolean }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
       url: `/security/daily-wager/history/${attendanceId}`,

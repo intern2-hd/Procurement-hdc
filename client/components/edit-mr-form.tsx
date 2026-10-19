@@ -1,6 +1,7 @@
 "use client";
 
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import {
@@ -40,7 +41,7 @@ import { AmountBifurcation } from "@/middleware/models/procurement/AmountBifurca
 import { ExtraChargesBifurcation } from "@/middleware/models/procurement/ExtraChargesBifurcation";
 import { InventoryInfo } from "./ui/inventory-info";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { POUploadDialog } from "./ui/po-upload";
 import { User } from "@/middleware/models/User";
 import { differenceInDays, format, isValid, parseISO } from "date-fns";
@@ -83,6 +84,7 @@ const mrFormSchema = z
   .object({
     details: z.string().min(1, "MR Details is required").max(500),
     vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+    vendor_coordinator: z.union([z.string(), z.number()]).optional(),
     po_due_date: z.union([z.date(), z.string()]),
     purchase_state: z.string().min(1, "Purchase State is required").max(100),
     payment_terms: z.string().min(1, "Payment Terms is required").max(200),
@@ -242,6 +244,7 @@ interface EditMRProps {
   userRole: any;
   userId?: number | string;
   allInventory: Array<Inventory>;
+  allUsers?: Array<User>;
 }
 
 type mrForm = z.infer<typeof mrFormSchema>;
@@ -337,6 +340,7 @@ export default function EditMRForm({
   userRole,
   userId,
   allInventory,
+  allUsers = [],
 }: EditMRProps) {
   // States
   const [isEditable, setIsEditable] = useState(initialIsEditable || false);
@@ -414,6 +418,7 @@ export default function EditMRForm({
   const defaultFormState: Partial<mrForm> = {
     details: mrData.details,
     vendor_code: String(mrData.vendor_code),
+    vendor_coordinator: mrData.vendor_coordinator ? String(mrData.vendor_coordinator) : "",
     po_due_date: new Date(mrData.po_due_date),
     purchase_state: mrData.purchase_state,
     payment_terms: mrData.payment_terms,
@@ -473,6 +478,8 @@ export default function EditMRForm({
       payment_label: item.payment_label,
       payment_date: item.payment_date,
       amount: item.amount,
+      credit_days: (item as any).credit_days,
+      linked_delivery_label: (item as any).linked_delivery_label,
     })),
     total_amount: mrData.total_amount,
     type: String(mrData.type),
@@ -596,6 +603,8 @@ export default function EditMRForm({
               ? pt.payment_date
               : formattedPoDueDate,
           amount: Number((Number(pt.amount) || 0).toFixed(2)),
+          credit_days: pt.credit_days !== undefined && pt.credit_days !== null ? Number(pt.credit_days) : undefined,
+          linked_delivery_label: pt.linked_delivery_label || undefined,
         })),
         details: values.details,
         purchase_state: values.purchase_state,
@@ -605,6 +614,7 @@ export default function EditMRForm({
         reason: values.reason,
         location: values.location,
         vendor_code: values.vendor_code,
+        vendor_coordinator: values.vendor_coordinator ? Number(values.vendor_coordinator) : undefined,
         apply_quality_return_terms: values.apply_quality_return_terms,
         quality_return_terms: values.quality_return_terms,
         logistic_details: values.logistic_details,
@@ -649,6 +659,56 @@ export default function EditMRForm({
         skuid: skuLookup[item.sku]?.id,
       }));
   }, [watchedSkuBifurcation, skuLookup]);
+
+  // Candidate SKUs from timeline API (loads Job Work manufactured SKUs e.g. SCN-0181, EBND-0643)
+  const [candidateSkusFromAPI, setCandidateSkusFromAPI] = useState<AvailableSkuInfo[]>([]);
+
+  useEffect(() => {
+    if (!mrData?.id) return;
+    MRService.getTimelineSkus(mrData.id)
+      .then((res) => {
+        if (res?.skus && Array.isArray(res.skus) && res.skus.length > 0) {
+          const mapped: AvailableSkuInfo[] = res.skus.map((s: any) => ({
+            sku: s.sku,
+            name: s.name || "",
+            totalQty: Number(s.qty) || 0,
+            skuid: s.skuid,
+            process_type: s.process_type,
+          }));
+          setCandidateSkusFromAPI(mapped);
+        }
+      })
+      .catch((err) => console.error("Error fetching timeline candidate skus in edit-mr-form:", err));
+  }, [mrData?.id]);
+
+  const effectiveAvailableSkus: AvailableSkuInfo[] = useMemo(() => {
+    if (candidateSkusFromAPI.length > 0) return candidateSkusFromAPI;
+    return availableSkus;
+  }, [candidateSkusFromAPI, availableSkus]);
+
+  // Extract delivery parts for linking to payment milestones
+  const watchedDeliveryTimeline = form.watch("delivery_timeline") || [];
+  const deliveryParts = useMemo(() => {
+    const partsMap = new Map<string, string>();
+    watchedDeliveryTimeline.forEach((item) => {
+      const defaultLabel = mrData?.id ? `${mrData.id}/Delivery 1` : "Delivery 1";
+      const label = item.delivery_label || defaultLabel;
+      if (!partsMap.has(label)) {
+        partsMap.set(label, item.delivery_date || "");
+      }
+    });
+    if (partsMap.size === 0 && mrData?.id) {
+      let defaultDueStr = format(new Date(), "yyyy-MM-dd");
+      if (mrData.po_due_date) {
+        try {
+          const parsed = typeof mrData.po_due_date === "string" ? parseISO(mrData.po_due_date) : mrData.po_due_date;
+          if (isValid(parsed)) defaultDueStr = format(parsed, "yyyy-MM-dd");
+        } catch {}
+      }
+      partsMap.set(`${mrData.id}/Delivery 1`, defaultDueStr);
+    }
+    return Array.from(partsMap.entries()).map(([label, date]) => ({ label, date }));
+  }, [watchedDeliveryTimeline, mrData?.id, mrData?.po_due_date]);
 
   // Inventory Lookup for fast access
   const inventoryLookup = useMemo(
@@ -1130,6 +1190,30 @@ export default function EditMRForm({
                       value={field.value}
                       onChange={field.onChange}
                       placeholder="Select Vendor Code in Tally"
+                      disabled={!isEditable}
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Vendor Coordinator */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="vendor_coordinator"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold text-rose-700">Vendor Coordinator</FormLabel>
+                    <Combobox
+                      options={(allUsers || []).map((user: any) => ({
+                        label: user.name && user.name !== "null" ? `${user.name} (${user.email})` : user.email,
+                        value: String(user.id),
+                      }))}
+                      value={field.value ? String(field.value) : ""}
+                      onChange={field.onChange}
+                      placeholder="Select Vendor Coordinator"
                       disabled={!isEditable}
                     />
                     <FormMessage />
@@ -1925,7 +2009,7 @@ export default function EditMRForm({
                 </div>
 
                 {/* Remarks */}
-                <div className="w-full">
+                <div className="w-full col-span-1 md:col-span-2 lg:col-span-4">
                   <FormField
                     control={form.control}
                     name={`sku_bifurcation.${index}.remarks`}
@@ -1933,9 +2017,11 @@ export default function EditMRForm({
                       <FormItem>
                         <FormLabel>Remarks</FormLabel>
                         <FormControl>
-                          <Input
-                            placeholder="Remarks"
+                          <Textarea
+                            placeholder="Remarks from PR / notes"
                             disabled={!isEditable}
+                            rows={3}
+                            className="min-h-[72px] resize-y text-xs font-normal"
                             {...field}
                             value={field.value ?? ""}
                           />
@@ -1947,7 +2033,7 @@ export default function EditMRForm({
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex gap-2">
+                <div className="flex gap-2 pb-1 lg:col-span-1">
                   <Button
                     type="button"
                     variant="outline"
@@ -2239,9 +2325,10 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
           <DeliveryTimelineSection
             timeline={form.watch("delivery_timeline") || []}
             onChange={handleDeliveryTimelineChange}
-            availableSkus={availableSkus}
+            availableSkus={effectiveAvailableSkus}
             isEditable={isEditable}
             defaultDate={form.watch("po_due_date")}
+            mrId={mrData.id}
           />
 
           {/* Payment Timeline Section */}
@@ -2253,6 +2340,7 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
             isEditable={isEditable}
             totalPOAmount={form.watch("total_amount")}
             defaultDate={form.watch("po_due_date")}
+            deliveryParts={deliveryParts}
           />
 
           {/* Logistic Details Section */}

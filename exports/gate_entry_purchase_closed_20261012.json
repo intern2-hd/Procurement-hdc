@@ -17,16 +17,23 @@
         "invoice_date": "2026-09-30",
         "invoice_amount_inr": 9815.0,
         "invoice_file_name": "GE-3066 DAYARAM PREMCHAND INV NO 1115.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP171/GE-3066_DAYARAM_PREMCHAND_INV_NO_1115_d7ea80.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=49/T3OyBn42zC4VkIIbD2kiADBBXNdB9fUnfkglN%2Bng%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP171/GE-3066_DAYARAM_PREMCHAND_INV_NO_1115_d7ea80.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=49/T3OyBn42zC4VkIIbD2kiADBBXNdB9fUnfkglN%2Bng%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP171/GE-3066_DAYARAM_PREMCHAND_INV_NO_1115_d7ea80.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=5x6XjG/UFXWOrUFoAvrdxbQBbuP7qxKkzfZZgUBiCgg%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP171/GE-3066_DAYARAM_PREMCHAND_INV_NO_1115_d7ea80.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=5x6XjG/UFXWOrUFoAvrdxbQBbuP7qxKkzfZZgUBiCgg%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/008",
-          "grn_date": "2026-10-01"
+          "grn_date": "2026-10-01",
+          "grn_header_total_amt_inr": 10305.75
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP171",
           "po_date": "2026-09-28",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 10305.75
         },
         "skus": [
           {
@@ -38,14 +45,22 @@
               "po_line_no": 4944,
               "po_qty": 50.0,
               "po_rate_inr": 65.0,
-              "po_line_amount_inr": 3250.0
+              "po_line_taxable_amt_inr": 3250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 162.5,
+              "po_line_total_amt_inr": 3412.5
             },
-            "received": {
-              "received_qty": 50.0,
+            "grn_line": {
+              "grn_received_qty": 50.0,
+              "grn_rate_inr": 65.0,
+              "grn_line_taxable_amt_inr": 3250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 162.5,
+              "grn_line_total_amt_inr": 3412.5
+            },
+            "invoice_line": {
               "invoice_qty": 50.0,
-              "invoice_rate_inr": 65.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 3250.0
+              "invoice_rate_inr": 65.0
             },
             "qc_batches": [
               {
@@ -71,14 +86,22 @@
               "po_line_no": 4945,
               "po_qty": 51.0,
               "po_rate_inr": 65.0,
-              "po_line_amount_inr": 3315.0
+              "po_line_taxable_amt_inr": 3315.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 165.75,
+              "po_line_total_amt_inr": 3480.75
             },
-            "received": {
-              "received_qty": 51.0,
+            "grn_line": {
+              "grn_received_qty": 51.0,
+              "grn_rate_inr": 65.0,
+              "grn_line_taxable_amt_inr": 3315.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 165.75,
+              "grn_line_total_amt_inr": 3480.75
+            },
+            "invoice_line": {
               "invoice_qty": 51.0,
-              "invoice_rate_inr": 65.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 3315.0
+              "invoice_rate_inr": 65.0
             },
             "qc_batches": [
               {
@@ -104,14 +127,22 @@
               "po_line_no": 4946,
               "po_qty": 50.0,
               "po_rate_inr": 65.0,
-              "po_line_amount_inr": 3250.0
+              "po_line_taxable_amt_inr": 3250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 162.5,
+              "po_line_total_amt_inr": 3412.5
             },
-            "received": {
-              "received_qty": 50.0,
+            "grn_line": {
+              "grn_received_qty": 50.0,
+              "grn_rate_inr": 65.0,
+              "grn_line_taxable_amt_inr": 3250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 162.5,
+              "grn_line_total_amt_inr": 3412.5
+            },
+            "invoice_line": {
               "invoice_qty": 50.0,
-              "invoice_rate_inr": 65.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 3250.0
+              "invoice_rate_inr": 65.0
             },
             "qc_batches": [
               {
@@ -150,35 +181,50 @@
         "invoice_date": "2026-10-05",
         "invoice_amount_inr": 137250.0,
         "invoice_file_name": "GE-3212 ARIHANT VACCUM FORMING PVT LTD INV NO 0421.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP018/GE-3212_ARIHANT_VACCUM_FORMING_PVT_LTD_INV_NO_0421_0c59c6.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=7E/jKpNm95DXs6qFPUxwzlmFbvfUwXo6iBtq18YRq9M%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP018/GE-3212_ARIHANT_VACCUM_FORMING_PVT_LTD_INV_NO_0421_0c59c6.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=7E/jKpNm95DXs6qFPUxwzlmFbvfUwXo6iBtq18YRq9M%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP018/GE-3212_ARIHANT_VACCUM_FORMING_PVT_LTD_INV_NO_0421_0c59c6.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=stYcOGB8uuajcQR6n8Yg4hd5vCiiQ4SriZfr0OPYXIk%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP018/GE-3212_ARIHANT_VACCUM_FORMING_PVT_LTD_INV_NO_0421_0c59c6.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=stYcOGB8uuajcQR6n8Yg4hd5vCiiQ4SriZfr0OPYXIk%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/046",
-          "grn_date": "2026-10-06"
+          "grn_date": "2026-10-06",
+          "grn_header_total_amt_inr": 161955.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP018",
           "po_date": "2026-09-02",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "25% ADVANCE",
+          "po_header_total_amt_inr": 323910.0
         },
         "skus": [
           {
-            "sku_code": null,
-            "sku_name": null,
-            "uom": "unit",
+            "sku_code": "PHDC-0121",
+            "sku_name": "PHDC0121",
+            "uom": "PCS",
             "hsn_code": null,
             "po_line": {
-              "po_line_no": 1,
-              "po_qty": null,
-              "po_rate_inr": null,
-              "po_line_amount_inr": 0.0
+              "po_line_no": 4428,
+              "po_qty": 5000.0,
+              "po_rate_inr": 54.9,
+              "po_line_taxable_amt_inr": 274500.0,
+              "po_tax_pct": 18.0,
+              "po_line_tax_amt_inr": 49410.0,
+              "po_line_total_amt_inr": 323910.0
             },
-            "received": {
-              "received_qty": 2500.0,
+            "grn_line": {
+              "grn_received_qty": 2500.0,
+              "grn_rate_inr": 54.9,
+              "grn_line_taxable_amt_inr": 137250.0,
+              "grn_tax_pct": 18.0,
+              "grn_tax_amt_inr": 24705.0,
+              "grn_line_total_amt_inr": 161955.0
+            },
+            "invoice_line": {
               "invoice_qty": 2500.0,
-              "invoice_rate_inr": 54.9,
-              "gst_pct": 0.0,
-              "line_total_inr": 137250.0
+              "invoice_rate_inr": 54.9
             },
             "qc_batches": [
               {
@@ -217,16 +263,23 @@
         "invoice_date": "2026-10-08",
         "invoice_amount_inr": 1680.0,
         "invoice_file_name": "GE-3204 GUNIYA MALI INV NO 2600004.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3204_GUNIYA_MALI_INV_NO_2600004_85236b.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=MBQOXbGOAfQgtJB3xTkirBK82okcdjVZlMYfmhPZJEA%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3204_GUNIYA_MALI_INV_NO_2600004_85236b.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=MBQOXbGOAfQgtJB3xTkirBK82okcdjVZlMYfmhPZJEA%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3204_GUNIYA_MALI_INV_NO_2600004_85236b.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=2MPbvbN8OJj90Gi/g2ot5uGejQWprOR12MqkFOTP86Y%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3204_GUNIYA_MALI_INV_NO_2600004_85236b.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=2MPbvbN8OJj90Gi/g2ot5uGejQWprOR12MqkFOTP86Y%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/063",
-          "grn_date": "2026-10-08"
+          "grn_date": "2026-10-08",
+          "grn_header_total_amt_inr": 1680.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/OCT037",
           "po_date": "2026-10-07",
-          "po_status": "different"
+          "po_status": "different",
+          "po_payment_terms": "15 DAYS",
+          "po_header_total_amt_inr": 6240.0
         },
         "skus": [
           {
@@ -238,14 +291,22 @@
               "po_line_no": 5072,
               "po_qty": 1040.0,
               "po_rate_inr": 6.0,
-              "po_line_amount_inr": 6240.0
+              "po_line_taxable_amt_inr": 6240.0,
+              "po_tax_pct": 0.0,
+              "po_line_tax_amt_inr": 0.0,
+              "po_line_total_amt_inr": 6240.0
             },
-            "received": {
-              "received_qty": 280.0,
+            "grn_line": {
+              "grn_received_qty": 280.0,
+              "grn_rate_inr": 6.0,
+              "grn_line_taxable_amt_inr": 1680.0,
+              "grn_tax_pct": 0.0,
+              "grn_tax_amt_inr": 0.0,
+              "grn_line_total_amt_inr": 1680.0
+            },
+            "invoice_line": {
               "invoice_qty": 280.0,
-              "invoice_rate_inr": 6.0,
-              "gst_pct": 0.0,
-              "line_total_inr": 1680.0
+              "invoice_rate_inr": 6.0
             },
             "qc_batches": [
               {
@@ -284,16 +345,23 @@
         "invoice_date": "2026-10-08",
         "invoice_amount_inr": 4560.0,
         "invoice_file_name": "GE-3203 GUNIYA MALI INV NO 2600005.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3203_GUNIYA_MALI_INV_NO_2600005_fa845d.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=0VyqTj%2BU9xjS3VwlIgyIWfOSTVT4lDj2Bjdsw4CJJnM%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3203_GUNIYA_MALI_INV_NO_2600005_fa845d.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=0VyqTj%2BU9xjS3VwlIgyIWfOSTVT4lDj2Bjdsw4CJJnM%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3203_GUNIYA_MALI_INV_NO_2600005_fa845d.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=N62qmkXw5dcAYsf5bbfIOlNUHcT7drrUz3EOXhU7U6o%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT037/GE-3203_GUNIYA_MALI_INV_NO_2600005_fa845d.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=N62qmkXw5dcAYsf5bbfIOlNUHcT7drrUz3EOXhU7U6o%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/062",
-          "grn_date": "2026-10-08"
+          "grn_date": "2026-10-08",
+          "grn_header_total_amt_inr": 4560.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/OCT037",
           "po_date": "2026-10-07",
-          "po_status": "different"
+          "po_status": "different",
+          "po_payment_terms": "15 DAYS",
+          "po_header_total_amt_inr": 6240.0
         },
         "skus": [
           {
@@ -305,14 +373,22 @@
               "po_line_no": 5072,
               "po_qty": 1040.0,
               "po_rate_inr": 6.0,
-              "po_line_amount_inr": 6240.0
+              "po_line_taxable_amt_inr": 6240.0,
+              "po_tax_pct": 0.0,
+              "po_line_tax_amt_inr": 0.0,
+              "po_line_total_amt_inr": 6240.0
             },
-            "received": {
-              "received_qty": 760.0,
+            "grn_line": {
+              "grn_received_qty": 760.0,
+              "grn_rate_inr": 6.0,
+              "grn_line_taxable_amt_inr": 4560.0,
+              "grn_tax_pct": 0.0,
+              "grn_tax_amt_inr": 0.0,
+              "grn_line_total_amt_inr": 4560.0
+            },
+            "invoice_line": {
               "invoice_qty": 760.0,
-              "invoice_rate_inr": 6.0,
-              "gst_pct": 0.0,
-              "line_total_inr": 4560.0
+              "invoice_rate_inr": 6.0
             },
             "qc_batches": [
               {
@@ -351,16 +427,23 @@
         "invoice_date": "2026-10-05",
         "invoice_amount_inr": 4000.0,
         "invoice_file_name": "GE-3211 EUPHORIA PACKAGING PVT LTD INV NO 16137.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP174/GE-3211_EUPHORIA_PACKAGING_PVT_LTD_INV_NO_16137_9480dd.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=dVj%2Bo5TM/Eko3ziw6aEbDRUpxS/nGYU6/amzxc3kV2Y%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP174/GE-3211_EUPHORIA_PACKAGING_PVT_LTD_INV_NO_16137_9480dd.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=dVj%2Bo5TM/Eko3ziw6aEbDRUpxS/nGYU6/amzxc3kV2Y%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP174/GE-3211_EUPHORIA_PACKAGING_PVT_LTD_INV_NO_16137_9480dd.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=wVCs1vmMlRQx1wOAiym4ouu7Qh6yLcTCqYQFGRU0TQ8%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP174/GE-3211_EUPHORIA_PACKAGING_PVT_LTD_INV_NO_16137_9480dd.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=wVCs1vmMlRQx1wOAiym4ouu7Qh6yLcTCqYQFGRU0TQ8%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/031",
-          "grn_date": "2026-10-05"
+          "grn_date": "2026-10-05",
+          "grn_header_total_amt_inr": 4720.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP174",
           "po_date": "2026-09-29",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 12791.2
         },
         "skus": [
           {
@@ -372,14 +455,22 @@
               "po_line_no": 4950,
               "po_qty": 2000.0,
               "po_rate_inr": 2.0,
-              "po_line_amount_inr": 4000.0
+              "po_line_taxable_amt_inr": 4000.0,
+              "po_tax_pct": 18.0,
+              "po_line_tax_amt_inr": 720.0,
+              "po_line_total_amt_inr": 4720.0
             },
-            "received": {
-              "received_qty": 2000.0,
+            "grn_line": {
+              "grn_received_qty": 2000.0,
+              "grn_rate_inr": 2.0,
+              "grn_line_taxable_amt_inr": 4000.0,
+              "grn_tax_pct": 18.0,
+              "grn_tax_amt_inr": 720.0,
+              "grn_line_total_amt_inr": 4720.0
+            },
+            "invoice_line": {
               "invoice_qty": 2000.0,
-              "invoice_rate_inr": 2.0,
-              "gst_pct": 18.0,
-              "line_total_inr": 4000.0
+              "invoice_rate_inr": 2.0
             },
             "qc_batches": [
               {
@@ -418,16 +509,23 @@
         "invoice_date": "2026-10-05",
         "invoice_amount_inr": 22800.0,
         "invoice_file_name": "GE-3209 A V BROTHER INV NO A103.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP082/GE-3209_A_V_BROTHER_INV_NO_A103_ef332b.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=4geALa0lj5mzv1bQym/Mfzga8lg2oTkc51nWc2yZaRs%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP082/GE-3209_A_V_BROTHER_INV_NO_A103_ef332b.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=4geALa0lj5mzv1bQym/Mfzga8lg2oTkc51nWc2yZaRs%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP082/GE-3209_A_V_BROTHER_INV_NO_A103_ef332b.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=MIJahsroii9K58340SK/0uqbrTXLJcqqYhS/6lxnDwQ%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP082/GE-3209_A_V_BROTHER_INV_NO_A103_ef332b.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=MIJahsroii9K58340SK/0uqbrTXLJcqqYhS/6lxnDwQ%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/050",
-          "grn_date": "2026-10-07"
+          "grn_date": "2026-10-07",
+          "grn_header_total_amt_inr": 26904.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP082",
           "po_date": "2026-09-17",
-          "po_status": "different"
+          "po_status": "different",
+          "po_payment_terms": "AFTER DELIVERY",
+          "po_header_total_amt_inr": 89680.0
         },
         "skus": [
           {
@@ -439,14 +537,22 @@
               "po_line_no": 4626,
               "po_qty": 2000.0,
               "po_rate_inr": 38.0,
-              "po_line_amount_inr": 76000.0
+              "po_line_taxable_amt_inr": 76000.0,
+              "po_tax_pct": 18.0,
+              "po_line_tax_amt_inr": 13680.0,
+              "po_line_total_amt_inr": 89680.0
             },
-            "received": {
-              "received_qty": 600.0,
+            "grn_line": {
+              "grn_received_qty": 600.0,
+              "grn_rate_inr": 38.0,
+              "grn_line_taxable_amt_inr": 22800.0,
+              "grn_tax_pct": 18.0,
+              "grn_tax_amt_inr": 4104.0,
+              "grn_line_total_amt_inr": 26904.0
+            },
+            "invoice_line": {
               "invoice_qty": 600.0,
-              "invoice_rate_inr": 38.0,
-              "gst_pct": 18.0,
-              "line_total_inr": 22800.0
+              "invoice_rate_inr": 38.0
             },
             "qc_batches": [
               {
@@ -485,16 +591,23 @@
         "invoice_date": "2026-10-04",
         "invoice_amount_inr": 150000.0,
         "invoice_file_name": "WhatsApp Image 2026-10-04 at 11.47.25 AM.jpg",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP083/WhatsApp_Image_2026-10-04_at_11.47.25_AM.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=81JSulpdAwdZp2xfVStQ4aTQaBgW2FakVzdS25hI5R8%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP083/WhatsApp_Image_2026-10-04_at_11.47.25_AM.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=81JSulpdAwdZp2xfVStQ4aTQaBgW2FakVzdS25hI5R8%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP083/WhatsApp_Image_2026-10-04_at_11.47.25_AM.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=lz/GsMdp0xLJcGFfzzSXUuU/rRpxELsxvnDIES6nLSs%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP083/WhatsApp_Image_2026-10-04_at_11.47.25_AM.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=lz/GsMdp0xLJcGFfzzSXUuU/rRpxELsxvnDIES6nLSs%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/025",
-          "grn_date": "2026-10-04"
+          "grn_date": "2026-10-04",
+          "grn_header_total_amt_inr": 177000.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP083",
           "po_date": "2026-09-17",
-          "po_status": "different"
+          "po_status": "different",
+          "po_payment_terms": "ADVANCE",
+          "po_header_total_amt_inr": 442500.0
         },
         "skus": [
           {
@@ -506,14 +619,22 @@
               "po_line_no": 4627,
               "po_qty": 5000.0,
               "po_rate_inr": 75.0,
-              "po_line_amount_inr": 375000.0
+              "po_line_taxable_amt_inr": 375000.0,
+              "po_tax_pct": 18.0,
+              "po_line_tax_amt_inr": 67500.0,
+              "po_line_total_amt_inr": 442500.0
             },
-            "received": {
-              "received_qty": 2000.0,
+            "grn_line": {
+              "grn_received_qty": 2000.0,
+              "grn_rate_inr": 75.0,
+              "grn_line_taxable_amt_inr": 150000.0,
+              "grn_tax_pct": 18.0,
+              "grn_tax_amt_inr": 27000.0,
+              "grn_line_total_amt_inr": 177000.0
+            },
+            "invoice_line": {
               "invoice_qty": 2000.0,
-              "invoice_rate_inr": 75.0,
-              "gst_pct": 18.0,
-              "line_total_inr": 150000.0
+              "invoice_rate_inr": 75.0
             },
             "qc_batches": [
               {
@@ -552,16 +673,23 @@
         "invoice_date": "2026-10-05",
         "invoice_amount_inr": 5500.0,
         "invoice_file_name": "GE-3187 BRAND VISION INV NO 0112.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT023/GE-3187_BRAND_VISION_INV_NO_0112_ad1406.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=Psogxs9tr0EgVXHbPaVv1JjSwbqsJ7Id/ahlznFDyi4%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT023/GE-3187_BRAND_VISION_INV_NO_0112_ad1406.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=Psogxs9tr0EgVXHbPaVv1JjSwbqsJ7Id/ahlznFDyi4%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT023/GE-3187_BRAND_VISION_INV_NO_0112_ad1406.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=kf3CZmf1jQtda8d4eINwATE3kVET06ZQoCcNT/hpwhk%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT023/GE-3187_BRAND_VISION_INV_NO_0112_ad1406.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=kf3CZmf1jQtda8d4eINwATE3kVET06ZQoCcNT/hpwhk%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/040",
-          "grn_date": "2026-10-05"
+          "grn_date": "2026-10-05",
+          "grn_header_total_amt_inr": 6490.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/OCT023",
           "po_date": "2026-10-04",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "10 Days Payment ",
+          "po_header_total_amt_inr": 6490.0
         },
         "skus": [
           {
@@ -573,14 +701,22 @@
               "po_line_no": 5002,
               "po_qty": 10000.0,
               "po_rate_inr": 0.55,
-              "po_line_amount_inr": 5500.0
+              "po_line_taxable_amt_inr": 5500.0,
+              "po_tax_pct": 18.0,
+              "po_line_tax_amt_inr": 990.0,
+              "po_line_total_amt_inr": 6490.0
             },
-            "received": {
-              "received_qty": 10000.0,
+            "grn_line": {
+              "grn_received_qty": 10000.0,
+              "grn_rate_inr": 0.55,
+              "grn_line_taxable_amt_inr": 5500.0,
+              "grn_tax_pct": 18.0,
+              "grn_tax_amt_inr": 990.0,
+              "grn_line_total_amt_inr": 6490.0
+            },
+            "invoice_line": {
               "invoice_qty": 10000.0,
-              "invoice_rate_inr": 0.55,
-              "gst_pct": 18.0,
-              "line_total_inr": 5500.0
+              "invoice_rate_inr": 0.55
             },
             "qc_batches": [
               {
@@ -619,16 +755,23 @@
         "invoice_date": "2026-10-05",
         "invoice_amount_inr": 27500.0,
         "invoice_file_name": "GE-3183 BRAND VISION INV NO 0111.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3183_BRAND_VISION_INV_NO_0111_7baeb8.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=W97i3ShHQwz25Oa6YM2rsQaKJBj2qDaZi29xpTSxT70%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3183_BRAND_VISION_INV_NO_0111_7baeb8.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=W97i3ShHQwz25Oa6YM2rsQaKJBj2qDaZi29xpTSxT70%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3183_BRAND_VISION_INV_NO_0111_7baeb8.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=7dufwoT1IeD6FuHpmRdF633Mv8A2WAPsIUAuuY59gP4%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3183_BRAND_VISION_INV_NO_0111_7baeb8.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=7dufwoT1IeD6FuHpmRdF633Mv8A2WAPsIUAuuY59gP4%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/037",
-          "grn_date": "2026-10-05"
+          "grn_date": "2026-10-05",
+          "grn_header_total_amt_inr": 28875.0
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/OCT002",
           "po_date": "2026-10-01",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 32917.5
         },
         "skus": [
           {
@@ -640,14 +783,22 @@
               "po_line_no": 4977,
               "po_qty": 57000.0,
               "po_rate_inr": 0.55,
-              "po_line_amount_inr": 31350.0
+              "po_line_taxable_amt_inr": 31350.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 1567.5,
+              "po_line_total_amt_inr": 32917.5
             },
-            "received": {
-              "received_qty": 50000.0,
+            "grn_line": {
+              "grn_received_qty": 50000.0,
+              "grn_rate_inr": 0.55,
+              "grn_line_taxable_amt_inr": 27500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 1375.0,
+              "grn_line_total_amt_inr": 28875.0
+            },
+            "invoice_line": {
               "invoice_qty": 50000.0,
-              "invoice_rate_inr": 0.55,
-              "gst_pct": 5.0,
-              "line_total_inr": 27500.0
+              "invoice_rate_inr": 0.55
             },
             "qc_batches": [
               {
@@ -686,16 +837,23 @@
         "invoice_date": "2026-09-30",
         "invoice_amount_inr": 5850.0,
         "invoice_file_name": "GE-3093 KELVANI BROTHER INV NO 1219.pdf",
-        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP170/GE-3093_KELVANI_BROTHER_INV_NO_1219_4c15d5.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=BidCuPa62kUPogeDV06jp8RCVqZQGkeBhibBN0IWJp4%3D",
-        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP170/GE-3093_KELVANI_BROTHER_INV_NO_1219_4c15d5.pdf?se=2027-01-10T11%3A21%3A18Z&sp=r&sv=2023-11-03&sr=b&sig=BidCuPa62kUPogeDV06jp8RCVqZQGkeBhibBN0IWJp4%3D&download=1",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP170/GE-3093_KELVANI_BROTHER_INV_NO_1219_4c15d5.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=z3S%2B4v7znYrw7iRN2Fyy2mQMJgWH%2B6552xM00MUYdOk%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP170/GE-3093_KELVANI_BROTHER_INV_NO_1219_4c15d5.pdf?se=2027-01-13T13%3A10%3A09Z&sp=r&sv=2023-11-03&sr=b&sig=z3S%2B4v7znYrw7iRN2Fyy2mQMJgWH%2B6552xM00MUYdOk%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
         "grn": {
           "grn_no": "GRN/26-27/SEP/129",
-          "grn_date": "2026-09-30"
+          "grn_date": "2026-09-30",
+          "grn_header_total_amt_inr": 6142.5
         },
         "purchase_order": {
           "po_no": "PO/G/26-27/SEP170",
           "po_date": "2026-09-28",
-          "po_status": "same"
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 6142.5
         },
         "skus": [
           {
@@ -707,14 +865,22 @@
               "po_line_no": 4940,
               "po_qty": 350.0,
               "po_rate_inr": 5.0,
-              "po_line_amount_inr": 1750.0
+              "po_line_taxable_amt_inr": 1750.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 87.5,
+              "po_line_total_amt_inr": 1837.5
             },
-            "received": {
-              "received_qty": 350.0,
+            "grn_line": {
+              "grn_received_qty": 350.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 1750.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 87.5,
+              "grn_line_total_amt_inr": 1837.5
+            },
+            "invoice_line": {
               "invoice_qty": 350.0,
-              "invoice_rate_inr": 5.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 1750.0
+              "invoice_rate_inr": 5.0
             },
             "qc_batches": [
               {
@@ -740,14 +906,22 @@
               "po_line_no": 4942,
               "po_qty": 300.0,
               "po_rate_inr": 5.0,
-              "po_line_amount_inr": 1500.0
+              "po_line_taxable_amt_inr": 1500.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 75.0,
+              "po_line_total_amt_inr": 1575.0
             },
-            "received": {
-              "received_qty": 300.0,
+            "grn_line": {
+              "grn_received_qty": 300.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 1500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 75.0,
+              "grn_line_total_amt_inr": 1575.0
+            },
+            "invoice_line": {
               "invoice_qty": 300.0,
-              "invoice_rate_inr": 5.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 1500.0
+              "invoice_rate_inr": 5.0
             },
             "qc_batches": [
               {
@@ -773,14 +947,22 @@
               "po_line_no": 4941,
               "po_qty": 300.0,
               "po_rate_inr": 2.0,
-              "po_line_amount_inr": 600.0
+              "po_line_taxable_amt_inr": 600.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 30.0,
+              "po_line_total_amt_inr": 630.0
             },
-            "received": {
-              "received_qty": 300.0,
+            "grn_line": {
+              "grn_received_qty": 300.0,
+              "grn_rate_inr": 2.0,
+              "grn_line_taxable_amt_inr": 600.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 30.0,
+              "grn_line_total_amt_inr": 630.0
+            },
+            "invoice_line": {
               "invoice_qty": 300.0,
-              "invoice_rate_inr": 2.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 600.0
+              "invoice_rate_inr": 2.0
             },
             "qc_batches": [
               {
@@ -806,14 +988,22 @@
               "po_line_no": 4943,
               "po_qty": 400.0,
               "po_rate_inr": 5.0,
-              "po_line_amount_inr": 2000.0
+              "po_line_taxable_amt_inr": 2000.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 100.0,
+              "po_line_total_amt_inr": 2100.0
             },
-            "received": {
-              "received_qty": 400.0,
+            "grn_line": {
+              "grn_received_qty": 400.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 2000.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 100.0,
+              "grn_line_total_amt_inr": 2100.0
+            },
+            "invoice_line": {
               "invoice_qty": 400.0,
-              "invoice_rate_inr": 5.0,
-              "gst_pct": 5.0,
-              "line_total_inr": 2000.0
+              "invoice_rate_inr": 5.0
             },
             "qc_batches": [
               {

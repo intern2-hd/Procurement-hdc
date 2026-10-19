@@ -1431,6 +1431,14 @@ export default function AddPRForm({
                                       label: "Scrap Material",
                                       value: "Scrap Material",
                                     },
+                                    {
+                                      label: "Asset / Machinery",
+                                      value: "Asset / Machinery",
+                                    },
+                                    {
+                                      label: "Assets / Machinery",
+                                      value: "Asset / Machinery",
+                                    },
 
                                   ]}
                                   value={String(field.value)}

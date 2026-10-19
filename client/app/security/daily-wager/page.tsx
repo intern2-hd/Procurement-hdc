@@ -44,8 +44,10 @@ import {
   CheckCircle2,
   Search,
   ArrowUpDown,
+  Moon,
+  Sun,
 } from "lucide-react";
-import { format, differenceInMinutes } from "date-fns";
+import { format, differenceInMinutes, isValid } from "date-fns";
 import useSearchStore from "@/stores/searchStore";
 import * as XLSX from "xlsx";
 
@@ -80,18 +82,32 @@ const addOneDay = (dateStr: string) => {
   }
 };
 
-const calculateRowGross = (inTime: string, outTime: string) => {
-  if (!inTime || !outTime) return "--";
+interface RowGrossResult {
+  text: string;
+  isNight: boolean;
+  hours: number;
+}
+
+const calculateRowGross = (inTime: string, outTime: string, forcedNight?: boolean): RowGrossResult => {
+  if (!inTime || !outTime) return { text: "--", isNight: false, hours: 0 };
   try {
     const [h1, m1] = inTime.split(":").map(Number);
     const [h2, m2] = outTime.split(":").map(Number);
-    const diff = h2 * 60 + m2 - (h1 * 60 + m1);
-    if (diff <= 0) return "--";
+    let diff = h2 * 60 + m2 - (h1 * 60 + m1);
+    const isNight = diff < 0 || Boolean(forcedNight);
+    if (diff < 0) {
+      diff += 24 * 60;
+    }
+    if (diff <= 0) return { text: "--", isNight: false, hours: 0 };
     const hrs = Math.floor(diff / 60);
     const mins = diff % 60;
-    return `${hrs}h ${mins}m`;
+    return {
+      text: `${hrs}h ${mins}m`,
+      isNight,
+      hours: Number((diff / 60).toFixed(2)),
+    };
   } catch {
-    return "--";
+    return { text: "--", isNight: false, hours: 0 };
   }
 };
 
@@ -172,6 +188,25 @@ export default function DailyWagerPage() {
   const [editHistoryClockOut, setEditHistoryClockOut] = useState("");
   const [editHistoryWorkerName, setEditHistoryWorkerName] = useState("");
   const [editHistoryWorkerPhone, setEditHistoryWorkerPhone] = useState("");
+  const [editHistoryIsNightShift, setEditHistoryIsNightShift] = useState(false);
+
+  // Backfill / Book Record Dialog state
+  const [isBackfillOpen, setIsBackfillOpen] = useState(false);
+  const [backfillWorkerId, setBackfillWorkerId] = useState<string>("");
+  const [backfillWorkerName, setBackfillWorkerName] = useState<string>("");
+  const [backfillWorkerPhone, setBackfillWorkerPhone] = useState<string>("");
+  const [backfillEntries, setBackfillEntries] = useState<
+    Array<{ id: string; date: string; clock_in_time: string; clock_out_time: string; is_night_shift?: boolean }>
+  >([]);
+
+  // Export Dialog state
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const currentMonthNum = String(new Date().getMonth() + 1);
+  const currentYearNum = String(new Date().getFullYear());
+  const [exportMonth, setExportMonth] = useState<string>(currentMonthNum);
+  const [exportYear, setExportYear] = useState<string>(currentYearNum);
+  const [exportWorkerId, setExportWorkerId] = useState<string>("all");
+  const [exportLoading, setExportLoading] = useState(false);
 
   // Backfill / Book Record Dialog state
   const [isBackfillOpen, setIsBackfillOpen] = useState(false);
@@ -423,18 +458,45 @@ export default function DailyWagerPage() {
   const openHistoryEditPopup = (entry: WorkerAttendanceRecord) => {
     setEditingHistoryId(entry.id);
 
-    // Date
+    // Date (YYYY-MM-DD)
     let dateVal = "";
     if (entry.date) {
-      dateVal = entry.date;
+      dateVal = entry.date.split("T")[0];
     } else if (entry.clock_in) {
       dateVal = entry.clock_in.substring(0, 10);
     }
     setEditHistoryDate(dateVal);
 
-    // Extract time-only (HH:MM) from datetime strings
-    setEditHistoryClockIn(entry.clock_in ? entry.clock_in.substring(11, 16) : "");
-    setEditHistoryClockOut(entry.clock_out ? entry.clock_out.substring(11, 16) : "");
+    // Extract time-only (HH:MM) from datetime or time strings
+    const extractHHMM = (val: string | null | undefined) => {
+      if (!val) return "";
+      const str = String(val).trim();
+      if (/^\d{1,2}:\d{2}/.test(str) && !str.includes("T") && !str.includes("-")) {
+        return str.substring(0, 5);
+      }
+      if (str.includes("T")) {
+        return str.split("T")[1]?.substring(0, 5) || "";
+      }
+      if (str.includes(" ")) {
+        return str.split(" ")[1]?.substring(0, 5) || "";
+      }
+      return "";
+    };
+
+    const inHHMM = extractHHMM(entry.clock_in);
+    const outHHMM = extractHHMM(entry.clock_out);
+    setEditHistoryClockIn(inHHMM);
+    setEditHistoryClockOut(outHHMM);
+
+    let isNight = Boolean(entry.is_night_shift);
+    if (!isNight && inHHMM && outHHMM) {
+      const [h1] = inHHMM.split(":").map(Number);
+      const [h2] = outHHMM.split(":").map(Number);
+      if (h2 < h1 || h1 >= 18) {
+        isNight = true;
+      }
+    }
+    setEditHistoryIsNightShift(isNight);
 
     // Worker info
     setEditHistoryWorkerName(entry.worker_name || "");
@@ -449,12 +511,14 @@ export default function DailyWagerPage() {
     if (editHistoryWorkerPhone && editHistoryWorkerPhone.length !== 10) { toast.error("Phone must be 10 digits."); return; }
     try {
       setSubmitting(true);
+      const editCalc = calculateRowGross(editHistoryClockIn, editHistoryClockOut, editHistoryIsNightShift);
       await DailyWagerService.editHistory(editingHistoryId, {
         date: editHistoryDate || undefined,
         clock_in_time: editHistoryClockIn || undefined,
         clock_out_time: editHistoryClockOut || undefined,
         worker_name: editHistoryWorkerName || undefined,
         mobile_number: editHistoryWorkerPhone || undefined,
+        is_night_shift: editCalc.isNight,
       });
       toast.success("Record updated.");
       setIsEditHistoryOpen(false);
@@ -478,23 +542,106 @@ export default function DailyWagerPage() {
     setIsEditWorkerOpen(true);
   };
 
-  const formatTime = (dateStr: string | null) => {
-    if (!dateStr) return "--";
-    return format(new Date(dateStr), "hh:mm a");
+  const safeParseDate = (dateVal: string | Date | null | undefined): Date | null => {
+    if (!dateVal) return null;
+    if (dateVal instanceof Date) {
+      return isNaN(dateVal.getTime()) ? null : dateVal;
+    }
+    const str = String(dateVal).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None" || str === "N/A") {
+      return null;
+    }
+
+    // If time-only string like "10:30" or "10:30:00" or "10:30 AM"
+    const timeMatch = str.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*(AM|PM))?$/i);
+    if (timeMatch) {
+      const today = new Date();
+      let hours = parseInt(timeMatch[1], 10);
+      const minutes = parseInt(timeMatch[2], 10);
+      const modifier = timeMatch[4]?.toUpperCase();
+      if (modifier === "PM" && hours < 12) hours += 12;
+      if (modifier === "AM" && hours === 12) hours = 0;
+      today.setHours(hours, minutes, 0, 0);
+      return isNaN(today.getTime()) ? null : today;
+    }
+
+    // If DD-MM-YYYY or DD/MM/YYYY format
+    if (/^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(str)) {
+      const parts = str.split(/[-/]/).map(Number);
+      if (parts.length >= 3) {
+        const parsed = new Date(parts[2], parts[1] - 1, parts[0]);
+        if (!isNaN(parsed.getTime())) return parsed;
+      }
+    }
+
+    // Normalize space-separated datetimes e.g. "2026-10-14 10:30:00"
+    const normalized = str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str;
+    const d1 = new Date(normalized);
+    if (!isNaN(d1.getTime())) return d1;
+
+    const d2 = new Date(str);
+    if (!isNaN(d2.getTime())) return d2;
+
+    return null;
   };
 
-  const formatDate = (dateStr: string | null) => {
+  const formatTime = (dateStr: string | null | undefined) => {
     if (!dateStr) return "--";
-    return format(new Date(dateStr), "MMM dd, yyyy");
+    const str = String(dateStr).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None") return "--";
+    if (/^\d{1,2}:\d{2}\s*(AM|PM)$/i.test(str)) {
+      return str;
+    }
+    try {
+      const d = safeParseDate(str);
+      if (!d || !isValid(d)) return "--";
+      return format(d, "hh:mm a");
+    } catch {
+      return "--";
+    }
   };
 
-  const getGrossHours = (clockIn: string | null, clockOut: string | null) => {
-    if (!clockIn || !clockOut) return "--";
-    const mins = differenceInMinutes(new Date(clockOut), new Date(clockIn));
-    if (mins < 0) return "--";
-    const hrs = Math.floor(mins / 60);
-    const rmins = mins % 60;
-    return `${hrs}h ${rmins}m`;
+  const formatDate = (dateStr: string | null | undefined) => {
+    if (!dateStr) return "--";
+    const str = String(dateStr).trim();
+    if (!str || str === "null" || str === "undefined" || str === "--" || str === "None") return "--";
+    try {
+      const d = safeParseDate(str);
+      if (!d || !isValid(d)) return "--";
+      return format(d, "MMM dd, yyyy");
+    } catch {
+      return "--";
+    }
+  };
+
+  const getGrossHours = (clockIn: string | null | undefined, clockOut: string | null | undefined): { text: string; isNight: boolean } => {
+    if (!clockIn || !clockOut) return { text: "--", isNight: false };
+    try {
+      const inDate = safeParseDate(clockIn);
+      const outDate = safeParseDate(clockOut);
+      if (!inDate || !outDate || !isValid(inDate) || !isValid(outDate)) return { text: "--", isNight: false };
+      let mins = differenceInMinutes(outDate, inDate);
+      let isNight = false;
+      if (mins < 0 && mins > -1440) {
+        // Cross-midnight night shift stored with same calendar date
+        mins += 24 * 60;
+        isNight = true;
+      } else if (
+        outDate.getDate() !== inDate.getDate() ||
+        (inDate.getHours() >= 18 && outDate.getHours() <= 10)
+      ) {
+        isNight = true;
+      }
+      if (mins <= 0) return { text: "--", isNight: false };
+      const hrs = Math.floor(mins / 60);
+      const rmins = mins % 60;
+      return {
+        text: `${hrs}h ${mins}m`,
+        isNight,
+      };
+    } catch {
+      return { text: "--", isNight: false };
+    }
   };
 
   const isWorkerClockedIn = (workerId: number) => {
@@ -585,11 +732,13 @@ export default function DailyWagerPage() {
     let nextDate = format(new Date(), "yyyy-MM-dd");
     let nextIn = "09:30";
     let nextOut = "19:00";
+    let nextIsNight = false;
 
     if (lastEntry) {
       nextDate = addOneDay(lastEntry.date);
       nextIn = lastEntry.clock_in_time || "09:30";
       nextOut = lastEntry.clock_out_time || "19:00";
+      nextIsNight = Boolean(lastEntry.is_night_shift);
     }
 
     setBackfillEntries((prev) => [
@@ -599,8 +748,36 @@ export default function DailyWagerPage() {
         date: nextDate,
         clock_in_time: nextIn,
         clock_out_time: nextOut,
+        is_night_shift: nextIsNight,
       },
     ]);
+  };
+
+  const handleApplyNightShiftPreset = () => {
+    const lastEntry = backfillEntries[backfillEntries.length - 1];
+    if (lastEntry && (!lastEntry.clock_in_time || lastEntry.clock_in_time === "10:00" || lastEntry.clock_in_time === "09:30")) {
+      setBackfillEntries((prev) =>
+        prev.map((e, idx) =>
+          idx === prev.length - 1
+            ? { ...e, clock_in_time: "19:00", clock_out_time: "04:00", is_night_shift: true }
+            : e
+        )
+      );
+      toast.success("Applied Night Shift (19:00 - 04:00) to current row.");
+    } else {
+      const nextDate = lastEntry ? addOneDay(lastEntry.date) : format(new Date(), "yyyy-MM-dd");
+      setBackfillEntries((prev) => [
+        ...prev,
+        {
+          id: `entry-${Date.now()}-${Math.random()}`,
+          date: nextDate,
+          clock_in_time: "19:00",
+          clock_out_time: "04:00",
+          is_night_shift: true,
+        },
+      ]);
+      toast.success("Added Night Shift (19:00 - 04:00, 9h gross).");
+    }
   };
 
   const handleAddBlankRow = () => {
@@ -611,6 +788,7 @@ export default function DailyWagerPage() {
         date: format(new Date(), "yyyy-MM-dd"),
         clock_in_time: "09:30",
         clock_out_time: "19:00",
+        is_night_shift: false,
       },
     ]);
   };
@@ -621,11 +799,22 @@ export default function DailyWagerPage() {
 
   const updateBackfillEntry = (
     id: string,
-    field: "date" | "clock_in_time" | "clock_out_time",
-    val: string
+    field: "date" | "clock_in_time" | "clock_out_time" | "is_night_shift",
+    val: any
   ) => {
     setBackfillEntries((prev) =>
-      prev.map((e) => (e.id === id ? { ...e, [field]: val } : e))
+      prev.map((e) => {
+        if (e.id !== id) return e;
+        const updated = { ...e, [field]: val };
+        // Auto-detect night shift when times are updated
+        if (field === "clock_in_time" || field === "clock_out_time") {
+          const calc = calculateRowGross(updated.clock_in_time, updated.clock_out_time);
+          if (calc.isNight) {
+            updated.is_night_shift = true;
+          }
+        }
+        return updated;
+      })
     );
   };
 
@@ -633,10 +822,8 @@ export default function DailyWagerPage() {
     let totalMins = 0;
     backfillEntries.forEach((e) => {
       if (e.clock_in_time && e.clock_out_time) {
-        const [h1, m1] = e.clock_in_time.split(":").map(Number);
-        const [h2, m2] = e.clock_out_time.split(":").map(Number);
-        const diff = h2 * 60 + m2 - (h1 * 60 + m1);
-        if (diff > 0) totalMins += diff;
+        const res = calculateRowGross(e.clock_in_time, e.clock_out_time, e.is_night_shift);
+        totalMins += Math.round(res.hours * 60);
       }
     });
     return (totalMins / 60).toFixed(1);
@@ -678,15 +865,19 @@ export default function DailyWagerPage() {
 
     setSubmitting(true);
     try {
-      const payload = {
+      const payload: BatchAttendancePayload = {
         worker_id: finalWorkerId,
-        name: backfillWorkerName.trim(),
-        mobile_number: backfillWorkerPhone.trim(),
-        entries: backfillEntries.map((e) => ({
-          date: e.date,
-          clock_in_time: e.clock_in_time,
-          clock_out_time: e.clock_out_time || undefined,
-        })),
+        name: !finalWorkerId ? backfillWorkerName.trim() : undefined,
+        mobile_number: !finalWorkerId ? backfillWorkerPhone.trim() : undefined,
+        entries: backfillEntries.map((e) => {
+          const rowCalc = calculateRowGross(e.clock_in_time, e.clock_out_time, e.is_night_shift);
+          return {
+            date: e.date,
+            clock_in_time: e.clock_in_time,
+            clock_out_time: e.clock_out_time || undefined,
+            is_night_shift: rowCalc.isNight,
+          };
+        }),
       };
 
       const res = await DailyWagerService.batchAttendance(payload as any);
@@ -747,6 +938,7 @@ export default function DailyWagerPage() {
         "Worker Type": entry.is_daily ? "Daily Wager" : "Regular",
         "Date": entry.date,
         "Day": entry.day_of_week,
+        "Shift Type": entry.shift_type || (entry.is_night_shift ? "Night Shift 🌙" : "Day Shift ☀️"),
         "Clock In": entry.clock_in_time,
         "Clock Out": entry.clock_out_time,
         "Gross Hours (Hrs)": entry.total_hours ?? 0,
@@ -1012,11 +1204,11 @@ export default function DailyWagerPage() {
 
                 {/* Row-by-Row Entry Table */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                     <label className="text-sm font-semibold flex items-center gap-1.5">
                       <CalendarDays className="w-4 h-4 text-emerald-600" /> Attendance Dates & Timings ({backfillEntries.length})
                     </label>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Button
                         type="button"
                         variant="outline"
@@ -1026,6 +1218,17 @@ export default function DailyWagerPage() {
                         disabled={submitting}
                       >
                         <Plus className="w-3.5 h-3.5 mr-1" /> Add Date
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={handleApplyNightShiftPreset}
+                        className="text-xs h-8 border-purple-300 text-purple-700 hover:bg-purple-50 dark:border-purple-800 dark:text-purple-300 dark:hover:bg-purple-950/60 font-medium"
+                        disabled={submitting}
+                        title="Quick-set 7:00 PM to 4:00 AM (9 hrs, night shift)"
+                      >
+                        <Moon className="w-3.5 h-3.5 mr-1 text-purple-600" /> Night Shift (7pm - 4am)
                       </Button>
                       <Button
                         type="button"
@@ -1045,16 +1248,17 @@ export default function DailyWagerPage() {
                       <TableHeader className="bg-muted/50">
                         <TableRow className="text-xs">
                           <TableHead className="w-8">#</TableHead>
-                          <TableHead className="w-[150px]">DATE</TableHead>
-                          <TableHead className="w-[120px]">IN TIME</TableHead>
-                          <TableHead className="w-[120px]">OUT TIME</TableHead>
-                          <TableHead className="w-[90px]">GROSS</TableHead>
+                          <TableHead className="w-[135px]">DATE</TableHead>
+                          <TableHead className="w-[110px]">IN TIME</TableHead>
+                          <TableHead className="w-[115px]">OUT TIME</TableHead>
+                          <TableHead className="w-[125px]">SHIFT TYPE</TableHead>
+                          <TableHead className="w-[85px]">GROSS</TableHead>
                           <TableHead className="w-[40px] text-right"></TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {backfillEntries.map((row, idx) => {
-                          const rowHours = calculateRowGross(row.clock_in_time, row.clock_out_time);
+                          const rowCalc = calculateRowGross(row.clock_in_time, row.clock_out_time, row.is_night_shift);
                           return (
                             <TableRow key={row.id}>
                               <TableCell className="text-xs text-muted-foreground font-mono">{idx + 1}</TableCell>
@@ -1075,15 +1279,48 @@ export default function DailyWagerPage() {
                                 />
                               </TableCell>
                               <TableCell>
-                                <Input
-                                  type="time"
-                                  className="h-8 text-xs font-mono"
-                                  value={row.clock_out_time}
-                                  onChange={(e) => updateBackfillEntry(row.id, "clock_out_time", e.target.value)}
-                                />
+                                <div className="space-y-0.5">
+                                  <Input
+                                    type="time"
+                                    className="h-8 text-xs font-mono"
+                                    value={row.clock_out_time}
+                                    onChange={(e) => updateBackfillEntry(row.id, "clock_out_time", e.target.value)}
+                                  />
+                                  {rowCalc.isNight && (
+                                    <span className="text-[10px] text-purple-600 dark:text-purple-400 font-semibold flex items-center leading-none">
+                                      +1d (Next Morning)
+                                    </span>
+                                  )}
+                                </div>
                               </TableCell>
-                              <TableCell className="text-xs font-semibold text-emerald-700">
-                                {rowHours}
+                              <TableCell>
+                                <Button
+                                  type="button"
+                                  variant={rowCalc.isNight ? "default" : "outline"}
+                                  size="sm"
+                                  className={`h-7 px-2 text-xs font-medium rounded-full ${
+                                    rowCalc.isNight
+                                      ? "bg-purple-600 hover:bg-purple-700 text-white"
+                                      : "text-muted-foreground hover:bg-muted"
+                                  }`}
+                                  onClick={() =>
+                                    updateBackfillEntry(row.id, "is_night_shift", !rowCalc.isNight)
+                                  }
+                                  title="Click to toggle Day / Night Shift (+1 Day)"
+                                >
+                                  {rowCalc.isNight ? (
+                                    <>
+                                      <Moon className="w-3 h-3 mr-1 text-purple-200" /> Night (+1d)
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Sun className="w-3 h-3 mr-1 text-amber-500" /> Day Shift
+                                    </>
+                                  )}
+                                </Button>
+                              </TableCell>
+                              <TableCell className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                                {rowCalc.text}
                               </TableCell>
                               <TableCell className="text-right">
                                 {backfillEntries.length > 1 && (
@@ -1106,9 +1343,12 @@ export default function DailyWagerPage() {
                   </div>
 
                   {/* Live summary */}
-                  <div className="flex items-center justify-between text-xs px-2.5 py-1.5 bg-muted/30 rounded border">
+                  <div className="flex flex-wrap items-center justify-between text-xs px-2.5 py-1.5 bg-muted/30 rounded border gap-2">
                     <span className="text-muted-foreground">Total Days: <strong className="text-foreground">{backfillEntries.length}</strong></span>
-                    <span className="text-muted-foreground">Est. Total Working: <strong className="text-emerald-700">{totalBackfillHours} hrs</strong></span>
+                    <span className="text-muted-foreground">
+                      Night Shifts: <strong className="text-purple-600 dark:text-purple-400">{backfillEntries.filter(e => calculateRowGross(e.clock_in_time, e.clock_out_time, e.is_night_shift).isNight).length}</strong>
+                    </span>
+                    <span className="text-muted-foreground">Est. Total Working: <strong className="text-emerald-700 dark:text-emerald-400">{totalBackfillHours} hrs</strong></span>
                   </div>
                 </div>
               </div>
@@ -1550,8 +1790,34 @@ export default function DailyWagerPage() {
                             <TableCell className="text-sm text-muted-foreground">{entry.mobile_number}</TableCell>
                             <TableCell className="font-medium">{formatDate(entry.date || entry.clock_in)}</TableCell>
                             <TableCell className="text-muted-foreground text-sm">{formatTime(entry.clock_in)}</TableCell>
-                            <TableCell className="text-muted-foreground text-sm">{formatTime(entry.clock_out)}</TableCell>
-                            <TableCell className="font-medium">{getGrossHours(entry.clock_in, entry.clock_out)}</TableCell>
+                            <TableCell className="text-muted-foreground text-sm">
+                              <div className="flex items-center gap-1">
+                                <span>{formatTime(entry.clock_out)}</span>
+                                {(() => {
+                                  const gross = getGrossHours(entry.clock_in, entry.clock_out);
+                                  return (gross.isNight || entry.is_night_shift) ? (
+                                    <span className="text-[10px] font-semibold text-purple-600 bg-purple-50 dark:bg-purple-950/60 dark:text-purple-300 px-1 rounded" title="Shift ended next morning (+1 day)">
+                                      +1d
+                                    </span>
+                                  ) : null;
+                                })()}
+                              </div>
+                            </TableCell>
+                            <TableCell className="font-medium">
+                              {(() => {
+                                const gross = getGrossHours(entry.clock_in, entry.clock_out);
+                                return (
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{gross.text}</span>
+                                    {gross.isNight && (
+                                      <Badge variant="outline" className="text-[10px] bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800 px-1 py-0 h-4">
+                                        <Moon className="w-2.5 h-2.5 mr-0.5 inline text-purple-600" /> Night
+                                      </Badge>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </TableCell>
                             <TableCell className="text-right">
                               <div className="flex items-center justify-end gap-1">
                                 <Button variant="ghost" size="icon" className="h-8 w-8 text-indigo-500 hover:text-indigo-600 hover:bg-indigo-50" onClick={() => openHistoryEditPopup(entry)} title="Edit Attendance" disabled={submitting}>
@@ -1656,6 +1922,41 @@ export default function DailyWagerPage() {
                       />
                     </div>
                   </div>
+
+                  {/* Night Shift Indicator & Gross Preview */}
+                  {(() => {
+                    const preview = calculateRowGross(editHistoryClockIn, editHistoryClockOut, editHistoryIsNightShift);
+                    return (
+                      <div className="p-3 bg-muted/40 rounded-lg border space-y-2">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <Moon className="w-4 h-4 text-purple-600" />
+                            <div>
+                              <p className="text-xs font-semibold">Night Shift (Overnight)</p>
+                              <p className="text-[11px] text-muted-foreground">Ends next morning (+1 day)</p>
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant={preview.isNight ? "default" : "outline"}
+                            size="sm"
+                            className={`h-7 px-2 text-xs rounded-full font-medium ${
+                              preview.isNight ? "bg-purple-600 hover:bg-purple-700 text-white" : ""
+                            }`}
+                            onClick={() => setEditHistoryIsNightShift(!preview.isNight)}
+                          >
+                            {preview.isNight ? "🌙 Night (+1d)" : "☀️ Day Shift"}
+                          </Button>
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground border-t pt-2">
+                          <span>Estimated Gross:</span>
+                          <strong className="text-emerald-700 dark:text-emerald-400 font-semibold text-sm">
+                            {preview.text}
+                          </strong>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <DialogFooter>
                   <Button variant="outline" onClick={() => setIsEditHistoryOpen(false)} disabled={submitting}>Cancel</Button>
