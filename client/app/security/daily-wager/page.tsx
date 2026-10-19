@@ -208,6 +208,24 @@ export default function DailyWagerPage() {
   const [exportWorkerId, setExportWorkerId] = useState<string>("all");
   const [exportLoading, setExportLoading] = useState(false);
 
+  // Backfill / Book Record Dialog state
+  const [isBackfillOpen, setIsBackfillOpen] = useState(false);
+  const [backfillWorkerId, setBackfillWorkerId] = useState<string>("");
+  const [backfillWorkerName, setBackfillWorkerName] = useState<string>("");
+  const [backfillWorkerPhone, setBackfillWorkerPhone] = useState<string>("");
+  const [backfillEntries, setBackfillEntries] = useState<
+    Array<{ id: string; date: string; clock_in_time: string; clock_out_time: string }>
+  >([]);
+
+  // Export Dialog state
+  const [isExportOpen, setIsExportOpen] = useState(false);
+  const currentMonthNum = String(new Date().getMonth() + 1);
+  const currentYearNum = String(new Date().getFullYear());
+  const [exportMonth, setExportMonth] = useState<string>(currentMonthNum);
+  const [exportYear, setExportYear] = useState<string>(currentYearNum);
+  const [exportWorkerId, setExportWorkerId] = useState<string>("all");
+  const [exportLoading, setExportLoading] = useState(false);
+
   const fetchData = async (showLoader = false) => {
     try {
       if (showLoader) setLoading(true);
