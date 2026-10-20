@@ -51,7 +51,11 @@ from core.libs.one_drive import (
 )
 from flask import send_file
 from core.libs.response import APIResponse
-from core.libs.sms import po_release_sms, send_quality_terms_approval_link, send_accepted_terms_pdf
+from core.libs.sms import (
+    po_release_sms,
+    send_quality_terms_approval_link,
+    send_accepted_terms_pdf,
+)
 from core.libs.user_helper import role_required
 from core.models.procurement.amount_bifurcation import AmountBifurcation
 from core.models.procurement.payment import POAdvance
@@ -88,7 +92,6 @@ from .schemas import mr_schema, mrs_schema, mr_light_schema
 
 
 mr_resources = Blueprint("mr_resources", __name__)
-
 
 
 def extract_supplier_name(text):
@@ -192,19 +195,26 @@ def extract_po_and_vendor_from_pdf(filepath):
             # 2a. Convert PDF page to image natively with pypdfium2 (zero Poppler binary requirement)
             try:
                 import pypdfium2 as pdfium
+
                 pdf_doc = pdfium.PdfDocument(filepath)
                 if len(pdf_doc) > 0:
-                    img = pdf_doc[0].render(scale=200/72).to_pil().convert("L")
+                    img = pdf_doc[0].render(scale=200 / 72).to_pil().convert("L")
             except Exception as pdfium_err:
-                logging.warning(f"pypdfium2 rendering failed, falling back to pdf2image: {pdfium_err}")
+                logging.warning(
+                    f"pypdfium2 rendering failed, falling back to pdf2image: {pdfium_err}"
+                )
 
             # 2b. Fallback to pdf2image if pypdfium2 is not available
             if img is None:
                 poppler_path = os.getenv("POPPLER_PATH")
                 if poppler_path:
-                    poppler_path = os.path.normpath(poppler_path.strip('"\''))
+                    poppler_path = os.path.normpath(poppler_path.strip("\"'"))
                 images = convert_from_path(
-                    filepath, dpi=200, first_page=1, last_page=1, poppler_path=poppler_path
+                    filepath,
+                    dpi=200,
+                    first_page=1,
+                    last_page=1,
+                    poppler_path=poppler_path,
                 )
                 if images:
                     img = images[0].convert("L")
@@ -213,28 +223,42 @@ def extract_po_and_vendor_from_pdf(filepath):
                 width, height = img.size
 
                 voucher_crop = img.crop(
-                    (int(width * 0.45), int(height * 0.04), int(width * 0.92), int(height * 0.18))
+                    (
+                        int(width * 0.45),
+                        int(height * 0.04),
+                        int(width * 0.92),
+                        int(height * 0.18),
+                    )
                 )
 
                 supplier_crop = img.crop(
-                    (int(width * 0.04), int(height * 0.20), int(width * 0.48), int(height * 0.35))
+                    (
+                        int(width * 0.04),
+                        int(height * 0.20),
+                        int(width * 0.48),
+                        int(height * 0.35),
+                    )
                 )
 
                 # Configure pytesseract command path (checking user's AppData and standard locations)
                 tesseract_cmd = os.getenv("TESSERACT_PATH")
                 if not tesseract_cmd:
                     possible_paths = [
-                        os.path.expanduser(r"~\AppData\Local\Tesseract-OCR\tesseract.exe"),
+                        os.path.expanduser(
+                            r"~\AppData\Local\Tesseract-OCR\tesseract.exe"
+                        ),
                         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
                         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
-                        os.path.expanduser(r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"),
+                        os.path.expanduser(
+                            r"~\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+                        ),
                     ]
                     for p in possible_paths:
                         if os.path.exists(p):
                             tesseract_cmd = p
                             break
                 if tesseract_cmd:
-                    tesseract_cmd = os.path.normpath(tesseract_cmd.strip('"\''))
+                    tesseract_cmd = os.path.normpath(tesseract_cmd.strip("\"'"))
                     pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
 
                 if not po:
@@ -256,9 +280,7 @@ def extract_po_and_vendor_from_pdf(filepath):
                 del supplier_crop
                 gc.collect()
         except Exception as e:
-            logging.warning(
-                f"OCR extraction failed: {e}"
-            )
+            logging.warning(f"OCR extraction failed: {e}")
 
     return po, vendor
 
@@ -464,7 +486,9 @@ def send_vendor_coordinator_email_in_background(mrid):
                 return
             coord = User.get_by_id(mr.vendor_coordinator)
             if not coord or not coord.email:
-                logging.warning(f"No valid email found for coordinator ID {mr.vendor_coordinator}")
+                logging.warning(
+                    f"No valid email found for coordinator ID {mr.vendor_coordinator}"
+                )
                 return
             creator_id = getattr(mr, "owner", None)
             creator = User.get_by_id(creator_id) if creator_id else None
@@ -483,9 +507,13 @@ def send_vendor_coordinator_email_in_background(mrid):
                 total_amount=mr.total_amount,
                 creator_email=creator_email,
             )
-            logging.info(f"[CoordinatorEmail] ✅ Successfully sent assignment email to {coord.email} for MR #{mrid}")
+            logging.info(
+                f"[CoordinatorEmail] ✅ Successfully sent assignment email to {coord.email} for MR #{mrid}"
+            )
         except Exception as e:
-            logging.error(f"[CoordinatorEmail] ❌ Failed to send vendor coordinator assignment email for MR #{mrid}: {e}")
+            logging.error(
+                f"[CoordinatorEmail] ❌ Failed to send vendor coordinator assignment email for MR #{mrid}: {e}"
+            )
 
 
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
@@ -623,12 +651,18 @@ def create(user_id, user_role):
     vendor_coordinator_id = data.get("vendor_coordinator")
     if not vendor_coordinator_id:
         return APIResponse.respond(
-            {"message": "Vendor Coordinator is required. Please assign a Vendor Coordinator."}, 400
+            {
+                "message": "Vendor Coordinator is required. Please assign a Vendor Coordinator."
+            },
+            400,
         )
     vendor_coord_user = User.get_by_id(vendor_coordinator_id)
     if not vendor_coord_user:
         return APIResponse.respond(
-            {"message": f"Vendor Coordinator with ID {vendor_coordinator_id} not found."}, 404
+            {
+                "message": f"Vendor Coordinator with ID {vendor_coordinator_id} not found."
+            },
+            404,
         )
 
     # --- SKU OPTIMIZATION ---
@@ -650,9 +684,13 @@ def create(user_id, user_role):
 
     try:
         # Validate Payment Timeline total against Total PO Amount
-        payment_timeline_data = data.get("payment_timeline") or data.get("payment_timelines") or []
+        payment_timeline_data = (
+            data.get("payment_timeline") or data.get("payment_timelines") or []
+        )
         if payment_timeline_data and total_amount > 0:
-            total_payment_scheduled = sum(float(item.get("amount") or 0) for item in payment_timeline_data)
+            total_payment_scheduled = sum(
+                float(item.get("amount") or 0) for item in payment_timeline_data
+            )
             if round(total_payment_scheduled, 2) > round(total_amount, 2) + 0.01:
                 return APIResponse.respond(
                     {
@@ -671,8 +709,14 @@ def create(user_id, user_role):
 
         # Extract Logistic Details
         logistic_data = data.get("logistic_details") or {}
-        logistic_cost_bearer_raw = (logistic_data.get("logistic_cost_bearer") or "").upper()
-        logistic_cost_bearer = logistic_cost_bearer_raw if logistic_cost_bearer_raw in ["VENDOR", "COMPANY", "SPLIT"] else None
+        logistic_cost_bearer_raw = (
+            logistic_data.get("logistic_cost_bearer") or ""
+        ).upper()
+        logistic_cost_bearer = (
+            logistic_cost_bearer_raw
+            if logistic_cost_bearer_raw in ["VENDOR", "COMPANY", "SPLIT"]
+            else None
+        )
         logistic_vendor_pct = logistic_data.get("logistic_vendor_percentage")
         logistic_company_pct = logistic_data.get("logistic_company_percentage")
         logistic_mode = logistic_data.get("logistic_mode_of_transport")
@@ -698,8 +742,14 @@ def create(user_id, user_role):
             mr_review_date=get_ist_now_datetime(),
             grn=grn,
             logistic_cost_bearer=logistic_cost_bearer,
-            logistic_vendor_percentage=float(logistic_vendor_pct) if logistic_vendor_pct is not None else None,
-            logistic_company_percentage=float(logistic_company_pct) if logistic_company_pct is not None else None,
+            logistic_vendor_percentage=(
+                float(logistic_vendor_pct) if logistic_vendor_pct is not None else None
+            ),
+            logistic_company_percentage=(
+                float(logistic_company_pct)
+                if logistic_company_pct is not None
+                else None
+            ),
             logistic_mode_of_transport=logistic_mode,
             vendor_coordinator=vendor_coordinator_id,
         )
@@ -710,7 +760,11 @@ def create(user_id, user_role):
 
         if apply_quality_return_terms:
             terms_data = data.get("quality_return_terms") or {}
-            raw_resp = (terms_data.get("transport_cost_responsibility") or data.get("transport_cost_bearer") or "").upper()
+            raw_resp = (
+                terms_data.get("transport_cost_responsibility")
+                or data.get("transport_cost_bearer")
+                or ""
+            ).upper()
             resp_enum = None
             if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
                 resp_enum = TransportCostResponsibilityEnum[raw_resp]
@@ -720,14 +774,27 @@ def create(user_id, user_role):
 
             q_terms = QualityReturnTerms(
                 mrid=mrid,
-                return_allowed=terms_data.get("return_allowed", data.get("return_allowed", True)),
-                replacement_allowed=terms_data.get("replacement_allowed", data.get("replacement_allowed", True)),
-                replacement_days_limit=terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit") or data.get("return_days_limit"),
-                fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct") or data.get("fault_tolerance_pct"),
+                return_allowed=terms_data.get(
+                    "return_allowed", data.get("return_allowed", True)
+                ),
+                replacement_allowed=terms_data.get(
+                    "replacement_allowed", data.get("replacement_allowed", True)
+                ),
+                replacement_days_limit=terms_data.get("replacement_days_limit")
+                or terms_data.get("return_days_limit")
+                or data.get("return_days_limit"),
+                fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage")
+                or terms_data.get("fault_tolerance_pct")
+                or data.get("fault_tolerance_pct"),
                 transport_cost_responsibility=resp_enum,
-                vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
-                company_transport_percentage=terms_data.get("company_transport_percentage"),
-                mode_of_transportation=terms_data.get("mode_of_transportation") or data.get("mode_of_transportation"),
+                vendor_transport_percentage=terms_data.get(
+                    "vendor_transport_percentage"
+                ),
+                company_transport_percentage=terms_data.get(
+                    "company_transport_percentage"
+                ),
+                mode_of_transportation=terms_data.get("mode_of_transportation")
+                or data.get("mode_of_transportation"),
                 status="Pending",
                 approval_token=token,
                 token_expires_at=expires_at,
@@ -751,19 +818,26 @@ def create(user_id, user_role):
                 prod = Product.query.filter_by(sku=tl_sku).first()
                 if prod:
                     tl_skuid = prod.id
-            if tl_skuid and item.get("delivery_date") and item.get("quantity") is not None:
+            if (
+                tl_skuid
+                and item.get("delivery_date")
+                and item.get("quantity") is not None
+            ):
                 db.session.add(
                     MRDeliveryTimeline(
                         mrid=mrid,
                         skuid=tl_skuid,
-                        delivery_label=item.get("delivery_label") or f"Delivery {idx + 1}",
+                        delivery_label=item.get("delivery_label")
+                        or f"Delivery {idx + 1}",
                         delivery_date=item.get("delivery_date"),
                         quantity=float(item.get("quantity") or 0),
                     )
                 )
 
         # Adding entry to Payment Timeline Table
-        payment_timeline_data = data.get("payment_timeline") or data.get("payment_timelines") or []
+        payment_timeline_data = (
+            data.get("payment_timeline") or data.get("payment_timelines") or []
+        )
         for idx, item in enumerate(payment_timeline_data):
             if item.get("payment_date") and item.get("amount") is not None:
                 db.session.add(
@@ -1126,7 +1200,9 @@ def edit(user_id, user_role):
 
     if "vendor_code" in data and data["vendor_code"] is not None:
         vendor_code_val = data["vendor_code"]
-        if isinstance(vendor_code_val, int) or (isinstance(vendor_code_val, str) and str(vendor_code_val).isdigit()):
+        if isinstance(vendor_code_val, int) or (
+            isinstance(vendor_code_val, str) and str(vendor_code_val).isdigit()
+        ):
             vendor_code_db = User.get_by_id(int(vendor_code_val))
         else:
             vendor_code_db = User.get_by_name(str(vendor_code_val))
@@ -1135,7 +1211,9 @@ def edit(user_id, user_role):
 
     if "type" in data and data["type"] is not None:
         type_val = data["type"]
-        if isinstance(type_val, int) or (isinstance(type_val, str) and str(type_val).isdigit()):
+        if isinstance(type_val, int) or (
+            isinstance(type_val, str) and str(type_val).isdigit()
+        ):
             type_db = MRType.get_by_id(int(type_val))
         else:
             type_db = MRType.get_by_name(str(type_val))
@@ -1144,7 +1222,9 @@ def edit(user_id, user_role):
 
     if "department" in data and data["department"] is not None:
         dept_val = data["department"]
-        if isinstance(dept_val, int) or (isinstance(dept_val, str) and str(dept_val).isdigit()):
+        if isinstance(dept_val, int) or (
+            isinstance(dept_val, str) and str(dept_val).isdigit()
+        ):
             department_db = MRDepartment.get_by_id(int(dept_val))
         else:
             department_db = MRDepartment.get_by_name(str(dept_val))
@@ -1153,7 +1233,9 @@ def edit(user_id, user_role):
 
     if "reason" in data and data["reason"] is not None:
         reason_val = data["reason"]
-        if isinstance(reason_val, int) or (isinstance(reason_val, str) and str(reason_val).isdigit()):
+        if isinstance(reason_val, int) or (
+            isinstance(reason_val, str) and str(reason_val).isdigit()
+        ):
             reason_db = MRReason.get_by_id(int(reason_val))
         else:
             reason_db = MRReason.get_by_name(str(reason_val))
@@ -1162,7 +1244,9 @@ def edit(user_id, user_role):
 
     if "location" in data and data["location"] is not None:
         loc_val = data["location"]
-        if isinstance(loc_val, int) or (isinstance(loc_val, str) and str(loc_val).isdigit()):
+        if isinstance(loc_val, int) or (
+            isinstance(loc_val, str) and str(loc_val).isdigit()
+        ):
             location_db = MRLocation.get_by_id(int(loc_val))
         else:
             location_db = MRLocation.get_by_name(str(loc_val))
@@ -1211,17 +1295,28 @@ def edit(user_id, user_role):
     # Filter only valid columns belonging to MR model to update
     valid_mr_columns = {c.name for c in MR.__table__.columns}
     immutable_columns = {
-        "id", "owner", "date", "created_at", "created_by",
-        "mr_review_date", "mr_review_by",
-        "po_created_date", "po_created_by",
-        "po_review_date", "po_review_by",
-        "po_approved_date", "po_approved_by",
-        "po_released_date", "po_released_by",
-        "po_drive_id", "material_out_challan_drive_id"
+        "id",
+        "owner",
+        "date",
+        "created_at",
+        "created_by",
+        "mr_review_date",
+        "mr_review_by",
+        "po_created_date",
+        "po_created_by",
+        "po_review_date",
+        "po_review_by",
+        "po_approved_date",
+        "po_approved_by",
+        "po_released_date",
+        "po_released_by",
+        "po_drive_id",
+        "material_out_challan_drive_id",
     }
     old_coord = mr.vendor_coordinator
     mr_update_dict = {
-        k: v for k, v in data.items()
+        k: v
+        for k, v in data.items()
         if k in valid_mr_columns and k not in immutable_columns
     }
     mr_update_dict["updated_by"] = user_id
@@ -1231,7 +1326,9 @@ def edit(user_id, user_role):
             db.session.execute(mr_update)
 
         if delivery_timeline_data is not None:
-            MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete(synchronize_session=False)
+            MRDeliveryTimeline.query.filter(MRDeliveryTimeline.mrid == mrid).delete(
+                synchronize_session=False
+            )
             for idx, item in enumerate(delivery_timeline_data):
                 tl_sku = item.get("sku")
                 tl_skuid = item.get("skuid")
@@ -1239,12 +1336,17 @@ def edit(user_id, user_role):
                     prod = Product.query.filter_by(sku=tl_sku).first()
                     if prod:
                         tl_skuid = prod.id
-                if tl_skuid and item.get("delivery_date") and item.get("quantity") is not None:
+                if (
+                    tl_skuid
+                    and item.get("delivery_date")
+                    and item.get("quantity") is not None
+                ):
                     db.session.add(
                         MRDeliveryTimeline(
                             mrid=mrid,
                             skuid=tl_skuid,
-                            delivery_label=item.get("delivery_label") or f"Delivery {idx + 1}",
+                            delivery_label=item.get("delivery_label")
+                            or f"Delivery {idx + 1}",
                             delivery_date=item.get("delivery_date"),
                             quantity=float(item.get("quantity") or 0),
                         )
@@ -1254,8 +1356,13 @@ def edit(user_id, user_role):
             # Validate Payment Timeline total against Total PO Amount
             target_total = mr.total_amount
             if payment_timeline_data and target_total and float(target_total) > 0:
-                total_payment_scheduled = sum(float(item.get("amount") or 0) for item in payment_timeline_data)
-                if round(total_payment_scheduled, 2) > round(float(target_total), 2) + 0.01:
+                total_payment_scheduled = sum(
+                    float(item.get("amount") or 0) for item in payment_timeline_data
+                )
+                if (
+                    round(total_payment_scheduled, 2)
+                    > round(float(target_total), 2) + 0.01
+                ):
                     return APIResponse.respond(
                         {
                             "message": f"Total scheduled payment (₹{total_payment_scheduled:,.2f}) cannot exceed the total PO amount (₹{float(target_total):,.2f})."
@@ -1263,13 +1370,16 @@ def edit(user_id, user_role):
                         400,
                     )
 
-            MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete(synchronize_session=False)
+            MRPaymentTimeline.query.filter(MRPaymentTimeline.mrid == mrid).delete(
+                synchronize_session=False
+            )
             for idx, item in enumerate(payment_timeline_data):
                 if item.get("payment_date") and item.get("amount") is not None:
                     db.session.add(
                         MRPaymentTimeline(
                             mrid=mrid,
-                            payment_label=item.get("payment_label") or f"Payment {idx + 1}",
+                            payment_label=item.get("payment_label")
+                            or f"Payment {idx + 1}",
                             payment_date=item.get("payment_date"),
                             amount=float(item.get("amount") or 0),
                             credit_days=item.get("credit_days"),
@@ -1280,28 +1390,57 @@ def edit(user_id, user_role):
         if apply_quality_terms:
             if terms_data is None:
                 terms_data = {}
-            raw_resp = (terms_data.get("transport_cost_responsibility") or data.get("transport_cost_bearer") or "").upper()
+            raw_resp = (
+                terms_data.get("transport_cost_responsibility")
+                or data.get("transport_cost_bearer")
+                or ""
+            ).upper()
             resp_enum = None
             if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
                 resp_enum = TransportCostResponsibilityEnum[raw_resp]
 
             existing_terms = QualityReturnTerms.get_by_mrid(mrid)
-            renew_requested = data.get("renew_vendor_link", False) or terms_data.get("renew_vendor_link", False)
+            renew_requested = data.get("renew_vendor_link", False) or terms_data.get(
+                "renew_vendor_link", False
+            )
             if existing_terms:
-                existing_terms.return_allowed = terms_data.get("return_allowed", existing_terms.return_allowed)
-                existing_terms.replacement_allowed = terms_data.get("replacement_allowed", existing_terms.replacement_allowed)
-                existing_terms.replacement_days_limit = terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit") or existing_terms.replacement_days_limit
-                existing_terms.fault_tolerance_percentage = terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct") or existing_terms.fault_tolerance_percentage
+                existing_terms.return_allowed = terms_data.get(
+                    "return_allowed", existing_terms.return_allowed
+                )
+                existing_terms.replacement_allowed = terms_data.get(
+                    "replacement_allowed", existing_terms.replacement_allowed
+                )
+                existing_terms.replacement_days_limit = (
+                    terms_data.get("replacement_days_limit")
+                    or terms_data.get("return_days_limit")
+                    or existing_terms.replacement_days_limit
+                )
+                existing_terms.fault_tolerance_percentage = (
+                    terms_data.get("fault_tolerance_percentage")
+                    or terms_data.get("fault_tolerance_pct")
+                    or existing_terms.fault_tolerance_percentage
+                )
                 if resp_enum:
                     existing_terms.transport_cost_responsibility = resp_enum
-                existing_terms.vendor_transport_percentage = terms_data.get("vendor_transport_percentage", existing_terms.vendor_transport_percentage)
-                existing_terms.company_transport_percentage = terms_data.get("company_transport_percentage", existing_terms.company_transport_percentage)
-                existing_terms.mode_of_transportation = terms_data.get("mode_of_transportation", getattr(existing_terms, "mode_of_transportation", None))
+                existing_terms.vendor_transport_percentage = terms_data.get(
+                    "vendor_transport_percentage",
+                    existing_terms.vendor_transport_percentage,
+                )
+                existing_terms.company_transport_percentage = terms_data.get(
+                    "company_transport_percentage",
+                    existing_terms.company_transport_percentage,
+                )
+                existing_terms.mode_of_transportation = terms_data.get(
+                    "mode_of_transportation",
+                    getattr(existing_terms, "mode_of_transportation", None),
+                )
 
                 if not existing_terms.approval_token or renew_requested:
                     new_token = secrets.token_urlsafe(32)
                     existing_terms.approval_token = new_token
-                    existing_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
+                    existing_terms.token_expires_at = (
+                        get_ist_now_datetime() + timedelta(days=7)
+                    )
                     existing_terms.status = "Pending"
             else:
                 token = secrets.token_urlsafe(32)
@@ -1310,11 +1449,19 @@ def edit(user_id, user_role):
                     mrid=mrid,
                     return_allowed=terms_data.get("return_allowed", True),
                     replacement_allowed=terms_data.get("replacement_allowed", True),
-                    replacement_days_limit=terms_data.get("replacement_days_limit") or terms_data.get("return_days_limit"),
-                    fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage") or terms_data.get("fault_tolerance_pct"),
+                    replacement_days_limit=terms_data.get("replacement_days_limit")
+                    or terms_data.get("return_days_limit"),
+                    fault_tolerance_percentage=terms_data.get(
+                        "fault_tolerance_percentage"
+                    )
+                    or terms_data.get("fault_tolerance_pct"),
                     transport_cost_responsibility=resp_enum,
-                    vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
-                    company_transport_percentage=terms_data.get("company_transport_percentage"),
+                    vendor_transport_percentage=terms_data.get(
+                        "vendor_transport_percentage"
+                    ),
+                    company_transport_percentage=terms_data.get(
+                        "company_transport_percentage"
+                    ),
                     mode_of_transportation=terms_data.get("mode_of_transportation"),
                     status="Pending",
                     approval_token=token,
@@ -1327,7 +1474,10 @@ def edit(user_id, user_role):
         db.session.commit()
 
         # If vendor_coordinator was assigned or updated on an MR without PO, notify them
-        if "vendor_coordinator" in mr_update_dict and mr_update_dict["vendor_coordinator"]:
+        if (
+            "vendor_coordinator" in mr_update_dict
+            and mr_update_dict["vendor_coordinator"]
+        ):
             try:
                 new_coord_id = int(mr_update_dict["vendor_coordinator"])
                 if new_coord_id != old_coord and not mr.po_number:
@@ -1336,7 +1486,9 @@ def edit(user_id, user_role):
                         args=(mrid,),
                     ).start()
             except Exception as mail_err:
-                logging.warning(f"Failed to dispatch vendor coordinator email on edit: {mail_err}")
+                logging.warning(
+                    f"Failed to dispatch vendor coordinator email on edit: {mail_err}"
+                )
 
         # Invalidate the cache for MR lists and the specific MR
         cache.delete("all_mrs")
@@ -1474,6 +1626,7 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
         if is_job_work:
             from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem
             from core.models.procurement.job_work import JobWork
+
             pr_bifs = SkuPRBifurcation.query.filter_by(mrid=mrid).all()
             pr_ids = list({b.prid for b in pr_bifs if b.prid})
 
@@ -1491,15 +1644,17 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                                 img_url = get_sas_url(prod.image_url, is_image=True)
                             except Exception:
                                 img_url = prod.image_url
-                        skus.append({
-                            "skuid": prod.id,
-                            "sku": prod.sku,
-                            "name": prod.name,
-                            "qty": float(jw.qty or 0),
-                            "process_type": jw.process_type,
-                            "image_url": img_url,
-                            "source": "job_work",
-                        })
+                        skus.append(
+                            {
+                                "skuid": prod.id,
+                                "sku": prod.sku,
+                                "name": prod.name,
+                                "qty": float(jw.qty or 0),
+                                "process_type": jw.process_type,
+                                "image_url": img_url,
+                                "source": "job_work",
+                            }
+                        )
 
                 # 2. JobWorkPlanItem table items
                 plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
@@ -1515,15 +1670,17 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                                     img_url = get_sas_url(prod.image_url, is_image=True)
                                 except Exception:
                                     img_url = prod.image_url
-                            skus.append({
-                                "skuid": prod.id,
-                                "sku": prod.sku,
-                                "name": prod.name,
-                                "qty": float(item.qty or 0),
-                                "process_type": item.process_type,
-                                "image_url": img_url,
-                                "source": "jobwork_plan_items",
-                            })
+                            skus.append(
+                                {
+                                    "skuid": prod.id,
+                                    "sku": prod.sku,
+                                    "name": prod.name,
+                                    "qty": float(item.qty or 0),
+                                    "process_type": item.process_type,
+                                    "image_url": img_url,
+                                    "source": "jobwork_plan_items",
+                                }
+                            )
 
         # Fallback to SkuBifurcation if not Job Work or if no Job Work records found
         if not skus:
@@ -1538,26 +1695,33 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                             img_url = get_sas_url(prod.image_url, is_image=True)
                         except Exception:
                             img_url = prod.image_url
-                    skus.append({
-                        "skuid": prod.id,
-                        "sku": prod.sku,
-                        "name": prod.name,
-                        "qty": float(bif.qty or 0),
-                        "process_type": None,
-                        "image_url": img_url,
-                        "source": "sku_bifurcation",
-                    })
+                    skus.append(
+                        {
+                            "skuid": prod.id,
+                            "sku": prod.sku,
+                            "name": prod.name,
+                            "qty": float(bif.qty or 0),
+                            "process_type": None,
+                            "image_url": img_url,
+                            "source": "sku_bifurcation",
+                        }
+                    )
 
-        return APIResponse.respond({
-            "mrid": mrid,
-            "is_job_work": is_job_work,
-            "skus": skus,
-        }, 200)
+        return APIResponse.respond(
+            {
+                "mrid": mrid,
+                "is_job_work": is_job_work,
+                "skus": skus,
+            },
+            200,
+        )
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@mr_resources.route("/vendor-coordinator-review/<int:mrid>", methods=["PATCH"], strict_slashes=False)
+@mr_resources.route(
+    "/vendor-coordinator-review/<int:mrid>", methods=["PATCH"], strict_slashes=False
+)
 @check_jwt
 @role_required([1, 2, 4, 7, 10])
 def vendor_coordinator_review(user_id, user_role, mrid):
@@ -1580,21 +1744,37 @@ def vendor_coordinator_review(user_id, user_role, mrid):
             if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
                 resp_enum = TransportCostResponsibilityEnum[raw_resp]
                 mr.logistic_cost_bearer = raw_resp
-                mr.logistic_vendor_percentage = terms_data.get("vendor_transport_percentage")
-                mr.logistic_company_percentage = terms_data.get("company_transport_percentage")
+                mr.logistic_vendor_percentage = terms_data.get(
+                    "vendor_transport_percentage"
+                )
+                mr.logistic_company_percentage = terms_data.get(
+                    "company_transport_percentage"
+                )
             if terms_data.get("mode_of_transportation"):
                 mr.logistic_mode_of_transport = terms_data.get("mode_of_transportation")
 
             existing_terms = QualityReturnTerms.get_by_mrid(mrid)
             if existing_terms:
                 existing_terms.return_allowed = terms_data.get("return_allowed", True)
-                existing_terms.replacement_allowed = terms_data.get("replacement_allowed", True)
-                existing_terms.replacement_days_limit = terms_data.get("replacement_days_limit")
-                existing_terms.fault_tolerance_percentage = terms_data.get("fault_tolerance_percentage")
+                existing_terms.replacement_allowed = terms_data.get(
+                    "replacement_allowed", True
+                )
+                existing_terms.replacement_days_limit = terms_data.get(
+                    "replacement_days_limit"
+                )
+                existing_terms.fault_tolerance_percentage = terms_data.get(
+                    "fault_tolerance_percentage"
+                )
                 existing_terms.transport_cost_responsibility = resp_enum
-                existing_terms.vendor_transport_percentage = terms_data.get("vendor_transport_percentage")
-                existing_terms.company_transport_percentage = terms_data.get("company_transport_percentage")
-                existing_terms.mode_of_transportation = terms_data.get("mode_of_transportation")
+                existing_terms.vendor_transport_percentage = terms_data.get(
+                    "vendor_transport_percentage"
+                )
+                existing_terms.company_transport_percentage = terms_data.get(
+                    "company_transport_percentage"
+                )
+                existing_terms.mode_of_transportation = terms_data.get(
+                    "mode_of_transportation"
+                )
             else:
                 token = secrets.token_urlsafe(32)
                 expires_at = get_ist_now_datetime() + timedelta(days=7)
@@ -1603,10 +1783,16 @@ def vendor_coordinator_review(user_id, user_role, mrid):
                     return_allowed=terms_data.get("return_allowed", True),
                     replacement_allowed=terms_data.get("replacement_allowed", True),
                     replacement_days_limit=terms_data.get("replacement_days_limit"),
-                    fault_tolerance_percentage=terms_data.get("fault_tolerance_percentage"),
+                    fault_tolerance_percentage=terms_data.get(
+                        "fault_tolerance_percentage"
+                    ),
                     transport_cost_responsibility=resp_enum,
-                    vendor_transport_percentage=terms_data.get("vendor_transport_percentage"),
-                    company_transport_percentage=terms_data.get("company_transport_percentage"),
+                    vendor_transport_percentage=terms_data.get(
+                        "vendor_transport_percentage"
+                    ),
+                    company_transport_percentage=terms_data.get(
+                        "company_transport_percentage"
+                    ),
                     mode_of_transportation=terms_data.get("mode_of_transportation"),
                     status="Pending",
                     approval_token=token,
@@ -1628,7 +1814,8 @@ def vendor_coordinator_review(user_id, user_role, mrid):
                     MRDeliveryTimeline(
                         mrid=mrid,
                         skuid=skuid,
-                        delivery_label=item.get("delivery_label") or f"{mrid}/delivery 1",
+                        delivery_label=item.get("delivery_label")
+                        or f"{mrid}/delivery 1",
                         delivery_date=item.get("delivery_date"),
                         quantity=float(item.get("quantity") or 0),
                     )
@@ -1684,7 +1871,9 @@ def vendor_coordinator_review(user_id, user_role, mrid):
                     args=(mrid,),
                 ).start()
             except Exception as mail_err:
-                logging.warning(f"Failed to dispatch vendor coordinator email: {mail_err}")
+                logging.warning(
+                    f"Failed to dispatch vendor coordinator email: {mail_err}"
+                )
 
         # Cache invalidation
         cache.delete("all_mrs")
@@ -1738,7 +1927,9 @@ def get_vendor_overdue_pos(vendor_id, vendor_name, current_po_number=None):
             .all()
         ]
         if vendor_po_numbers:
-            vendor_conditions.append(OpenPurchaseOrder.order_number.in_(vendor_po_numbers))
+            vendor_conditions.append(
+                OpenPurchaseOrder.order_number.in_(vendor_po_numbers)
+            )
 
     if not vendor_conditions:
         return []
@@ -1763,14 +1954,10 @@ def get_vendor_overdue_pos(vendor_id, vendor_name, current_po_number=None):
                 "party_name": r.party_name,
                 "original_due_on": r.due_on.strftime("%Y-%m-%d") if r.due_on else None,
                 "revised_due_on": (
-                    r.revised_due_on.strftime("%Y-%m-%d")
-                    if r.revised_due_on
-                    else None
+                    r.revised_due_on.strftime("%Y-%m-%d") if r.revised_due_on else None
                 ),
                 "due_on": (
-                    effective_date.strftime("%Y-%m-%d")
-                    if effective_date
-                    else "N/A"
+                    effective_date.strftime("%Y-%m-%d") if effective_date else "N/A"
                 ),
                 "days_overdue": max(0, days),
                 "items_summary": r.item_name or "",
@@ -1817,7 +2004,7 @@ def po_review(user_id, user_role, mrid):
         current_po_number=mr_db.po_number,
     )
 
-    can_force = (user_id == 1 or user_role == 7)
+    can_force = user_id == 1 or user_role == 7
 
     if overdue_pos:
         if force:
@@ -1891,6 +2078,47 @@ def po_approve(user_id, user_role, mrid):
     if not mr_db.po_review_date:
         return APIResponse.respond(
             {"message": f"PO of MR with ID {mrid} is not yet reviewed"}, 403
+        )
+
+    # Permission check based on total amount and PO type for Admin (role 1)
+    if user_role == 7:
+        pass  # Dev role has full approval permission
+    elif user_role == 1:
+        total_amount = float(mr_db.total_amount or 0)
+        mr_type = MRType.get_by_id(mr_db.type)
+        type_name = mr_type.name.lower() if mr_type and mr_type.name else ""
+        is_marketing = (
+            mr_db.type == 7 or "marketing" in type_name or "advertis" in type_name
+        )
+
+        if total_amount >= 100000:
+            if user_id != 217:
+                return APIResponse.respond(
+                    {
+                        "message": "Unauthorized: Total amount >= 1 Lakh requires approval by designated admin (User 217)"
+                    },
+                    403,
+                )
+        elif is_marketing:
+            if user_id != 579:
+                return APIResponse.respond(
+                    {
+                        "message": "Unauthorized: Marketing/Advertising PO < 1 Lakh requires approval by designated admin (User 579)"
+                    },
+                    403,
+                )
+        else:
+            if user_id != 270:
+                return APIResponse.respond(
+                    {
+                        "message": "Unauthorized: PO < 1 Lakh requires approval by designated admin (User 270)"
+                    },
+                    403,
+                )
+    else:
+        return APIResponse.respond(
+            {"message": "Unauthorized: You do not have permission to approve this PO"},
+            403,
         )
 
     try:
@@ -2060,9 +2288,15 @@ def po_upload(user_id, user_role, mrid):
                 for _p in _plans:
                     for _item in _p.items:
                         _status = getattr(_item, "material_issue_status", None)
-                        _status_val = _status.value if hasattr(_status, "value") else str(_status)
+                        _status_val = (
+                            _status.value if hasattr(_status, "value") else str(_status)
+                        )
                         if _status_val not in ["Final Issued", "Final_Issued"]:
-                            _sku_str = _item.product.sku if (_item.product and _item.product.sku) else f"Item #{_item.id}"
+                            _sku_str = (
+                                _item.product.sku
+                                if (_item.product and _item.product.sku)
+                                else f"Item #{_item.id}"
+                            )
                             return APIResponse.respond(
                                 {
                                     "message": (
@@ -2245,37 +2479,44 @@ def po_upload(user_id, user_role, mrid):
 
                 _plan = None
                 if _pr_ids:
-                    _plan = (
-                        JobWorkPlan.query
-                        .filter(JobWorkPlan.pr_id.in_(_pr_ids))
-                        .first()
-                    )
+                    _plan = JobWorkPlan.query.filter(
+                        JobWorkPlan.pr_id.in_(_pr_ids)
+                    ).first()
 
                 if _plan:
                     _plan_name = _plan.plan_name or f"Plan #{_plan.id}"
 
                     # Fetch all plan items, map plan_item_id -> (master_sku_str, master_sku_name)
-                    _plan_items = (
-                        JobWorkPlanItem.query
-                        .filter_by(plan_id=_plan.id)
-                        .all()
-                    )
+                    _plan_items = JobWorkPlanItem.query.filter_by(
+                        plan_id=_plan.id
+                    ).all()
                     _item_sku_map: dict = {}  # plan_item_id -> {sku, name}
                     for _pi in _plan_items:
                         if _pi.sku_id:
                             _pi_prod = _Product.query.filter_by(id=_pi.sku_id).first()
                             _item_sku_map[_pi.id] = {
                                 "sku": (
-                                    (_pi_prod.sku if _pi_prod and _pi_prod.sku else None)
+                                    (
+                                        _pi_prod.sku
+                                        if _pi_prod and _pi_prod.sku
+                                        else None
+                                    )
                                     or f"Item #{_pi.id}"
                                 ),
                                 "name": (
-                                    (_pi_prod.name if _pi_prod and _pi_prod.name else None)
+                                    (
+                                        _pi_prod.name
+                                        if _pi_prod and _pi_prod.name
+                                        else None
+                                    )
                                     or ""
                                 ),
                             }
                         else:
-                            _item_sku_map[_pi.id] = {"sku": f"Item #{_pi.id}", "name": ""}
+                            _item_sku_map[_pi.id] = {
+                                "sku": f"Item #{_pi.id}",
+                                "name": "",
+                            }
 
                     # Fetch all material issues for this plan
                     _issues = (
@@ -2287,35 +2528,48 @@ def po_upload(user_id, user_role, mrid):
                     # Group issues by plan_item_id — one section per master SKU.
                     # OrderedDict preserves plan-item order.
                     from collections import OrderedDict as _OD
+
                     _sections_map: _OD = _OD()
                     for _issue in _issues:
                         _pid = _issue.plan_item_id
                         if _pid not in _sections_map:
                             _sections_map[_pid] = []
-                        _comp_prod = (
-                            _Product.query
-                            .filter(_Product.sku == _issue.component_sku)
-                            .first()
-                        )
+                        _comp_prod = _Product.query.filter(
+                            _Product.sku == _issue.component_sku
+                        ).first()
                         _uom = (
-                            getattr(_comp_prod, "unit_of_measure", None)
-                            or getattr(_comp_prod, "uom", None)
-                            or getattr(_comp_prod, "unit", None)
-                        ) if _comp_prod else None
-                        _sections_map[_pid].append({
+                            (
+                                getattr(_comp_prod, "unit_of_measure", None)
+                                or getattr(_comp_prod, "uom", None)
+                                or getattr(_comp_prod, "unit", None)
+                            )
+                            if _comp_prod
+                            else None
+                        )
+                        _sections_map[_pid].append(
+                            {
                                 "component_sku": _issue.component_sku,
                                 "component_name": (
-                                    (_comp_prod.name if _comp_prod and _comp_prod.name else None)
+                                    (
+                                        _comp_prod.name
+                                        if _comp_prod and _comp_prod.name
+                                        else None
+                                    )
                                     or ""
                                 ),
                                 "issued_qty": _issue.issued_qty,
                                 "uom": _uom,
-                            })
+                            }
+                        )
 
                     _sku_sections = [
                         {
-                            "master_sku": _item_sku_map.get(_pid, {"sku": f"Item #{_pid}", "name": ""}).get("sku", f"Item #{_pid}"),
-                            "master_sku_name": _item_sku_map.get(_pid, {"sku": "", "name": ""}).get("name", ""),
+                            "master_sku": _item_sku_map.get(
+                                _pid, {"sku": f"Item #{_pid}", "name": ""}
+                            ).get("sku", f"Item #{_pid}"),
+                            "master_sku_name": _item_sku_map.get(
+                                _pid, {"sku": "", "name": ""}
+                            ).get("name", ""),
                             "issue_rows": rows,
                         }
                         for _pid, rows in _sections_map.items()
@@ -2325,8 +2579,12 @@ def po_upload(user_id, user_role, mrid):
                     if not _sku_sections:
                         _sku_sections = [
                             {
-                                "master_sku": _item_sku_map.get(_pi.id, {"sku": f"Item #{_pi.id}", "name": ""}).get("sku", f"Item #{_pi.id}"),
-                                "master_sku_name": _item_sku_map.get(_pi.id, {"sku": "", "name": ""}).get("name", ""),
+                                "master_sku": _item_sku_map.get(
+                                    _pi.id, {"sku": f"Item #{_pi.id}", "name": ""}
+                                ).get("sku", f"Item #{_pi.id}"),
+                                "master_sku_name": _item_sku_map.get(
+                                    _pi.id, {"sku": "", "name": ""}
+                                ).get("name", ""),
                                 "issue_rows": [],
                             }
                             for _pi in _plan_items
@@ -2371,7 +2629,9 @@ def po_upload(user_id, user_role, mrid):
                 vendor_name=vendor_name,
             )
         except Exception as schedule_err:
-            logging.error(f"[POScheduleAnnex] Error in append_schedule_annexure: {schedule_err}")
+            logging.error(
+                f"[POScheduleAnnex] Error in append_schedule_annexure: {schedule_err}"
+            )
 
         # 1. Upload File to Azure (canonical folders: mr/po_files, mr/challan_files)
         token = get_token()
@@ -2382,7 +2642,6 @@ def po_upload(user_id, user_role, mrid):
             file_name=descriptive_filename,
         )
         public_url = get_public_link(token, po_item_id)["link"]["webUrl"]
-
 
         # 2. Update your Database
         po_drive_id = public_url
@@ -2461,7 +2720,9 @@ def po_upload(user_id, user_role, mrid):
         if q_terms:
             # If token is missing (MR created before token generation was added), generate now
             if not q_terms.approval_token:
-                print(f"[QualityTermsWA] MR {mrid} — q_terms exists but token is NULL. Generating token now...")
+                print(
+                    f"[QualityTermsWA] MR {mrid} — q_terms exists but token is NULL. Generating token now..."
+                )
                 new_token = secrets.token_urlsafe(32)
                 q_terms.approval_token = new_token
                 q_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
@@ -2469,7 +2730,9 @@ def po_upload(user_id, user_role, mrid):
                 db.session.commit()
                 print(f"[QualityTermsWA] MR {mrid} — Token generated and saved.")
 
-            frontend_base = os.getenv("FRONTEND_URL", "https://procure.hairdrama.in").rstrip("/")
+            frontend_base = os.getenv(
+                "FRONTEND_URL", "https://procure.hairdrama.in"
+            ).rstrip("/")
             approval_link = f"{frontend_base}/vendor-terms/{q_terms.approval_token}"
 
         # Resolve public SAS URL for PO PDF
@@ -2501,7 +2764,9 @@ def po_upload(user_id, user_role, mrid):
 
         # 4. Send WhatsApp notification
         if q_terms and approval_link:
-            print(f"[QualityTermsWA] Sending terms link for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            print(
+                f"[QualityTermsWA] Sending terms link for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}"
+            )
             print(f"[QualityTermsWA] Approval link: {approval_link}")
             send_quality_terms_approval_link(
                 vendor_name=vendor_name,
@@ -2512,7 +2777,9 @@ def po_upload(user_id, user_role, mrid):
             )
         else:
             # Standard flow (no terms): Send the PO document message directly
-            print(f"[PO Release WA] Sending PO document for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}")
+            print(
+                f"[PO Release WA] Sending PO document for MR {mrid} → {vendor_name}, phone: {vendor_phone_number}"
+            )
             po_release_sms(
                 name=vendor_name,
                 phone_number=vendor_phone_number,
@@ -2521,7 +2788,6 @@ def po_upload(user_id, user_role, mrid):
             )
 
         return APIResponse.respond(mr_schema.dump(mr), 200)
-
 
     except Exception as e:
         # If any error occurs in the 'try' block, roll back the database changes
@@ -2576,7 +2842,10 @@ def update_vendor_informed(user_id, user_role, mrid):
         # Quality terms must be Accepted or Rejected before vendor informed
         if mr.apply_quality_return_terms:
             q_terms = QualityReturnTerms.get_by_mrid(mrid)
-            if not q_terms or q_terms.status not in ["Vendor Accepted", "Vendor Rejected"]:
+            if not q_terms or q_terms.status not in [
+                "Vendor Accepted",
+                "Vendor Rejected",
+            ]:
                 curr_status = q_terms.status if q_terms else "Not Issued"
                 return APIResponse.respond(
                     {
@@ -3132,12 +3401,15 @@ def download_po(file_id):
 def get_vendor_terms_by_token(token):
     """Public endpoint to fetch Quality & Return Terms for a vendor approval link."""
     import traceback
+
     print(f"\n[VendorTermsGET] ===== Request received for token: {token[:10]}... =====")
     try:
         # Step 1: Lookup token in DB
         print(f"[VendorTermsGET] Step 1: Looking up token in DB...")
         q_terms = QualityReturnTerms.get_by_token(token)
-        print(f"[VendorTermsGET] Step 1 result: q_terms={q_terms}, id={getattr(q_terms, 'id', None)}, mrid={getattr(q_terms, 'mrid', None)}")
+        print(
+            f"[VendorTermsGET] Step 1 result: q_terms={q_terms}, id={getattr(q_terms, 'id', None)}, mrid={getattr(q_terms, 'mrid', None)}"
+        )
 
         if not q_terms:
             print(f"[VendorTermsGET] Token not found in DB → returning 404")
@@ -3146,7 +3418,9 @@ def get_vendor_terms_by_token(token):
             )
 
         # Step 2: Check expiry
-        print(f"[VendorTermsGET] Step 2: Checking expiry. token_expires_at={q_terms.token_expires_at}")
+        print(
+            f"[VendorTermsGET] Step 2: Checking expiry. token_expires_at={q_terms.token_expires_at}"
+        )
         now = get_ist_now_datetime()
         if q_terms.token_expires_at:
             exp = q_terms.token_expires_at
@@ -3164,7 +3438,9 @@ def get_vendor_terms_by_token(token):
         # Step 3: Fetch MR
         print(f"[VendorTermsGET] Step 3: Fetching MR id={q_terms.mrid}...")
         mr = MR.get_by_id(q_terms.mrid)
-        print(f"[VendorTermsGET] Step 3 result: mr={mr}, po_number={getattr(mr, 'po_number', None)}")
+        print(
+            f"[VendorTermsGET] Step 3 result: mr={mr}, po_number={getattr(mr, 'po_number', None)}"
+        )
         if not mr:
             print(f"[VendorTermsGET] MR not found → returning 404")
             return APIResponse.respond({"message": "Linked MR not found."}, 404)
@@ -3185,22 +3461,27 @@ def get_vendor_terms_by_token(token):
         from core.libs.azure_blob import get_sas_url
 
         sku_bifurcations = SkuBifurcation.get_by_mrid(mr.id)
-        print(f"[VendorTermsGET] Step 5 result: {len(sku_bifurcations) if sku_bifurcations else 0} SKU bifurcations found")
+        print(
+            f"[VendorTermsGET] Step 5 result: {len(sku_bifurcations) if sku_bifurcations else 0} SKU bifurcations found"
+        )
         skus_data = []
         prod_map = {}
 
         if sku_bifurcations:
             skuid_list = [sku.skuid for sku in sku_bifurcations]
-            print(f"[VendorTermsGET] Step 5b: Fetching products for skuids={skuid_list}...")
+            print(
+                f"[VendorTermsGET] Step 5b: Fetching products for skuids={skuid_list}..."
+            )
             products = Product.query.filter(Product.id.in_(skuid_list)).all()
             prod_map = {p.id: p for p in products}
 
             for sb in sku_bifurcations:
                 prod = prod_map.get(sb.skuid)
                 raw_image = (
-                    getattr(prod, "image_url", None)
-                    or getattr(prod, "image", None)
-                ) if prod else None
+                    (getattr(prod, "image_url", None) or getattr(prod, "image", None))
+                    if prod
+                    else None
+                )
                 sas_image = get_sas_url(raw_image, is_image=True) if raw_image else None
 
                 rate_val = float(sb.rate) if sb.rate is not None else 0.0
@@ -3211,16 +3492,21 @@ def get_vendor_terms_by_token(token):
                 amount_after_tax = round(amount_before_tax * (1 + (tax_val / 100.0)), 2)
 
                 uom_val = (
-                    getattr(prod, "unit_of_measure", None)
-                    or getattr(prod, "uom", None)
-                    or "Units"
-                ) if prod else "Units"
+                    (
+                        getattr(prod, "unit_of_measure", None)
+                        or getattr(prod, "uom", None)
+                        or "Units"
+                    )
+                    if prod
+                    else "Units"
+                )
 
                 skus_data.append(
                     {
                         "skuid": sb.skuid,
                         "sku": prod.sku if prod else f"SKU-{sb.skuid}",
-                        "name": getattr(prod, "name", None) or (prod.sku if prod else f"Product {sb.skuid}"),
+                        "name": getattr(prod, "name", None)
+                        or (prod.sku if prod else f"Product {sb.skuid}"),
                         "qty": qty_val,
                         "rate": rate_val,
                         "tax": tax_val,
@@ -3244,8 +3530,14 @@ def get_vendor_terms_by_token(token):
                     {
                         "id": tl.id,
                         "delivery_label": tl.delivery_label or "Delivery",
-                        "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
-                        "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
+                        "delivery_date": (
+                            tl.delivery_date.strftime("%b %d, %Y")
+                            if tl.delivery_date
+                            else None
+                        ),
+                        "quantity": (
+                            float(tl.quantity) if tl.quantity is not None else 0.0
+                        ),
                         "skuid": tl.skuid,
                         "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
                     }
@@ -3268,7 +3560,9 @@ def get_vendor_terms_by_token(token):
                 delivery_date_display = "To be scheduled"
 
         # Step 5d: Payment details (MR Payment Timeline, PO Advances & Amount Bifurcations)
-        from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+        from core.models.procurement.extra_charges_bifurcation import (
+            ExtraChargesBifurcation,
+        )
         from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
 
         payment_timelines = MRPaymentTimeline.get_by_mrid(mr.id) or []
@@ -3276,7 +3570,9 @@ def get_vendor_terms_by_token(token):
             {
                 "id": pt.id,
                 "payment_label": pt.payment_label or "Payment",
-                "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
+                "payment_date": (
+                    pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None
+                ),
                 "amount": float(pt.amount) if pt.amount is not None else 0.0,
                 "credit_days": pt.credit_days,
                 "linked_delivery_label": pt.linked_delivery_label,
@@ -3291,19 +3587,31 @@ def get_vendor_terms_by_token(token):
                 "remarks": ec.remarks or "Extra Charge",
                 "amount": float(ec.amount) if ec.amount is not None else 0.0,
                 "tax": float(ec.tax) if ec.tax is not None else 0.0,
-                "amount_after_tax": round(float(ec.amount) * (1 + (float(ec.tax) / 100.0)), 2),
+                "amount_after_tax": round(
+                    float(ec.amount) * (1 + (float(ec.tax) / 100.0)), 2
+                ),
             }
             for ec in extra_charges
         ]
 
-        advances = POAdvance.query.filter_by(mr_id=mr.id).all() if hasattr(POAdvance, "mr_id") else []
+        advances = (
+            POAdvance.query.filter_by(mr_id=mr.id).all()
+            if hasattr(POAdvance, "mr_id")
+            else []
+        )
         advances_data = [
             {
                 "id": adv.id,
                 "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
                 "value": float(adv.value) if adv.value is not None else 0.0,
-                "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
-                "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+                "due_date": (
+                    adv.due_date.strftime("%b %d, %Y") if adv.due_date else None
+                ),
+                "calculated_amount": (
+                    float(adv.calculated_amount)
+                    if adv.calculated_amount is not None
+                    else 0.0
+                ),
             }
             for adv in advances
         ]
@@ -3320,18 +3628,38 @@ def get_vendor_terms_by_token(token):
 
         # Step 6: Build response
         print(f"[VendorTermsGET] Step 6: Building response dict...")
-        print(f"[VendorTermsGET]   transport_cost_responsibility={q_terms.transport_cost_responsibility!r}")
+        print(
+            f"[VendorTermsGET]   transport_cost_responsibility={q_terms.transport_cost_responsibility!r}"
+        )
 
         q_resp_raw = (
-            q_terms.transport_cost_responsibility.value
-            if hasattr(q_terms.transport_cost_responsibility, "value")
-            else str(q_terms.transport_cost_responsibility or "")
-        ) if q_terms and getattr(q_terms, "transport_cost_responsibility", None) else None
+            (
+                q_terms.transport_cost_responsibility.value
+                if hasattr(q_terms.transport_cost_responsibility, "value")
+                else str(q_terms.transport_cost_responsibility or "")
+            )
+            if q_terms and getattr(q_terms, "transport_cost_responsibility", None)
+            else None
+        )
 
-        logistic_cost_bearer = q_resp_raw or getattr(mr, "logistic_cost_bearer", None) or "VENDOR"
-        logistic_mode = (getattr(q_terms, "mode_of_transportation", None) if q_terms else None) or getattr(mr, "logistic_mode_of_transport", None) or "Road"
-        logistic_vendor_pct = (q_terms.vendor_transport_percentage if q_terms and q_terms.vendor_transport_percentage is not None else None) or getattr(mr, "logistic_vendor_percentage", None)
-        logistic_company_pct = (q_terms.company_transport_percentage if q_terms and q_terms.company_transport_percentage is not None else None) or getattr(mr, "logistic_company_percentage", None)
+        logistic_cost_bearer = (
+            q_resp_raw or getattr(mr, "logistic_cost_bearer", None) or "VENDOR"
+        )
+        logistic_mode = (
+            (getattr(q_terms, "mode_of_transportation", None) if q_terms else None)
+            or getattr(mr, "logistic_mode_of_transport", None)
+            or "Road"
+        )
+        logistic_vendor_pct = (
+            q_terms.vendor_transport_percentage
+            if q_terms and q_terms.vendor_transport_percentage is not None
+            else None
+        ) or getattr(mr, "logistic_vendor_percentage", None)
+        logistic_company_pct = (
+            q_terms.company_transport_percentage
+            if q_terms and q_terms.company_transport_percentage is not None
+            else None
+        ) or getattr(mr, "logistic_company_percentage", None)
 
         resp_data = {
             "mrid": mr.id,
@@ -3346,10 +3674,20 @@ def get_vendor_terms_by_token(token):
             "logistic_details": {
                 "logistic_mode_of_transport": logistic_mode,
                 "logistic_cost_bearer": logistic_cost_bearer,
-                "logistic_vendor_percentage": float(logistic_vendor_pct) if logistic_vendor_pct is not None else None,
-                "logistic_company_percentage": float(logistic_company_pct) if logistic_company_pct is not None else None,
+                "logistic_vendor_percentage": (
+                    float(logistic_vendor_pct)
+                    if logistic_vendor_pct is not None
+                    else None
+                ),
+                "logistic_company_percentage": (
+                    float(logistic_company_pct)
+                    if logistic_company_pct is not None
+                    else None
+                ),
             },
-            "total_amount": float(mr.total_amount) if mr.total_amount is not None else 0.0,
+            "total_amount": (
+                float(mr.total_amount) if mr.total_amount is not None else 0.0
+            ),
             "payment_terms": mr.payment_terms or "Standard",
             "advances": advances_data,
             "has_advance": len(advances_data) > 0,
@@ -3433,9 +3771,7 @@ def respond_vendor_terms_by_token(token):
             q_terms.vendor_rejection_reason = None
         else:
             q_terms.status = "Vendor Rejected"
-            q_terms.vendor_rejection_reason = (
-                rejection_reason or "Rejected by vendor"
-            )
+            q_terms.vendor_rejection_reason = rejection_reason or "Rejected by vendor"
 
         q_terms.vendor_response_at = now
         if vendor_remarks:
@@ -3461,16 +3797,25 @@ def respond_vendor_terms_by_token(token):
                 try:
                     with app.app_context():
                         from core.models.procurement.mr import MR
-                        from core.models.procurement.quality_return_terms import QualityReturnTerms
-                        from core.models.procurement.sku_bifurcation import SkuBifurcation
+                        from core.models.procurement.quality_return_terms import (
+                            QualityReturnTerms,
+                        )
+                        from core.models.procurement.sku_bifurcation import (
+                            SkuBifurcation,
+                        )
                         from core.models.product.product import Product
                         from core.models.user.user import User
-                        from core.libs.azure_blob import upload_file, get_sas_url as az_sas
+                        from core.libs.azure_blob import (
+                            upload_file,
+                            get_sas_url as az_sas,
+                        )
                         from sqlalchemy import update as sa_update
 
                         mr_bg = MR.get_by_id(mrid_bg)
                         if not mr_bg:
-                            logging.error(f"[TermsAccept] MR {mrid_bg} not found in background.")
+                            logging.error(
+                                f"[TermsAccept] MR {mrid_bg} not found in background."
+                            )
                             return
 
                         if not mr_bg.po_drive_id:
@@ -3481,20 +3826,36 @@ def respond_vendor_terms_by_token(token):
 
                         q_terms_bg = QualityReturnTerms.get_by_mrid(mrid_bg)
                         if not q_terms_bg:
-                            logging.error(f"[TermsAccept] No q_terms found for MR {mrid_bg}.")
+                            logging.error(
+                                f"[TermsAccept] No q_terms found for MR {mrid_bg}."
+                            )
                             return
 
                         vendor_bg = User.get_by_id(mr_bg.vendor_code)
                         vendor_name_bg = vendor_bg.name if vendor_bg else "Vendor"
-                        vendor_phone_bg = str(vendor_bg.phone_number).strip() if vendor_bg and vendor_bg.phone_number else None
+                        vendor_phone_bg = (
+                            str(vendor_bg.phone_number).strip()
+                            if vendor_bg and vendor_bg.phone_number
+                            else None
+                        )
                         vendor_email_bg = vendor_bg.email if vendor_bg else None
-                        owner_email_bg = User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
+                        owner_email_bg = (
+                            User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
+                        )
 
                         # Build comprehensive context for the terms page
-                        from core.models.procurement.sku_bifurcation import SkuBifurcation
-                        from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
-                        from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
-                        from core.models.procurement.extra_charges_bifurcation import ExtraChargesBifurcation
+                        from core.models.procurement.sku_bifurcation import (
+                            SkuBifurcation,
+                        )
+                        from core.models.procurement.mr_delivery_timeline import (
+                            MRDeliveryTimeline,
+                        )
+                        from core.models.procurement.mr_payment_timeline import (
+                            MRPaymentTimeline,
+                        )
+                        from core.models.procurement.extra_charges_bifurcation import (
+                            ExtraChargesBifurcation,
+                        )
                         from core.models.procurement.payment import POAdvance
                         from core.models.product.product import Product
 
@@ -3504,33 +3865,58 @@ def respond_vendor_terms_by_token(token):
                             sku_bifs = SkuBifurcation.get_by_mrid(mrid_bg)
                             if sku_bifs:
                                 sku_ids = [s.skuid for s in sku_bifs]
-                                products = Product.query.filter(Product.id.in_(sku_ids)).all()
+                                products = Product.query.filter(
+                                    Product.id.in_(sku_ids)
+                                ).all()
                                 prod_map = {p.id: p for p in products}
                                 for sb in sku_bifs:
                                     prod = prod_map.get(sb.skuid)
-                                    rate_val = float(sb.rate) if sb.rate is not None else 0.0
-                                    qty_val = float(sb.qty) if sb.qty is not None else 0.0
-                                    tax_val = float(sb.tax) if sb.tax is not None else 0.0
+                                    rate_val = (
+                                        float(sb.rate) if sb.rate is not None else 0.0
+                                    )
+                                    qty_val = (
+                                        float(sb.qty) if sb.qty is not None else 0.0
+                                    )
+                                    tax_val = (
+                                        float(sb.tax) if sb.tax is not None else 0.0
+                                    )
                                     amt_before = round(rate_val * qty_val, 2)
-                                    amt_after = round(amt_before * (1 + (tax_val / 100.0)), 2)
+                                    amt_after = round(
+                                        amt_before * (1 + (tax_val / 100.0)), 2
+                                    )
                                     uom_val = (
-                                        getattr(prod, "unit_of_measure", None)
-                                        or getattr(prod, "uom", None)
-                                        or "Units"
-                                    ) if prod else "Units"
-                                    skus_data_bg.append({
-                                        "skuid": sb.skuid,
-                                        "sku": prod.sku if prod else f"SKU-{sb.skuid}",
-                                        "name": getattr(prod, "name", None) or (prod.sku if prod else f"Product {sb.skuid}"),
-                                        "qty": qty_val,
-                                        "rate": rate_val,
-                                        "tax": tax_val,
-                                        "uom": uom_val,
-                                        "amount_before_tax": amt_before,
-                                        "amount_after_tax": amt_after,
-                                    })
+                                        (
+                                            getattr(prod, "unit_of_measure", None)
+                                            or getattr(prod, "uom", None)
+                                            or "Units"
+                                        )
+                                        if prod
+                                        else "Units"
+                                    )
+                                    skus_data_bg.append(
+                                        {
+                                            "skuid": sb.skuid,
+                                            "sku": (
+                                                prod.sku if prod else f"SKU-{sb.skuid}"
+                                            ),
+                                            "name": getattr(prod, "name", None)
+                                            or (
+                                                prod.sku
+                                                if prod
+                                                else f"Product {sb.skuid}"
+                                            ),
+                                            "qty": qty_val,
+                                            "rate": rate_val,
+                                            "tax": tax_val,
+                                            "uom": uom_val,
+                                            "amount_before_tax": amt_before,
+                                            "amount_after_tax": amt_after,
+                                        }
+                                    )
                         except Exception as sku_err:
-                            logging.warning(f"[TermsAccept] SKU fetch failed for MR {mrid_bg}: {sku_err}")
+                            logging.warning(
+                                f"[TermsAccept] SKU fetch failed for MR {mrid_bg}: {sku_err}"
+                            )
 
                         # Delivery timelines & date
                         delivery_timelines_data = []
@@ -3538,31 +3924,60 @@ def respond_vendor_terms_by_token(token):
                         try:
                             timelines = MRDeliveryTimeline.get_by_mrid(mrid_bg) or []
                             for tl in timelines:
-                                tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
-                                delivery_timelines_data.append({
-                                    "id": tl.id,
-                                    "delivery_label": tl.delivery_label or "Delivery",
-                                    "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
-                                    "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
-                                    "skuid": tl.skuid,
-                                    "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
-                                })
-                            valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
+                                tl_prod = (
+                                    prod_map.get(tl.skuid)
+                                    if tl.skuid in prod_map
+                                    else None
+                                )
+                                delivery_timelines_data.append(
+                                    {
+                                        "id": tl.id,
+                                        "delivery_label": tl.delivery_label
+                                        or "Delivery",
+                                        "delivery_date": (
+                                            tl.delivery_date.strftime("%b %d, %Y")
+                                            if tl.delivery_date
+                                            else None
+                                        ),
+                                        "quantity": (
+                                            float(tl.quantity)
+                                            if tl.quantity is not None
+                                            else 0.0
+                                        ),
+                                        "skuid": tl.skuid,
+                                        "sku": (
+                                            tl_prod.sku
+                                            if tl_prod
+                                            else f"SKU-{tl.skuid}"
+                                        ),
+                                    }
+                                )
+                            valid_dates = [
+                                t.delivery_date for t in timelines if t.delivery_date
+                            ]
                             if valid_dates:
                                 min_date = min(valid_dates)
                                 max_date = max(valid_dates)
                                 if min_date == max_date:
-                                    delivery_date_display = min_date.strftime("%b %d, %Y")
+                                    delivery_date_display = min_date.strftime(
+                                        "%b %d, %Y"
+                                    )
                                 else:
                                     delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
                         except Exception as dt_err:
-                            logging.warning(f"[TermsAccept] Delivery timelines fetch failed for MR {mrid_bg}: {dt_err}")
+                            logging.warning(
+                                f"[TermsAccept] Delivery timelines fetch failed for MR {mrid_bg}: {dt_err}"
+                            )
 
                         if not delivery_date_display:
                             if getattr(mr_bg, "po_due_date", None):
-                                delivery_date_display = mr_bg.po_due_date.strftime("%b %d, %Y")
+                                delivery_date_display = mr_bg.po_due_date.strftime(
+                                    "%b %d, %Y"
+                                )
                             elif getattr(mr_bg, "revised_po_due_date", None):
-                                delivery_date_display = mr_bg.revised_po_due_date.strftime("%b %d, %Y")
+                                delivery_date_display = (
+                                    mr_bg.revised_po_due_date.strftime("%b %d, %Y")
+                                )
                             else:
                                 delivery_date_display = "To be scheduled"
 
@@ -3574,15 +3989,25 @@ def respond_vendor_terms_by_token(token):
                                 {
                                     "id": pt.id,
                                     "payment_label": pt.payment_label or "Payment",
-                                    "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
-                                    "amount": float(pt.amount) if pt.amount is not None else 0.0,
+                                    "payment_date": (
+                                        pt.payment_date.strftime("%b %d, %Y")
+                                        if pt.payment_date
+                                        else None
+                                    ),
+                                    "amount": (
+                                        float(pt.amount)
+                                        if pt.amount is not None
+                                        else 0.0
+                                    ),
                                     "credit_days": pt.credit_days,
                                     "linked_delivery_label": pt.linked_delivery_label,
                                 }
                                 for pt in pts
                             ]
                         except Exception as pt_err:
-                            logging.warning(f"[TermsAccept] Payment timelines fetch failed for MR {mrid_bg}: {pt_err}")
+                            logging.warning(
+                                f"[TermsAccept] Payment timelines fetch failed for MR {mrid_bg}: {pt_err}"
+                            )
 
                         extra_charges_data = []
                         try:
@@ -3591,32 +4016,68 @@ def respond_vendor_terms_by_token(token):
                                 {
                                     "id": ec.id,
                                     "remarks": ec.remarks or "Extra Charge",
-                                    "amount": float(ec.amount) if ec.amount is not None else 0.0,
+                                    "amount": (
+                                        float(ec.amount)
+                                        if ec.amount is not None
+                                        else 0.0
+                                    ),
                                     "tax": float(ec.tax) if ec.tax is not None else 0.0,
-                                    "amount_after_tax": round(float(ec.amount) * (1 + (float(ec.tax) / 100.0)), 2),
+                                    "amount_after_tax": round(
+                                        float(ec.amount)
+                                        * (1 + (float(ec.tax) / 100.0)),
+                                        2,
+                                    ),
                                 }
                                 for ec in ecs
                             ]
                         except Exception as ec_err:
-                            logging.warning(f"[TermsAccept] Extra charges fetch failed for MR {mrid_bg}: {ec_err}")
+                            logging.warning(
+                                f"[TermsAccept] Extra charges fetch failed for MR {mrid_bg}: {ec_err}"
+                            )
 
                         advances_data = []
                         try:
-                            advs = POAdvance.query.filter_by(mr_id=mrid_bg).all() if hasattr(POAdvance, "mr_id") else []
+                            advs = (
+                                POAdvance.query.filter_by(mr_id=mrid_bg).all()
+                                if hasattr(POAdvance, "mr_id")
+                                else []
+                            )
                             advances_data = [
                                 {
                                     "id": adv.id,
-                                    "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
-                                    "value": float(adv.value) if adv.value is not None else 0.0,
-                                    "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
-                                    "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+                                    "unit_type": (
+                                        str(adv.unit_type)
+                                        if adv.unit_type
+                                        else "Amount"
+                                    ),
+                                    "value": (
+                                        float(adv.value)
+                                        if adv.value is not None
+                                        else 0.0
+                                    ),
+                                    "due_date": (
+                                        adv.due_date.strftime("%b %d, %Y")
+                                        if adv.due_date
+                                        else None
+                                    ),
+                                    "calculated_amount": (
+                                        float(adv.calculated_amount)
+                                        if adv.calculated_amount is not None
+                                        else 0.0
+                                    ),
                                 }
                                 for adv in advs
                             ]
                         except Exception as adv_err:
-                            logging.warning(f"[TermsAccept] Advances fetch failed for MR {mrid_bg}: {adv_err}")
+                            logging.warning(
+                                f"[TermsAccept] Advances fetch failed for MR {mrid_bg}: {adv_err}"
+                            )
 
-                        date_issued = mr_bg.date.strftime("%b %d, %Y") if getattr(mr_bg, "date", None) else None
+                        date_issued = (
+                            mr_bg.date.strftime("%b %d, %Y")
+                            if getattr(mr_bg, "date", None)
+                            else None
+                        )
 
                         extra_context_bg = {
                             "vendor_code": mr_bg.vendor_code,
@@ -3627,18 +4088,30 @@ def respond_vendor_terms_by_token(token):
                             "extra_charges": extra_charges_data,
                             "advances": advances_data,
                             "payment_terms": mr_bg.payment_terms or "Standard",
-                            "total_amount": float(mr_bg.total_amount) if mr_bg.total_amount is not None else 0.0,
+                            "total_amount": (
+                                float(mr_bg.total_amount)
+                                if mr_bg.total_amount is not None
+                                else 0.0
+                            ),
                         }
 
                         # 1. Generate terms PNG(s)
-                        logging.info(f"[TermsAccept] Generating terms images for MR {mrid_bg}...")
+                        logging.info(
+                            f"[TermsAccept] Generating terms images for MR {mrid_bg}..."
+                        )
                         image_paths = generate_terms_images(
-                            q_terms_bg, mr_bg, vendor_name_bg, skus_data_bg, **extra_context_bg
+                            q_terms_bg,
+                            mr_bg,
+                            vendor_name_bg,
+                            skus_data_bg,
+                            **extra_context_bg,
                         )
                         temp_files.extend(image_paths)
 
                         # 2. Merge with original PO PDF
-                        logging.info(f"[TermsAccept] Building merged PDF for MR {mrid_bg}...")
+                        logging.info(
+                            f"[TermsAccept] Building merged PDF for MR {mrid_bg}..."
+                        )
                         merged_pdf_path = build_accepted_terms_pdf(
                             mr_bg.po_drive_id,
                             image_paths,
@@ -3647,10 +4120,16 @@ def respond_vendor_terms_by_token(token):
                         temp_files.append(merged_pdf_path)
 
                         # 3. Upload merged PDF to Azure
-                        safe_po = (mr_bg.po_number or str(mrid_bg)).replace("/", "_").replace("\\", "_")
+                        safe_po = (
+                            (mr_bg.po_number or str(mrid_bg))
+                            .replace("/", "_")
+                            .replace("\\", "_")
+                        )
                         blob_name = f"mr/po_files/{safe_po}_accepted_terms.pdf"
                         upload_file(blob_name, merged_pdf_path)
-                        logging.info(f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}")
+                        logging.info(
+                            f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}"
+                        )
 
                         # 4. Save blob path to mr.accepted_terms_drive_id
                         db.session.execute(
@@ -3660,10 +4139,14 @@ def respond_vendor_terms_by_token(token):
                         )
                         db.session.commit()
                         cache.delete(f"mr_{mrid_bg}")
-                        logging.info(f"[TermsAccept] Saved accepted_terms_drive_id for MR {mrid_bg}")
+                        logging.info(
+                            f"[TermsAccept] Saved accepted_terms_drive_id for MR {mrid_bg}"
+                        )
 
                         # 5. Generate public SAS URL for WhatsApp
-                        public_sas = az_sas(blob_name, expiry_hours=24 * 365)  # 1-year URL
+                        public_sas = az_sas(
+                            blob_name, expiry_hours=24 * 365
+                        )  # 1-year URL
 
                         # 6. Send merged PDF via WhatsApp
                         if vendor_phone_bg:
@@ -3675,7 +4158,9 @@ def respond_vendor_terms_by_token(token):
                                 filename=f"{safe_po}_accepted_terms.pdf",
                             )
                         else:
-                            logging.warning(f"[TermsAccept] No phone for MR {mrid_bg} vendor — skipping WhatsApp.")
+                            logging.warning(
+                                f"[TermsAccept] No phone for MR {mrid_bg} vendor — skipping WhatsApp."
+                            )
 
                         # 7. Send merged PDF via Email
                         send_accepted_terms_email(
