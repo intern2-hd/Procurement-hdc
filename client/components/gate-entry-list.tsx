@@ -602,6 +602,9 @@ export default function GateEntryList({
                         )}
                       </div>
                     </TableCell>
+                    <TableCell className="text-xs text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {formatDateGlobal(e.created_at)}
+                    </TableCell>
                     <TableCell className="font-semibold text-blue-700">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span>{e.owner ? userMap[String(e.owner)] || e.owner : "—"}</span>
