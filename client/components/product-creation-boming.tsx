@@ -27,6 +27,7 @@ interface BomRow {
   quantity: number | "";
   level: number;
   image_url?: string | null;
+  type?: string | null;
 }
 
 interface BOMFormProps {
@@ -158,9 +159,17 @@ export default function BOMForm({
       const currentSelectedSkus = selectedItems.map((item: any) => item.value);
 
       // Keep only currently selected bom rows
-      const newBombingData: BomRow[] = (bombingData || []).filter((item) =>
-        currentSelectedSkus.includes(item.sku),
-      );
+      const newBombingData: BomRow[] = (bombingData || [])
+        .filter((item) => currentSelectedSkus.includes(item.sku))
+        .map((item) => {
+          if (!item.type) {
+            const match = bomingSkus.find((b) => b.sku === item.sku);
+            if (match?.type) {
+              return { ...item, type: match.type };
+            }
+          }
+          return item;
+        });
 
       // Add new SKUs (no id, backend will create)
       currentSelectedSkus.forEach((sku: string) => {
@@ -173,6 +182,7 @@ export default function BOMForm({
             quantity: "",
             level: 1,
             image_url: selectedSkuData?.image_url ?? null,
+            type: selectedSkuData?.type ?? null,
           });
         }
       });

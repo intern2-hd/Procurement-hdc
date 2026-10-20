@@ -412,9 +412,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           newBombingData.push({
             sku: sku,
             unit_of_measure: selectedSkuData.unit_of_measure,
-
             quantity: 0,
             image_url: selectedSkuData.image_url,
+            type: selectedSkuData.type,
           });
         }
       }
@@ -1233,9 +1233,11 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
     let isPackagingBomMissing = false;
     if (formState.is_bundle) {
-      const hasPackagingBom = currentBomData.some(
-        (b: any) => String(b.type || "").toLowerCase() === "packaging",
-      );
+      const hasPackagingBom = currentBomData.some((b: any) => {
+        const itemType =
+          b.type || bomingSkus?.find((s: any) => s.sku === b.sku)?.type || "";
+        return String(itemType).toLowerCase() === "packaging";
+      });
       if (!hasPackagingBom) {
         isPackagingBomMissing = true;
       }
