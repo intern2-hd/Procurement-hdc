@@ -24,6 +24,7 @@ import {
   Building,
   FileText,
   Pen,
+  Truck,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -240,6 +241,34 @@ export default function JobWorkPlanList({
                             PO #{plan.po_number}
                           </span>
                         )}
+
+                        {/* Gate Entries Count Badge */}
+                        {typeof plan.gate_entries_count === "number" && (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1.5 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider border shadow-2xs",
+                              plan.gate_entries_count > 0
+                                ? "bg-cyan-50 text-cyan-900 border-cyan-300"
+                                : "bg-slate-50 text-slate-500 border-slate-200"
+                            )}
+                          >
+                            <Truck className="w-3 h-3 text-cyan-600 shrink-0" />
+                            {plan.gate_entries_count} {plan.gate_entries_count === 1 ? "Gate Entry" : "Gate Entries"} Done
+                          </span>
+                        )}
+
+                        {/* Next Action Required Pill */}
+                        {plan.inward_action_label && (
+                          <span
+                            className={cn(
+                              "inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-0.5 rounded-full uppercase tracking-wider border shadow-2xs",
+                              plan.inward_action_badge || "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            )}
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-current shrink-0 animate-pulse" />
+                            {plan.inward_action_label}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-3 mt-1.5 text-[11px] font-medium text-slate-400 flex-wrap">
@@ -271,8 +300,8 @@ export default function JobWorkPlanList({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-4 self-end md:self-auto">
-                    <div className="text-right">
+                  <div className="flex items-center gap-3 self-end md:self-auto flex-wrap">
+                    <div className="text-right hidden sm:block">
                       <div className="text-xs font-black text-indigo-600 uppercase">
                         {totalQuantity.toLocaleString()} Total Units
                       </div>
@@ -280,6 +309,36 @@ export default function JobWorkPlanList({
                         {plan.items.length} Line Items
                       </div>
                     </div>
+
+                    {/* 🚀 QUICK ACTION: Proceed directly to Inward or Materials Tab */}
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const targetTab = (plan.gate_entries_count ?? 0) > 0 ? "inward-tracking" : "material-issue";
+                        router.push(`/worker-task-master/job-work-plan/${plan.id}?tab=${targetTab}`);
+                      }}
+                      className={cn(
+                        "h-9 px-4 rounded-xl font-black text-[11px] uppercase tracking-wider flex items-center gap-1.5 shadow-sm transition-all active:scale-95",
+                        (plan.gate_entries_count ?? 0) > 0
+                          ? "bg-slate-900 hover:bg-slate-800 text-white"
+                          : "bg-indigo-600 hover:bg-indigo-500 text-white"
+                      )}
+                    >
+                      {(plan.gate_entries_count ?? 0) > 0 ? (
+                        <>
+                          <Truck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span>Proceed to Inward ({plan.gate_entries_count})</span>
+                        </>
+                      ) : (
+                        <>
+                          <Package className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                          <span>Issue Materials</span>
+                        </>
+                      )}
+                      <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                    </Button>
 
                     {/* Simple Pen Icon: ONLY VISIBLE IF PR IS NOT APPROVED */}
                     {canEdit && (

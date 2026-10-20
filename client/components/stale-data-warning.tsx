@@ -52,6 +52,25 @@ export function StaleDataWarning() {
       { name: "Pendency Uploaded", time: pendencyTime, owner: "Drashty" },
     ];
 
+    const parseDateSafe = (val: string | null | undefined): Date | null => {
+      if (!val) return null;
+      try {
+        const str = String(val).trim();
+        // If "DD/MM/YYYY, HH:MM:SS" (Tally format)
+        if (str.includes("/")) {
+          const [datePart, timePart] = str.split(",");
+          const [d, m, y] = datePart.trim().split("/").map(Number);
+          const parsed = timePart ? new Date(`${m}/${d}/${y} ${timePart.trim()}`) : new Date(y, m - 1, d);
+          if (isValid(parsed)) return parsed;
+        }
+        const d = new Date(str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str);
+        if (isValid(d)) return d;
+        const dFallback = new Date(str);
+        if (isValid(dFallback)) return dFallback;
+      } catch {}
+      return null;
+    };
+
     const stale = items.filter((item) => {
       if (!item.time) return false;
       const parsedDate = parseFlexibleDate(item.time);
@@ -81,6 +100,26 @@ export function StaleDataWarning() {
     tallyConnectorSyncStatus,
     tallyConnectorSyncTime,
   ]);
+
+  const renderRelativeTime = (timeStr: string | null | undefined) => {
+    if (!timeStr) return "N/A";
+    try {
+      const str = String(timeStr).trim();
+      let d: Date | null = null;
+      if (str.includes("/")) {
+        const [datePart, timePart] = str.split(",");
+        const [day, m, y] = datePart.trim().split("/").map(Number);
+        d = timePart ? new Date(`${m}/${day}/${y} ${timePart.trim()}`) : new Date(y, m - 1, day);
+      } else {
+        d = new Date(str.includes(" ") && !str.includes("T") ? str.replace(" ", "T") : str);
+        if (!isValid(d)) d = new Date(str);
+      }
+      if (d && isValid(d)) {
+        return formatDistanceToNow(d, { addSuffix: true });
+      }
+    } catch {}
+    return "N/A";
+  };
 
   return (
     <Dialog open={open}>

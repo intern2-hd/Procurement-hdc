@@ -41,11 +41,24 @@ class JobWorkPlan(db.Model):
 
     location = db.Column(db.String(100), default="Ahmedabad", nullable=True)
 
+    # Returns Reconciliation Tracking (Prahlad)
+    is_returns_confirmed = db.Column(db.Boolean, default=False, nullable=True)
+    returns_confirmed_at = db.Column(db.DateTime, nullable=True)
+    returns_confirmed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    returns_notes = db.Column(db.Text, nullable=True)
+
+    # Closure Tracking
+    closed_at = db.Column(db.DateTime, nullable=True)
+    closed_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    closure_notes = db.Column(db.Text, nullable=True)
+
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     created_by = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     updated_at = db.Column(db.DateTime, onupdate=helpers.get_ist_now)
 
-    # Relationship to PR
+    # Relationships
+    return_confirmer = db.relationship("User", foreign_keys=[returns_confirmed_by])
+    closer = db.relationship("User", foreign_keys=[closed_by])
     pr = db.relationship("PR", foreign_keys=[pr_id])
 
     # Relationship to line items

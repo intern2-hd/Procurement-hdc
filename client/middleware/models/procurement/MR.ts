@@ -53,6 +53,13 @@ export type MR = {
   mr_review_date: string;
   mr_review_by: number;
 
+  // Vendor Coordinator Review Stage
+  vendor_coordinator?: number;
+  vendor_coordinator_name?: string;
+  vendor_coordinator_review_date?: string;
+  vendor_coordinator_review_by?: number;
+  vendor_coordinator_review_date_formatted?: string;
+
   po_number: string;
   po_created_date: string;
   po_created_by: number;

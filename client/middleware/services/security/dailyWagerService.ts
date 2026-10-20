@@ -18,12 +18,14 @@ export type WorkerAttendanceRecord = {
   date: string | null;
   clock_in: string | null;
   clock_out: string | null;
+  is_night_shift?: boolean;
 };
 
 export type BatchAttendanceEntry = {
   date: string; // YYYY-MM-DD
   clock_in_time: string; // HH:MM (24h)
   clock_out_time: string; // HH:MM (24h)
+  is_night_shift?: boolean;
 };
 
 export type BatchAttendancePayload = {
@@ -47,6 +49,8 @@ export type MonthlyReportEntry = {
   clock_out_time: string;
   total_hours: number;
   status: string;
+  is_night_shift?: boolean;
+  shift_type?: string;
 };
 
 export type MonthlyReportWorkerSummary = {
@@ -66,6 +70,7 @@ export type MonthlyReportResponse = {
   entries: MonthlyReportEntry[];
   summary: MonthlyReportWorkerSummary[];
 };
+
 
 export class DailyWagerService {
   public static getDailyWorkers(): CancelablePromise<{ workers: Array<DailyWorker> }> {
@@ -128,7 +133,7 @@ export class DailyWagerService {
     });
   }
 
-  public static editHistory(attendanceId: number, data: { date?: string; clock_in_time?: string; clock_out_time?: string; worker_name?: string; mobile_number?: string }): CancelablePromise<any> {
+  public static editHistory(attendanceId: number, data: { date?: string; clock_in_time?: string; clock_out_time?: string; worker_name?: string; mobile_number?: string; is_night_shift?: boolean }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
       url: `/security/daily-wager/history/${attendanceId}`,

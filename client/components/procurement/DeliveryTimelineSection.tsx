@@ -1,24 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { format, isValid, parseISO } from "date-fns";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import { Calendar } from "@/components/ui/calendar";
+import { Label } from "@/components/ui/label";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Select,
   SelectContent,
@@ -27,35 +15,37 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Copy,
   Plus,
   Trash2,
-  Calendar as CalendarIcon,
+  Package,
+  Truck,
   Check,
   Clock,
-  Truck,
-  Layers,
 } from "lucide-react";
 import { toast } from "sonner";
 import { MRDeliveryTimeline } from "@/middleware/models/procurement/MRDeliveryTimeline";
+import { MRService } from "@/middleware/services/procurement/MRService";
 
 export interface AvailableSkuInfo {
   sku: string;
   name?: string;
   totalQty?: number;
   skuid?: number;
+  process_type?: string | null;
+}
+
+interface DeliveryGroupItem {
+  skuid?: number;
+  sku: string;
+  quantity: number;
+}
+
+interface DeliveryGroup {
+  id: string;
+  label: string;
+  date: string; // yyyy-MM-dd
+  items: DeliveryGroupItem[];
 }
 
 interface DeliveryTimelineSectionProps {
@@ -64,6 +54,9 @@ interface DeliveryTimelineSectionProps {
   availableSkus?: AvailableSkuInfo[];
   isEditable?: boolean;
   defaultDate?: Date | string;
+  mrId?: number | string;
+  onDeliveryDateChange?: (label: string, newDate: string) => void;
+  autoPopulateCandidates?: boolean;
 }
 
 export function DeliveryTimelineSection({
@@ -72,517 +65,556 @@ export function DeliveryTimelineSection({
   availableSkus = [],
   isEditable = true,
   defaultDate,
+  mrId,
+  onDeliveryDateChange,
+  autoPopulateCandidates = false,
 }: DeliveryTimelineSectionProps) {
   const [copied, setCopied] = useState(false);
-  const [openDateIndex, setOpenDateIndex] = useState<number | null>(null);
+  const [loadingSkus, setLoadingSkus] = useState(false);
+  const [fetchedSkus, setFetchedSkus] = useState<AvailableSkuInfo[]>([]);
+  const [selectedSkuToAdd, setSelectedSkuToAdd] = useState<Record<string, string>>({});
 
-  // Helper to format date display (matching reference: "20 Sep 2026")
-  const formatDateDisplay = (dateVal: string | Date | undefined | null) => {
-    if (!dateVal) return "Select date";
+  const formattedDefaultDue = useMemo(() => {
+    if (!defaultDate) return format(new Date(), "yyyy-MM-dd");
     try {
-      const d = typeof dateVal === "string" ? parseISO(dateVal) : dateVal;
-      if (isValid(d)) {
-        return format(d, "dd MMM yyyy");
-      }
-      const fallback = new Date(dateVal);
-      if (isValid(fallback)) {
-        return format(fallback, "dd MMM yyyy");
-      }
-    } catch {
-      // fallback to string
-    }
-    return String(dateVal);
-  };
-
-  // Convert Date object to YYYY-MM-DD
-  const toDateString = (date: Date): string => {
-    return format(date, "yyyy-MM-dd");
-  };
-
-  // Add a new delivery row
-  const handleAddDelivery = (preferredSku?: string) => {
-    if (!onChange) return;
-    const nextNumber = timeline.length + 1;
-    const initialSku =
-      preferredSku ||
-      (availableSkus.length > 0 ? availableSkus[0].sku : "");
-
-    let initialDate = "";
-    if (defaultDate) {
       const d = typeof defaultDate === "string" ? parseISO(defaultDate) : defaultDate;
-      initialDate = isValid(d) ? toDateString(d) : "";
+      return isValid(d) ? format(d, "yyyy-MM-dd") : format(new Date(), "yyyy-MM-dd");
+    } catch {
+      return format(new Date(), "yyyy-MM-dd");
     }
-    if (!initialDate) {
-      initialDate = toDateString(new Date());
+  }, [defaultDate]);
+
+  // If availableSkus was passed empty but mrId is present, automatically fetch candidate SKUs
+  useEffect(() => {
+    if (availableSkus && availableSkus.length > 0) {
+      setFetchedSkus(availableSkus);
+      return;
     }
+    if (mrId) {
+      setLoadingSkus(true);
+      MRService.getTimelineSkus(mrId)
+        .then((res) => {
+          if (res?.skus && Array.isArray(res.skus) && res.skus.length > 0) {
+            const mapped: AvailableSkuInfo[] = res.skus.map((s: any) => ({
+              sku: s.sku,
+              name: s.name || "",
+              totalQty: Number(s.qty) || 0,
+              skuid: s.skuid,
+              process_type: s.process_type,
+            }));
+            setFetchedSkus(mapped);
+          }
+        })
+        .catch((err) => console.error("Error loading candidate SKUs in DeliveryTimelineSection:", err))
+        .finally(() => setLoadingSkus(false));
+    }
+  }, [mrId, availableSkus]);
 
-    const newRow: MRDeliveryTimeline = {
-      delivery_label: `Delivery ${nextNumber}`,
-      sku: initialSku,
-      delivery_date: initialDate,
-      quantity: 0,
-    };
+  const candidateSkus = useMemo(() => {
+    if (fetchedSkus.length > 0) return fetchedSkus;
+    return availableSkus;
+  }, [fetchedSkus, availableSkus]);
 
-    onChange([...timeline, newRow]);
-  };
+  // Group timeline by delivery_label
+  const [groups, setGroups] = useState<DeliveryGroup[]>([]);
 
-  // Update a field in a row
-  const handleUpdateRow = (
-    index: number,
-    field: keyof MRDeliveryTimeline,
-    val: any,
-  ) => {
+  // Synchronize incoming timeline or candidate SKUs
+  useEffect(() => {
+    if (timeline && timeline.length > 0) {
+      const groupMap = new Map<string, DeliveryGroup>();
+
+      timeline.forEach((row, idx) => {
+        const defaultPartLabel = mrId ? `${mrId}/Delivery 1` : "Delivery 1";
+        let label = row.delivery_label || defaultPartLabel;
+        if (mrId && !label.includes("/")) {
+          label = `${mrId}/${label}`;
+        }
+        // Capitalize Delivery
+        label = label.replace(/delivery\s*(\d+)/i, "Delivery $1");
+
+        let dateStr = formattedDefaultDue;
+        if (row.delivery_date) {
+          try {
+            const parsed = typeof row.delivery_date === "string" ? parseISO(row.delivery_date) : row.delivery_date;
+            dateStr = isValid(parsed) ? format(parsed, "yyyy-MM-dd") : String(row.delivery_date);
+          } catch {
+            dateStr = String(row.delivery_date);
+          }
+        }
+
+        const item: DeliveryGroupItem = {
+          skuid: row.skuid,
+          sku: row.sku || `SKU-${row.skuid}`,
+          quantity: Number(row.quantity) || 0,
+        };
+
+        const existing = groupMap.get(label);
+        if (existing) {
+          existing.items.push(item);
+        } else {
+          groupMap.set(label, {
+            id: `dg-${idx}-${label}`,
+            label,
+            date: dateStr,
+            items: [item],
+          });
+        }
+      });
+
+      setGroups(Array.from(groupMap.values()));
+    } else if (autoPopulateCandidates && candidateSkus.length > 0 && groups.length === 0) {
+      // Default: 1 group with candidate SKUs populated ONLY if explicitly allowed
+      const defaultLabel = mrId ? `${mrId}/Delivery 1` : "Delivery 1";
+      const initialItems: DeliveryGroupItem[] = candidateSkus.map((s) => ({
+        skuid: s.skuid,
+        sku: s.sku,
+        quantity: s.totalQty || 0,
+      }));
+
+      const defaultGroup: DeliveryGroup = {
+        id: `dg-init-${Date.now()}`,
+        label: defaultLabel,
+        date: formattedDefaultDue,
+        items: initialItems,
+      };
+
+      setGroups([defaultGroup]);
+
+      if (onChange) {
+        onChange(
+          initialItems.map((it) => ({
+            delivery_label: defaultLabel,
+            delivery_date: formattedDefaultDue,
+            sku: it.sku,
+            skuid: it.skuid,
+            quantity: it.quantity,
+          }))
+        );
+      }
+    } else if (!timeline || timeline.length === 0) {
+      setGroups([]);
+    }
+  }, [timeline, candidateSkus, mrId, formattedDefaultDue, autoPopulateCandidates]);
+
+  // Helper to sync groups back to timeline
+  const notifyChange = (updatedGroups: DeliveryGroup[]) => {
+    setGroups(updatedGroups);
     if (!onChange) return;
-    const updated = [...timeline];
-    updated[index] = {
-      ...updated[index],
-      [field]: val,
+
+    const flatTimeline: MRDeliveryTimeline[] = [];
+    updatedGroups.forEach((g) => {
+      g.items.forEach((it) => {
+        flatTimeline.push({
+          delivery_label: g.label,
+          delivery_date: g.date,
+          sku: it.sku,
+          skuid: it.skuid,
+          quantity: Number(it.quantity) || 0,
+        });
+      });
+    });
+
+    onChange(flatTimeline);
+  };
+
+  // Add a new delivery part
+  const handleAddPart = () => {
+    if (!isEditable) return;
+    const nextIdx = groups.length + 1;
+    const defaultLabel = mrId ? `${mrId}/Delivery ${nextIdx}` : `Delivery ${nextIdx}`;
+    const newGroup: DeliveryGroup = {
+      id: `dg-${nextIdx}-${Date.now()}`,
+      label: defaultLabel,
+      date: formattedDefaultDue,
+      items: [],
     };
-    onChange(updated);
+    notifyChange([...groups, newGroup]);
+    toast.info(`Added ${defaultLabel}. Select SKUs below to allocate quantities.`);
   };
 
-  // Delete a delivery row
-  const handleDeleteRow = (index: number) => {
-    if (!onChange) return;
-    const updated = timeline.filter((_, idx) => idx !== index);
-    onChange(updated);
+  // Remove a delivery part
+  const handleRemovePart = (groupId: string) => {
+    if (!isEditable) return;
+    notifyChange(groups.filter((g) => g.id !== groupId));
   };
 
-  // Copy timeline to clipboard
-  const handleCopyToClipboard = () => {
-    if (!timeline || timeline.length === 0) {
-      toast.info("No delivery rows to copy.");
+  // Change part label
+  const handleLabelChange = (groupId: string, newLabel: string) => {
+    if (!isEditable) return;
+    notifyChange(
+      groups.map((g) => (g.id === groupId ? { ...g, label: newLabel } : g))
+    );
+  };
+
+  // Change part delivery date
+  const handleDateChange = (groupId: string, newDate: string) => {
+    if (!isEditable) return;
+    const updated = groups.map((g) => (g.id === groupId ? { ...g, date: newDate } : g));
+    notifyChange(updated);
+
+    const changedGroup = groups.find((g) => g.id === groupId);
+    if (changedGroup && onDeliveryDateChange) {
+      onDeliveryDateChange(changedGroup.label, newDate);
+    }
+  };
+
+  // Add SKU to group with automatic unscheduled quantity calculation
+  const handleAddItemToGroup = (groupId: string, skuName: string) => {
+    if (!isEditable) return;
+    const skuMeta = candidateSkus.find((s) => s.sku === skuName);
+    const skuid = skuMeta?.skuid;
+
+    const targetGroup = groups.find((g) => g.id === groupId);
+    if (targetGroup && targetGroup.items.some((it) => it.sku === skuName)) {
+      toast.error(`SKU ${skuName} is already added in this delivery part.`);
       return;
     }
 
-    let text = "Delivery Timeline:\n";
-    text += "Delivery\tSKU\tDate\tQuantity\n";
-    timeline.forEach((row, i) => {
-      text += `${row.delivery_label || `Delivery ${i + 1}`}\t${row.sku || "-"}\t${formatDateDisplay(row.delivery_date)}\t${row.quantity}\n`;
-    });
+    // Calculate how much has been scheduled in other parts
+    const scheduledInOtherParts = groups.reduce((acc, g) => {
+      const found = g.items.find((it) => it.sku === skuName);
+      return acc + (found ? Number(found.quantity) || 0 : 0);
+    }, 0);
 
+    const totalQty = skuMeta?.totalQty || 0;
+    const remainingQty = Math.max(0, totalQty - scheduledInOtherParts);
+    const defaultQty = remainingQty > 0 ? remainingQty : totalQty;
+
+    notifyChange(
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          items: [
+            ...g.items,
+            {
+              skuid: skuid,
+              sku: skuName,
+              quantity: defaultQty,
+            },
+          ],
+        };
+      })
+    );
+    toast.success(`Added ${skuName} (${defaultQty} units) to ${targetGroup?.label || "delivery part"}`);
+  };
+
+  // Remove SKU from group
+  const handleRemoveItem = (groupId: string, skuName: string) => {
+    if (!isEditable) return;
+    notifyChange(
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          items: g.items.filter((it) => it.sku !== skuName),
+        };
+      })
+    );
+  };
+
+  // Update item quantity
+  const handleItemQtyChange = (groupId: string, skuName: string, qty: number) => {
+    if (!isEditable) return;
+    notifyChange(
+      groups.map((g) => {
+        if (g.id !== groupId) return g;
+        return {
+          ...g,
+          items: g.items.map((it) =>
+            it.sku === skuName ? { ...it, quantity: qty } : it
+          ),
+        };
+      })
+    );
+  };
+
+  // Total calculations
+  const totalRequiredQty = candidateSkus.reduce((sum, s) => sum + (Number(s.totalQty) || 0), 0);
+  const totalScheduledQty = groups.reduce(
+    (sum, g) => sum + g.items.reduce((iSum, it) => iSum + (Number(it.quantity) || 0), 0),
+    0
+  );
+  const qtyDiff = totalScheduledQty - totalRequiredQty;
+
+  // Copy timeline to clipboard
+  const handleCopyTimeline = () => {
+    let text = "Delivery Parts Schedule:\n";
+    groups.forEach((g, idx) => {
+      text += `\nPart #${idx + 1} (${g.label}) - Date: ${g.date}\n`;
+      g.items.forEach((it) => {
+        text += `  - SKU: ${it.sku} | Quantity: ${it.quantity}\n`;
+      });
+    });
     navigator.clipboard.writeText(text).then(() => {
       setCopied(true);
-      toast.success("Delivery timeline copied to clipboard!");
+      toast.success("Delivery schedule copied!");
       setTimeout(() => setCopied(false), 2000);
     });
   };
 
-  // Duplicate the schedule of first SKU to other SKUs
-  const handleDuplicateToAllSkus = () => {
-    if (!onChange || availableSkus.length <= 1) {
-      toast.info("Requires multiple SKUs in the requisition.");
-      return;
-    }
-    if (timeline.length === 0) {
-      toast.info("Add deliveries for at least one SKU first.");
-      return;
-    }
-
-    const sourceSku = timeline[0].sku;
-    const sourceDeliveries = timeline.filter((r) => r.sku === sourceSku);
-    if (sourceDeliveries.length === 0) return;
-
-    const newTimeline: MRDeliveryTimeline[] = [...timeline];
-
-    availableSkus.forEach((skuInfo) => {
-      if (skuInfo.sku === sourceSku) return;
-      // Remove any existing for this SKU
-      const filtered = newTimeline.filter((r) => r.sku !== skuInfo.sku);
-      // Proportionally assign quantities if totalQty known, or copy count/dates
-      const sourceTotal = sourceDeliveries.reduce((sum, r) => sum + (r.quantity || 0), 0);
-      const targetTotal = skuInfo.totalQty || sourceTotal;
-
-      const duplicated = sourceDeliveries.map((sd, idx) => {
-        const ratio = sourceTotal > 0 ? (sd.quantity || 0) / sourceTotal : 1 / sourceDeliveries.length;
-        const assignedQty = Number((ratio * targetTotal).toFixed(0));
-        return {
-          delivery_label: `Delivery ${idx + 1}`,
-          sku: skuInfo.sku,
-          delivery_date: sd.delivery_date,
-          quantity: assignedQty,
-        };
-      });
-
-      newTimeline.length = 0;
-      newTimeline.push(...filtered, ...duplicated);
-    });
-
-    onChange(newTimeline);
-    toast.success("Delivery schedule replicated across all SKUs!");
-  };
-
-  // SKU Balance Reconciliation calculations
-  const skuTally = (availableSkus || []).map((skuInfo) => {
-    const scheduled = timeline
-      .filter((r) => r.sku === skuInfo.sku)
-      .reduce((sum, r) => sum + (Number(r.quantity) || 0), 0);
-    const ordered = skuInfo.totalQty || 0;
-    const balance = ordered - scheduled;
-    return {
-      sku: skuInfo.sku,
-      name: skuInfo.name,
-      ordered,
-      scheduled,
-      balance,
-      isBalanced: ordered > 0 && scheduled === ordered,
-    };
-  });
-
   return (
-    <div className="space-y-4 rounded-lg border border-gray-300 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div className="space-y-4 rounded-lg border border-gray-300 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-200 dark:border-slate-800">
         <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400">
-            <Truck className="w-5 h-5" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950 dark:text-rose-400">
+            <Truck className="h-5 w-5" />
           </div>
           <div>
-            <h3 className="text-lg font-medium text-gray-900 dark:text-slate-100 flex items-center gap-2">
-              Delivery Timeline
-              <Badge variant="outline" className="text-xs font-normal border-blue-200 text-blue-700 dark:border-blue-800 dark:text-blue-300">
-                {timeline.length} {timeline.length === 1 ? "Delivery" : "Deliveries"}
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
+                Delivery Parts & Timeline
+              </h3>
+              <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700 text-xs">
+                {groups.length} {groups.length === 1 ? "Part" : "Parts"}
               </Badge>
-            </h3>
-            <p className="text-xs text-gray-500 dark:text-slate-400">
-              Schedule multiple delivery dates, SKUs, and quantities for this requisition.
+            </div>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Group candidate SKUs under delivery parts formatted as{" "}
+              <code className="text-rose-600 font-bold bg-rose-50 px-1 py-0.5 rounded">
+                {mrId ? `${mrId}/Delivery 1` : "Delivery 1"}
+              </code>.
             </p>
           </div>
         </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleCopyTimeline}
+            className="text-xs h-8 gap-1.5"
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? "Copied" : "Copy"}
+          </Button>
+
           {isEditable && (
             <Button
               type="button"
-              variant="outline"
               size="sm"
-              onClick={() => handleAddDelivery()}
-              className="gap-1.5 text-xs font-medium h-8 border-gray-300 dark:border-slate-700"
+              onClick={handleAddPart}
+              className="bg-rose-600 hover:bg-rose-700 text-white text-xs h-8 gap-1.5 shadow-xs"
             >
-              <Plus className="w-3.5 h-3.5" />
-              Add Delivery
+              <Plus className="h-3.5 w-3.5" />
+              Add Delivery Part
             </Button>
           )}
-
-          <TooltipProvider>
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-8 w-8 p-0 text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
-                      aria-label="Delivery Timeline Actions"
-                    >
-                      {copied ? (
-                        <Check className="w-4 h-4 text-green-600" />
-                      ) : (
-                        <Copy className="w-4 h-4" />
-                      )}
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="top">
-                  <p className="text-xs">Copy timeline actions</p>
-                </TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-56 text-xs">
-                <DropdownMenuItem onClick={handleCopyToClipboard} className="cursor-pointer gap-2">
-                  <Copy className="w-3.5 h-3.5" />
-                  Copy timeline to clipboard
-                </DropdownMenuItem>
-                {isEditable && availableSkus.length > 1 && (
-                  <DropdownMenuItem onClick={handleDuplicateToAllSkus} className="cursor-pointer gap-2">
-                    <Layers className="w-3.5 h-3.5" />
-                    Replicate schedule to all SKUs
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </TooltipProvider>
         </div>
       </div>
 
-      {/* Main Delivery Table */}
-      {timeline.length === 0 ? (
-        <div className="text-center py-8 px-4 border border-dashed border-gray-300 dark:border-slate-800 rounded-lg bg-gray-50/50 dark:bg-slate-900/50">
-          <Clock className="w-8 h-8 mx-auto text-gray-400 mb-2 stroke-1" />
-          <p className="text-xs font-semibold text-gray-700 dark:text-slate-300">
-            No delivery dates added yet
-          </p>
-          <p className="text-[11px] text-gray-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-            {isEditable
-              ? "Click the button below to add delivery dates, assign SKUs, and specify delivery quantities."
-              : "No delivery timeline was defined for this requisition."}
-          </p>
-          {isEditable && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => handleAddDelivery()}
-              className="mt-3 gap-1.5 text-xs font-medium border-gray-300 dark:border-slate-700"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add First Delivery
-            </Button>
-          )}
-        </div>
-      ) : (
-        <div className="overflow-x-auto rounded-lg border border-gray-200 dark:border-slate-800">
-          <Table>
-            <TableHeader className="bg-gray-50 dark:bg-slate-800/60">
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-12 text-center text-xs font-semibold text-gray-700 dark:text-gray-200">
-                  #
-                </TableHead>
-                <TableHead className="w-[180px] text-xs font-semibold text-gray-700 dark:text-gray-200">
-                  Delivery Label
-                </TableHead>
-                <TableHead className="min-w-[180px] text-xs font-semibold text-gray-700 dark:text-gray-200">
-                  SKU
-                </TableHead>
-                <TableHead className="w-[200px] text-xs font-semibold text-gray-700 dark:text-gray-200">
-                  Delivery Date
-                </TableHead>
-                <TableHead className="w-[160px] text-right text-xs font-semibold text-gray-700 dark:text-gray-200">
-                  <div className="flex items-center justify-end gap-1.5">
-                    <span>Quantity</span>
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            onClick={handleCopyToClipboard}
-                            className="text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
-                            aria-label="Copy schedule"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent side="top">
-                          <p className="text-xs">Copy schedule to clipboard</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  </div>
-                </TableHead>
-                {isEditable && (
-                  <TableHead className="w-16 text-center text-xs font-semibold text-gray-700 dark:text-gray-200">
-                    Action
-                  </TableHead>
-                )}
-              </TableRow>
-            </TableHeader>
-            <TableBody className="text-xs">
-              {timeline.map((row, index) => {
-                const label = row.delivery_label || `Delivery ${index + 1}`;
-                const parsedDate = row.delivery_date ? parseISO(row.delivery_date) : undefined;
-                const validDate = parsedDate && isValid(parsedDate) ? parsedDate : undefined;
-
-                return (
-                  <TableRow
-                    key={row.id || index}
-                    className="hover:bg-gray-50/50 dark:hover:bg-slate-800/40 transition-colors"
-                  >
-                    {/* Index */}
-                    <TableCell className="text-center font-medium text-gray-500 dark:text-slate-400">
-                      {index + 1}
-                    </TableCell>
-
-                    {/* Delivery Label Column */}
-                    <TableCell className="font-medium text-xs text-gray-900 dark:text-gray-100">
-                      {isEditable ? (
-                        <Input
-                          value={label}
-                          onChange={(e) =>
-                            handleUpdateRow(index, "delivery_label", e.target.value)
-                          }
-                          placeholder={`Delivery ${index + 1}`}
-                          className="h-8 text-xs font-medium w-full max-w-[160px] bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700"
-                        />
-                      ) : (
-                        <span>{label}</span>
-                      )}
-                    </TableCell>
-
-                    {/* SKU Column */}
-                    <TableCell className="text-xs">
-                      {isEditable ? (
-                        availableSkus.length > 0 ? (
-                          <Select
-                            value={row.sku || ""}
-                            onValueChange={(val) => handleUpdateRow(index, "sku", val)}
-                          >
-                            <SelectTrigger className="h-8 text-xs w-full max-w-[220px] bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700">
-                              <SelectValue placeholder="Select SKU" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {availableSkus.map((item) => (
-                                <SelectItem key={item.sku} value={item.sku} className="text-xs">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-medium">{item.sku}</span>
-                                    {item.name && (
-                                      <span className="text-muted-foreground truncate max-w-[140px]">
-                                        ({item.name})
-                                      </span>
-                                    )}
-                                  </div>
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <Input
-                            value={row.sku || ""}
-                            onChange={(e) => handleUpdateRow(index, "sku", e.target.value)}
-                            placeholder="Enter SKU"
-                            className="h-8 text-xs w-full max-w-[180px] bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700"
-                          />
-                        )
-                      ) : (
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="secondary" className="font-mono text-xs px-2 py-0.5">
-                            {row.sku || "N/A"}
-                          </Badge>
-                        </div>
-                      )}
-                    </TableCell>
-
-                    {/* Date Column with Auto-close on select */}
-                    <TableCell className="text-xs text-gray-700 dark:text-gray-300">
-                      {isEditable ? (
-                        <Popover
-                          open={openDateIndex === index}
-                          onOpenChange={(open) => setOpenDateIndex(open ? index : null)}
-                        >
-                          <PopoverTrigger asChild>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-8 w-full max-w-[180px] justify-start text-xs font-normal gap-2 bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700"
-                            >
-                              <CalendarIcon className="w-3.5 h-3.5 text-gray-500" />
-                              {formatDateDisplay(row.delivery_date)}
-                            </Button>
-                          </PopoverTrigger>
-                          <PopoverContent className="w-auto p-0 z-50" align="start">
-                            <Calendar
-                              mode="single"
-                              selected={validDate}
-                              onSelect={(newDate) => {
-                                if (newDate) {
-                                  handleUpdateRow(index, "delivery_date", toDateString(newDate));
-                                  setOpenDateIndex(null); // Auto close immediately on selection
-                                }
-                              }}
-                              initialFocus
-                            />
-                          </PopoverContent>
-                        </Popover>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <CalendarIcon className="w-3.5 h-3.5 text-gray-400" />
-                          <span>{formatDateDisplay(row.delivery_date)}</span>
-                        </div>
-                      )}
-                    </TableCell>
-
-                    {/* Quantity Column */}
-                    <TableCell className="text-right font-medium text-xs text-gray-900 dark:text-gray-100">
-                      {isEditable ? (
-                        <div className="flex justify-end">
-                          <Input
-                            type="number"
-                            min={0}
-                            step="any"
-                            value={row.quantity ?? ""}
-                            onChange={(e) => {
-                              const val = e.target.value === "" ? 0 : parseFloat(e.target.value);
-                              handleUpdateRow(index, "quantity", isNaN(val) ? 0 : val);
-                            }}
-                            className="h-8 text-xs text-right w-24 font-mono font-semibold bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700"
-                          />
-                        </div>
-                      ) : (
-                        <span className="font-mono text-sm font-semibold">
-                          {Number(row.quantity || 0).toLocaleString()}
-                        </span>
-                      )}
-                    </TableCell>
-
-                    {/* Actions Column */}
-                    {isEditable && (
-                      <TableCell className="text-center">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleDeleteRow(index)}
-                          className="h-7 w-7 p-0 text-gray-400 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-950/50"
-                          aria-label="Delete delivery row"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </TableCell>
-                    )}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-
-      {/* SKU Reconciliation & Balance Tally */}
-      {skuTally.length > 0 && (
-        <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
-          <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5" />
-            SKU Delivery Status Summary
+      {/* Groups List */}
+      <div className="space-y-4 pt-1">
+        {groups.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-gray-300 p-6 text-center dark:border-slate-800">
+            <Package className="mx-auto h-8 w-8 text-gray-400 mb-2" />
+            <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+              No delivery timeline specified yet
+            </p>
+            <p className="text-xs text-muted-foreground mt-1">
+              Delivery parts and schedules can be configured later by the Vendor Coordinator during review, or click &ldquo;Add Delivery Part&rdquo; above to define them now.
+            </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            {skuTally.map((item) => (
-              <div
-                key={item.sku}
-                className={`p-2.5 rounded-lg border text-xs space-y-1 ${
-                  item.isBalanced
-                    ? "border-green-200 bg-green-50/40 dark:border-green-900/50 dark:bg-green-950/20"
-                    : item.scheduled > item.ordered
-                      ? "border-amber-200 bg-amber-50/40 dark:border-amber-900/50 dark:bg-amber-950/20"
-                      : "border-gray-200 bg-gray-50/40 dark:border-gray-800 dark:bg-gray-900/30"
-                }`}
-              >
-                <div className="flex items-center justify-between font-medium">
-                  <span className="font-mono text-gray-900 dark:text-gray-100 font-semibold truncate">
-                    {item.sku}
-                  </span>
-                  {item.isBalanced ? (
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-green-300 text-green-700 dark:text-green-300">
-                      ✓ Balanced
-                    </Badge>
-                  ) : item.scheduled > item.ordered ? (
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-amber-300 text-amber-700 dark:text-amber-300">
-                      Exceeds by {item.scheduled - item.ordered}
-                    </Badge>
+        ) : (
+          groups.map((group, gIdx) => (
+          <div
+            key={group.id}
+            className="border rounded-lg bg-card overflow-hidden shadow-xs border-rose-200/80 dark:border-slate-800"
+          >
+            {/* Part Header */}
+            <div className="p-3 bg-gradient-to-r from-rose-50/70 to-pink-50/40 dark:from-slate-900 dark:to-slate-800 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Badge className="bg-rose-600 text-white font-mono text-xs">
+                  Part #{gIdx + 1}
+                </Badge>
+                <Input
+                  value={group.label}
+                  disabled={!isEditable}
+                  onChange={(e) => handleLabelChange(group.id, e.target.value)}
+                  className="h-8 w-48 text-xs font-bold bg-white dark:bg-slate-900 border-rose-300"
+                  placeholder={`${mrId ? `${mrId}/` : ""}Delivery ${gIdx + 1}`}
+                />
+              </div>
+
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-semibold text-rose-900 dark:text-rose-200">
+                    Delivery Date:
+                  </Label>
+                  <DatePicker
+                    value={group.date}
+                    disabled={!isEditable}
+                    onChange={(d) => {
+                      if (d && isValid(d)) {
+                        handleDateChange(group.id, format(d, "yyyy-MM-dd"));
+                      }
+                    }}
+                    className="h-8 w-36 text-xs bg-white dark:bg-slate-900"
+                  />
+                </div>
+
+                {isEditable && groups.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemovePart(group.id)}
+                    className="h-8 w-8 text-rose-600 hover:text-rose-800 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {/* Part Items Table */}
+            <div className="p-4 space-y-3">
+              {group.items.length === 0 ? (
+                <div className="text-center py-4 text-xs text-muted-foreground border border-dashed rounded-md bg-muted/10">
+                  No SKUs added to this delivery part yet. Select a candidate SKU below to assign quantity.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b text-muted-foreground font-medium text-left">
+                        <th className="pb-2">SKU Code</th>
+                        <th className="pb-2">Quantity</th>
+                        {isEditable && <th className="pb-2 text-right">Action</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {group.items.map((it) => {
+                        const meta = candidateSkus.find((s) => s.sku === it.sku);
+                        return (
+                          <tr key={it.sku} className="hover:bg-muted/30">
+                            <td className="py-2.5 font-medium flex items-center gap-2">
+                              <Package className="h-3.5 w-3.5 text-muted-foreground" />
+                              <span>{it.sku}</span>
+                              {meta?.process_type && (
+                                <Badge variant="outline" className="text-[10px] px-1 py-0">
+                                  {meta.process_type}
+                                </Badge>
+                              )}
+                            </td>
+                            <td className="py-2.5">
+                              <Input
+                                type="number"
+                                disabled={!isEditable}
+                                value={it.quantity}
+                                onChange={(e) =>
+                                  handleItemQtyChange(
+                                    group.id,
+                                    it.sku,
+                                    Number(e.target.value) || 0
+                                  )
+                                }
+                                className="h-7 w-28 text-xs font-semibold"
+                                min="0"
+                              />
+                            </td>
+                            {isEditable && (
+                              <td className="py-2.5 text-right">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => handleRemoveItem(group.id, it.sku)}
+                                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Add SKU Selector */}
+              {isEditable && (
+                <div className="pt-2 flex items-center gap-2">
+                  {loadingSkus ? (
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground py-1">
+                      <Clock className="h-3.5 w-3.5 animate-spin text-rose-600" />
+                      Loading candidate SKUs...
+                    </div>
+                  ) : candidateSkus.length === 0 ? (
+                    <div className="text-xs text-amber-600 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 rounded border border-amber-200">
+                      No candidate SKUs found for this requisition.
+                    </div>
                   ) : (
-                    <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-gray-600 dark:text-gray-400">
-                      Pending: {item.balance}
-                    </Badge>
+                    <div className="flex items-center gap-2">
+                      <Select
+                        value={selectedSkuToAdd[group.id] || ""}
+                        onValueChange={(val) => {
+                          if (val) {
+                            handleAddItemToGroup(group.id, val);
+                            setSelectedSkuToAdd((prev) => ({ ...prev, [group.id]: "" }));
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="h-8 text-xs w-80 bg-background border-dashed border-rose-300 hover:border-rose-500 font-medium text-rose-700">
+                          <SelectValue placeholder="+ Add SKU to this delivery part..." />
+                        </SelectTrigger>
+                        <SelectContent className="max-h-60">
+                          {candidateSkus.map((sku, sIdx) => {
+                            const isAlreadyInGroup = group.items.some((it) => it.sku === sku.sku);
+                            const scheduledQty = groups.reduce((acc, g) => {
+                              const m = g.items.find((it) => it.sku === sku.sku);
+                              return acc + (m ? Number(m.quantity) || 0 : 0);
+                            }, 0);
+                            const total = sku.totalQty || 0;
+                            const remaining = Math.max(0, total - scheduledQty);
+
+                            return (
+                              <SelectItem
+                                key={`${sku.sku}-${sku.process_type || ""}-${sIdx}`}
+                                value={sku.sku}
+                                disabled={isAlreadyInGroup}
+                              >
+                                {sku.sku} {sku.process_type ? `(${sku.process_type})` : ""} — Total: {total} {isAlreadyInGroup ? "(Added)" : remaining > 0 ? `(${remaining} remaining)` : "(0 rem)"}
+                              </SelectItem>
+                            );
+                          })}
+                        </SelectContent>
+                      </Select>
+                    </div>
                   )}
                 </div>
-                <div className="flex items-center justify-between text-muted-foreground text-[11px]">
-                  <span>Ordered: {item.ordered}</span>
-                  <span>Scheduled: {item.scheduled}</span>
-                </div>
-              </div>
-            ))}
+              )}
+            </div>
           </div>
-        </div>
+        ))
       )}
+      </div>
+
+      {/* Summary Card with Automatic Calculations */}
+      <div className="p-3.5 rounded-lg border bg-slate-50 dark:bg-slate-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+        <span className="text-muted-foreground">
+          Total Requisition Quantity: <strong>{totalRequiredQty.toLocaleString()} units</strong>
+        </span>
+        <span
+          className={`font-semibold ${
+            Math.abs(qtyDiff) < 0.01 ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-400"
+          }`}
+        >
+          Scheduled Quantity: {totalScheduledQty.toLocaleString()} units
+          {Math.abs(qtyDiff) > 0.01 && (
+            <span className="ml-1 text-rose-600 font-normal">
+              ({qtyDiff > 0 ? `+${qtyDiff.toLocaleString()}` : qtyDiff.toLocaleString()} units unscheduled balance)
+            </span>
+          )}
+          {Math.abs(qtyDiff) < 0.01 && (
+            <span className="ml-1.5 text-emerald-600 font-medium">✓ Fully Scheduled</span>
+          )}
+        </span>
+      </div>
     </div>
   );
 }

@@ -105,6 +105,7 @@ const mrFormSchema = z
     details: z.string().min(1, "MR Details is required").max(500),
     owner: z.string().min(1, "MR Owner is required"),
     vendor_code: z.string().min(1, "Vendor Code is required").max(500),
+    vendor_coordinator: z.string().min(1, "Vendor Coordinator is required"),
     po_due_date: z.date({
       required_error: "PO Due Date is required",
       invalid_type_error: "Please select a valid date",
@@ -302,6 +303,7 @@ interface AddMRProps {
   allReasons: Array<MRReason>;
   allLocations: Array<MRLocation>;
   allInventory: Array<Inventory>;
+  allUsers?: Array<User>;
   pendingMRs: Array<{
     prid: number;
     is_urgent: boolean;
@@ -390,6 +392,7 @@ export default function AddMRForm({
   allReasons,
   allLocations,
   allInventory,
+  allUsers = [],
   pendingMRs,
 }: AddMRProps) {
   // States
@@ -435,6 +438,7 @@ export default function AddMRForm({
   const defaultFormState: Partial<mrForm> = {
     details: "",
     vendor_code: "",
+    vendor_coordinator: "",
     owner: "",
     po_due_date: undefined,
     purchase_state: "",
@@ -550,36 +554,25 @@ export default function AddMRForm({
       }));
   }, [watchedSkuBifurcation, skuLookup]);
 
-  // Auto-sync initial delivery timeline when SKUs are added
-  useEffect(() => {
-    const currentTimeline = form.getValues("delivery_timeline") || [];
-    const validSkus = availableSkus.filter((s) => s.sku);
-    if (validSkus.length === 0) return;
-
-    let updated = false;
-    const newTimeline = [...currentTimeline];
-
-    validSkus.forEach((skuInfo) => {
-      const exists = newTimeline.some((r) => r.sku === skuInfo.sku);
-      if (!exists && skuInfo.totalQty > 0) {
-        const poDate = form.getValues("po_due_date");
-        const defaultDateStr = poDate
-          ? convertDBDateFormat(poDate)
-          : format(new Date(), "yyyy-MM-dd");
-        newTimeline.push({
-          delivery_label: `Delivery 1`,
-          sku: skuInfo.sku,
-          delivery_date: defaultDateStr,
-          quantity: skuInfo.totalQty,
-        });
-        updated = true;
+  // Extract delivery parts for linking to payment milestones
+  const watchedDeliveryTimeline = form.watch("delivery_timeline") || [];
+  const deliveryParts = useMemo(() => {
+    const partsMap = new Map<string, string>();
+    watchedDeliveryTimeline.forEach((item) => {
+      const label = item.delivery_label || "Delivery 1";
+      if (!partsMap.has(label)) {
+        partsMap.set(label, item.delivery_date || "");
       }
     });
-
-    if (updated) {
-      form.setValue("delivery_timeline", newTimeline, { shouldDirty: true });
+    if (partsMap.size === 0) {
+      const poDate = form.getValues("po_due_date");
+      const defaultDateStr = poDate
+        ? convertDBDateFormat(poDate)
+        : format(new Date(), "yyyy-MM-dd");
+      partsMap.set("Delivery 1", defaultDateStr);
     }
-  }, [availableSkus]);
+    return Array.from(partsMap.entries()).map(([label, date]) => ({ label, date }));
+  }, [watchedDeliveryTimeline, form]);
 
   // Handler for Delivery Timeline change: auto-sync last delivery date into PO Due Date
   const handleDeliveryTimelineChange = (newTimeline: MRDeliveryTimeline[]) => {
@@ -731,6 +724,7 @@ export default function AddMRForm({
 
     const dataToSend = {
       ...values,
+      vendor_coordinator: Number(values.vendor_coordinator),
       po_due_date: convertDBDateFormat(values.po_due_date),
       sku_bifurcation: values.sku_bifurcation.map((sku) => ({
         ...sku,
@@ -750,6 +744,8 @@ export default function AddMRForm({
         payment_label: pt.payment_label || undefined,
         payment_date: pt.payment_date || convertDBDateFormat(values.po_due_date),
         amount: Number((Number(pt.amount) || 0).toFixed(2)),
+        credit_days: pt.credit_days !== undefined && pt.credit_days !== null ? Number(pt.credit_days) : undefined,
+        linked_delivery_label: pt.linked_delivery_label || undefined,
       })),
       is_advance: values.is_advance === "true",
       advance_bifurcation:
@@ -885,6 +881,16 @@ export default function AddMRForm({
         value: vendor.name,
       })),
     [allVendors],
+  );
+
+  // Vendor Coordinator Options (Compulsory)
+  const coordinatorOptions = useMemo(
+    () =>
+      allUsers.map((u: any) => ({
+        label: u.name ? `${u.name} (${u.email})` : u.email,
+        value: String(u.id),
+      })),
+    [allUsers],
   );
 
   // Sku Options
@@ -1157,6 +1163,28 @@ export default function AddMRForm({
                       value={field.value}
                       onChange={field.onChange}
                       placeholder="Type at least 3 characters to search Vendor Code"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* Vendor Coordinator (Compulsory) */}
+            <div className="w-full">
+              <FormField
+                control={form.control}
+                name="vendor_coordinator"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="required font-semibold text-rose-700">
+                      Vendor Coordinator
+                    </FormLabel>
+                    <OptimizedCombobox
+                      options={coordinatorOptions}
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Select assigned Vendor Coordinator *"
                     />
                     <FormMessage />
                   </FormItem>
@@ -1475,38 +1503,16 @@ export default function AddMRForm({
             </div>
           )}
 
-          {/* Quality and Return Terms Section */}
-          <div className="p-4 border border-gray-300 dark:border-gray-700 rounded-lg space-y-4 bg-gray-50/50 dark:bg-gray-900/30">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
-                Quality and Return Terms
-              </h3>
-              <FormField
-                control={form.control}
-                name="apply_quality_return_terms"
-                render={({ field }) => (
-                  <FormItem className="flex items-center space-x-3 space-y-0">
-                    <FormLabel className="font-medium text-sm text-gray-700 dark:text-gray-300">
-                      Apply Quality & Return Terms?
-                    </FormLabel>
-                    <Select
-                      onValueChange={(val) => field.onChange(val === "true")}
-                      value={field.value ? "true" : "false"}
-                    >
-                      <FormControl>
-                        <SelectTrigger className="w-[120px]">
-                          <SelectValue placeholder="Select" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="true">Yes</SelectItem>
-                        <SelectItem value="false">No</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormItem>
-                )}
-              />
-            </div>
+          {/* Quality Terms & Timelines Workflow Notice */}
+          <div className="p-4 border border-rose-200 dark:border-rose-900 rounded-lg space-y-2 bg-rose-50/70 dark:bg-rose-950/20">
+            <h3 className="text-sm font-semibold text-rose-900 dark:text-rose-200 flex items-center gap-2">
+              <span>📋</span> Terms & Timelines Delegated to Vendor Coordinator
+            </h3>
+            <p className="text-xs text-rose-800 dark:text-rose-300 leading-relaxed">
+              Quality Return Terms, Delivery Timeline, and Payment Timeline are not required during initial MR creation.
+              The assigned <strong>Vendor Coordinator</strong> will review and complete these requirements during the <strong>Vendor Coordinator Review</strong> step before PO creation.
+            </p>
+          </div>
             
             {form.watch("apply_quality_return_terms") && (
               <div className="space-y-4 pt-2 border-t border-gray-200 dark:border-gray-800">
@@ -1796,7 +1802,6 @@ export default function AddMRForm({
                   )}
               </div>
             )}
-          </div>
 
           {/* SKU Bifurcation Section */}
           <div className="space-y-4">
@@ -1919,23 +1924,7 @@ export default function AddMRForm({
             ))}
           </div>
 
-          {/* Delivery Timeline Section */}
-          <DeliveryTimelineSection
-            timeline={form.watch("delivery_timeline") || []}
-            onChange={handleDeliveryTimelineChange}
-            availableSkus={availableSkus}
-            isEditable={true}
-            defaultDate={form.watch("po_due_date")}
-          />
-
-          {/* Payment Timeline Section */}
-          <PaymentTimelineSection
-            timeline={form.watch("payment_timeline") || []}
-            onChange={handlePaymentTimelineChange}
-            isEditable={true}
-            totalPOAmount={form.watch("total_amount")}
-            defaultDate={form.watch("po_due_date")}
-          />
+          {/* Note: Delivery and Payment Timelines are configured by the assigned Vendor Coordinator in the review stage */}
 
           {/* Logistic Details Section */}
           <div className="space-y-4 p-4 border border-gray-300 rounded-lg bg-gray-50">
@@ -2310,6 +2299,27 @@ export default function AddMRForm({
               </div>
             ))}
           </div>
+
+          {/* Delivery Timeline Section */}
+          <DeliveryTimelineSection
+            timeline={form.watch("delivery_timeline") || []}
+            onChange={handleDeliveryTimelineChange}
+            availableSkus={availableSkus}
+            isEditable={true}
+            defaultDate={form.watch("po_due_date")}
+            autoPopulateCandidates={false}
+          />
+
+          {/* Payment Timeline Section */}
+          <PaymentTimelineSection
+            timeline={form.watch("payment_timeline") || []}
+            onChange={handlePaymentTimelineChange}
+            isEditable={true}
+            totalPOAmount={form.watch("total_amount")}
+            defaultDate={form.watch("po_due_date")}
+            deliveryParts={deliveryParts}
+          />
+
           {/* MR Extra Information Section */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3 w-full">
             {/* Total Amount */}

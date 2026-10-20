@@ -553,10 +553,27 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
               {batch.created_by_name &&
                 ` • WORKER: ${batch.created_by_name.toUpperCase()}`}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">
                 {batch.batch_no}
               </h4>
+              {batch.status === "completed" && (
+                batch.is_received_by_owner ? (
+                  <span
+                    className="text-[10px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full cursor-help dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                    title={`Receipt confirmed by owner${batch.is_received_by_owner_at ? ` on ${new Date(batch.is_received_by_owner_at).toLocaleString()}` : ""}`}
+                  >
+                    ✓ Owner Confirmed
+                  </span>
+                ) : (
+                  <span
+                    className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full animate-pulse cursor-help dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
+                    title="Waiting for Warehouse Owner to approve this batch from the mail link"
+                  >
+                    🕒 Awaiting Owner Approval
+                  </span>
+                )
+              )}
               <ChevronDown
                 size={18}
                 className={`text-slate-400 transition-transform ${

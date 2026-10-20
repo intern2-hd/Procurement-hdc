@@ -32,6 +32,7 @@ from core.libs.helpers import (
     delete_file_later,
     generate_jobwork_material_html,
     append_jobwork_html_to_po_pdf,
+    append_schedule_annexure_to_po_pdf,
 )
 from core.libs.jwt import check_jwt
 from core.libs.mr_email import (
@@ -39,6 +40,7 @@ from core.libs.mr_email import (
     po_approval_mail,
     po_release_mail,
     send_accepted_terms_email,
+    send_vendor_coordinator_assignment_email,
 )
 from core.libs.one_drive import (
     delete_folder,
@@ -88,68 +90,8 @@ from sqlalchemy.sql import text
 
 from .schemas import mr_schema, mrs_schema, mr_light_schema
 
+
 mr_resources = Blueprint("mr_resources", __name__)
-
-try:
-    with app.app_context():
-        with db.engine.connect() as _conn:
-            _conn.execute(
-                text(
-                    "ALTER TABLE mr ADD COLUMN IF NOT EXISTS apply_quality_return_terms BOOLEAN DEFAULT FALSE;"
-                )
-            )
-            _conn.execute(
-                text(
-                    "ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_cost_bearer VARCHAR(20);"
-                )
-            )
-            _conn.execute(
-                text(
-                    "ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_vendor_percentage NUMERIC(5,2);"
-                )
-            )
-            _conn.execute(
-                text(
-                    "ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_company_percentage NUMERIC(5,2);"
-                )
-            )
-            _conn.execute(
-                text(
-                    "ALTER TABLE mr ADD COLUMN IF NOT EXISTS logistic_mode_of_transport VARCHAR(100);"
-                )
-            )
-            _conn.execute(
-                text(
-                    """
-                CREATE TABLE IF NOT EXISTS mr_delivery_timeline (
-                    id SERIAL PRIMARY KEY,
-                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
-                    skuid INTEGER NOT NULL REFERENCES products(id),
-                    delivery_label VARCHAR(100),
-                    delivery_date DATE NOT NULL,
-                    quantity FLOAT NOT NULL,
-                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
-                );
-                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_mrid ON mr_delivery_timeline(mrid);
-                CREATE INDEX IF NOT EXISTS ix_mr_delivery_timeline_skuid ON mr_delivery_timeline(skuid);
-
-                CREATE TABLE IF NOT EXISTS mr_payment_timeline (
-                    id SERIAL PRIMARY KEY,
-                    mrid INTEGER NOT NULL REFERENCES mr(id) ON DELETE CASCADE,
-                    payment_label VARCHAR(100),
-                    payment_date DATE NOT NULL,
-                    amount FLOAT NOT NULL,
-                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
-                    updated_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
-                );
-                CREATE INDEX IF NOT EXISTS ix_mr_payment_timeline_mrid ON mr_payment_timeline(mrid);
-            """
-                )
-            )
-            _conn.commit()
-except Exception as _db_err:
-    logging.warning(f"Auto-migration notice for mr table: {_db_err}")
 
 
 def extract_supplier_name(text):
@@ -535,6 +477,45 @@ def send_po_review_high_value_email_in_background(mrid, reviewer_id=None):
             )
 
 
+def send_vendor_coordinator_email_in_background(mrid):
+    """Sends the vendor coordinator assignment email in a background thread."""
+    with app.app_context():
+        try:
+            mr = MR.get_by_id(mrid)
+            if not mr or not mr.vendor_coordinator:
+                return
+            coord = User.get_by_id(mr.vendor_coordinator)
+            if not coord or not coord.email:
+                logging.warning(
+                    f"No valid email found for coordinator ID {mr.vendor_coordinator}"
+                )
+                return
+            creator_id = getattr(mr, "owner", None)
+            creator = User.get_by_id(creator_id) if creator_id else None
+            creator_email = creator.email if creator else None
+            vendor = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
+            vendor_name = vendor.name if vendor else f"Vendor #{mr.vendor_code}"
+            mr_type = MRType.get_by_id(mr.type) if mr.type else None
+            po_type = mr_type.name if mr_type else "Standard"
+
+            send_vendor_coordinator_assignment_email(
+                mrid=mr.id,
+                coordinator_email=coord.email,
+                coordinator_name=coord.name or coord.email,
+                vendor_name=vendor_name,
+                po_type=po_type,
+                total_amount=mr.total_amount,
+                creator_email=creator_email,
+            )
+            logging.info(
+                f"[CoordinatorEmail] ✅ Successfully sent assignment email to {coord.email} for MR #{mrid}"
+            )
+        except Exception as e:
+            logging.error(
+                f"[CoordinatorEmail] ❌ Failed to send vendor coordinator assignment email for MR #{mrid}: {e}"
+            )
+
+
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
@@ -666,6 +647,24 @@ def create(user_id, user_role):
             {"message": f"MR Location {location_fk} does not exist."}, 403
         )
 
+    # Validate compulsory Vendor Coordinator
+    vendor_coordinator_id = data.get("vendor_coordinator")
+    if not vendor_coordinator_id:
+        return APIResponse.respond(
+            {
+                "message": "Vendor Coordinator is required. Please assign a Vendor Coordinator."
+            },
+            400,
+        )
+    vendor_coord_user = User.get_by_id(vendor_coordinator_id)
+    if not vendor_coord_user:
+        return APIResponse.respond(
+            {
+                "message": f"Vendor Coordinator with ID {vendor_coordinator_id} not found."
+            },
+            404,
+        )
+
     # --- SKU OPTIMIZATION ---
     sku_bifurcation_data = data["sku_bifurcation"]
     requested_skus = [item["sku"] for item in sku_bifurcation_data]
@@ -752,6 +751,7 @@ def create(user_id, user_role):
                 else None
             ),
             logistic_mode_of_transport=logistic_mode,
+            vendor_coordinator=vendor_coordinator_id,
         )
         db.session.add(mr)
         db.session.flush()
@@ -846,6 +846,8 @@ def create(user_id, user_role):
                         payment_label=item.get("payment_label") or f"Payment {idx + 1}",
                         payment_date=item.get("payment_date"),
                         amount=float(item.get("amount") or 0),
+                        credit_days=item.get("credit_days"),
+                        linked_delivery_label=item.get("linked_delivery_label"),
                     )
                 )
 
@@ -1155,6 +1157,14 @@ def create(user_id, user_role):
         thread.start()
         # task_queue.enqueue(send_mr_email_in_background, **email_args)
 
+        # Notify assigned Vendor Coordinator
+        if vendor_coordinator_id:
+            coord_thread = threading.Thread(
+                target=send_vendor_coordinator_email_in_background,
+                args=(mrid,),
+            )
+            coord_thread.start()
+
         logging.info(
             f"Successfully created MR with ID: {mrid}. Email sending initiated in background."
         )
@@ -1303,6 +1313,7 @@ def edit(user_id, user_role):
         "po_drive_id",
         "material_out_challan_drive_id",
     }
+    old_coord = mr.vendor_coordinator
     mr_update_dict = {
         k: v
         for k, v in data.items()
@@ -1371,6 +1382,8 @@ def edit(user_id, user_role):
                             or f"Payment {idx + 1}",
                             payment_date=item.get("payment_date"),
                             amount=float(item.get("amount") or 0),
+                            credit_days=item.get("credit_days"),
+                            linked_delivery_label=item.get("linked_delivery_label"),
                         )
                     )
 
@@ -1460,6 +1473,23 @@ def edit(user_id, user_role):
 
         db.session.commit()
 
+        # If vendor_coordinator was assigned or updated on an MR without PO, notify them
+        if (
+            "vendor_coordinator" in mr_update_dict
+            and mr_update_dict["vendor_coordinator"]
+        ):
+            try:
+                new_coord_id = int(mr_update_dict["vendor_coordinator"])
+                if new_coord_id != old_coord and not mr.po_number:
+                    threading.Thread(
+                        target=send_vendor_coordinator_email_in_background,
+                        args=(mrid,),
+                    ).start()
+            except Exception as mail_err:
+                logging.warning(
+                    f"Failed to dispatch vendor coordinator email on edit: {mail_err}"
+                )
+
         # Invalidate the cache for MR lists and the specific MR
         cache.delete("all_mrs")
         cache.delete("new_mrs")
@@ -1531,6 +1561,14 @@ def po_create(user_id, user_role, mrid):
             {"message": f"MR with ID {mrid} is not yet reviewed"}, 403
         )
 
+    if not mr_db.vendor_coordinator_review_date:
+        return APIResponse.respond(
+            {
+                "message": f"PO cannot be created for MR #{mrid}: Vendor Coordinator Review must be completed first (Quality terms, delivery schedule, and payment timeline)."
+            },
+            400,
+        )
+
     # 🆕 Prevent duplicate PO numbers across different MRs
     if po_number:
         po_number = str(po_number).strip()
@@ -1555,6 +1593,289 @@ def po_create(user_id, user_role, mrid):
         db.session.commit()
 
         # Invalidate the cache for MR lists and the specific MR
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
+        return APIResponse.respond(mr_schema.dump(MR.get_by_id(mrid)), 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@mr_resources.route("/<int:mrid>/timeline-skus", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 7, 10])
+def get_mr_timeline_skus(user_id, user_role, mrid):
+    """Fetches candidate SKUs for delivery timeline.
+    For Job Work type MRs: fetches items from job_work and jobwork_plan_items tables.
+    For standard MRs: fetches items from sku_bifurcation.
+    """
+    try:
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
+
+        mr_type = MRType.get_by_id(mr.type) if mr.type else None
+        is_job_work = False
+        if mr_type and "job work" in (mr_type.name or "").lower():
+            is_job_work = True
+
+        skus = []
+        seen_skus = set()
+
+        if is_job_work:
+            from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem
+            from core.models.procurement.job_work import JobWork
+
+            pr_bifs = SkuPRBifurcation.query.filter_by(mrid=mrid).all()
+            pr_ids = list({b.prid for b in pr_bifs if b.prid})
+
+            if pr_ids:
+                # 1. JobWork table items
+                jw_items = JobWork.query.filter(JobWork.prid.in_(pr_ids)).all()
+                for jw in jw_items:
+                    prod = Product.query.filter_by(id=jw.skuid).first()
+                    sku_key = (jw.skuid, jw.process_type or "")
+                    if sku_key not in seen_skus and prod:
+                        seen_skus.add(sku_key)
+                        img_url = None
+                        if prod.image_url:
+                            try:
+                                img_url = get_sas_url(prod.image_url, is_image=True)
+                            except Exception:
+                                img_url = prod.image_url
+                        skus.append(
+                            {
+                                "skuid": prod.id,
+                                "sku": prod.sku,
+                                "name": prod.name,
+                                "qty": float(jw.qty or 0),
+                                "process_type": jw.process_type,
+                                "image_url": img_url,
+                                "source": "job_work",
+                            }
+                        )
+
+                # 2. JobWorkPlanItem table items
+                plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+                for plan in plans:
+                    for item in plan.items:
+                        prod = Product.query.filter_by(id=item.sku_id).first()
+                        sku_key = (item.sku_id, item.process_type or "")
+                        if sku_key not in seen_skus and prod:
+                            seen_skus.add(sku_key)
+                            img_url = None
+                            if prod.image_url:
+                                try:
+                                    img_url = get_sas_url(prod.image_url, is_image=True)
+                                except Exception:
+                                    img_url = prod.image_url
+                            skus.append(
+                                {
+                                    "skuid": prod.id,
+                                    "sku": prod.sku,
+                                    "name": prod.name,
+                                    "qty": float(item.qty or 0),
+                                    "process_type": item.process_type,
+                                    "image_url": img_url,
+                                    "source": "jobwork_plan_items",
+                                }
+                            )
+
+        # Fallback to SkuBifurcation if not Job Work or if no Job Work records found
+        if not skus:
+            bifurcations = SkuBifurcation.get_by_mrid(mrid)
+            for bif in bifurcations:
+                prod = Product.query.filter_by(id=bif.skuid).first()
+                if prod and prod.id not in seen_skus:
+                    seen_skus.add(prod.id)
+                    img_url = None
+                    if prod.image_url:
+                        try:
+                            img_url = get_sas_url(prod.image_url, is_image=True)
+                        except Exception:
+                            img_url = prod.image_url
+                    skus.append(
+                        {
+                            "skuid": prod.id,
+                            "sku": prod.sku,
+                            "name": prod.name,
+                            "qty": float(bif.qty or 0),
+                            "process_type": None,
+                            "image_url": img_url,
+                            "source": "sku_bifurcation",
+                        }
+                    )
+
+        return APIResponse.respond(
+            {
+                "mrid": mrid,
+                "is_job_work": is_job_work,
+                "skus": skus,
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@mr_resources.route(
+    "/vendor-coordinator-review/<int:mrid>", methods=["PATCH"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def vendor_coordinator_review(user_id, user_role, mrid):
+    """Save Quality Terms, Delivery Timeline, and Payment Timeline by Vendor Coordinator."""
+    try:
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
+
+        data = request.get_json() or {}
+
+        # 1. Quality Terms
+        apply_quality_terms = data.get("apply_quality_return_terms", False)
+        mr.apply_quality_return_terms = bool(apply_quality_terms)
+
+        if apply_quality_terms:
+            terms_data = data.get("quality_return_terms") or {}
+            raw_resp = (terms_data.get("transport_cost_responsibility") or "").upper()
+            resp_enum = None
+            if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
+                resp_enum = TransportCostResponsibilityEnum[raw_resp]
+                mr.logistic_cost_bearer = raw_resp
+                mr.logistic_vendor_percentage = terms_data.get(
+                    "vendor_transport_percentage"
+                )
+                mr.logistic_company_percentage = terms_data.get(
+                    "company_transport_percentage"
+                )
+            if terms_data.get("mode_of_transportation"):
+                mr.logistic_mode_of_transport = terms_data.get("mode_of_transportation")
+
+            existing_terms = QualityReturnTerms.get_by_mrid(mrid)
+            if existing_terms:
+                existing_terms.return_allowed = terms_data.get("return_allowed", True)
+                existing_terms.replacement_allowed = terms_data.get(
+                    "replacement_allowed", True
+                )
+                existing_terms.replacement_days_limit = terms_data.get(
+                    "replacement_days_limit"
+                )
+                existing_terms.fault_tolerance_percentage = terms_data.get(
+                    "fault_tolerance_percentage"
+                )
+                existing_terms.transport_cost_responsibility = resp_enum
+                existing_terms.vendor_transport_percentage = terms_data.get(
+                    "vendor_transport_percentage"
+                )
+                existing_terms.company_transport_percentage = terms_data.get(
+                    "company_transport_percentage"
+                )
+                existing_terms.mode_of_transportation = terms_data.get(
+                    "mode_of_transportation"
+                )
+            else:
+                token = secrets.token_urlsafe(32)
+                expires_at = get_ist_now_datetime() + timedelta(days=7)
+                q_terms = QualityReturnTerms(
+                    mrid=mrid,
+                    return_allowed=terms_data.get("return_allowed", True),
+                    replacement_allowed=terms_data.get("replacement_allowed", True),
+                    replacement_days_limit=terms_data.get("replacement_days_limit"),
+                    fault_tolerance_percentage=terms_data.get(
+                        "fault_tolerance_percentage"
+                    ),
+                    transport_cost_responsibility=resp_enum,
+                    vendor_transport_percentage=terms_data.get(
+                        "vendor_transport_percentage"
+                    ),
+                    company_transport_percentage=terms_data.get(
+                        "company_transport_percentage"
+                    ),
+                    mode_of_transportation=terms_data.get("mode_of_transportation"),
+                    status="Pending",
+                    approval_token=token,
+                    token_expires_at=expires_at,
+                )
+                db.session.add(q_terms)
+
+        # 2. Delivery Timeline (replace existing)
+        delivery_items = data.get("delivery_timeline") or []
+        MRDeliveryTimeline.query.filter_by(mrid=mrid).delete()
+        for idx, item in enumerate(delivery_items):
+            skuid = item.get("skuid")
+            if not skuid and item.get("sku"):
+                prod = Product.query.filter_by(sku=item.get("sku")).first()
+                if prod:
+                    skuid = prod.id
+            if skuid and item.get("delivery_date") and item.get("quantity") is not None:
+                db.session.add(
+                    MRDeliveryTimeline(
+                        mrid=mrid,
+                        skuid=skuid,
+                        delivery_label=item.get("delivery_label")
+                        or f"{mrid}/delivery 1",
+                        delivery_date=item.get("delivery_date"),
+                        quantity=float(item.get("quantity") or 0),
+                    )
+                )
+
+        # 3. Payment Timeline (replace existing)
+        payment_items = data.get("payment_timeline") or []
+        MRPaymentTimeline.query.filter_by(mrid=mrid).delete()
+        has_advance = False
+        for idx, item in enumerate(payment_items):
+            if item.get("payment_date") and item.get("amount") is not None:
+                lbl = item.get("payment_label") or f"Payment {idx + 1}"
+                if "advance" in str(lbl).lower():
+                    has_advance = True
+                db.session.add(
+                    MRPaymentTimeline(
+                        mrid=mrid,
+                        payment_label=lbl,
+                        payment_date=item.get("payment_date"),
+                        amount=float(item.get("amount") or 0),
+                        credit_days=item.get("credit_days"),
+                        linked_delivery_label=item.get("linked_delivery_label"),
+                    )
+                )
+        if has_advance:
+            mr.is_advance = True
+
+        # 0. Optional Vendor Coordinator Assignment (for retrofitting existing MRs without coordinator)
+        old_coordinator = mr.vendor_coordinator
+        new_coordinator_param = data.get("vendor_coordinator")
+        coordinator_changed = False
+        if new_coordinator_param:
+            try:
+                new_coord_id = int(new_coordinator_param)
+                if new_coord_id != old_coordinator:
+                    mr.vendor_coordinator = new_coord_id
+                    coordinator_changed = True
+            except (ValueError, TypeError):
+                pass
+
+        # 4. Stamp Vendor Coordinator Review
+        mr.vendor_coordinator_review_date = get_ist_now_datetime()
+        mr.vendor_coordinator_review_by = user_id
+        mr.updated_by = user_id
+
+        db.session.commit()
+
+        # If coordinator was assigned or changed and PO is not yet created, notify them
+        if coordinator_changed and mr.vendor_coordinator and not mr.po_number:
+            try:
+                threading.Thread(
+                    target=send_vendor_coordinator_email_in_background,
+                    args=(mrid,),
+                ).start()
+            except Exception as mail_err:
+                logging.warning(
+                    f"Failed to dispatch vendor coordinator email: {mail_err}"
+                )
+
+        # Cache invalidation
         cache.delete("all_mrs")
         cache.delete("new_mrs")
         cache.delete(f"mr_{mrid}")
@@ -2295,6 +2616,22 @@ def po_upload(user_id, user_role, mrid):
                     f"to PO PDF for MR #{mrid}: {_annex_err}"
                 )
         # ── End Job Work material-issue page ──────────────────────────────────
+
+        # ── Delivery & Payment Schedule Annexure (when NO Quality Terms were set) ──
+        # If Quality Terms are not set, check if MR has delivery/payment timelines.
+        # If so, append the Schedule Annexure page to po_filepath before Azure upload.
+        # SAFEGUARD: If neither timeline exists (legacy PO), po_filepath is returned
+        # untouched. Any failure is non-fatal and logged.
+        try:
+            po_filepath = append_schedule_annexure_to_po_pdf(
+                po_filepath=po_filepath,
+                mr=mr,
+                vendor_name=vendor_name,
+            )
+        except Exception as schedule_err:
+            logging.error(
+                f"[POScheduleAnnex] Error in append_schedule_annexure: {schedule_err}"
+            )
 
         # 1. Upload File to Azure (canonical folders: mr/po_files, mr/challan_files)
         token = get_token()
@@ -3237,6 +3574,8 @@ def get_vendor_terms_by_token(token):
                     pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None
                 ),
                 "amount": float(pt.amount) if pt.amount is not None else 0.0,
+                "credit_days": pt.credit_days,
+                "linked_delivery_label": pt.linked_delivery_label,
             }
             for pt in payment_timelines
         ]
@@ -3293,24 +3632,34 @@ def get_vendor_terms_by_token(token):
             f"[VendorTermsGET]   transport_cost_responsibility={q_terms.transport_cost_responsibility!r}"
         )
 
-        logistic_mode = getattr(mr, "logistic_mode_of_transport", None) or getattr(
-            q_terms, "mode_of_transportation", None
+        q_resp_raw = (
+            (
+                q_terms.transport_cost_responsibility.value
+                if hasattr(q_terms.transport_cost_responsibility, "value")
+                else str(q_terms.transport_cost_responsibility or "")
+            )
+            if q_terms and getattr(q_terms, "transport_cost_responsibility", None)
+            else None
         )
-        logistic_cost_bearer = getattr(mr, "logistic_cost_bearer", None) or (
-            q_terms.transport_cost_responsibility.value
-            if hasattr(q_terms.transport_cost_responsibility, "value")
-            else str(q_terms.transport_cost_responsibility or "")
+
+        logistic_cost_bearer = (
+            q_resp_raw or getattr(mr, "logistic_cost_bearer", None) or "VENDOR"
+        )
+        logistic_mode = (
+            (getattr(q_terms, "mode_of_transportation", None) if q_terms else None)
+            or getattr(mr, "logistic_mode_of_transport", None)
+            or "Road"
         )
         logistic_vendor_pct = (
-            getattr(mr, "logistic_vendor_percentage", None)
-            if getattr(mr, "logistic_vendor_percentage", None) is not None
-            else q_terms.vendor_transport_percentage
-        )
+            q_terms.vendor_transport_percentage
+            if q_terms and q_terms.vendor_transport_percentage is not None
+            else None
+        ) or getattr(mr, "logistic_vendor_percentage", None)
         logistic_company_pct = (
-            getattr(mr, "logistic_company_percentage", None)
-            if getattr(mr, "logistic_company_percentage", None) is not None
-            else q_terms.company_transport_percentage
-        )
+            q_terms.company_transport_percentage
+            if q_terms and q_terms.company_transport_percentage is not None
+            else None
+        ) or getattr(mr, "logistic_company_percentage", None)
 
         resp_data = {
             "mrid": mr.id,
@@ -3650,6 +3999,8 @@ def respond_vendor_terms_by_token(token):
                                         if pt.amount is not None
                                         else 0.0
                                     ),
+                                    "credit_days": pt.credit_days,
+                                    "linked_delivery_label": pt.linked_delivery_label,
                                 }
                                 for pt in pts
                             ]

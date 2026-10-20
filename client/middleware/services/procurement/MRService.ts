@@ -312,4 +312,66 @@ export class MRService {
       },
     });
   }
+
+  /**
+   * Fetch SKUs available for delivery timeline (Job Work SKUs or PR/MR bifurcated SKUs).
+   */
+  public static getTimelineSkus(
+    mrid: number,
+  ): CancelablePromise<{
+    mrid: number;
+    is_job_work: boolean;
+    skus: Array<{
+      skuid: number;
+      sku: string;
+      name: string;
+      qty: number;
+      process_type?: string | null;
+      image_url?: string | null;
+      source?: string;
+    }>;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${mrid}/timeline-skus`,
+      errors: {
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Submit Vendor Coordinator Review: Quality Terms, Delivery Timeline, Payment Timeline.
+   */
+  public static patchVendorCoordinatorReview(
+    mrid: number,
+    body: {
+      vendor_coordinator?: number;
+      apply_quality_return_terms: boolean;
+      quality_return_terms?: any;
+      delivery_timeline: Array<{
+        delivery_label: string;
+        delivery_date: string;
+        skuid: number;
+        quantity: number;
+      }>;
+      payment_timeline: Array<{
+        payment_label: string;
+        payment_date: string;
+        amount: number;
+      }>;
+    },
+  ): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/vendor-coordinator-review/${mrid}`,
+      body: body,
+      errors: {
+        400: "Invalid review data",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

@@ -50,6 +50,8 @@ class MRPaymentTimelineSchema(ma.SQLAlchemyAutoSchema):
         load_instance = True
         include_fk = True
 
+    credit_days = ma.auto_field()
+    linked_delivery_label = ma.auto_field()
     payment_date_formatted = fields.Method("get_payment_date_formatted")
 
     def get_payment_date_formatted(self, obj):
@@ -167,6 +169,24 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     def get_mr_review_date_formatted(self, obj):
         return get_view_timestamp(obj.mr_review_date)
 
+    vendor_coordinator = ma.auto_field()
+    vendor_coordinator_review_date = ma.auto_field()
+    vendor_coordinator_review_by = ma.auto_field()
+    vendor_coordinator_review_date_formatted = fields.Method("get_vendor_coordinator_review_date_formatted")
+    vendor_coordinator_name = fields.Method("get_vendor_coordinator_name")
+
+    def get_vendor_coordinator_review_date_formatted(self, obj):
+        return get_view_timestamp(getattr(obj, "vendor_coordinator_review_date", None))
+
+    def get_vendor_coordinator_name(self, obj):
+        if getattr(obj, "vendor_coordinator_rel", None):
+            return obj.vendor_coordinator_rel.name or obj.vendor_coordinator_rel.email
+        if getattr(obj, "vendor_coordinator", None):
+            from core.models.user.user import User
+            u = User.get_by_id(obj.vendor_coordinator)
+            return u.name or u.email if u else None
+        return None
+
     def get_po_released_date_formatted(self, obj):
         return get_view_timestamp(obj.po_released_date)
 
@@ -275,6 +295,24 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     material_out_challan_no = ma.auto_field()
     po_created_date = ma.auto_field()
     po_created_by = ma.auto_field()
+    vendor_coordinator = ma.auto_field()
+    vendor_coordinator_review_date = ma.auto_field()
+    vendor_coordinator_review_by = ma.auto_field()
+    vendor_coordinator_review_date_formatted = fields.Method("get_vendor_coordinator_review_date_formatted")
+    vendor_coordinator_name = fields.Method("get_vendor_coordinator_name")
+
+    def get_vendor_coordinator_review_date_formatted(self, obj):
+        return get_view_timestamp(getattr(obj, "vendor_coordinator_review_date", None))
+
+    def get_vendor_coordinator_name(self, obj):
+        if getattr(obj, "vendor_coordinator_rel", None):
+            return obj.vendor_coordinator_rel.name or obj.vendor_coordinator_rel.email
+        if getattr(obj, "vendor_coordinator", None):
+            from core.models.user.user import User
+            u = User.get_by_id(obj.vendor_coordinator)
+            return u.name or u.email if u else None
+        return None
+
     po_review_date = ma.auto_field()
     po_review_by = ma.auto_field()
     po_approved_date = ma.auto_field()

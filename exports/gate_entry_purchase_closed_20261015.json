@@ -1,0 +1,1314 @@
+[
+  {
+    "gate_entry_no": "GI-A-3199",
+    "gate_entry_date": "2026-10-05T10:24:53+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-14T16:27:41+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 285,
+      "vendor_name": "DAYARAM PREMCHAND",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "1221",
+        "invoice_date": "2026-10-13",
+        "invoice_amount_inr": 15720.0,
+        "invoice_file_name": "WhatsApp Image 2026-10-13 at 3.29.04 PM.jpg",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT068/WhatsApp_Image_2026-10-13_at_3.29.04_PM.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=ZhaF5SxXufKD%2BqBbVg/zKwoaIpxlOhOIgi4MJvldYrM%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT068/WhatsApp_Image_2026-10-13_at_3.29.04_PM.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=ZhaF5SxXufKD%2BqBbVg/zKwoaIpxlOhOIgi4MJvldYrM%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/089",
+          "grn_date": "2026-10-13",
+          "grn_header_total_amt_inr": 16506.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT068",
+          "po_date": "2026-10-12",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 16506.0
+        },
+        "skus": [
+          {
+            "sku_code": "RFBF0630",
+            "sku_name": "RM FABRIC BEIGE FLORAL PRINT",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5121,
+              "po_qty": 102.0,
+              "po_rate_inr": 110.0,
+              "po_line_taxable_amt_inr": 11220.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 561.0,
+              "po_line_total_amt_inr": 11781.0
+            },
+            "grn_line": {
+              "grn_received_qty": 102.0,
+              "grn_rate_inr": 110.0,
+              "grn_line_taxable_amt_inr": 11220.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 561.0,
+              "grn_line_total_amt_inr": 11781.0
+            },
+            "invoice_line": {
+              "invoice_qty": 102.0,
+              "invoice_rate_inr": 110.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RFVR0038",
+            "sku_name": "DARK RED VELVET",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5122,
+              "po_qty": 30.0,
+              "po_rate_inr": 150.0,
+              "po_line_taxable_amt_inr": 4500.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 225.0,
+              "po_line_total_amt_inr": 4725.0
+            },
+            "grn_line": {
+              "grn_received_qty": 30.0,
+              "grn_rate_inr": 150.0,
+              "grn_line_taxable_amt_inr": 4500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 225.0,
+              "grn_line_total_amt_inr": 4725.0
+            },
+            "invoice_line": {
+              "invoice_qty": 30.0,
+              "invoice_rate_inr": 150.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3074",
+    "gate_entry_date": "2026-09-25T10:21:08+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-14T16:18:24+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 285,
+      "vendor_name": "DAYARAM PREMCHAND",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "1127",
+        "invoice_date": "2026-10-05",
+        "invoice_amount_inr": 132000.0,
+        "invoice_file_name": "GE-3074 DAYARAM PREMCHAND INV NO 1233.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3074_DAYARAM_PREMCHAND_INV_NO_1233_6962f7.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=7mFRp5sED5clp07xzL/go14eeK%2B%2BfzZhLmEyP50bREI%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3074_DAYARAM_PREMCHAND_INV_NO_1233_6962f7.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=7mFRp5sED5clp07xzL/go14eeK%2B%2BfzZhLmEyP50bREI%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/041",
+          "grn_date": "2026-10-14",
+          "grn_header_total_amt_inr": 138600.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/SEP012",
+          "po_date": "2026-09-02",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 794062.5
+        },
+        "skus": [
+          {
+            "sku_code": "RFBS0564",
+            "sku_name": "RM FABRIC Vardhman dark brown satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4421,
+              "po_qty": 750.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 41250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2062.5,
+              "po_line_total_amt_inr": 43312.5
+            },
+            "grn_line": {
+              "grn_received_qty": 750.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 41250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2062.5,
+              "grn_line_total_amt_inr": 43312.5
+            },
+            "invoice_line": {
+              "invoice_qty": 750.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RFGS0559",
+            "sku_name": "RM FABRIC Vardhman gold satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4419,
+              "po_qty": 750.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 41250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2062.5,
+              "po_line_total_amt_inr": 43312.5
+            },
+            "grn_line": {
+              "grn_received_qty": 750.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 41250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2062.5,
+              "grn_line_total_amt_inr": 43312.5
+            },
+            "invoice_line": {
+              "invoice_qty": 750.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RFMS0560",
+            "sku_name": "RM-FABRIC MAUVE PINK- satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4414,
+              "po_qty": 900.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 49500.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2475.0,
+              "po_line_total_amt_inr": 51975.0
+            },
+            "grn_line": {
+              "grn_received_qty": 900.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 49500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2475.0,
+              "grn_line_total_amt_inr": 51975.0
+            },
+            "invoice_line": {
+              "invoice_qty": 900.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3073",
+    "gate_entry_date": "2026-09-25T10:19:55+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-14T16:05:59+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 285,
+      "vendor_name": "DAYARAM PREMCHAND",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "1129",
+        "invoice_date": "2026-10-05",
+        "invoice_amount_inr": 99000.0,
+        "invoice_file_name": "GE-3073 DAYARAM PREMCHAND INV NO 1234.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3073_DAYARAM_PREMCHAND_INV_NO_1234_7634f9.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=uWOVbvRHLum3qUpP4/mYAlUj2YukaRTS5c2zD/CJJlw%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3073_DAYARAM_PREMCHAND_INV_NO_1234_7634f9.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=uWOVbvRHLum3qUpP4/mYAlUj2YukaRTS5c2zD/CJJlw%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/035",
+          "grn_date": "2026-10-14",
+          "grn_header_total_amt_inr": 103950.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/SEP012",
+          "po_date": "2026-09-02",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 794062.5
+        },
+        "skus": [
+          {
+            "sku_code": "RFDP0558",
+            "sku_name": "RFDP0558",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4413,
+              "po_qty": 900.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 49500.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2475.0,
+              "po_line_total_amt_inr": 51975.0
+            },
+            "grn_line": {
+              "grn_received_qty": 900.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 49500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2475.0,
+              "grn_line_total_amt_inr": 51975.0
+            },
+            "invoice_line": {
+              "invoice_qty": 900.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RFDP0566",
+            "sku_name": "RM FABRIC Vardhman dark purple satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4417,
+              "po_qty": 900.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 49500.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2475.0,
+              "po_line_total_amt_inr": 51975.0
+            },
+            "grn_line": {
+              "grn_received_qty": 900.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 49500.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2475.0,
+              "grn_line_total_amt_inr": 51975.0
+            },
+            "invoice_line": {
+              "invoice_qty": 900.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3065",
+    "gate_entry_date": "2026-09-23T17:29:44+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-14T15:58:24+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 285,
+      "vendor_name": "DAYARAM PREMCHAND",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "1110",
+        "invoice_date": "2026-10-05",
+        "invoice_amount_inr": 137500.0,
+        "invoice_file_name": "GE-3065 DAYARAM PREMCHAND INV NO 1110.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3065_DAYARAM_PREMCHAND_INV_NO_1110_028a35.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=H2iQZuNPFDZyO5TbFX5rMqziK0cHwWJkSLqt9Xy8/CY%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP012/GE-3065_DAYARAM_PREMCHAND_INV_NO_1110_028a35.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=H2iQZuNPFDZyO5TbFX5rMqziK0cHwWJkSLqt9Xy8/CY%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/040",
+          "grn_date": "2026-10-14",
+          "grn_header_total_amt_inr": 144375.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/SEP012",
+          "po_date": "2026-09-02",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 794062.5
+        },
+        "skus": [
+          {
+            "sku_code": "RFDB0562",
+            "sku_name": "RM FABRIC Vardhman dark beige satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4420,
+              "po_qty": 750.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 41250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 2062.5,
+              "po_line_total_amt_inr": 43312.5
+            },
+            "grn_line": {
+              "grn_received_qty": 750.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 41250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 2062.5,
+              "grn_line_total_amt_inr": 43312.5
+            },
+            "invoice_line": {
+              "invoice_qty": 750.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RFLB0563",
+            "sku_name": "RM FABRIC Vardhman light brown satin",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4415,
+              "po_qty": 1750.0,
+              "po_rate_inr": 55.0,
+              "po_line_taxable_amt_inr": 96250.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 4812.5,
+              "po_line_total_amt_inr": 101062.5
+            },
+            "grn_line": {
+              "grn_received_qty": 1750.0,
+              "grn_rate_inr": 55.0,
+              "grn_line_taxable_amt_inr": 96250.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 4812.5,
+              "grn_line_total_amt_inr": 101062.5
+            },
+            "invoice_line": {
+              "invoice_qty": 1750.0,
+              "invoice_rate_inr": 55.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-2991",
+    "gate_entry_date": "2026-09-17T15:46:06+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-14T15:50:34+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 534,
+      "vendor_name": "MANMOHAN STORES",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "MMS/4983",
+        "invoice_date": "2026-09-21",
+        "invoice_amount_inr": 6165.5,
+        "invoice_file_name": "GE-2991 MANMOHAN STORE INV NO 4983.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP090/GE-2991_MANMOHAN_STORE_INV_NO_4983_b2a800.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=p7xyKhvvv0hPGM8rLjKVh%2BoiZcVMua2rC6z%2BHcmW1t0%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_SEP090/GE-2991_MANMOHAN_STORE_INV_NO_4983_b2a800.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=p7xyKhvvv0hPGM8rLjKVh%2BoiZcVMua2rC6z%2BHcmW1t0%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/088",
+          "grn_date": "2026-10-13",
+          "grn_header_total_amt_inr": 6473.78
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/SEP090",
+          "po_date": "2026-09-17",
+          "po_status": "same",
+          "po_payment_terms": "ADVANCE",
+          "po_header_total_amt_inr": 6473.77
+        },
+        "skus": [
+          {
+            "sku_code": "RMLC0030",
+            "sku_name": "RM-PINK -BRAIDED-LACE",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4649,
+              "po_qty": 350.0,
+              "po_rate_inr": 10.45,
+              "po_line_taxable_amt_inr": 3657.5,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 182.88,
+              "po_line_total_amt_inr": 3840.38
+            },
+            "grn_line": {
+              "grn_received_qty": 350.0,
+              "grn_rate_inr": 10.45,
+              "grn_line_taxable_amt_inr": 3657.5,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 182.88,
+              "grn_line_total_amt_inr": 3840.38
+            },
+            "invoice_line": {
+              "invoice_qty": 350.0,
+              "invoice_rate_inr": 10.45
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMLC0031",
+            "sku_name": "RM-GREEN-BRAIDED-LACE",
+            "uom": "Mtr",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4650,
+              "po_qty": 240.0,
+              "po_rate_inr": 10.45,
+              "po_line_taxable_amt_inr": 2508.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 125.4,
+              "po_line_total_amt_inr": 2633.4
+            },
+            "grn_line": {
+              "grn_received_qty": 240.0,
+              "grn_rate_inr": 10.45,
+              "grn_line_taxable_amt_inr": 2508.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 125.4,
+              "grn_line_total_amt_inr": 2633.4
+            },
+            "invoice_line": {
+              "invoice_qty": 240.0,
+              "invoice_rate_inr": 10.45
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3236",
+    "gate_entry_date": "2026-10-06T11:29:06+05:30",
+    "entry_type": "purchase_goods",
+    "status": "pending_pb",
+    "closed_at": "2026-10-13T17:59:10+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 297,
+      "vendor_name": "NEHA CREATION",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "Nc/0923",
+        "invoice_date": "2026-10-08",
+        "invoice_amount_inr": 3081.12,
+        "invoice_file_name": "GE-3236 NEHA CREATION INV NO 0923.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT045/GE-3236_NEHA_CREATION_INV_NO_0923_94b53d.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=67LUEWjNMF0XLPSO6rDPaXMw1kQHYYv1fq5SMXMuVjs%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT045/GE-3236_NEHA_CREATION_INV_NO_0923_94b53d.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=67LUEWjNMF0XLPSO6rDPaXMw1kQHYYv1fq5SMXMuVjs%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/060",
+          "grn_date": "2026-10-08",
+          "grn_header_total_amt_inr": 3235.18
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT045",
+          "po_date": "2026-10-07",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 4159.51
+        },
+        "skus": [
+          {
+            "sku_code": "RMTS0065",
+            "sku_name": "MAROON HEIRLOOM COIN TASSEL",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5092,
+              "po_qty": 96.0,
+              "po_rate_inr": 18.34,
+              "po_line_taxable_amt_inr": 1760.64,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 88.03,
+              "po_line_total_amt_inr": 1848.67
+            },
+            "grn_line": {
+              "grn_received_qty": 96.0,
+              "grn_rate_inr": 18.34,
+              "grn_line_taxable_amt_inr": 1760.64,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 88.03,
+              "grn_line_total_amt_inr": 1848.67
+            },
+            "invoice_line": {
+              "invoice_qty": 96.0,
+              "invoice_rate_inr": 18.34
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMTS0076",
+            "sku_name": "HEIRLOOM COIN RED TASSEL",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5093,
+              "po_qty": 72.0,
+              "po_rate_inr": 18.34,
+              "po_line_taxable_amt_inr": 1320.48,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 66.02,
+              "po_line_total_amt_inr": 1386.5
+            },
+            "grn_line": {
+              "grn_received_qty": 72.0,
+              "grn_rate_inr": 18.34,
+              "grn_line_taxable_amt_inr": 1320.48,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 66.02,
+              "grn_line_total_amt_inr": 1386.5
+            },
+            "invoice_line": {
+              "invoice_qty": 72.0,
+              "invoice_rate_inr": 18.34
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3227",
+    "gate_entry_date": "2026-10-05T16:15:01+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-13T17:11:46+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 316,
+      "vendor_name": "RAGHUVANSHI FASHION HOUSE",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "02",
+        "invoice_date": "2026-10-08",
+        "invoice_amount_inr": 3000.0,
+        "invoice_file_name": "GE-3227 RAGHUVANSHI FASHION HOUSE INV 01508.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT040/GE-3227_RAGHUVANSHI_FASHION_HOUSE_INV_01508_e07b29.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=MrNzM2WAwKQQIDkrfcwqsSovH%2BtkcsrTQALl9WIdkMM%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT040/GE-3227_RAGHUVANSHI_FASHION_HOUSE_INV_01508_e07b29.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=MrNzM2WAwKQQIDkrfcwqsSovH%2BtkcsrTQALl9WIdkMM%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/058",
+          "grn_date": "2026-10-08",
+          "grn_header_total_amt_inr": 3150.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT040",
+          "po_date": "2026-10-07",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 3150.0
+        },
+        "skus": [
+          {
+            "sku_code": "RMJP0010",
+            "sku_name": "JEWEL PC-GOLDEN GHUNGHROO",
+            "uom": "Grms",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5081,
+              "po_qty": 3000.0,
+              "po_rate_inr": 1.0,
+              "po_line_taxable_amt_inr": 3000.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 150.0,
+              "po_line_total_amt_inr": 3150.0
+            },
+            "grn_line": {
+              "grn_received_qty": 3000.0,
+              "grn_rate_inr": 1.0,
+              "grn_line_taxable_amt_inr": 3000.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 150.0,
+              "grn_line_total_amt_inr": 3150.0
+            },
+            "invoice_line": {
+              "invoice_qty": 3000.0,
+              "invoice_rate_inr": 1.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3220",
+    "gate_entry_date": "2026-10-05T13:58:35+05:30",
+    "entry_type": "purchase_goods",
+    "status": "grn_done",
+    "closed_at": "2026-10-13T17:02:46+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 78,
+      "vendor_name": "INFINITY JEWELS-Msme",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "IJ/250",
+        "invoice_date": "2026-10-05",
+        "invoice_amount_inr": 1650.0,
+        "invoice_file_name": "GE-3220 INFINITY JEWELS INV NO 250.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT022/GE-3220_INFINITY_JEWELS_INV_NO_250_917f93.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=1j7bxn9/Dj22oqn8EDSQ%2BXQKMkDqFXZthjuFv7fyQvE%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT022/GE-3220_INFINITY_JEWELS_INV_NO_250_917f93.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=1j7bxn9/Dj22oqn8EDSQ%2BXQKMkDqFXZthjuFv7fyQvE%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/032",
+          "grn_date": "2026-10-05",
+          "grn_header_total_amt_inr": 1732.5
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT022",
+          "po_date": "2026-10-04",
+          "po_status": "different",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 1732.5
+        },
+        "skus": [
+          {
+            "sku_code": "BND-0339",
+            "sku_name": "Gold Plated Hair Band for Women with Pearls and Polki - Red, White and Green",
+            "uom": "Nos",
+            "hsn_code": "71179090",
+            "po_line": {
+              "po_line_no": 5000,
+              "po_qty": 8.0,
+              "po_rate_inr": 170.0,
+              "po_line_taxable_amt_inr": 1360.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 68.0,
+              "po_line_total_amt_inr": 1428.0
+            },
+            "grn_line": {
+              "grn_received_qty": 8.0,
+              "grn_rate_inr": 170.0,
+              "grn_line_taxable_amt_inr": 1360.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 68.0,
+              "grn_line_total_amt_inr": 1428.0
+            },
+            "invoice_line": {
+              "invoice_qty": 8.0,
+              "invoice_rate_inr": 170.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "BATCH-GE-1721-1",
+                "qc_status": "completed",
+                "qc_date": "2026-10-08T12:52:04+05:30",
+                "qc_inspector": "mamta ben",
+                "sample_qty": 8,
+                "passed_qty": 8,
+                "failed_qty": 0,
+                "pending_qty": 0,
+                "rejection_reason": "",
+                "accepted_qty_to_stock": 8
+              }
+            ]
+          },
+          {
+            "sku_code": "BND-0562",
+            "sku_name": "Gold Plated Hair Band with Pearls and Crystals",
+            "uom": "PCS",
+            "hsn_code": "71179090",
+            "po_line": {
+              "po_line_no": 5001,
+              "po_qty": 2.0,
+              "po_rate_inr": 145.0,
+              "po_line_taxable_amt_inr": 290.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 14.5,
+              "po_line_total_amt_inr": 304.5
+            },
+            "grn_line": {
+              "grn_received_qty": 2.0,
+              "grn_rate_inr": 145.0,
+              "grn_line_taxable_amt_inr": 290.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 14.5,
+              "grn_line_total_amt_inr": 304.5
+            },
+            "invoice_line": {
+              "invoice_qty": 2.0,
+              "invoice_rate_inr": 145.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "BATCH-GE-1721-1",
+                "qc_status": "completed",
+                "qc_date": "2026-10-08T12:52:04+05:30",
+                "qc_inspector": "mamta ben",
+                "sample_qty": 2,
+                "passed_qty": 2,
+                "failed_qty": 0,
+                "pending_qty": 0,
+                "rejection_reason": "",
+                "accepted_qty_to_stock": 2
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3213",
+    "gate_entry_date": "2026-10-05T13:35:27+05:30",
+    "entry_type": "purchase_goods",
+    "status": "pending_pb",
+    "closed_at": "2026-10-13T16:58:40+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 178,
+      "vendor_name": "BRAND VISION",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "BNV/125",
+        "invoice_date": "2026-10-05",
+        "invoice_amount_inr": 3850.0,
+        "invoice_file_name": "GE-3213 BRAND VISION INV NO 0125.pdf",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3213_BRAND_VISION_INV_NO_0125_2e75ca.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=k/mTHzBq0ecoRKdcDt01rhcLLZf5Ck/Fadc6TKqEpGg%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT002/GE-3213_BRAND_VISION_INV_NO_0125_2e75ca.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=k/mTHzBq0ecoRKdcDt01rhcLLZf5Ck/Fadc6TKqEpGg%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/045",
+          "grn_date": "2026-10-05",
+          "grn_header_total_amt_inr": 4042.5
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT002",
+          "po_date": "2026-10-01",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 32917.5
+        },
+        "skus": [
+          {
+            "sku_code": "PHDC0020",
+            "sku_name": "Transparent Stickers",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 4977,
+              "po_qty": 57000.0,
+              "po_rate_inr": 0.55,
+              "po_line_taxable_amt_inr": 31350.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 1567.5,
+              "po_line_total_amt_inr": 32917.5
+            },
+            "grn_line": {
+              "grn_received_qty": 7000.0,
+              "grn_rate_inr": 0.55,
+              "grn_line_taxable_amt_inr": 3850.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 192.5,
+              "grn_line_total_amt_inr": 4042.5
+            },
+            "invoice_line": {
+              "invoice_qty": 7000.0,
+              "invoice_rate_inr": 0.55
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "gate_entry_no": "GI-A-3263",
+    "gate_entry_date": "2026-10-08T10:08:36+05:30",
+    "entry_type": "purchase_goods",
+    "status": "closed",
+    "closed_at": "2026-10-13T16:21:15+05:30",
+    "vehicle_no": null,
+    "vendor": {
+      "vendor_code": 296,
+      "vendor_name": "SATYAM FASHION HOUSE",
+      "vendor_gstin": null
+    },
+    "invoices": [
+      {
+        "invoice_no": "485",
+        "invoice_date": "2026-10-08",
+        "invoice_amount_inr": 17200.0,
+        "invoice_file_name": "WhatsApp Image 2026-10-08 at 10.10.03 AM.jpg",
+        "invoice_file_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT047/WhatsApp_Image_2026-10-08_at_10.10.03_AM.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=4SkG%2BswIZXR7BanNUU%2BLjii6QBASwBoFLHuplQgIQTQ%3D",
+        "invoice_download_url": "https://hairdramastorageaccount.blob.core.windows.net/hairdrama/po_invoices/PO_G_26-27_OCT047/WhatsApp_Image_2026-10-08_at_10.10.03_AM.pdf?se=2027-01-13T13%3A12%3A29Z&sp=r&sv=2023-11-03&sr=b&sig=4SkG%2BswIZXR7BanNUU%2BLjii6QBASwBoFLHuplQgIQTQ%3D&download=1",
+        "additional_charges": {
+          "amount_inr": 0.0,
+          "remarks": null
+        },
+        "grn": {
+          "grn_no": "GRN/26-27/SEP/056",
+          "grn_date": "2026-10-08",
+          "grn_header_total_amt_inr": 18060.0
+        },
+        "purchase_order": {
+          "po_no": "PO/G/26-27/OCT047",
+          "po_date": "2026-10-08",
+          "po_status": "same",
+          "po_payment_terms": "7 DAYS",
+          "po_header_total_amt_inr": 18060.0
+        },
+        "skus": [
+          {
+            "sku_code": "RMCM0012",
+            "sku_name": "RECTANGULAR MIRROR RED",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5096,
+              "po_qty": 200.0,
+              "po_rate_inr": 6.0,
+              "po_line_taxable_amt_inr": 1200.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 60.0,
+              "po_line_total_amt_inr": 1260.0
+            },
+            "grn_line": {
+              "grn_received_qty": 200.0,
+              "grn_rate_inr": 6.0,
+              "grn_line_taxable_amt_inr": 1200.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 60.0,
+              "grn_line_total_amt_inr": 1260.0
+            },
+            "invoice_line": {
+              "invoice_qty": 200.0,
+              "invoice_rate_inr": 6.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMCM0019",
+            "sku_name": "RM-PURPLE CROCHET -MIRROR-2.5MM-MIRROR",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5098,
+              "po_qty": 625.0,
+              "po_rate_inr": 5.0,
+              "po_line_taxable_amt_inr": 3125.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 156.25,
+              "po_line_total_amt_inr": 3281.25
+            },
+            "grn_line": {
+              "grn_received_qty": 625.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 3125.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 156.25,
+              "grn_line_total_amt_inr": 3281.25
+            },
+            "invoice_line": {
+              "invoice_qty": 625.0,
+              "invoice_rate_inr": 5.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMCM004",
+            "sku_name": "CROCHET MIRROR 2.5MM",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5099,
+              "po_qty": 1000.0,
+              "po_rate_inr": 5.0,
+              "po_line_taxable_amt_inr": 5000.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 250.0,
+              "po_line_total_amt_inr": 5250.0
+            },
+            "grn_line": {
+              "grn_received_qty": 1000.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 5000.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 250.0,
+              "grn_line_total_amt_inr": 5250.0
+            },
+            "invoice_line": {
+              "invoice_qty": 1000.0,
+              "invoice_rate_inr": 5.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMCM005",
+            "sku_name": "CROCHET MIRROR 2.5MM",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5097,
+              "po_qty": 1375.0,
+              "po_rate_inr": 5.0,
+              "po_line_taxable_amt_inr": 6875.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 343.75,
+              "po_line_total_amt_inr": 7218.75
+            },
+            "grn_line": {
+              "grn_received_qty": 1375.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 6875.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 343.75,
+              "grn_line_total_amt_inr": 7218.75
+            },
+            "invoice_line": {
+              "invoice_qty": 1375.0,
+              "invoice_rate_inr": 5.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          },
+          {
+            "sku_code": "RMCM008",
+            "sku_name": "CROCHET MIRROR 2.5MM",
+            "uom": "PCS",
+            "hsn_code": null,
+            "po_line": {
+              "po_line_no": 5100,
+              "po_qty": 200.0,
+              "po_rate_inr": 5.0,
+              "po_line_taxable_amt_inr": 1000.0,
+              "po_tax_pct": 5.0,
+              "po_line_tax_amt_inr": 50.0,
+              "po_line_total_amt_inr": 1050.0
+            },
+            "grn_line": {
+              "grn_received_qty": 200.0,
+              "grn_rate_inr": 5.0,
+              "grn_line_taxable_amt_inr": 1000.0,
+              "grn_tax_pct": 5.0,
+              "grn_tax_amt_inr": 50.0,
+              "grn_line_total_amt_inr": 1050.0
+            },
+            "invoice_line": {
+              "invoice_qty": 200.0,
+              "invoice_rate_inr": 5.0
+            },
+            "qc_batches": [
+              {
+                "batch_no": "N/A",
+                "qc_status": "NOT_INSPECTED",
+                "qc_date": null,
+                "qc_inspector": null,
+                "sample_qty": null,
+                "passed_qty": null,
+                "failed_qty": null,
+                "pending_qty": null,
+                "rejection_reason": null,
+                "accepted_qty_to_stock": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

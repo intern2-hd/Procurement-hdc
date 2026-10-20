@@ -15,7 +15,7 @@ import {
 import useStore from "@/stores/authStore";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { formatDistanceToNow, differenceInMilliseconds } from "date-fns";
+import { formatDistanceToNow, differenceInMilliseconds, isValid } from "date-fns";
 
 // CHANGED: Import your card configurations from the central file
 import { mainActionCards, updateDataLinks } from "@/config/permissions";
@@ -90,44 +90,45 @@ export default function HomePage() {
 
     if (lastStockUploadTime) {
       const lastSyncDate = new Date(lastStockUploadTime);
-      const timeDiffMs = differenceInMilliseconds(new Date(), lastSyncDate);
-      const initialRemainingMs = SYNC_COOLDOWN_MS - timeDiffMs;
+      if (isValid(lastSyncDate)) {
+        const timeDiffMs = differenceInMilliseconds(new Date(), lastSyncDate);
+        const initialRemainingMs = SYNC_COOLDOWN_MS - timeDiffMs;
 
-      if (initialRemainingMs > 0) {
-        setCooldownRemainingMs(initialRemainingMs);
+        if (initialRemainingMs > 0) {
+          setCooldownRemainingMs(initialRemainingMs);
 
-        // Set an interval to run either when the cooldown expires or every minute
-        interval = setInterval(
-          () => {
-            const newTimeDiffMs = differenceInMilliseconds(
-              new Date(),
-              lastSyncDate,
-            );
-            const newRemainingMs = SYNC_COOLDOWN_MS - newTimeDiffMs;
+          interval = setInterval(
+            () => {
+              const newTimeDiffMs = differenceInMilliseconds(
+                new Date(),
+                lastSyncDate,
+              );
+              const newRemainingMs = SYNC_COOLDOWN_MS - newTimeDiffMs;
 
-            if (newRemainingMs <= 0) {
-              setCooldownRemainingMs(0);
-              // Refresh timestamp after cooldown ends to update 'Updated X min ago' text
-              fetchLastStockUploadTime();
-              if (interval) clearInterval(interval);
-            } else {
-              // Update state to force re-render, keeping the UI time accurate
-              setCooldownRemainingMs(newRemainingMs);
-            }
-          },
-          Math.min(initialRemainingMs, 60000),
-        ); // Update every minute or when time runs out
+              if (newRemainingMs <= 0) {
+                setCooldownRemainingMs(0);
+                fetchLastStockUploadTime();
+                if (interval) clearInterval(interval);
+              } else {
+                setCooldownRemainingMs(newRemainingMs);
+              }
+            },
+            Math.min(initialRemainingMs, 60000),
+          );
+        } else {
+          setCooldownRemainingMs(0);
+        }
       } else {
         setCooldownRemainingMs(0);
       }
     } else {
-      setCooldownRemainingMs(0); // If no timestamp, assume no cooldown
+      setCooldownRemainingMs(0);
     }
 
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [lastStockUploadTime]); // Re-run whenever the last upload time changes
+  }, [lastStockUploadTime]);
 
   // Calculate Cooldown Status
   const isCooldownActive = useMemo(() => {
@@ -266,14 +267,18 @@ export default function HomePage() {
                     )}
                     <span>{tallyButtonText}</span>
                   </Button>
-                  {displayDate && (
-                    <div className="text-xs italic text-center text-gray-600 mt-1">
-                      Updated:{" "}
-                      {formatDistanceToNow(displayDate, {
-                        addSuffix: true,
-                      })}
-                    </div>
-                  )}
+                  {(() => {
+                    if (!displayDate || !isValid(displayDate)) return null;
+                    try {
+                      return (
+                        <div className="text-xs italic text-center text-gray-600 mt-1">
+                          Updated: {formatDistanceToNow(displayDate, { addSuffix: true })}
+                        </div>
+                      );
+                    } catch {
+                      return null;
+                    }
+                  })()}
                 </div>
 
                 <div>
@@ -299,14 +304,20 @@ export default function HomePage() {
                           : "Sync Live Stock"}
                     </span>
                   </Button>
-                  {lastStockUploadTime && (
-                    <div className="text-xs italic text-center text-gray-600 mt-1">
-                      Updated:{" "}
-                      {formatDistanceToNow(new Date(lastStockUploadTime), {
-                        addSuffix: true,
-                      })}
-                    </div>
-                  )}
+                  {(() => {
+                    if (!lastStockUploadTime) return null;
+                    try {
+                      const d = new Date(lastStockUploadTime);
+                      if (!isValid(d)) return null;
+                      return (
+                        <div className="text-xs italic text-center text-gray-600 mt-1">
+                          Updated: {formatDistanceToNow(d, { addSuffix: true })}
+                        </div>
+                      );
+                    } catch {
+                      return null;
+                    }
+                  })()}
                 </div>
               </div>
             )}
