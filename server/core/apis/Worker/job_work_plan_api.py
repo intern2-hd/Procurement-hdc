@@ -450,10 +450,17 @@ def create_job_work_plan(user_id, user_role):
             return HDCoError.bad_request(message="At least one SKU item is required")
 
         # Create the plan record
+        from core.models.user.user import User as _User
+        creator_user = _User.get_by_id(user_id)
+        if creator_user and creator_user.location and "delhi" in creator_user.location.lower():
+            plan_location = "Delhi"
+        else:
+            plan_location = data.get("location", "Ahmedabad")
+
         plan = JobWorkPlan(
             plan_name=plan_name,
             pr_id=data.get("pr_id"),
-            location=data.get("location", "Ahmedabad"),
+            location=plan_location,
             status=JobWorkPlanStatusEnum.PR,
             created_by=user_id,
         )
@@ -590,24 +597,24 @@ def list_job_work_plans(user_id, user_role):
     """
     try:
         search = request.args.get("search", "").strip().lower()
-        # Optional ?location= filter — Delhi users pass their location so
-        # they only see their own unit's plans.
         location_filter = request.args.get("location", "").strip()
 
         from sqlalchemy.orm import selectinload, joinedload
         from core.models.user.user import User as _User
 
+        req_user = _User.get_by_id(user_id)
+        is_delhi_user = bool(req_user and req_user.location and "delhi" in req_user.location.lower())
+
+        # If user is assigned to Delhi, strictly lock to Delhi plans only
+        if is_delhi_user:
+            location_filter = "Delhi"
+        elif location_filter and location_filter.lower() == "all":
+            location_filter = ""
+
         query = JobWorkPlan.query.options(
             selectinload(JobWorkPlan.items).joinedload(JobWorkPlanItem.product),
             selectinload(JobWorkPlan.items).joinedload(JobWorkPlanItem.vendor),
         ).order_by(JobWorkPlan.id.desc())
-
-        # Auto-filter by the requesting user's location when no explicit
-        # location param is given — Delhi users only see Delhi plans.
-        if not location_filter:
-            req_user = _User.get_by_id(user_id)
-            if req_user and req_user.location and "delhi" in req_user.location.lower():
-                location_filter = req_user.location
 
         if location_filter:
             query = query.filter(JobWorkPlan.location.ilike(f"%{location_filter}%"))
@@ -668,8 +675,13 @@ def list_job_work_prs(user_id, user_role):
             )
 
         # Fetch Job Work PRs newest first
+        prs_query = PR.query.filter(PR.type == job_work_type.id)
+        req_user = UserModel.get_by_id(user_id)
+        if req_user and req_user.location and "delhi" in req_user.location.lower():
+            prs_query = prs_query.filter(PR.location.ilike("%delhi%"))
+
         prs = (
-            PR.query.filter(PR.type == job_work_type.id)
+            prs_query
             .order_by(PR.id.desc())
             .limit(200)
             .all()
@@ -758,6 +770,12 @@ def get_job_work_plan(user_id, user_role, plan_id):
         plan = JobWorkPlan.query.get(plan_id)
         if not plan:
             return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        from core.models.user.user import User as _User
+        req_user = _User.get_by_id(user_id)
+        if req_user and req_user.location and "delhi" in req_user.location.lower():
+            if plan.location and "delhi" not in plan.location.lower():
+                return HDCoError.forbidden(message="You are only authorized to access Delhi Job Work Plans")
 
         return APIResponse.respond(
             {"data": _serialize_plan(plan), "message": "Fetched successfully"},
