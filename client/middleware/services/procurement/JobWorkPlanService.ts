@@ -156,16 +156,21 @@ export class JobWorkPlanService {
    * GET /worker/job-work-plan/all?search=<query>
    */
   public static getAllPlans(
-    search?: string
+    search?: string,
+    location?: string
   ): CancelablePromise<{
     data: JobWorkPlanResponse[];
     total: number;
     message: string;
   }> {
+    const query: Record<string, any> = {};
+    if (search) query.search = search;
+    if (location && location !== "All") query.location = location;
+
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/all",
-      query: search ? { search } : undefined,
+      query: Object.keys(query).length > 0 ? query : undefined,
       errors: {
         500: "Internal Server Error",
       },

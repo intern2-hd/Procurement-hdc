@@ -511,8 +511,8 @@ export default function GateEntryList({
                         {e.location && (
                           <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
-                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
-                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
                               }`}
                           >
                             {e.location}
@@ -537,10 +537,10 @@ export default function GateEntryList({
                     <TableCell>
                       <span
                         className={`inline-block px-2.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${e.status === "reviewed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : e.status === "rejected"
-                              ? "bg-red-100 text-red-800"
-                              : "bg-amber-100 text-amber-800"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : e.status === "rejected"
+                            ? "bg-red-100 text-red-800"
+                            : "bg-amber-100 text-amber-800"
                           }`}
                       >
                         {e.status === "reviewed"
@@ -581,9 +581,9 @@ export default function GateEntryList({
                   <TableRow
                     key={e.id}
                     className={`cursor-pointer hover:bg-gray-50 transition dark:hover:bg-gray-800 ${e.status === "qc_receipient_pending" ||
-                        e.status === "pending_receipt_approval"
-                        ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
-                        : ""
+                      e.status === "pending_receipt_approval"
+                      ? "bg-orange-50 dark:bg-orange-900/20 border-l-4 border-orange-500"
+                      : ""
                       }`}
                     onClick={() => router.push(`/procurement/process/${e.id}`)}
                   >
@@ -593,8 +593,8 @@ export default function GateEntryList({
                         {e.location && (
                           <span
                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
-                                ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
-                                : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
                               }`}
                           >
                             {e.location}
@@ -602,18 +602,21 @@ export default function GateEntryList({
                         )}
                       </div>
                     </TableCell>
+                    <TableCell className="text-xs text-gray-600 dark:text-gray-400 whitespace-nowrap">
+                      {formatDateGlobal(e.created_at)}
+                    </TableCell>
                     <TableCell className="font-semibold text-blue-700">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span>{e.owner ? userMap[String(e.owner)] || e.owner : "—"}</span>
                         {(e.status === "qc_receipient_pending" ||
                           e.status === "pending_receipt_approval") && (
-                          <span
-                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 cursor-help"
-                            title={getWaitingOwnerTooltip(e)}
-                          >
-                            ⏳ {getWaitingOwnerLabel(e)}
-                          </span>
-                        )}
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 cursor-help"
+                              title={getWaitingOwnerTooltip(e)}
+                            >
+                              ⏳ {getWaitingOwnerLabel(e)}
+                            </span>
+                          )}
                       </div>
                     </TableCell>
                     <TableCell>{e.process_type}</TableCell>
@@ -627,8 +630,8 @@ export default function GateEntryList({
                       <div className="flex flex-col items-center gap-1">
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.po_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {poUploadedIndicator(e.po_number)}
@@ -644,8 +647,8 @@ export default function GateEntryList({
                       <div className="flex flex-col items-center gap-1">
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.grn_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {grnUploadedIndicator(e.grn_number)}
@@ -705,8 +708,8 @@ export default function GateEntryList({
                           <>
                             <span
                               className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.qc_completed
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : "bg-amber-100 text-amber-800"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-800"
                                 }`}
                             >
                               {e.qc_completed ? "✔" : "✖"}
@@ -741,8 +744,8 @@ export default function GateEntryList({
                       <div className="flex flex-col items-center gap-1">
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.purchase_booking_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {pbUploadedIndicator(e.purchase_booking_number)}
@@ -1017,8 +1020,8 @@ export default function GateEntryList({
                         </span>
                         <span
                           className={`font-black uppercase tracking-wider text-[10px] ${reviewDetail.status === "reviewed"
-                              ? "text-emerald-600"
-                              : "text-red-600"
+                            ? "text-emerald-600"
+                            : "text-red-600"
                             }`}
                         >
                           {reviewDetail.status === "reviewed"
@@ -1094,8 +1097,8 @@ export default function GateEntryList({
                       {e.location && (
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
-                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
-                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
                             }`}
                         >
                           {e.location}
@@ -1106,10 +1109,10 @@ export default function GateEntryList({
                   <div>
                     <span
                       className={`inline-block px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${e.status === "reviewed"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : e.status === "rejected"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-amber-100 text-amber-800"
+                        ? "bg-emerald-100 text-emerald-800"
+                        : e.status === "rejected"
+                          ? "bg-red-100 text-red-800"
+                          : "bg-amber-100 text-amber-800"
                         }`}
                     >
                       {e.status === "reviewed"
@@ -1166,8 +1169,8 @@ export default function GateEntryList({
                       {e.location && (
                         <span
                           className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${e.location === "Delhi"
-                              ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
-                              : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
+                            ? "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-700"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-700"
                             }`}
                         >
                           {e.location}
@@ -1215,8 +1218,8 @@ export default function GateEntryList({
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.po_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {poUploadedIndicator(e.po_number)}
@@ -1225,8 +1228,8 @@ export default function GateEntryList({
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.grn_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {grnUploadedIndicator(e.grn_number)}
@@ -1236,8 +1239,8 @@ export default function GateEntryList({
                       <div>
                         <span
                           className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${e.purchase_booking_number
-                              ? "bg-green-100 text-green-800"
-                              : "bg-red-100 text-red-800"
+                            ? "bg-green-100 text-green-800"
+                            : "bg-red-100 text-red-800"
                             }`}
                         >
                           {pbUploadedIndicator(e.purchase_booking_number)}
@@ -1254,13 +1257,13 @@ export default function GateEntryList({
               </div>
             ))}
 
-          {!isLoading && filteredEntries.length === 0 && (
-            <p className="text-center text-gray-500">No entries found</p>
-          )}
-        </div>
+        {!isLoading && filteredEntries.length === 0 && (
+          <p className="text-center text-gray-500">No entries found</p>
+        )}
+      </div>
 
-      {/* PAGINATION */ }
-              < div className = "flex flex-col sm:flex-row justify-center items-center gap-4 mt-6" >
+      {/* PAGINATION */}
+      < div className="flex flex-col sm:flex-row justify-center items-center gap-4 mt-6" >
         <Button
           variant="outline"
           disabled={page <= 1}

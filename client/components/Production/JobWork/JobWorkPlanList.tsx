@@ -13,6 +13,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Briefcase,
   Calendar,
   ChevronDown,
@@ -46,6 +53,9 @@ interface JobWorkPlanListProps {
   isLoadingProducts?: boolean;
   isLoadingVendors?: boolean;
   onRefresh?: () => void;
+  selectedLocation?: string;
+  onLocationChange?: (location: string) => void;
+  isDelhiUser?: boolean;
 }
 
 const getStatusBadge = (status?: string) => {
@@ -79,6 +89,9 @@ export default function JobWorkPlanList({
   isLoadingProducts = false,
   isLoadingVendors = false,
   onRefresh,
+  selectedLocation = "All",
+  onLocationChange,
+  isDelhiUser = false,
 }: JobWorkPlanListProps) {
   const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
@@ -113,6 +126,16 @@ export default function JobWorkPlanList({
   };
 
   const filteredPlans = plans.filter((plan) => {
+    // If Delhi user, strictly only allow plans matching Delhi
+    if (isDelhiUser && (!plan.location || !plan.location.toLowerCase().includes("delhi"))) {
+      return false;
+    }
+    // If specific location selected
+    if (!isDelhiUser && selectedLocation && selectedLocation !== "All") {
+      if (!plan.location || !plan.location.toLowerCase().includes(selectedLocation.toLowerCase())) {
+        return false;
+      }
+    }
     const matchName = plan.plan_name.toLowerCase().includes(searchTerm.toLowerCase());
     const matchPr = plan.pr_id ? String(plan.pr_id).includes(searchTerm) : false;
     const matchSku = plan.items.some((item) =>
@@ -126,18 +149,39 @@ export default function JobWorkPlanList({
 
   return (
     <div className="space-y-4">
-      {/* Search Bar */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="relative w-full max-w-sm">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-          <Input
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search by plan name, PR #, SKU, or vendor..."
-            className="pl-10 h-11 bg-slate-50 border-slate-200 rounded-2xl text-xs font-medium focus:ring-indigo-500"
-          />
+      {/* Search & Location Filter Bar */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-80">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <Input
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              placeholder="Search by plan name, PR #, SKU, or vendor..."
+              className="pl-10 h-11 bg-slate-50 border-slate-200 rounded-2xl text-xs font-medium focus:ring-indigo-500"
+            />
+          </div>
+
+          {/* Location Selector */}
+          {isDelhiUser ? (
+            <div className="h-11 px-4 rounded-2xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 shadow-xs">
+              <span>📍 Delhi Only</span>
+            </div>
+          ) : onLocationChange ? (
+            <Select value={selectedLocation || "All"} onValueChange={onLocationChange}>
+              <SelectTrigger className="h-11 w-44 rounded-2xl bg-slate-50 border-slate-200 text-xs font-bold text-slate-700">
+                <SelectValue placeholder="Select Location" />
+              </SelectTrigger>
+              <SelectContent className="z-[99999]">
+                <SelectItem value="All" className="text-xs font-medium">All Locations</SelectItem>
+                <SelectItem value="Ahmedabad" className="text-xs font-medium">Ahmedabad</SelectItem>
+                <SelectItem value="Delhi" className="text-xs font-medium">Delhi</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : null}
         </div>
-        <div className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+
+        <div className="text-xs text-slate-400 font-bold uppercase tracking-wider self-end sm:self-auto">
           Showing {filteredPlans.length} of {plans.length} plans
         </div>
       </div>

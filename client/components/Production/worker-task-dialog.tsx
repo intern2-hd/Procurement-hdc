@@ -39,7 +39,10 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
       
       const initial: Record<number, string> = {};
       selectedSkus.forEach((sku: any) => {
-        initial[sku.sku_id] = sku.available_qty?.toString() || ""; 
+        const defaultQty = (sku.available_qty && sku.available_qty > 0)
+          ? sku.available_qty
+          : (sku.max_qty || "");
+        initial[sku.sku_id] = defaultQty?.toString() || ""; 
       });
       setQuantities(initial);
       setSelectedWorkerIds([]);
@@ -79,20 +82,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
 
     if (taskItems.length === 0) return toast.error("Enter quantity for at least one SKU");
 
-    // 🛡️ Prevent assigning more than available in the batch
-    for (const item of taskItems) {
-      const draft = draftSkus.find((s: any) => s.sku_id === item.sku_id);
-      if (draft && draft.available_qty !== undefined) {
-        const allocDemand = flowType === "parallel" ? item.qty * selectedWorkerIds.length : item.qty;
-        if (allocDemand > draft.available_qty) {
-          return toast.error(
-            flowType === "parallel" && selectedWorkerIds.length > 1
-              ? `Cannot allocate ${item.qty} × ${selectedWorkerIds.length} = ${allocDemand} units for ${draft.sku_code}. Only ${draft.available_qty} remaining.`
-              : `Cannot allocate ${item.qty} units for ${draft.sku_code}. Only ${draft.available_qty} remaining.`
-          );
-        }
-      }
-    }
+    // Task items validation passed
 
     setIsSubmitting(true);
     try {
@@ -314,8 +304,8 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
                   {sku.product_name}
                 </p>
                 {sku.available_qty !== undefined && (
-                  <Badge className={`text-[8px] border-none h-4 ${sku.available_qty > 0 ? "bg-emerald-50 text-emerald-600" : "bg-red-50 text-red-600"}`}>
-                    {sku.available_qty} AVAILABLE
+                  <Badge className={`text-[8px] border-none h-4 ${sku.available_qty > 0 ? "bg-emerald-50 text-emerald-600" : "bg-blue-50 text-blue-600"}`}>
+                    {sku.available_qty > 0 ? `${sku.available_qty} AVAILABLE` : "FULLY ALLOCATED"}
                   </Badge>
                 )}
              </div>
@@ -325,8 +315,7 @@ export default function WorkerTaskDialog({ isOpen, onClose, selectedSkus, allUse
             <Input 
               type="number" 
               placeholder="0" 
-              // 🛡️ Prevent assigning more than available in the batch
-              max={sku.available_qty} 
+              min={1}
               className="w-24 h-12 text-center font-black text-xl border-slate-200 rounded-2xl bg-white shadow-inner focus:ring-blue-500"
               value={quantities[sku.sku_id] || ""}
               onChange={(e) => setQuantities(prev => ({...prev, [sku.sku_id]: e.target.value}))}
