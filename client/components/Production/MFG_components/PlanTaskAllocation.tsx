@@ -208,7 +208,7 @@ const isProductionCompleted =
               return (
                 <TableRow key={item.id} className={`h-24 transition-colors ${isSelected ? "bg-indigo-50/40" : ""}`}>
                   <TableCell className="pl-8">
-                    <Checkbox checked={isSelected} onCheckedChange={() => toggleSelect(item)} disabled={isFullyAllocated} />
+                    <Checkbox checked={isSelected} onCheckedChange={() => toggleSelect(item)} />
                   </TableCell>
                   
                   <TableCell>

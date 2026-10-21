@@ -516,6 +516,103 @@ def send_vendor_coordinator_email_in_background(mrid):
             )
 
 
+def _batch_compute_jobwork_status(mr_objects):
+    """
+    Pre-computes is_jobwork_material_final_issued for a list of MR objects in bulk.
+    Injects `_jw_status_prefetched` onto each object so MRLightSchema can read it
+    without firing per-row DB queries.
+
+    Returns: None (mutates objects in-place)
+    """
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.Worker.JobWorkPlan import JobWorkPlan
+    from core.models.procurement.mr_type import MRType
+    from core import db
+
+    # Step 1: Get the Job Work type ID (uses schema-level cache if already fetched)
+    from core.apis.procurement.schemas import MRLightSchema
+    job_work_type_id = MRLightSchema._get_job_work_type_id()
+
+    if not job_work_type_id:
+        # No Job Work type exists — all MRs are True
+        for obj in mr_objects:
+            obj._jw_status_prefetched = True
+        return
+
+    # Separate Job Work MRs from non-Job Work MRs
+    jw_mr_ids = [obj.id for obj in mr_objects if obj.type == job_work_type_id]
+    non_jw_objs = [obj for obj in mr_objects if obj.type != job_work_type_id]
+
+    # Non-Job Work MRs are always True
+    for obj in non_jw_objs:
+        obj._jw_status_prefetched = True
+
+    if not jw_mr_ids:
+        return
+
+    # Step 2: Batch-fetch all PR links for all Job Work MRs in ONE query
+    pr_links = (
+        db.session.query(SkuPRBifurcation.mrid, SkuPRBifurcation.prid)
+        .filter(
+            SkuPRBifurcation.mrid.in_(jw_mr_ids),
+            SkuPRBifurcation.prid.isnot(None),
+        )
+        .distinct()
+        .all()
+    )
+
+    # Build: mr_id -> [pr_ids]
+    mr_to_prids = {}
+    all_pr_ids = set()
+    for mrid, prid in pr_links:
+        mr_to_prids.setdefault(mrid, []).append(prid)
+        all_pr_ids.add(prid)
+
+    # Step 3: Batch-fetch all JobWorkPlan + items for all relevant PRs in ONE query
+    from sqlalchemy.orm import selectinload as _sil
+    plans = []
+    if all_pr_ids:
+        plans = (
+            JobWorkPlan.query
+            .options(_sil(JobWorkPlan.items))
+            .filter(JobWorkPlan.pr_id.in_(all_pr_ids))
+            .all()
+        )
+
+    # Build: pr_id -> plan
+    pr_to_plan = {p.pr_id: p for p in plans}
+
+    # Step 4: Evaluate status for each Job Work MR
+    for obj in mr_objects:
+        if obj.type != job_work_type_id:
+            continue
+        pr_ids = mr_to_prids.get(obj.id, [])
+        if not pr_ids:
+            obj._jw_status_prefetched = None  # legacy MR, no PRs
+            continue
+
+        obj_plans = [pr_to_plan[pid] for pid in pr_ids if pid in pr_to_plan]
+        if not obj_plans:
+            obj._jw_status_prefetched = None  # no plans yet
+            continue
+
+        all_final = True
+        for plan in obj_plans:
+            if not plan.items:
+                all_final = False
+                break
+            for item in plan.items:
+                status = getattr(item, "material_issue_status", None)
+                status_val = status.value if hasattr(status, "value") else str(status)
+                if status_val not in ["Final Issued", "Final_Issued"]:
+                    all_final = False
+                    break
+            if not all_final:
+                break
+
+        obj._jw_status_prefetched = all_final
+
+
 @mr_resources.route("/all", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 7, 10])
@@ -535,6 +632,9 @@ def list_all_mrs(user_id, user_role):
         for mr_obj, priority_flag in results:
             mr_obj.is_priority = priority_flag  # Attach it
             mr_objects.append(mr_obj)  # Keep the modified object
+
+        # Pre-compute jobwork status in bulk (eliminates N+1 per-row queries)
+        _batch_compute_jobwork_status(mr_objects)
 
         # Dump the processed list
         data = mr_light_schema.dump(mr_objects)
@@ -565,11 +665,15 @@ def list_new_mrs(user_id, user_role):
             only_new=True, page=page, limit=limit, search=search
         )
 
-        mr_list = []
+        mr_objects = []
         for mr_obj, priority_flag in results:
-            data = mr_light_schema.dump(mr_obj, many=False)
-            data["is_priority"] = priority_flag
-            mr_list.append(data)
+            mr_obj.is_priority = priority_flag  # Attach it
+            mr_objects.append(mr_obj)
+
+        # Pre-compute jobwork status in bulk (eliminates N+1 per-row queries)
+        _batch_compute_jobwork_status(mr_objects)
+
+        mr_list = mr_light_schema.dump(mr_objects)
 
         if page is not None and limit is not None:
             return APIResponse.respond(

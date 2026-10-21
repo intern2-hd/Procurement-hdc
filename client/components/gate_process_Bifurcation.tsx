@@ -604,8 +604,13 @@ const getApproverInfo = (entry: any) => {
   };
 };
 
-// 3. Main Component
-export default function GateEntryBifurcation({ entry }) {
+export default function GateEntryBifurcation({
+  entry,
+  reload,
+}: {
+  entry: any;
+  reload?: () => void;
+}) {
   const [processType, setProcessType] = useState(entry?.process_type || "");
   const [allUsers, setAllUsers] = useState<any[]>([]);
 
@@ -752,6 +757,29 @@ export default function GateEntryBifurcation({ entry }) {
     purchase_booking_number: entry?.purchase_booking_number || "",
     owner: String(entry?.owner || ""),
   });
+
+  // 🆕 QC Inspection Batches for Summary & Purchase Booking view
+  const [qcBatchesForSummary, setQcBatchesForSummary] = useState<any[]>([]);
+  const [isLoadingQcSummary, setIsLoadingQcSummary] = useState(false);
+
+  const fetchQcSummaryBatches = useCallback(async () => {
+    if (!entry?.id) return;
+    try {
+      setIsLoadingQcSummary(true);
+      const res = await GateEntryPointService.listEntryBatches(entry.id);
+      setQcBatchesForSummary(res?.data || res || []);
+    } catch (err) {
+      console.error("Failed to fetch QC batches for summary", err);
+    } finally {
+      setIsLoadingQcSummary(false);
+    }
+  }, [entry?.id]);
+
+  useEffect(() => {
+    if (entry?.id) {
+      fetchQcSummaryBatches();
+    }
+  }, [entry?.id, entry?.is_qc_required, entry?.qc_completed, fetchQcSummaryBatches]);
 
   const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -1487,24 +1515,23 @@ export default function GateEntryBifurcation({ entry }) {
       return false;
     }
 
+    const effectiveGrn = form.grn_number || entry?.grn_number || targetInvoiceForPB?.grn_number;
+
     // 🚨 For Job Work with Plan: routing to QC is decided by Production team in Job Work Plan dashboard
     if (processType === "job_work" && hasJobWorkPlan) {
       return (
         isInPoFlow &&
-        Boolean(form.grn_number) &&
-        entry?.is_qc_required === true &&
-        !entry?.qc_completed &&
-        (entry?.status === "grn_done" || entry?.status === "QC Pending")
+        Boolean(effectiveGrn) &&
+        entry?.is_qc_required === true
       );
     }
 
     return (
       isInPoFlow &&
-      form.grn_number && // Must have a GRN
-      entry?.is_qc_required &&
-      !entry?.qc_completed // Must not be finished yet
+      Boolean(effectiveGrn) && // Must have a GRN
+      Boolean(entry?.is_qc_required)
     );
-  }, [processType, form.grn_number, entry, isAlreadyVerified, hasJobWorkPlan]);
+  }, [processType, form.grn_number, entry, isAlreadyVerified, hasJobWorkPlan, targetInvoiceForPB]);
 
   return (
     <div className="p-4 sm:p-6 border rounded-xl bg-white dark:bg-gray-900 dark:text-gray-100 space-y-6 shadow-lg w-full max-w-4xl mx-auto">
@@ -2663,20 +2690,28 @@ export default function GateEntryBifurcation({ entry }) {
       {/* INVOICE UPLOAD & LISTING (Modified) */}
       {shouldShowQCManager && (
         <div className="bg-emerald-50 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-            <h4 className="font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-tight">
-              Step 2.5: Quality Control Batches
-            </h4>
+          <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <div className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              <h4 className="font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-tight">
+                Step 2.5: Quality Control Batches
+              </h4>
+            </div>
+            {entry?.qc_completed && (
+              <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-900/60 dark:text-emerald-200 dark:border-emerald-700 font-bold text-xs">
+                ✓ QC Completed
+              </Badge>
+            )}
           </div>
 
           {/* This is your new isolated component */}
           <QCBatchManager
             gateEntryId={entry.id}
             poNumber={form.po_number}
+            isQcCompleted={Boolean(entry?.qc_completed)}
             onComplete={() => {
               toast.success("QC Process Completed");
-              reload(); // This refreshes the entry data and hides this UI
+              reload?.(); // Safely refresh the entry data
             }}
           />
         </div>
@@ -2723,7 +2758,83 @@ export default function GateEntryBifurcation({ entry }) {
                 {/* 1. PURCHASE BOOKING SECTION (Priority for User 3) */}
                 {shouldShowPBUpload && (
                   <div className="space-y-6">
-                    {/* 🚀 READ-ONLY QC SUMMARY (Visible to User 3) */}
+                    {/* 🚀 READ-ONLY QC SUMMARY (Fallback for Purchase Booking if QC manager is not already visible) */}
+                    {!shouldShowQCManager && qcBatchesForSummary.length > 0 && (
+                      <div className="bg-emerald-50/70 dark:bg-emerald-950/40 p-5 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 shadow-sm space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-200/80 dark:border-emerald-800 pb-3">
+                          <div className="flex items-center gap-2">
+                            <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                            <div>
+                              <h4 className="font-bold text-emerald-950 dark:text-emerald-100 uppercase tracking-tight text-sm">
+                                Quality Control Inspection Summary
+                              </h4>
+                              <p className="text-[10px] text-emerald-700 dark:text-emerald-300 font-medium">
+                                Verified inspection batches before Purchase Booking
+                              </p>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-black text-xs text-emerald-900 bg-emerald-100 dark:bg-emerald-900/60 dark:text-emerald-200 px-3 py-1 rounded-full border border-emerald-300">
+                              Passed: {qcBatchesForSummary.reduce((acc, b) => acc + (b.items?.reduce((s: number, i: any) => s + (Number(i.passed) || 0), 0) || 0), 0)} Units
+                            </span>
+                            <span className="font-black text-xs text-red-900 bg-red-100 dark:bg-red-900/60 dark:text-red-200 px-3 py-1 rounded-full border border-red-300">
+                              Failed: {qcBatchesForSummary.reduce((acc, b) => acc + (b.items?.reduce((s: number, i: any) => s + (Number(i.failed) || 0), 0) || 0), 0)} Units
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Batch-by-Batch Inspection Breakdown */}
+                        <div className="space-y-3">
+                          {qcBatchesForSummary.map((batch: any) => (
+                            <div key={batch.id} className="bg-white dark:bg-slate-900 rounded-xl border border-emerald-100 dark:border-emerald-900/50 p-4 shadow-xs space-y-3">
+                              <div className="flex items-center justify-between text-xs font-semibold flex-wrap gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-black text-slate-900 dark:text-slate-100 uppercase tracking-wider text-sm">{batch.batch_no}</span>
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${batch.status === "completed" ? "bg-emerald-100 text-emerald-800 border border-emerald-200" : "bg-amber-100 text-amber-800 border border-amber-200"}`}>
+                                    {batch.status === "completed" ? "Completed" : "In Progress"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2 text-[11px]">
+                                  <span className="text-slate-500">Inspector: {batch.created_by_name || "QC Team"}</span>
+                                  {batch.is_received_by_owner ? (
+                                    <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-bold">✓ Owner Confirmed</span>
+                                  ) : (
+                                    <span className="text-[10px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-bold">🕒 Awaiting Owner Confirmation</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-100 dark:border-slate-800 text-[10px] font-black uppercase text-slate-400">
+                                      <th className="text-left py-2 font-bold">SKU</th>
+                                      <th className="text-left py-2 font-bold">Product</th>
+                                      <th className="text-right py-2 font-bold">Checked Qty</th>
+                                      <th className="text-right py-2 font-bold text-emerald-600">Passed</th>
+                                      <th className="text-right py-2 font-bold text-red-500">Failed</th>
+                                      <th className="text-left py-2 pl-4 font-bold">Remarks</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {batch.items?.map((item: any) => (
+                                      <tr key={item.id} className="border-b border-slate-50 dark:border-slate-800/60 hover:bg-slate-50/50">
+                                        <td className="py-2.5 font-mono font-bold text-blue-600 dark:text-blue-400">{item.sku_code}</td>
+                                        <td className="py-2.5 text-slate-700 dark:text-slate-300 max-w-[200px] truncate">{item.product_name}</td>
+                                        <td className="py-2.5 text-right font-bold text-slate-800 dark:text-slate-200">{item.qc_qty}</td>
+                                        <td className="py-2.5 text-right font-black text-emerald-600 dark:text-emerald-400">{item.passed}</td>
+                                        <td className="py-2.5 text-right font-black text-red-600 dark:text-red-400">{item.failed}</td>
+                                        <td className="py-2.5 pl-4 text-slate-500 italic text-[11px]">{item.remarks || "—"}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* --- PURCHASE BOOKING BLOCK --- */}
                     <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">

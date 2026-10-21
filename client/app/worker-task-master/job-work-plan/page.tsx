@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import useStore from "@/stores/authStore";
 import { ProductsService, UsersService } from "@/middleware";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,39 @@ export default function JobWorkPlanPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const queryClient = useQueryClient();
 
+  const user = useStore((state) => state.user);
+  const isDelhiUser = Boolean(
+    user?.location && user.location.toLowerCase().includes("delhi")
+  );
+
+  const [selectedLocation, setSelectedLocation] = useState<string>("All");
+
+  useEffect(() => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+      return;
+    }
+    if (typeof window !== "undefined") {
+      const stored = localStorage.getItem("job_work_plan_location");
+      if (stored && ["All", "Ahmedabad", "Delhi"].includes(stored)) {
+        setSelectedLocation(stored);
+      }
+    }
+  }, [isDelhiUser]);
+
+  const handleLocationChange = useCallback((loc: string) => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+      return;
+    }
+    setSelectedLocation(loc);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("job_work_plan_location", loc);
+    }
+  }, [isDelhiUser]);
+
+  const effectiveLocation = isDelhiUser ? "Delhi" : selectedLocation;
+
   // ── 1. Fetch All SKUs (Cached) ──────────────────────────────
   const {
     data: products = [],
@@ -54,8 +88,8 @@ export default function JobWorkPlanPage() {
     isLoading: isLoadingPlans,
     isError: isPlansError,
   } = useQuery({
-    queryKey: ["job-work-plans"],
-    queryFn: () => JobWorkPlanService.getAllPlans(),
+    queryKey: ["job-work-plans", effectiveLocation],
+    queryFn: () => JobWorkPlanService.getAllPlans(undefined, effectiveLocation),
     staleTime: 1000 * 30, // 30 sec cache
     refetchInterval: 30000, // Poll every 30s to keep approval states live without hammering the server
     refetchOnWindowFocus: true,
@@ -180,6 +214,9 @@ export default function JobWorkPlanPage() {
             vendors={vendors}
             isLoadingProducts={isLoadingProducts || isFetchingProducts}
             isLoadingVendors={isLoadingVendors}
+            selectedLocation={effectiveLocation}
+            onLocationChange={handleLocationChange}
+            isDelhiUser={isDelhiUser}
             onRefresh={() => queryClient.invalidateQueries({ queryKey: ["job-work-plans"] })}
           />
         )}
