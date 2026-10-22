@@ -52,3 +52,35 @@ def api_key_required(f):
         return f(*args, **kwargs)
 
     return decorated_function
+
+
+def api_key_or_jwt_required(f):
+    """
+    Decorator to allow access based on EITHER an API key (for automated crons)
+    OR a valid JWT Bearer token (for authenticated frontend user actions).
+    """
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        # 1. Check API Key
+        api_key_header = request.headers.get("X-API-KEY")
+        if api_key_header:
+            if api_key_header == API_KEY:
+                return f(*args, **kwargs)
+            return APIResponse.respond({"message": "Invalid API key"}, 403)
+
+        # 2. Check JWT Bearer token
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1]
+            try:
+                import jwt
+                from core import SECRET_KEY
+                jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
+                return f(*args, **kwargs)
+            except Exception as e:
+                return APIResponse.respond({"message": "Invalid or expired session token", "error": str(e)}, 401)
+
+        return APIResponse.respond({"message": "API key or authorization token is missing"}, 401)
+
+    return decorated_function

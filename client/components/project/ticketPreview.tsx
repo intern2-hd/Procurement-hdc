@@ -3703,63 +3703,69 @@ export default function TicketPreview({
             };
 
             const handleSendMatrixWhatsApp = async () => {
-              if (!matrixContainerRef.current) return;
               if (filteredSkuIds.length === 0) {
                 toast.warning("No SKU data available to snapshot.");
                 return;
               }
               setIsCapturingMatrix(true);
-              toast.info("📸 Capturing Executive Summary & Full Matrix snapshots for WhatsApp...");
+              toast.info("🚀 Triggering high-resolution WhatsApp Planning Matrix alert...");
               try {
-                // 1. Capture the compact Executive Summary (Header + Total Demand)
-                const summaryDataUrl = await captureSummaryMatrixDataUrl();
-
-                // 2. Capture the full detailed matrix with all SKUs
-                const fullDataUrl = await captureFullMatrixDataUrl();
-
-                const todayFormatted = new Date().toLocaleDateString("en-GB", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                });
-
-                const summaryCaption =
-                  `@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* (${todayFormatted})\n\n` +
-                  `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
-                  (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
-                  (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
-                  `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
-                  `_Executive Summary from HDC Procurement System_`;
-
-                const fullCaption =
-                  `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
-                  `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
-                  `_Generated from HDC Procurement System_`;
-
-                const res = await TicketServices.sendMatrixSnapshotWhatsApp({
-                  images: [
-                    {
-                      image_base64: summaryDataUrl,
-                      caption: summaryCaption,
-                    },
-                    {
-                      image_base64: fullDataUrl,
-                      caption: fullCaption,
-                    },
-                  ],
-                  targets: ["120363428680333033@g.us"],
-                });
-
-                if (res?.data?.openwa_success !== false) {
-                  toast.success("✅ Executive Summary & Full Matrix sent to WhatsApp group as separate images!");
-                } else {
-                  toast.warning("Snapshots saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
-                }
-              } catch (err: any) {
-                console.error("Failed to send WhatsApp snapshot:", err);
-                toast.error(
-                  err?.body?.message || err?.message || "Failed to send snapshot to WhatsApp",
+                // Primary: Trigger the server-side cron endpoint with live DB data and high-DPI rendering
+                const res = await TicketServices.triggerPlanningMatrixWhatsApp();
+                toast.success(
+                  `✅ Executive Summary & SKU Breakdown alert dispatched to WhatsApp! (${res?.skus_included || allSkuIds.length} SKUs across ${res?.tickets_included || whTickets.length} tickets)`,
                 );
+              } catch (serverErr: any) {
+                console.warn("Backend matrix trigger failed, attempting client snapshot fallback:", serverErr);
+                toast.info("📸 Capturing client-side snapshots for WhatsApp...");
+                try {
+                  const summaryDataUrl = await captureSummaryMatrixDataUrl();
+                  const fullDataUrl = await captureFullMatrixDataUrl();
+
+                  const todayFormatted = new Date().toLocaleDateString("en-GB", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  });
+
+                  const summaryCaption =
+                    `@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* (${todayFormatted})\n\n` +
+                    `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
+                    (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
+                    (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
+                    `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
+                    `_Executive Summary from HDC Procurement System_`;
+
+                  const fullCaption =
+                    `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
+                    `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
+                    `_Generated from HDC Procurement System_`;
+
+                  const res = await TicketServices.sendMatrixSnapshotWhatsApp({
+                    images: [
+                      {
+                        image_base64: summaryDataUrl,
+                        caption: summaryCaption,
+                      },
+                      {
+                        image_base64: fullDataUrl,
+                        caption: fullCaption,
+                      },
+                    ],
+                    targets: ["120363428680333033@g.us"],
+                  });
+
+                  if (res?.data?.openwa_success !== false) {
+                    toast.success("✅ Executive Summary & Full Matrix sent to WhatsApp group as separate images!");
+                  } else {
+                    toast.warning("Snapshots saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
+                  }
+                } catch (fallbackErr: any) {
+                  console.error("Failed to send WhatsApp snapshot:", fallbackErr);
+                  toast.error(
+                    fallbackErr?.body?.message || fallbackErr?.message || "Failed to send snapshot to WhatsApp",
+                  );
+                }
               } finally {
                 setIsCapturingMatrix(false);
               }
