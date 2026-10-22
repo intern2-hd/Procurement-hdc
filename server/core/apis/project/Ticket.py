@@ -4790,75 +4790,108 @@ def cron_completion_progress_summary():
 @check_jwt
 def send_matrix_snapshot_whatsapp(user_id, user_role):
     """
-    Receives a high-resolution base64 JPEG image captured directly from the
-    Warehouse SKU Planning Matrix modal in the frontend, saves it temporarily,
-    and dispatches it directly to the WhatsApp group via OpenWA.
+    Receives high-resolution base64 JPEG image(s) captured directly from the
+    Warehouse SKU Planning Matrix modal in the frontend, saves them temporarily,
+    and dispatches directly to the WhatsApp group via OpenWA.
+    Supports single 'image_base64' or multiple 'images': [{'image_base64': ..., 'caption': ...}].
     """
     try:
         import base64
         import uuid
         import io
+        import time
         from PIL import Image
+        from core.libs.openwa import send_image_to_whatsapp
 
         data = request.get_json() or {}
-        image_base64 = data.get("image_base64")
-        caption = data.get("caption") or (
-            f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
-            "Thank you,\nThe Hair Drama Company"
-        )
         targets = data.get("targets") or ["120363428680333033@g.us"]
 
-        if not image_base64:
-            return APIResponse.respond({"message": "image_base64 is required."}, 400)
+        # Normalize incoming payload into a list of items to send
+        items_to_send = []
+        raw_images = data.get("images")
+        if isinstance(raw_images, list) and len(raw_images) > 0:
+            for item in raw_images:
+                if isinstance(item, dict) and item.get("image_base64"):
+                    items_to_send.append({
+                        "b64": item["image_base64"],
+                        "caption": item.get("caption") or "",
+                    })
+        else:
+            if data.get("summary_image_base64"):
+                items_to_send.append({
+                    "b64": data["summary_image_base64"],
+                    "caption": data.get("summary_caption") or (
+                        f"@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        "Thank you,\nThe Hair Drama Company"
+                    ),
+                })
+            if data.get("image_base64"):
+                items_to_send.append({
+                    "b64": data["image_base64"],
+                    "caption": data.get("caption") or (
+                        f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        "Thank you,\nThe Hair Drama Company"
+                    ),
+                })
 
-        # Strip data URL prefix if present
-        if "," in image_base64:
-            image_base64 = image_base64.split(",", 1)[1]
-
-        raw_bytes = base64.b64decode(image_base64)
-        token = uuid.uuid4().hex
+        if not items_to_send:
+            return APIResponse.respond({"message": "image_base64 or images list is required."}, 400)
 
         upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "upload")
         os.makedirs(upload_dir, exist_ok=True)
 
-        jpeg_filename = f"matrix_snapshot_{token}.jpeg"
-        jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
-
-        # Save and compress image
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            rgb_img = img.convert("RGB")
-            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
-
-        # Build public URL for OpenWA
         _url_root = request.url_root
-        base_url = (_url_root or "").rstrip("/")
+        base_url = (
+            os.getenv("SERVER_PUBLIC_URL")
+            or os.getenv("RENDER_EXTERNAL_URL")
+            or (_url_root or "").rstrip("/")
+        )
         if "ngrok" in base_url:
             pass
         elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
             base_url = "https://ahoy-magnify-caddy.ngrok-free.dev"
         elif base_url.startswith("http://"):
             base_url = "https://" + base_url[len("http://"):]
-        public_url = f"{base_url}/upload/{jpeg_filename}"
 
-        # Delete after 300 seconds
-        helpers.delete_file_later(jpeg_path, delay=300)
+        sent_count = 0
+        all_urls = []
 
-        # Send image to WhatsApp via OpenWA
-        from core.libs.openwa import send_image_to_whatsapp
-        openwa_sent = send_image_to_whatsapp(
-            image_url=public_url,
-            caption=caption,
-            targets=targets,
-        )
+        for idx, item in enumerate(items_to_send):
+            b64_str = item["b64"]
+            if "," in b64_str:
+                b64_str = b64_str.split(",", 1)[1]
+
+            raw_bytes = base64.b64decode(b64_str)
+            token = uuid.uuid4().hex
+            jpeg_filename = f"matrix_snapshot_{token}.jpeg"
+            jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                rgb_img = img.convert("RGB")
+                rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+
+            public_url = f"{base_url}/upload/{jpeg_filename}"
+            all_urls.append(public_url)
+            helpers.delete_file_later(jpeg_path, delay=300)
+
+            if idx > 0:
+                time.sleep(1.0)
+
+            openwa_sent = send_image_to_whatsapp(
+                image_url=public_url,
+                caption=item["caption"],
+                targets=targets,
+            )
+            if openwa_sent:
+                sent_count += 1
 
         return APIResponse.respond(
             {
                 "success": True,
-                "message": "Planning Matrix snapshot sent to WhatsApp group!"
-                if openwa_sent
-                else "Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).",
-                "image_url": public_url,
-                "openwa_success": openwa_sent,
+                "message": f"Successfully sent {sent_count} of {len(items_to_send)} snapshot image(s) to WhatsApp!",
+                "images_sent": sent_count,
+                "image_urls": all_urls,
+                "openwa_success": sent_count > 0,
             },
             200,
         )

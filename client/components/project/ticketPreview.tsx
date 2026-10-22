@@ -3392,24 +3392,311 @@ export default function TicketPreview({
               }
             };
 
-            const handleDownloadMatrixSnapshot = async () => {
-              if (!matrixContainerRef.current) return;
-              setIsCapturingMatrix(true);
-              toast.info("Generating high-resolution snapshot...");
+            const captureFullMatrixDataUrl = async (): Promise<string> => {
+              const container = matrixContainerRef.current;
+              if (!container) throw new Error("Matrix container is not available");
+
+              const scrollContainer = container.querySelector(".overflow-auto") as HTMLElement | null;
+              const tableElement = (container.querySelector("[data-matrix-table]") ||
+                container.querySelector("table")) as HTMLTableElement | null;
+              const modalFooter = (container.querySelector("[data-matrix-footer]") ||
+                container.querySelector(".border-t.border-slate-200, .border-t.border-slate-800")) as HTMLElement | null;
+
+              // Save original inline styles
+              const prevContainerWidth = container.style.width;
+              const prevContainerHeight = container.style.height;
+              const prevContainerMaxHeight = container.style.maxHeight;
+              const prevContainerOverflow = container.style.overflow;
+
+              const prevScrollWidth = scrollContainer ? scrollContainer.style.width : "";
+              const prevScrollHeight = scrollContainer ? scrollContainer.style.height : "";
+              const prevScrollMaxHeight = scrollContainer ? scrollContainer.style.maxHeight : "";
+              const prevScrollOverflow = scrollContainer ? scrollContainer.style.overflow : "";
+
+              const prevFooterDisplay =
+                modalFooter && modalFooter !== container.firstElementChild
+                  ? modalFooter.style.display
+                  : "";
+
+              // Save sticky elements so they sit in natural flow during full-unrolled capture
+              const stickyElements = Array.from(container.querySelectorAll<HTMLElement>(".sticky"));
+              const prevStickyPositions = stickyElements.map((el) => el.style.position);
+
               try {
-                const dataUrl = await toJpeg(matrixContainerRef.current, {
+                // Calculate full unrolled width to capture all date columns & Consolidated Total
+                const contentWidth = Math.max(
+                  tableElement?.scrollWidth || 0,
+                  scrollContainer?.scrollWidth || 0,
+                  container.scrollWidth || 0,
+                  1380,
+                );
+
+                // Fully expand container and scroll area so all SKUs AND bottom TOTAL DEMAND row render in one continuous card
+                container.style.width = `${contentWidth}px`;
+                container.style.height = "auto";
+                container.style.maxHeight = "none";
+                container.style.overflow = "visible";
+
+                if (scrollContainer) {
+                  scrollContainer.style.width = `${contentWidth}px`;
+                  scrollContainer.style.height = "auto";
+                  scrollContainer.style.maxHeight = "none";
+                  scrollContainer.style.overflow = "visible";
+                }
+
+                // Temporarily disable sticky positioning so Total Demand row and headers sit in exact natural layout
+                stickyElements.forEach((el) => {
+                  el.style.position = "static";
+                });
+
+                // Hide the modal footer ("Export Spreadsheet" & "Close" buttons) from the exported snapshot
+                if (modalFooter && modalFooter !== container.firstElementChild) {
+                  modalFooter.style.display = "none";
+                }
+
+                // Short delay to allow layout engine to recalculate full expanded DOM
+                await new Promise((resolve) => setTimeout(resolve, 150));
+
+                return await toJpeg(container, {
                   quality: 0.95,
                   pixelRatio: 2,
                   backgroundColor: "#020617",
+                  skipFonts: true,
+                  cacheBust: false,
+                  imagePlaceholder:
+                    "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' fill='%2364748b' viewBox='0 0 24 24'%3E%3Cpath d='M21 16.5c0 .38-.21.71-.53.88l-7.9 4.44c-.16.12-.36.18-.57.18s-.41-.06-.57-.18l-7.9-4.44A.991.991 0 0 1 3 16.5v-9c0-.38.21-.71.53-.88l7.9-4.44c.16-.12.36-.18.57-.18s.41.06.57.18l7.9 4.44c.32.17.53.5.53.88v9z'/%3E%3C/svg%3E",
+                  onImageErrorHandler: () => "",
                 });
+              } finally {
+                // Restore sticky element positioning
+                stickyElements.forEach((el, idx) => {
+                  el.style.position = prevStickyPositions[idx];
+                });
+
+                // Immediately restore the modal's original scrollable layout
+                container.style.width = prevContainerWidth;
+                container.style.height = prevContainerHeight;
+                container.style.maxHeight = prevContainerMaxHeight;
+                container.style.overflow = prevContainerOverflow;
+
+                if (scrollContainer) {
+                  scrollContainer.style.width = prevScrollWidth;
+                  scrollContainer.style.height = prevScrollHeight;
+                  scrollContainer.style.maxHeight = prevScrollMaxHeight;
+                  scrollContainer.style.overflow = prevScrollOverflow;
+                }
+
+                if (modalFooter && modalFooter !== container.firstElementChild) {
+                  modalFooter.style.display = prevFooterDisplay;
+                }
+              }
+            };
+
+            // ── Captures ONLY Header + Date Column Headers + Bottom Total Demand (compact Executive Summary) ──
+            const captureSummaryMatrixDataUrl = async (): Promise<string> => {
+              const container = matrixContainerRef.current;
+              if (!container) throw new Error("Matrix container is not available");
+
+              const tableElement = (container.querySelector("[data-matrix-table]") ||
+                container.querySelector("table")) as HTMLTableElement | null;
+              if (!tableElement || filteredSkuIds.length === 0) {
+                throw new Error("No SKU matrix data is currently loaded to capture");
+              }
+
+              const thead = tableElement.querySelector("thead");
+              const tbody = tableElement.querySelector("tbody");
+              if (!thead || !tbody) {
+                throw new Error("Matrix table structure is incomplete");
+              }
+
+              const allRows = Array.from(tbody.querySelectorAll("tr"));
+              const totalDemandRow = allRows[allRows.length - 1];
+              if (!totalDemandRow) {
+                throw new Error("Total Demand summary row not found");
+              }
+
+              const headerEl = (container.querySelector("[data-matrix-header]") ||
+                container.querySelector(".bg-slate-950")) as HTMLElement | null;
+              if (!headerEl) {
+                throw new Error("Header element not found");
+              }
+
+              // Compute clean capture width (minimum 1200px to accommodate all date columns)
+              const contentWidth = Math.max(
+                tableElement.scrollWidth || 0,
+                tableElement.offsetWidth || 0,
+                container.scrollWidth || 0,
+                1200,
+              );
+
+              // 1. Create an offscreen host behind the page viewport (z-index: -9999)
+              const offscreenHost = document.createElement("div");
+              offscreenHost.style.position = "fixed";
+              offscreenHost.style.left = "0px";
+              offscreenHost.style.top = "0px";
+              offscreenHost.style.width = `${contentWidth}px`;
+              offscreenHost.style.zIndex = "-9999";
+              offscreenHost.style.pointerEvents = "none";
+              offscreenHost.style.overflow = "hidden";
+
+              // 2. Create the summaryCard at standard relative position (left: 0, top: 0)
+              const summaryCard = document.createElement("div");
+              summaryCard.className =
+                "dark flex flex-col overflow-hidden bg-slate-950 text-white font-sans";
+              summaryCard.style.position = "relative";
+              summaryCard.style.left = "0px";
+              summaryCard.style.top = "0px";
+              summaryCard.style.width = `${contentWidth}px`;
+              summaryCard.style.backgroundColor = "#020617";
+              offscreenHost.appendChild(summaryCard);
+
+              // 3. Clone the Header (Title + KPI strip)
+              const clonedHeader = headerEl.cloneNode(true) as HTMLElement;
+              // Remove action buttons (Summary, Full Matrix, WhatsApp, Export) so the snapshot card is a clean executive banner
+              const buttonsContainer =
+                clonedHeader.querySelector(".flex.items-center.gap-2.mr-8") ||
+                clonedHeader.querySelector(".flex.items-center.gap-2");
+              if (buttonsContainer) {
+                Array.from(buttonsContainer.children).forEach((child) => {
+                  if (child.tagName === "BUTTON") {
+                    child.remove();
+                  }
+                });
+              }
+              // Ensure KPI strip is always displayed in snapshot
+              const kpiStrip = clonedHeader.querySelector(".bg-slate-900.border.border-slate-800");
+              if (kpiStrip) {
+                kpiStrip.classList.remove("hidden");
+                kpiStrip.classList.add("flex");
+              }
+              summaryCard.appendChild(clonedHeader);
+
+              // 4. Build a compact table containing ONLY thead + totalDemandRow
+              const summaryTableWrapper = document.createElement("div");
+              summaryTableWrapper.className = "p-4 bg-slate-900/40";
+
+              const summaryTableContainer = document.createElement("div");
+              summaryTableContainer.className =
+                "border border-slate-800 rounded-xl overflow-hidden shadow-xl bg-slate-950";
+              summaryTableContainer.style.width = "100%";
+
+              const summaryTable = document.createElement("table");
+              summaryTable.className = "w-full border-collapse text-left text-xs min-w-max";
+              summaryTable.style.width = "100%";
+
+              // Clone thead and reset sticky positioning
+              const clonedThead = thead.cloneNode(true) as HTMLElement;
+              clonedThead.style.position = "static";
+              clonedThead.querySelectorAll<HTMLElement>(".sticky").forEach((el) => {
+                el.style.position = "static";
+              });
+
+              // Synchronize exact column widths from rendered table
+              const originalThs = Array.from(thead.querySelectorAll("th"));
+              const clonedThs = Array.from(clonedThead.querySelectorAll("th"));
+              originalThs.forEach((th, idx) => {
+                if (clonedThs[idx]) {
+                  const w = th.getBoundingClientRect().width;
+                  if (w > 0) {
+                    clonedThs[idx].style.width = `${w}px`;
+                  }
+                }
+              });
+              summaryTable.appendChild(clonedThead);
+
+              // Clone tbody containing strictly the Total Demand summary row
+              const summaryTbody = document.createElement("tbody");
+              summaryTbody.className = "divide-y divide-slate-800";
+              const clonedTotalRow = totalDemandRow.cloneNode(true) as HTMLElement;
+              clonedTotalRow.style.position = "static";
+              clonedTotalRow.querySelectorAll<HTMLElement>(".sticky").forEach((el) => {
+                el.style.position = "static";
+              });
+
+              // Synchronize exact cell widths from rendered row
+              const originalTds = Array.from(totalDemandRow.querySelectorAll("td"));
+              const clonedTds = Array.from(clonedTotalRow.querySelectorAll("td"));
+              originalTds.forEach((td, idx) => {
+                if (clonedTds[idx]) {
+                  const w = td.getBoundingClientRect().width;
+                  if (w > 0) {
+                    clonedTds[idx].style.width = `${w}px`;
+                  }
+                }
+              });
+              summaryTbody.appendChild(clonedTotalRow);
+              summaryTable.appendChild(summaryTbody);
+
+              summaryTableContainer.appendChild(summaryTable);
+              summaryTableWrapper.appendChild(summaryTableContainer);
+              summaryCard.appendChild(summaryTableWrapper);
+
+              // 5. Append host offscreen to document body so layout & styles resolve
+              document.body.appendChild(offscreenHost);
+
+              try {
+                // Short delay for layout computation
+                await new Promise((resolve) => setTimeout(resolve, 80));
+
+                return await toJpeg(summaryCard, {
+                  quality: 0.95,
+                  pixelRatio: 2,
+                  backgroundColor: "#020617",
+                  skipFonts: true,
+                  cacheBust: false,
+                  style: {
+                    position: "relative",
+                    left: "0",
+                    top: "0",
+                    margin: "0",
+                  },
+                });
+              } finally {
+                offscreenHost.remove();
+              }
+            };
+
+            const handleDownloadSummarySnapshot = async () => {
+              if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
+              setIsCapturingMatrix(true);
+              toast.info("📸 Generating Executive Summary snapshot (Header + Total Demand)...");
+              try {
+                const dataUrl = await captureSummaryMatrixDataUrl();
                 const link = document.createElement("a");
-                link.download = `Warehouse_Planning_Matrix_${new Date().toISOString().slice(0, 10)}.jpeg`;
+                link.download = `Warehouse_Planning_Matrix_Summary_${new Date().toISOString().slice(0, 10)}.jpeg`;
                 link.href = dataUrl;
                 link.click();
-                toast.success("📸 Planning Matrix snapshot downloaded!");
-              } catch (err) {
+                toast.success("📸 Executive Summary snapshot downloaded!");
+              } catch (err: any) {
+                console.error("Failed to capture summary snapshot:", err);
+                toast.error(err?.message || "Failed to capture summary snapshot");
+              } finally {
+                setIsCapturingMatrix(false);
+              }
+            };
+
+            const handleDownloadMatrixSnapshot = async () => {
+              if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
+              setIsCapturingMatrix(true);
+              toast.info("📸 Generating combined full-matrix snapshot (all SKUs + Total Demand)...");
+              try {
+                const dataUrl = await captureFullMatrixDataUrl();
+                const link = document.createElement("a");
+                link.download = `Warehouse_Planning_Matrix_Full_${new Date().toISOString().slice(0, 10)}.jpeg`;
+                link.href = dataUrl;
+                link.click();
+                toast.success("📸 Full Planning Matrix snapshot downloaded!");
+              } catch (err: any) {
                 console.error("Failed to capture snapshot:", err);
-                toast.error("Failed to capture snapshot");
+                toast.error(err?.message || "Failed to capture snapshot");
               } finally {
                 setIsCapturingMatrix(false);
               }
@@ -3417,14 +3704,18 @@ export default function TicketPreview({
 
             const handleSendMatrixWhatsApp = async () => {
               if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
               setIsCapturingMatrix(true);
-              toast.info("📸 Capturing and sending snapshot to WhatsApp...");
+              toast.info("📸 Capturing Executive Summary & Full Matrix snapshots for WhatsApp...");
               try {
-                const dataUrl = await toJpeg(matrixContainerRef.current, {
-                  quality: 0.92,
-                  pixelRatio: 2,
-                  backgroundColor: "#020617",
-                });
+                // 1. Capture the compact Executive Summary (Header + Total Demand)
+                const summaryDataUrl = await captureSummaryMatrixDataUrl();
+
+                // 2. Capture the full detailed matrix with all SKUs
+                const fullDataUrl = await captureFullMatrixDataUrl();
 
                 const todayFormatted = new Date().toLocaleDateString("en-GB", {
                   day: "2-digit",
@@ -3432,24 +3723,37 @@ export default function TicketPreview({
                   year: "numeric",
                 });
 
-                const caption =
-                  `@all 📊 *Warehouse SKU Planning Matrix Snapshot* (${todayFormatted})\n\n` +
+                const summaryCaption =
+                  `@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* (${todayFormatted})\n\n` +
                   `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
                   (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
                   (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
                   `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
+                  `_Executive Summary from HDC Procurement System_`;
+
+                const fullCaption =
+                  `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
+                  `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
                   `_Generated from HDC Procurement System_`;
 
                 const res = await TicketServices.sendMatrixSnapshotWhatsApp({
-                  image_base64: dataUrl,
-                  caption: caption,
+                  images: [
+                    {
+                      image_base64: summaryDataUrl,
+                      caption: summaryCaption,
+                    },
+                    {
+                      image_base64: fullDataUrl,
+                      caption: fullCaption,
+                    },
+                  ],
                   targets: ["120363428680333033@g.us"],
                 });
 
                 if (res?.data?.openwa_success !== false) {
-                  toast.success("✅ Planning Matrix snapshot sent to WhatsApp group!");
+                  toast.success("✅ Executive Summary & Full Matrix sent to WhatsApp group as separate images!");
                 } else {
-                  toast.warning("Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
+                  toast.warning("Snapshots saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
                 }
               } catch (err: any) {
                 console.error("Failed to send WhatsApp snapshot:", err);
@@ -3464,7 +3768,7 @@ export default function TicketPreview({
             return (
               <div ref={matrixContainerRef} className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
                 {/* ── Compact Header ── */}
-                <div className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
+                <div data-matrix-header className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
                   <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400" />
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
@@ -3493,22 +3797,34 @@ export default function TicketPreview({
                         <span className="w-px h-3 bg-slate-700" />
                         <span className="text-slate-400">{allSkuIds.length} SKUs · {whTickets.length} tickets</span>
                       </div>
-                      {/* Snapshot / Download */}
+
+                      {/* Download Executive Summary (Header + Total Demand) */}
+                      <button
+                        onClick={handleDownloadSummarySnapshot}
+                        disabled={isCapturingMatrix}
+                        title="Download compact Executive Summary snapshot (Header + Total Demand)"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-200 hover:text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 shadow-xs"
+                      >
+                        <Camera className="w-3 h-3 text-indigo-400" />
+                        Summary
+                      </button>
+
+                      {/* Download Full Matrix */}
                       <button
                         onClick={handleDownloadMatrixSnapshot}
                         disabled={isCapturingMatrix}
-                        title="Download high-resolution image snapshot"
+                        title="Download full detailed Planning Matrix snapshot (all SKUs + Total Demand)"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
                       >
                         <Camera className="w-3 h-3 text-slate-300" />
-                        Snapshot
+                        Full Matrix
                       </button>
 
-                      {/* Send to WhatsApp */}
+                      {/* Send to WhatsApp (Both Summary & Full Matrix sent as separate images) */}
                       <button
                         onClick={handleSendMatrixWhatsApp}
                         disabled={isCapturingMatrix}
-                        title="Send Planning Matrix snapshot directly to WhatsApp group"
+                        title="Send Executive Summary & Full Matrix snapshots as separate images to WhatsApp group"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-all cursor-pointer shadow-sm hover:shadow-emerald-500/20 disabled:opacity-50"
                       >
                         {isCapturingMatrix ? (
@@ -3654,7 +3970,7 @@ export default function TicketPreview({
                     </div>
                   ) : (
                     <div className="border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs bg-white dark:bg-slate-950" style={{ minWidth: "max-content" }}>
-                      <table className="w-full border-collapse text-left text-xs min-w-max">
+                      <table data-matrix-table className="w-full border-collapse text-left text-xs min-w-max">
                         <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
                           <tr>
                             {/* SKU Column Header */}
@@ -4014,7 +4330,7 @@ export default function TicketPreview({
                 </div>
 
                 {/* ── Executive Modal Footer ── */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex-shrink-0">
+                <div data-matrix-footer className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex-shrink-0">
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                     <span>
