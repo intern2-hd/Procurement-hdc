@@ -3703,10 +3703,6 @@ export default function TicketPreview({
             };
 
             const handleSendMatrixWhatsApp = async () => {
-<<<<<<< HEAD
-=======
-              if (!matrixContainerRef.current) return;
->>>>>>> main
               if (filteredSkuIds.length === 0) {
                 toast.warning("No SKU data available to snapshot.");
                 return;
