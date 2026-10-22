@@ -52,6 +52,13 @@ export type GroupedOpr = Opr & {
   Grn_status?: string;
   Purchase_booking_status?: string;
   invoice_id?: number;
+  delivery_timeline_status?: {
+    has_timeline: boolean;
+    milestones_count?: number;
+    earliest_date?: string;
+    latest_date?: string;
+    is_dispatched?: boolean;
+  };
 };
 
 function OpenPurchaseOrderPage() {
@@ -61,7 +68,7 @@ function OpenPurchaseOrderPage() {
 
   const [activeTab, setActiveTab] = useState("new");
   const [isLoading, setIsLoading] = useState(true);
-  const [allPos, setAllPos] = useState<Array<Opr>>([]);
+  const [allPos, setAllPos] = useState<Array<GroupedOpr>>([]);
   const [selectedPO, setSelectedPO] = useState<Opr | null>(null);
   const user = useStore((state) => state.user);
   const [poDetailsCache, setPoDetailsCache] = useState<
@@ -155,6 +162,18 @@ function OpenPurchaseOrderPage() {
       const allStatuses =
         await ProcurementPoProcessingInvoiceService.apporvedPoInvoice();
 
+      let timelineMap: Record<string, any> = {};
+      try {
+        const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+        const tRes = await fetch(`${apiBase}/procurement/monitoring/po-timeline-status-map`);
+        const tJson = await tRes.json();
+        if (tJson.data) {
+          timelineMap = tJson.data;
+        }
+      } catch (tErr) {
+        console.error("Failed to load timeline status map:", tErr);
+      }
+
       const updatedPos = await Promise.all(
         mrRes.map(async (Po) => {
           const res = allStatuses[Po.order_number] || [];
@@ -183,12 +202,13 @@ function OpenPurchaseOrderPage() {
             Invoice_status: hasInvoice ? "✅" : "❌",
             Grn_status: allGrnsApproved ? "✅" : "❌",
             Purchase_booking_status: allPurchaseBookingsApproved ? "✅" : "❌",
+            delivery_timeline_status: timelineMap[Po.order_number],
           };
         }),
       );
 
       // Update States
-      setAllPos(updatedPos);
+      setAllPos(updatedPos as unknown as GroupedOpr[]);
     } catch (error) {
       setAllPos([]);
       console.error(`OprData Fetching Error: ${error}`);
@@ -257,7 +277,7 @@ function OpenPurchaseOrderPage() {
       // Add an error state to the cache to prevent refetching
       setPoDetailsCache((prevCache) => ({
         ...prevCache,
-        [orderNumber]: { vendor_name: "Error", vendor_number: "Could not load" },
+        [orderNumber]: { mr_id: 0, vendor_name: "Error", vendor_number: "Could not load" },
       }));
     } finally {
       setLoadingPo(null);

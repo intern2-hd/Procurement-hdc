@@ -23,11 +23,14 @@ import {
   FileSpreadsheet,
   IndianRupee,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   TrendingDown,
   ShieldCheck,
   X,
   BellRing,
   Tag,
+  Package,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -68,17 +71,23 @@ interface KPIState {
   total_pending_qty: number;
   payments_due_next_7_days_count: number;
   payments_due_next_7_days_amount: number;
+  unscheduled_pos_count?: number;
 }
 
 interface ScheduleRow {
   id: number;
+  schedule_id?: number;
   po_line_id: number;
   mr_id: string;
+  mrid_raw?: number;
   po_number: string;
   po_type: string;
   vendor: string;
   sku: string;
+  product_name?: string;
   part_no: number | string;
+  delivery_label?: string;
+  delivery_group_key?: string;
   promised_qty: number;
   original_promised_dispatch_date: string;
   planned_qty: number;
@@ -96,6 +105,45 @@ interface ScheduleRow {
   last_follow_up: string;
   next_follow_up: string;
   last_vendor_response: string;
+}
+
+export interface DeliveryMilestoneGroup {
+  group_key: string;
+  mr_id: string;
+  mrid_raw: number;
+  po_number: string;
+  po_type: string;
+  vendor: string;
+  delivery_label: string;
+  planned_dispatch_date: string;
+  awb: string;
+  items: ScheduleRow[];
+  total_planned_qty: number;
+  total_dispatched_qty: number;
+  total_received_qty: number;
+  total_pending_qty: number;
+  overall_status: string;
+  delay_days: number;
+}
+
+export interface UnscheduledPO {
+  mrid: number;
+  mr_id: string;
+  po_number: string;
+  po_type: string;
+  vendor: string;
+  date: string;
+  po_released_date: string;
+  total_qty: number;
+  skus: { skuid: number; sku: string; name: string; qty: number }[];
+  tally_status?: string;
+  due_on?: string;
+}
+
+export interface SetupDeliveryMilestone {
+  delivery_label: string;
+  delivery_date: string;
+  items: { skuid: number; sku: string; name: string; quantity: number }[];
 }
 
 interface VendorPerf {
@@ -222,6 +270,117 @@ export default function POTimelineMonitoringDashboard() {
   const [receiveQty, setReceiveQty] = useState(0);
   const [receiveDate, setReceiveDate] = useState("");
 
+  // View mode for Active Deliveries table: "delivery" (Grouped by Delivery) | "flat" (Single SKU rows)
+  const [viewMode, setViewMode] = useState<"delivery" | "flat">("delivery");
+  const [expandedDeliveryGroups, setExpandedDeliveryGroups] = useState<Record<string, boolean>>({});
+
+  // Unscheduled POs state (Past POs missing delivery timelines)
+  const [unscheduledPos, setUnscheduledPos] = useState<UnscheduledPO[]>([]);
+  const [unscheduledLoading, setUnscheduledLoading] = useState(false);
+  const [unscheduledTotal, setUnscheduledTotal] = useState(0);
+  const [unscheduledOpenCount, setUnscheduledOpenCount] = useState(0);
+  const [unscheduledClosedCount, setUnscheduledClosedCount] = useState(0);
+  const [unscheduledAllCount, setUnscheduledAllCount] = useState(0);
+  const [unscheduledStatusFilter, setUnscheduledStatusFilter] = useState<"open" | "closed" | "all">("open");
+  const [unscheduledPage, setUnscheduledPage] = useState(1);
+  const [unscheduledSearch, setUnscheduledSearch] = useState("");
+
+  // Setup Delivery Timeline Modal State
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [setupTargetPo, setSetupTargetPo] = useState<UnscheduledPO | null>(null);
+  const [setupDeliveries, setSetupDeliveries] = useState<SetupDeliveryMilestone[]>([]);
+  const [setupSaving, setSetupSaving] = useState(false);
+
+  // Delivery Milestone Level Dispatch Modal State
+  const [deliveryDispatchModalOpen, setDeliveryDispatchModalOpen] = useState(false);
+  const [deliveryDispatchTarget, setDeliveryDispatchTarget] = useState<DeliveryMilestoneGroup | null>(null);
+  const [deliveryDispatchAwb, setDeliveryDispatchAwb] = useState("");
+  const [deliveryDispatchDate, setDeliveryDispatchDate] = useState("");
+  const [deliveryDispatchItems, setDeliveryDispatchItems] = useState<Record<number, number>>({});
+  const [deliveryDispatchSaving, setDeliveryDispatchSaving] = useState(false);
+
+  // Delivery Milestone Level Split Modal State
+  const [deliverySplitModalOpen, setDeliverySplitModalOpen] = useState(false);
+  const [deliverySplitTarget, setDeliverySplitTarget] = useState<DeliveryMilestoneGroup | null>(null);
+  const [deliverySplitNewLabel, setDeliverySplitNewLabel] = useState("");
+  const [deliverySplitNewDate, setDeliverySplitNewDate] = useState("");
+  const [deliverySplitReason, setDeliverySplitReason] = useState("Vendor split request");
+  const [deliverySplitConfirmedBy, setDeliverySplitConfirmedBy] = useState("");
+  const [deliverySplitSplits, setDeliverySplitSplits] = useState<Record<number, { current_qty: number; new_qty: number }>>({});
+  const [deliverySplitSaving, setDeliverySplitSaving] = useState(false);
+
+  // Helper to calculate next delivery part label e.g. 2040/Delivery 1 -> 2040/Delivery 2
+  const nextPartNumber = (label: string) => {
+    const match = label.match(/Delivery\s*(\d+)/i) || label.match(/Part\s*(\d+)/i);
+    if (match) {
+      const num = parseInt(match[1]) + 1;
+      return label.replace(/(Delivery|Part)\s*\d+/i, `$1 ${num}`);
+    }
+    return `${label} Part 2`;
+  };
+
+  // Compute Delivery Milestone Groups (e.g. 2040/Delivery 1)
+  const deliveryGroups = useMemo<DeliveryMilestoneGroup[]>(() => {
+    const map = new Map<string, DeliveryMilestoneGroup>();
+
+    schedules.forEach((row) => {
+      const label = row.delivery_label || String(row.part_no) || "Delivery 1";
+      const key = row.delivery_group_key || `${row.mr_id}::${label}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          group_key: key,
+          mr_id: row.mr_id,
+          mrid_raw: row.mrid_raw || parseInt(row.mr_id.replace(/\D/g, "")) || 0,
+          po_number: row.po_number,
+          po_type: row.po_type,
+          vendor: row.vendor,
+          delivery_label: label,
+          planned_dispatch_date: row.planned_dispatch_date,
+          awb: row.awb || "",
+          items: [],
+          total_planned_qty: 0,
+          total_dispatched_qty: 0,
+          total_received_qty: 0,
+          total_pending_qty: 0,
+          overall_status: "Pending",
+          delay_days: 0,
+        });
+      }
+
+      const g = map.get(key)!;
+      g.items.push(row);
+      g.total_planned_qty += Number(row.planned_qty) || 0;
+      g.total_dispatched_qty += Number(row.dispatched_qty) || 0;
+      g.total_received_qty += Number(row.received_qty) || 0;
+      g.total_pending_qty += Number(row.pending_qty) || 0;
+      if (row.delay_days > g.delay_days) {
+        g.delay_days = row.delay_days;
+      }
+      if (row.awb && !g.awb) {
+        g.awb = row.awb;
+      }
+    });
+
+    // Compute status
+    map.forEach((g) => {
+      if (g.total_pending_qty === 0 && g.total_planned_qty > 0) {
+        g.overall_status = "Completed";
+      } else if (g.items.some((i) => i.status === "Delayed")) {
+        g.overall_status = "Delayed";
+      } else if (g.items.some((i) => i.status === "Due Today")) {
+        g.overall_status = "Due Today";
+      } else if (g.items.some((i) => i.status === "In Transit")) {
+        g.overall_status = "In Transit";
+      } else if (g.items.some((i) => i.status === "Partially Dispatched" || i.status === "Partially Received")) {
+        g.overall_status = "Partially Dispatched";
+      } else {
+        g.overall_status = "Pending";
+      }
+    });
+
+    return Array.from(map.values());
+  }, [schedules]);
+
   // Unique lists for filters
   const uniqueVendors = useMemo(() => {
     const vset = new Set<string>();
@@ -294,19 +453,312 @@ export default function POTimelineMonitoringDashboard() {
     }
   };
 
+  // Fetch Unscheduled POs (Past POs missing delivery timelines)
+  const fetchUnscheduledPos = async () => {
+    setUnscheduledLoading(true);
+    try {
+      const params = new URLSearchParams();
+      params.append("page", String(unscheduledPage));
+      params.append("limit", "20");
+      params.append("status", unscheduledStatusFilter);
+      if (unscheduledSearch) params.append("search", unscheduledSearch);
+
+      const res = await fetch(`${API_BASE}/procurement/monitoring/unscheduled-pos?${params.toString()}`);
+      const json = await res.json();
+      if (json.data) {
+        setUnscheduledPos(json.data.items || []);
+        setUnscheduledTotal(json.data.total || 0);
+        setUnscheduledOpenCount(json.data.open_count || 0);
+        setUnscheduledClosedCount(json.data.closed_count || 0);
+        setUnscheduledAllCount(json.data.all_count || 0);
+      }
+    } catch (err) {
+      console.error("Failed to load unscheduled POs:", err);
+    } finally {
+      setUnscheduledLoading(false);
+    }
+  };
+
   useEffect(() => {
     fetchDashboardData();
     fetchSchedules();
     fetchDataIssues();
-  }, [refreshKey, vendorFilter, poTypeFilter, statusFilter, delayedOnly]);
+    fetchUnscheduledPos();
+  }, [refreshKey, vendorFilter, poTypeFilter, statusFilter, delayedOnly, unscheduledPage, unscheduledStatusFilter]);
 
-  // Search debounce
+  // Debounced search for schedules & unscheduled POs
   useEffect(() => {
     const handler = setTimeout(() => {
       fetchSchedules();
     }, 300);
     return () => clearTimeout(handler);
   }, [searchFilter]);
+
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setUnscheduledPage(1);
+      fetchUnscheduledPos();
+    }, 350);
+    return () => clearTimeout(handler);
+  }, [unscheduledSearch]);
+
+  // Open Setup Delivery Timeline Modal for Unscheduled PO
+  const handleOpenSetupModal = (po: UnscheduledPO) => {
+    setSetupTargetPo(po);
+    const todayStr = fromInputDate(new Date().toISOString().split("T")[0]);
+    // Pre-populate Delivery 1 with all SKUs and their total quantities
+    const initialItems = (po.skus || []).map((s) => ({
+      skuid: s.skuid,
+      sku: s.sku,
+      name: s.name,
+      quantity: Number(s.qty) || 0,
+    }));
+    setSetupDeliveries([
+      {
+        delivery_label: `${po.mrid}/Delivery 1`,
+        delivery_date: todayStr,
+        items: initialItems,
+      },
+    ]);
+    setSetupModalOpen(true);
+  };
+
+  // Add another delivery milestone (e.g. Delivery 2) with remaining unallocated quantities
+  const handleAddDeliveryMilestone = () => {
+    if (!setupTargetPo) return;
+    const nextIdx = setupDeliveries.length + 1;
+    const nextLabel = `${setupTargetPo.mrid}/Delivery ${nextIdx}`;
+
+    const remainingItems = (setupTargetPo.skus || []).map((s) => {
+      const allocated = setupDeliveries.reduce((sum, d) => {
+        const match = d.items.find((it) => it.skuid === s.skuid);
+        return sum + (match ? Number(match.quantity) || 0 : 0);
+      }, 0);
+      const rem = Math.max(0, (Number(s.qty) || 0) - allocated);
+      return {
+        skuid: s.skuid,
+        sku: s.sku,
+        name: s.name,
+        quantity: rem,
+      };
+    });
+
+    setSetupDeliveries([
+      ...setupDeliveries,
+      {
+        delivery_label: nextLabel,
+        delivery_date: "",
+        items: remainingItems,
+      },
+    ]);
+  };
+
+  // Quick Fill 100% into Delivery 1
+  const handleQuickFillDelivery1 = () => {
+    if (!setupTargetPo) return;
+    const todayStr = fromInputDate(new Date().toISOString().split("T")[0]);
+    const initialItems = (setupTargetPo.skus || []).map((s) => ({
+      skuid: s.skuid,
+      sku: s.sku,
+      name: s.name,
+      quantity: Number(s.qty) || 0,
+    }));
+    setSetupDeliveries([
+      {
+        delivery_label: `${setupTargetPo.mrid}/Delivery 1`,
+        delivery_date: todayStr,
+        items: initialItems,
+      },
+    ]);
+  };
+
+  // Save Setup Deliveries
+  const handleSaveSetup = async () => {
+    if (!setupTargetPo) return;
+
+    for (let i = 0; i < setupDeliveries.length; i++) {
+      const d = setupDeliveries[i];
+      if (!d.delivery_date.trim()) {
+        toast.error(`Please select a delivery date for '${d.delivery_label}'`);
+        return;
+      }
+      const hasQty = d.items.some((it) => it.quantity > 0);
+      if (!hasQty) {
+        toast.error(`Delivery '${d.delivery_label}' has no positive quantity allocated`);
+        return;
+      }
+    }
+
+    setSetupSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/procurement/monitoring/setup-timeline`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mrid: setupTargetPo.mrid,
+          deliveries: setupDeliveries,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        toast.success(json.data?.message || "Delivery timeline successfully created in MR!");
+        setSetupModalOpen(false);
+        setRefreshKey((k) => k + 1);
+        fetchUnscheduledPos();
+        fetchSchedules();
+        fetchDashboardData();
+      } else {
+        toast.error(json.data?.message || json.message || "Failed to set up timeline");
+      }
+    } catch (err) {
+      toast.error("Network error while creating delivery timeline");
+    } finally {
+      setSetupSaving(false);
+    }
+  };
+
+  // Open Delivery Milestone Dispatch Modal
+  const handleOpenDeliveryDispatch = (group: DeliveryMilestoneGroup) => {
+    setDeliveryDispatchTarget(group);
+    setDeliveryDispatchAwb(group.awb || "");
+    const todayStr = fromInputDate(new Date().toISOString().split("T")[0]);
+    setDeliveryDispatchDate(todayStr);
+
+    const initialQuantities: Record<number, number> = {};
+    group.items.forEach((it) => {
+      initialQuantities[it.id] = Math.max(0, it.pending_qty);
+    });
+    setDeliveryDispatchItems(initialQuantities);
+    setDeliveryDispatchModalOpen(true);
+  };
+
+  // Save Delivery Milestone Dispatch
+  const handleSaveDeliveryDispatch = async () => {
+    if (!deliveryDispatchTarget) return;
+
+    const itemsToDispatch = Object.entries(deliveryDispatchItems)
+      .filter(([_, qty]) => Number(qty) > 0)
+      .map(([sid, qty]) => ({
+        schedule_id: Number(sid),
+        dispatch_qty: Number(qty),
+      }));
+
+    if (itemsToDispatch.length === 0) {
+      toast.error("Please enter a positive dispatch quantity for at least one SKU");
+      return;
+    }
+
+    setDeliveryDispatchSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/procurement/monitoring/dispatch-delivery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mrid: deliveryDispatchTarget.mrid_raw,
+          delivery_label: deliveryDispatchTarget.delivery_label,
+          awb: deliveryDispatchAwb,
+          actual_dispatch_date: deliveryDispatchDate,
+          items: itemsToDispatch,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        toast.success(json.data?.message || "Delivery marked as dispatched!");
+        setDeliveryDispatchModalOpen(false);
+        setRefreshKey((k) => k + 1);
+        fetchSchedules();
+        fetchDashboardData();
+      } else {
+        toast.error(json.data?.message || json.message || "Failed to record dispatch");
+      }
+    } catch (err) {
+      toast.error("Network error while recording dispatch");
+    } finally {
+      setDeliveryDispatchSaving(false);
+    }
+  };
+
+  // Open Delivery Milestone Split Modal
+  const handleOpenDeliverySplit = (group: DeliveryMilestoneGroup) => {
+    setDeliverySplitTarget(group);
+    const nextLabel = nextPartNumber(group.delivery_label);
+    setDeliverySplitNewLabel(nextLabel);
+    setDeliverySplitNewDate("");
+    setDeliverySplitReason("Vendor split / partial dispatch");
+    setDeliverySplitConfirmedBy("");
+
+    const initialSplits: Record<number, { current_qty: number; new_qty: number }> = {};
+    group.items.forEach((it) => {
+      const half = Math.floor(it.planned_qty / 2);
+      initialSplits[it.id] = {
+        current_qty: half,
+        new_qty: it.planned_qty - half,
+      };
+    });
+    setDeliverySplitSplits(initialSplits);
+    setDeliverySplitModalOpen(true);
+  };
+
+  // Save Delivery Milestone Split
+  const handleSaveDeliverySplit = async () => {
+    if (!deliverySplitTarget) return;
+
+    if (!deliverySplitNewLabel.trim()) {
+      toast.error("Please enter a new delivery label (e.g. Delivery 2)");
+      return;
+    }
+    if (!deliverySplitNewDate.trim()) {
+      toast.error("Please pick a new delivery date");
+      return;
+    }
+    if (!deliverySplitConfirmedBy.trim()) {
+      toast.error("Please enter who confirmed this reschedule at the vendor");
+      return;
+    }
+
+    const splitsPayload = Object.entries(deliverySplitSplits).map(([sid, val]) => ({
+      schedule_id: Number(sid),
+      current_qty: Number(val.current_qty) || 0,
+      new_qty: Number(val.new_qty) || 0,
+    }));
+
+    const totalMoving = splitsPayload.reduce((sum, s) => sum + s.new_qty, 0);
+    if (totalMoving <= 0) {
+      toast.error("At least one item must have quantity moving to the new delivery");
+      return;
+    }
+
+    setDeliverySplitSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/procurement/monitoring/split-delivery`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mrid: deliverySplitTarget.mrid_raw,
+          current_delivery_label: deliverySplitTarget.delivery_label,
+          new_delivery_label: deliverySplitNewLabel,
+          new_delivery_date: deliverySplitNewDate,
+          delay_reason: deliverySplitReason,
+          confirmed_by_vendor: deliverySplitConfirmedBy,
+          splits: splitsPayload,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        toast.success(json.data?.message || "Delivery split successfully in MR timeline!");
+        setDeliverySplitModalOpen(false);
+        setRefreshKey((k) => k + 1);
+        fetchSchedules();
+        fetchDashboardData();
+      } else {
+        toast.error(json.data?.message || json.message || "Failed to split delivery");
+      }
+    } catch (err) {
+      toast.error("Network error while splitting delivery");
+    } finally {
+      setDeliverySplitSaving(false);
+    }
+  };
 
   // Open PO Detail (Safely encodes PO number with slashes)
   const handleOpenPoDetail = async (poNumber: string) => {
@@ -667,11 +1119,19 @@ export default function POTimelineMonitoringDashboard() {
       {/* NAVIGATION TABS */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
         <TabsList className="bg-white dark:bg-zinc-900 border border-rose-200/70 dark:border-zinc-800 p-1 rounded-xl shadow-sm">
+          <TabsTrigger value="po-tracker" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4">
+            Active Deliveries ({deliveryGroups.length} Batches • {totalRecords} Lines)
+          </TabsTrigger>
+          <TabsTrigger value="unscheduled-pos" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4 gap-1.5">
+            POs Pending Timeline Setup
+            {kpis.unscheduled_pos_count !== undefined && kpis.unscheduled_pos_count > 0 && (
+              <Badge className="bg-amber-500 hover:bg-amber-600 text-white text-[10px] px-1.5 py-0 h-4 ml-1">
+                {kpis.unscheduled_pos_count}
+              </Badge>
+            )}
+          </TabsTrigger>
           <TabsTrigger value="control-tower" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4">
             Control Tower & Needs Action
-          </TabsTrigger>
-          <TabsTrigger value="po-tracker" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4">
-            PO Delivery Tracker ({totalRecords})
           </TabsTrigger>
           <TabsTrigger value="vendor-perf" className="data-[state=active]:bg-pink-600 data-[state=active]:text-white font-medium text-xs md:text-sm px-4">
             Vendor Scorecard
@@ -683,7 +1143,7 @@ export default function POTimelineMonitoringDashboard() {
         ========================================================================= */}
         <TabsContent value="control-tower" className="space-y-6 m-0">
           {/* KPI CARDS GRID */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 md:gap-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 md:gap-4">
             <Card className="border-rose-100 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900">
               <CardContent className="p-4 space-y-1">
                 <p className="text-xs font-medium text-zinc-500 uppercase tracking-wider">Open POs</p>
@@ -736,6 +1196,22 @@ export default function POTimelineMonitoringDashboard() {
                   {formatINR(kpis.payments_due_next_7_days_amount)}
                 </div>
                 <p className="text-[11px] text-zinc-400">{kpis.payments_due_next_7_days_count} milestones due</p>
+              </CardContent>
+            </Card>
+
+            <Card
+              onClick={() => setActiveTab("unscheduled-pos")}
+              className="border-amber-200 dark:border-amber-950/60 shadow-sm bg-gradient-to-br from-amber-50/70 to-orange-50/50 dark:bg-amber-950/20 cursor-pointer hover:border-amber-400 transition-all hover:shadow"
+            >
+              <CardContent className="p-4 space-y-1">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold text-amber-800 dark:text-amber-400 uppercase tracking-wider">Unscheduled POs</p>
+                  <Badge variant="outline" className="text-[9px] bg-amber-100 text-amber-800 border-amber-300">Set Up</Badge>
+                </div>
+                <div className="text-2xl font-extrabold text-amber-700 dark:text-amber-400">
+                  {kpis.unscheduled_pos_count || 0}
+                </div>
+                <p className="text-[11px] text-amber-700/80 font-medium">Missing delivery timeline</p>
               </CardContent>
             </Card>
           </div>
@@ -998,238 +1474,712 @@ export default function POTimelineMonitoringDashboard() {
               </Button>
             </div>
 
-            <div className="text-xs text-zinc-500 self-center">
-              Total lines: <span className="font-bold text-zinc-900 dark:text-zinc-100">{totalRecords}</span>
+            <div className="flex items-center gap-3 self-center">
+              {/* View Mode Toggle */}
+              <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-lg p-0.5 border border-zinc-200 dark:border-zinc-700 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("delivery")}
+                  className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
+                    viewMode === "delivery"
+                      ? "bg-white dark:bg-zinc-900 text-pink-700 dark:text-pink-300 shadow-sm"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  Delivery-Wise ({deliveryGroups.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("flat")}
+                  className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
+                    viewMode === "flat"
+                      ? "bg-white dark:bg-zinc-900 text-pink-700 dark:text-pink-300 shadow-sm"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Flat Lines ({totalRecords})
+                </button>
+              </div>
+
+              <div className="text-xs text-zinc-500">
+                Total lines: <span className="font-bold text-zinc-900 dark:text-zinc-100">{totalRecords}</span>
+              </div>
             </div>
           </div>
 
-          {/* MAIN SCHEDULES TABLE */}
-          <Card className="border-rose-200/70 dark:border-zinc-800 shadow-sm overflow-hidden bg-white dark:bg-zinc-900">
-            <CardContent className="p-0">
-              <div className="overflow-x-auto max-h-[640px]">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 uppercase text-[10px] tracking-wider z-10 border-b border-zinc-200 dark:border-zinc-700">
-                    <tr>
-                      <th className="py-3 px-3">MR & PO</th>
-                      <th className="py-3 px-3">PO Type</th>
-                      <th className="py-3 px-3">Vendor</th>
-                      <th className="py-3 px-3">SKU</th>
-                      <th className="py-3 px-3">Part</th>
-                      <th className="py-3 px-3 text-right">Promised</th>
-                      <th className="py-3 px-3 text-right">Dispatched</th>
-                      <th className="py-3 px-3 text-right">Received</th>
-                      <th className="py-3 px-3 text-right">Pending</th>
-                      <th className="py-3 px-3">Planned Date</th>
-                      <th className="py-3 px-3">AWB</th>
-                      <th className="py-3 px-3">Status</th>
-                      <th className="py-3 px-3">Follow-up</th>
-                      <th className="py-3 px-3 text-center">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-                    {loading ? (
-                      <tr>
-                        <td colSpan={14} className="py-12 text-center text-zinc-400">
-                          <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-pink-600" />
-                          Loading PO schedules...
-                        </td>
-                      </tr>
-                    ) : schedules.length === 0 ? (
-                      <tr>
-                        <td colSpan={14} className="py-12 text-center text-zinc-400">
-                          No delivery schedules match the current filters.
-                        </td>
-                      </tr>
-                    ) : (
-                      schedules.map((row) => {
-                        let rowBg = "hover:bg-rose-50/30 dark:hover:bg-zinc-800/30";
-                        if (row.status === "Delayed") {
-                          rowBg = "bg-red-50/40 dark:bg-red-950/20 hover:bg-red-50/70 border-l-4 border-l-red-500";
-                        } else if (row.status === "Due Today") {
-                          rowBg = "bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-50/70 border-l-4 border-l-amber-500";
-                        } else if (row.status === "Completed") {
-                          rowBg = "bg-emerald-50/20 dark:bg-emerald-950/10 hover:bg-emerald-50/40 border-l-4 border-l-emerald-500";
-                        }
+          {/* DELIVERY-WISE VIEW vs FLAT SKU TABLE */}
+          {viewMode === "delivery" ? (
+            <div className="space-y-3">
+              {loading ? (
+                <Card className="p-12 text-center text-zinc-400 bg-white dark:bg-zinc-900 border-rose-100">
+                  <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-pink-600" />
+                  Loading delivery batches...
+                </Card>
+              ) : deliveryGroups.length === 0 ? (
+                <Card className="p-12 text-center text-zinc-400 bg-white dark:bg-zinc-900 border-rose-100">
+                  <p className="text-sm font-medium">No deliveries match the current filters.</p>
+                  <p className="text-xs text-zinc-400 mt-1">Try clearing filters or check the "POs Pending Timeline Setup" tab.</p>
+                </Card>
+              ) : (
+                deliveryGroups.map((group) => {
+                  const isExpanded = expandedDeliveryGroups[group.group_key] !== false; // Default expanded
+                  let borderClass = "border-zinc-200 dark:border-zinc-800";
+                  let bgHeader = "bg-zinc-50/70 dark:bg-zinc-850";
+                  if (group.overall_status === "Delayed") {
+                    borderClass = "border-red-300 dark:border-red-900/60";
+                    bgHeader = "bg-red-50/50 dark:bg-red-950/20";
+                  } else if (group.overall_status === "Due Today") {
+                    borderClass = "border-amber-300 dark:border-amber-900/60";
+                    bgHeader = "bg-amber-50/50 dark:bg-amber-950/20";
+                  } else if (group.overall_status === "In Transit") {
+                    borderClass = "border-blue-300 dark:border-blue-900/60";
+                    bgHeader = "bg-blue-50/40 dark:bg-blue-950/20";
+                  } else if (group.overall_status === "Completed") {
+                    borderClass = "border-emerald-300 dark:border-emerald-900/60";
+                    bgHeader = "bg-emerald-50/40 dark:bg-emerald-950/20";
+                  }
 
-                        return (
-                          <tr key={row.id} className={`${rowBg} transition-colors`}>
-                            {/* MR & PO */}
-                            <td className="py-2.5 px-3 font-semibold text-zinc-900 dark:text-zinc-100">
-                              <button
-                                onClick={() => handleOpenPoDetail(row.po_number)}
-                                className="hover:text-pink-600 hover:underline flex items-center gap-1 text-left"
-                              >
-                                {row.po_number}
-                              </button>
-                              <span className="block text-[10px] text-zinc-400 font-normal">
-                                {row.mr_id || "No MR"}
-                              </span>
-                            </td>
+                  return (
+                    <div
+                      key={group.group_key}
+                      className={`border rounded-xl shadow-sm bg-white dark:bg-zinc-900 overflow-hidden ${borderClass} transition-all`}
+                    >
+                      {/* Delivery Milestone Header Bar */}
+                      <div className={`p-3.5 flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 dark:border-zinc-800 ${bgHeader}`}>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedDeliveryGroups((prev) => ({
+                                ...prev,
+                                [group.group_key]: !isExpanded,
+                              }))
+                            }
+                            className="p-1 rounded hover:bg-zinc-200 dark:hover:bg-zinc-800 text-zinc-500"
+                          >
+                            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </button>
 
-                            {/* PO Type (Job Work, etc.) */}
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <Badge variant="outline" className="text-[10px] font-normal border-purple-200 text-purple-700 bg-purple-50/50">
-                                {row.po_type || "Standard PO"}
-                              </Badge>
-                            </td>
+                          {/* Delivery Label Badge */}
+                          <Badge className="bg-gradient-to-r from-pink-600 via-rose-600 to-rose-500 text-white font-bold text-xs px-3 py-1 gap-1.5 shadow-sm">
+                            <Package className="w-3.5 h-3.5" />
+                            {group.delivery_label}
+                          </Badge>
 
-                            {/* Vendor */}
-                            <td className="py-2.5 px-3 capitalize font-medium text-pink-700 dark:text-pink-400">
-                              {row.vendor}
-                            </td>
+                          {/* PO Number & MR */}
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              onClick={() => handleOpenPoDetail(group.po_number)}
+                              className="font-bold text-sm text-zinc-900 dark:text-zinc-100 hover:text-pink-600 hover:underline"
+                            >
+                              {group.po_number}
+                            </button>
+                            <span className="text-xs text-zinc-400">({group.mr_id})</span>
+                          </div>
 
-                            {/* SKU */}
-                            <td className="py-2.5 px-3 font-mono font-medium">{row.sku}</td>
+                          {/* PO Type */}
+                          <Badge variant="outline" className="text-[10px] font-medium border-purple-200 text-purple-700 bg-purple-50/50">
+                            {group.po_type || "Standard PO"}
+                          </Badge>
 
-                            {/* Part No */}
-                            <td className="py-2.5 px-3 font-semibold text-zinc-700 dark:text-zinc-300">
-                              {row.part_no}
-                            </td>
+                          {/* Vendor */}
+                          <span className="font-semibold text-xs text-pink-700 dark:text-pink-400 capitalize">
+                            {group.vendor}
+                          </span>
+                        </div>
 
-                            {/* Quantities */}
-                            <td className="py-2.5 px-3 text-right font-medium">{row.planned_qty}</td>
-                            <td className="py-2.5 px-3 text-right text-blue-600 dark:text-blue-400 font-medium">
-                              {row.dispatched_qty}
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">
-                              {row.received_qty}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-bold text-red-600 dark:text-red-400">
-                              {row.pending_qty}
-                            </td>
+                        {/* Right Side: Status, Date, Total Quantities & Primary Actions */}
+                        <div className="flex flex-wrap items-center gap-3">
+                          {/* Delivery Planned Date */}
+                          <div className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300">
+                            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
+                            <span className="font-medium">{group.planned_dispatch_date || "No date"}</span>
+                          </div>
 
-                            {/* Planned Date */}
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <span className="font-medium">{row.planned_dispatch_date}</span>
-                              {row.original_promised_dispatch_date &&
-                                row.original_promised_dispatch_date !== row.planned_dispatch_date && (
-                                  <span className="block text-[10px] text-zinc-400 line-through">
-                                    Orig: {row.original_promised_dispatch_date}
-                                  </span>
-                                )}
-                            </td>
+                          {/* AWB info */}
+                          {group.awb && (
+                            <Badge variant="outline" className="font-mono text-[10px] text-blue-700 border-blue-300 bg-blue-50/50 gap-1">
+                              <Truck className="w-3 h-3" />
+                              AWB: {group.awb}
+                            </Badge>
+                          )}
 
-                            {/* AWB */}
-                            <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
-                              {row.awb || <span className="text-zinc-300 dark:text-zinc-700">-</span>}
-                            </td>
+                          {/* Overall Status Badge */}
+                          {renderStatusBadge(group.overall_status, group.delay_days)}
 
-                            {/* Status */}
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              {renderStatusBadge(row.status, row.delay_days)}
-                            </td>
+                          {/* Aggregate Quantity Pill */}
+                          <div className="text-xs px-2.5 py-1 rounded-md bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-medium">
+                            <span className="text-zinc-400">{group.items.length} SKUs: </span>
+                            <span className="font-bold text-red-600 dark:text-red-400">{group.total_pending_qty}</span>
+                            <span className="text-zinc-400"> / {group.total_planned_qty} pcs pend.</span>
+                          </div>
 
-                            {/* Follow-up info */}
-                            <td className="py-2.5 px-3 text-[11px]">
-                              <span className="text-zinc-500 block">Last: {row.last_follow_up}</span>
-                              {row.next_follow_up && row.next_follow_up !== "-" && (
-                                <span className="text-pink-600 dark:text-pink-400 font-medium block">
-                                  Next: {row.next_follow_up}
-                                </span>
+                          {/* Action Buttons */}
+                          {userRole === "executive" && (
+                            <div className="flex items-center gap-1.5">
+                              {/* Mark Dispatched for Delivery */}
+                              {group.total_pending_qty > 0 && (
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleOpenDeliveryDispatch(group)}
+                                  className="bg-blue-600 hover:bg-blue-700 text-white h-7 px-2.5 text-xs gap-1 font-semibold shadow-sm"
+                                >
+                                  <Truck className="w-3 h-3" />
+                                  Mark Dispatched
+                                </Button>
                               )}
-                            </td>
 
-                            {/* Actions */}
-                            <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                              {userRole === "executive" ? (
-                                <div className="flex items-center justify-center gap-1">
-                                  {/* Split Button (Enabled only if pending > 0) */}
-                                  {row.pending_qty > 0 && (
-                                    <Button
-                                      size="sm"
-                                      variant="default"
-                                      onClick={() => handleOpenSplitModal(row)}
-                                      title="Split / Reschedule Delivery"
-                                      className="bg-pink-600 hover:bg-pink-700 text-white h-7 px-2 text-xs gap-1 font-medium shadow-sm"
-                                    >
-                                      <Split className="w-3 h-3" />
-                                      Split
-                                    </Button>
-                                  )}
-
-                                  {/* Log Follow-Up Button */}
-                                  <Button
-                                    size="sm"
-                                    variant="outline"
-                                    onClick={() => {
-                                      setFollowUpTarget(row);
-                                      setFollowUpContact(row.confirmed_by_vendor || "");
-                                      setFollowUpResponse("");
-                                      setFollowUpNextDate("");
-                                      setFollowUpModalOpen(true);
-                                    }}
-                                    title="Log Vendor Follow-up"
-                                    className="h-7 px-1.5 text-xs text-zinc-600 hover:text-pink-600 border-zinc-200 dark:border-zinc-700"
-                                  >
-                                    <PhoneCall className="w-3 h-3" />
-                                  </Button>
-
-                                  {/* Mark Dispatched Button */}
-                                  {row.pending_qty > 0 && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => {
-                                        setDispatchTarget(row);
-                                        setDispatchQty(row.pending_qty);
-                                        setDispatchAwb(row.awb || "");
-                                        setDispatchDate("");
-                                        setDispatchModalOpen(true);
-                                      }}
-                                      title="Mark Dispatched (Enter AWB)"
-                                      className="h-7 px-1.5 text-xs text-blue-600 hover:bg-blue-50 border-zinc-200 dark:border-zinc-700"
-                                    >
-                                      <Truck className="w-3 h-3" />
-                                    </Button>
-                                  )}
-
-                                  {/* Mark Received Button */}
-                                  {row.pending_qty > 0 && (
-                                    <Button
-                                      size="sm"
-                                      variant="outline"
-                                      onClick={() => {
-                                        setReceiveTarget(row);
-                                        setReceiveQty(row.pending_qty);
-                                        setReceiveDate("");
-                                        setReceiveModalOpen(true);
-                                      }}
-                                      title="Mark Received"
-                                      className="h-7 px-1.5 text-xs text-emerald-600 hover:bg-emerald-50 border-zinc-200 dark:border-zinc-700"
-                                    >
-                                      <CheckCircle2 className="w-3 h-3" />
-                                    </Button>
-                                  )}
-
-                                  {/* View Detail Button */}
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => handleOpenPoDetail(row.po_number)}
-                                    title="View Full PO Timeline"
-                                    className="h-7 px-1.5 text-xs text-zinc-400 hover:text-zinc-800"
-                                  >
-                                    <Eye className="w-3 h-3" />
-                                  </Button>
-                                </div>
-                              ) : (
+                              {/* Split Delivery */}
+                              {group.total_pending_qty > 0 && (
                                 <Button
                                   size="sm"
                                   variant="outline"
-                                  onClick={() => handleOpenPoDetail(row.po_number)}
-                                  className="h-7 px-2.5 text-xs text-zinc-600 border-zinc-200"
+                                  onClick={() => handleOpenDeliverySplit(group)}
+                                  className="border-pink-300 text-pink-700 hover:bg-pink-50 h-7 px-2.5 text-xs gap-1 font-semibold shadow-sm"
                                 >
-                                  View
+                                  <Split className="w-3 h-3" />
+                                  Split Delivery
                                 </Button>
                               )}
-                            </td>
-                          </tr>
-                        );
-                      })
+
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleOpenPoDetail(group.po_number)}
+                                className="h-7 px-2 text-zinc-400 hover:text-zinc-800"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Inner SKUs Breakdown Table */}
+                      {isExpanded && (
+                        <div className="p-0 overflow-x-auto">
+                          <table className="w-full text-xs text-left">
+                            <thead className="bg-zinc-50/80 dark:bg-zinc-800/40 text-zinc-500 text-[10px] uppercase border-b border-zinc-100 dark:border-zinc-800">
+                              <tr>
+                                <th className="py-2.5 px-3 pl-6">SKU Code</th>
+                                <th className="py-2.5 px-3">Product Name</th>
+                                <th className="py-2.5 px-3 text-right">Planned Qty</th>
+                                <th className="py-2.5 px-3 text-right">Dispatched</th>
+                                <th className="py-2.5 px-3 text-right">Received</th>
+                                <th className="py-2.5 px-3 text-right">Pending</th>
+                                <th className="py-2.5 px-3">Status</th>
+                                <th className="py-2.5 px-3">AWB</th>
+                                <th className="py-2.5 px-3 text-right pr-6">Actions</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                              {group.items.map((skuRow) => (
+                                <tr key={skuRow.id} className="hover:bg-rose-50/20 dark:hover:bg-zinc-800/30">
+                                  <td className="py-2 px-3 pl-6 font-mono font-bold text-zinc-900 dark:text-zinc-100">
+                                    {skuRow.sku}
+                                  </td>
+                                  <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400 max-w-[200px] truncate">
+                                    {skuRow.product_name || "—"}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-medium">{skuRow.planned_qty}</td>
+                                  <td className="py-2 px-3 text-right text-blue-600 dark:text-blue-400 font-medium">
+                                    {skuRow.dispatched_qty}
+                                  </td>
+                                  <td className="py-2 px-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">
+                                    {skuRow.received_qty}
+                                  </td>
+                                  <td className="py-2 px-3 text-right font-bold text-red-600 dark:text-red-400">
+                                    {skuRow.pending_qty}
+                                  </td>
+                                  <td className="py-2 px-3">{renderStatusBadge(skuRow.status, skuRow.delay_days)}</td>
+                                  <td className="py-2 px-3 font-mono text-[11px] text-zinc-500">{skuRow.awb || "—"}</td>
+                                  <td className="py-2 px-3 text-right pr-6 whitespace-nowrap">
+                                    {userRole === "executive" && (
+                                      <div className="flex items-center justify-end gap-1">
+                                        {/* Individual Receive Button */}
+                                        {skuRow.pending_qty > 0 && (
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => {
+                                              setReceiveTarget(skuRow);
+                                              setReceiveQty(skuRow.pending_qty);
+                                              setReceiveDate("");
+                                              setReceiveModalOpen(true);
+                                            }}
+                                            className="h-6 px-2 text-[10px] text-emerald-700 hover:bg-emerald-50 border-emerald-200"
+                                          >
+                                            <CheckCircle2 className="w-3 h-3 mr-0.5" />
+                                            Receive
+                                          </Button>
+                                        )}
+                                        {/* Individual Follow-up Button */}
+                                        <Button
+                                          size="sm"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            setFollowUpTarget(skuRow);
+                                            setFollowUpContact(skuRow.confirmed_by_vendor || "");
+                                            setFollowUpResponse("");
+                                            setFollowUpNextDate("");
+                                            setFollowUpModalOpen(true);
+                                          }}
+                                          className="h-6 px-1.5 text-[10px] text-zinc-500 hover:text-pink-600"
+                                        >
+                                          <PhoneCall className="w-3 h-3" />
+                                        </Button>
+                                      </div>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : (
+            /* FLAT SKU LINES TABLE */
+            <Card className="border-rose-200/70 dark:border-zinc-800 shadow-sm overflow-hidden bg-white dark:bg-zinc-900">
+              <CardContent className="p-0">
+                <div className="overflow-x-auto max-h-[640px]">
+                  <table className="w-full text-xs text-left border-collapse">
+                    <thead className="sticky top-0 bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 uppercase text-[10px] tracking-wider z-10 border-b border-zinc-200 dark:border-zinc-700">
+                      <tr>
+                        <th className="py-3 px-3">MR & PO</th>
+                        <th className="py-3 px-3">PO Type</th>
+                        <th className="py-3 px-3">Vendor</th>
+                        <th className="py-3 px-3">SKU</th>
+                        <th className="py-3 px-3">Delivery Label</th>
+                        <th className="py-3 px-3 text-right">Promised</th>
+                        <th className="py-3 px-3 text-right">Dispatched</th>
+                        <th className="py-3 px-3 text-right">Received</th>
+                        <th className="py-3 px-3 text-right">Pending</th>
+                        <th className="py-3 px-3">Planned Date</th>
+                        <th className="py-3 px-3">AWB</th>
+                        <th className="py-3 px-3">Status</th>
+                        <th className="py-3 px-3">Follow-up</th>
+                        <th className="py-3 px-3 text-center">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                      {loading ? (
+                        <tr>
+                          <td colSpan={14} className="py-12 text-center text-zinc-400">
+                            <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-pink-600" />
+                            Loading PO schedules...
+                          </td>
+                        </tr>
+                      ) : schedules.length === 0 ? (
+                        <tr>
+                          <td colSpan={14} className="py-12 text-center text-zinc-400">
+                            No delivery schedules match the current filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        schedules.map((row) => {
+                          let rowBg = "hover:bg-rose-50/30 dark:hover:bg-zinc-800/30";
+                          if (row.status === "Delayed") {
+                            rowBg = "bg-red-50/40 dark:bg-red-950/20 hover:bg-red-50/70 border-l-4 border-l-red-500";
+                          } else if (row.status === "Due Today") {
+                            rowBg = "bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-50/70 border-l-4 border-l-amber-500";
+                          } else if (row.status === "Completed") {
+                            rowBg = "bg-emerald-50/20 dark:bg-emerald-950/10 hover:bg-emerald-50/40 border-l-4 border-l-emerald-500";
+                          }
+
+                          return (
+                            <tr key={row.id} className={`${rowBg} transition-colors`}>
+                              {/* MR & PO */}
+                              <td className="py-2.5 px-3 font-semibold text-zinc-900 dark:text-zinc-100">
+                                <button
+                                  onClick={() => handleOpenPoDetail(row.po_number)}
+                                  className="hover:text-pink-600 hover:underline flex items-center gap-1 text-left"
+                                >
+                                  {row.po_number}
+                                </button>
+                                <span className="block text-[10px] text-zinc-400 font-normal">
+                                  {row.mr_id || "No MR"}
+                                </span>
+                              </td>
+
+                              {/* PO Type (Job Work, etc.) */}
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <Badge variant="outline" className="text-[10px] font-normal border-purple-200 text-purple-700 bg-purple-50/50">
+                                  {row.po_type || "Standard PO"}
+                                </Badge>
+                              </td>
+
+                              {/* Vendor */}
+                              <td className="py-2.5 px-3 capitalize font-medium text-pink-700 dark:text-pink-400">
+                                {row.vendor}
+                              </td>
+
+                              {/* SKU */}
+                              <td className="py-2.5 px-3 font-mono font-medium">{row.sku}</td>
+
+                              {/* Delivery Label / Part No */}
+                              <td className="py-2.5 px-3 font-semibold text-zinc-700 dark:text-zinc-300">
+                                {row.delivery_label || row.part_no}
+                              </td>
+
+                              {/* Quantities */}
+                              <td className="py-2.5 px-3 text-right font-medium">{row.planned_qty}</td>
+                              <td className="py-2.5 px-3 text-right text-blue-600 dark:text-blue-400 font-medium">
+                                {row.dispatched_qty}
+                              </td>
+                              <td className="py-2.5 px-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">
+                                {row.received_qty}
+                              </td>
+                              <td className="py-2.5 px-3 text-right font-bold text-red-600 dark:text-red-400">
+                                {row.pending_qty}
+                              </td>
+
+                              {/* Planned Date */}
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                <span className="font-medium">{row.planned_dispatch_date}</span>
+                                {row.original_promised_dispatch_date &&
+                                  row.original_promised_dispatch_date !== row.planned_dispatch_date && (
+                                    <span className="block text-[10px] text-zinc-400 line-through">
+                                      Orig: {row.original_promised_dispatch_date}
+                                    </span>
+                                  )}
+                              </td>
+
+                              {/* AWB */}
+                              <td className="py-2.5 px-3 font-mono text-[11px] text-zinc-600 dark:text-zinc-400">
+                                {row.awb || <span className="text-zinc-300 dark:text-zinc-700">-</span>}
+                              </td>
+
+                              {/* Status */}
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {renderStatusBadge(row.status, row.delay_days)}
+                              </td>
+
+                              {/* Follow-up info */}
+                              <td className="py-2.5 px-3 text-[11px]">
+                                <span className="text-zinc-500 block">Last: {row.last_follow_up}</span>
+                                {row.next_follow_up && row.next_follow_up !== "-" && (
+                                  <span className="text-pink-600 dark:text-pink-400 font-medium block">
+                                    Next: {row.next_follow_up}
+                                  </span>
+                                )}
+                              </td>
+
+                              {/* Actions */}
+                              <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                                {userRole === "executive" ? (
+                                  <div className="flex items-center justify-center gap-1">
+                                    {/* Split Button */}
+                                    {row.pending_qty > 0 && (
+                                      <Button
+                                        size="sm"
+                                        variant="default"
+                                        onClick={() => handleOpenSplitModal(row)}
+                                        title="Split / Reschedule Delivery"
+                                        className="bg-pink-600 hover:bg-pink-700 text-white h-7 px-2 text-xs gap-1 font-medium shadow-sm"
+                                      >
+                                        <Split className="w-3 h-3" />
+                                        Split
+                                      </Button>
+                                    )}
+
+                                    {/* Log Follow-Up Button */}
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        setFollowUpTarget(row);
+                                        setFollowUpContact(row.confirmed_by_vendor || "");
+                                        setFollowUpResponse("");
+                                        setFollowUpNextDate("");
+                                        setFollowUpModalOpen(true);
+                                      }}
+                                      title="Log Vendor Follow-up"
+                                      className="h-7 px-1.5 text-xs text-zinc-600 hover:text-pink-600 border-zinc-200 dark:border-zinc-700"
+                                    >
+                                      <PhoneCall className="w-3 h-3" />
+                                    </Button>
+
+                                    {/* Mark Dispatched Button */}
+                                    {row.pending_qty > 0 && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                          setDispatchTarget(row);
+                                          setDispatchQty(row.pending_qty);
+                                          setDispatchAwb(row.awb || "");
+                                          setDispatchDate("");
+                                          setDispatchModalOpen(true);
+                                        }}
+                                        title="Mark Dispatched (Enter AWB)"
+                                        className="h-7 px-1.5 text-xs text-blue-600 hover:bg-blue-50 border-zinc-200 dark:border-zinc-700"
+                                      >
+                                        <Truck className="w-3 h-3" />
+                                      </Button>
+                                    )}
+
+                                    {/* Mark Received Button */}
+                                    {row.pending_qty > 0 && (
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        onClick={() => {
+                                          setReceiveTarget(row);
+                                          setReceiveQty(row.pending_qty);
+                                          setReceiveDate("");
+                                          setReceiveModalOpen(true);
+                                        }}
+                                        title="Mark Received"
+                                        className="h-7 px-1.5 text-xs text-emerald-600 hover:bg-emerald-50 border-zinc-200 dark:border-zinc-700"
+                                      >
+                                        <CheckCircle2 className="w-3 h-3" />
+                                      </Button>
+                                    )}
+
+                                    {/* View Detail Button */}
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => handleOpenPoDetail(row.po_number)}
+                                      title="View Full PO Timeline"
+                                      className="h-7 px-1.5 text-xs text-zinc-400 hover:text-zinc-800"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => handleOpenPoDetail(row.po_number)}
+                                    className="h-7 px-2.5 text-xs text-zinc-600 border-zinc-200"
+                                  >
+                                    View
+                                  </Button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        {/* =========================================================================
+            TAB 2: POS PENDING TIMELINE SETUP (Past & Unscheduled POs)
+        ========================================================================= */}
+        <TabsContent value="unscheduled-pos" className="space-y-4 m-0">
+          <Card className="border-rose-200/70 dark:border-zinc-800 shadow-sm bg-white dark:bg-zinc-900">
+            <CardHeader className="pb-3 border-b border-rose-100 dark:border-zinc-800 space-y-3">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div>
+                  <CardTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
+                    <Calendar className="w-4 h-4 text-pink-600" />
+                    POs Missing Delivery Schedules ({unscheduledTotal.toLocaleString("en-IN")})
+                  </CardTitle>
+                  <CardDescription className="text-xs text-zinc-500">
+                    Active open and overdue POs that require delivery milestones in mr_delivery_timeline. Tally short-closed POs are categorized separately.
+                  </CardDescription>
+                </div>
+                {/* Search Bar for Unscheduled POs */}
+                <div className="relative min-w-[260px]">
+                  <Search className="w-4 h-4 absolute left-3 top-2.5 text-zinc-400" />
+                  <Input
+                    placeholder="Search PO, MR #, Vendor..."
+                    value={unscheduledSearch}
+                    onChange={(e) => setUnscheduledSearch(e.target.value)}
+                    className="pl-9 h-9 text-xs border-zinc-200 dark:border-zinc-700"
+                  />
+                </div>
+              </div>
+
+              {/* Status Filter Tabs (Open & Overdue vs Closed/Short-Closed) */}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+                <div className="flex items-center bg-zinc-100 dark:bg-zinc-800 rounded-lg p-0.5 border border-zinc-200 dark:border-zinc-700 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnscheduledStatusFilter("open");
+                      setUnscheduledPage(1);
+                    }}
+                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
+                      unscheduledStatusFilter === "open"
+                        ? "bg-white dark:bg-zinc-900 text-pink-700 dark:text-pink-300 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 text-amber-500" />
+                    Open & Overdue POs ({unscheduledOpenCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnscheduledStatusFilter("closed");
+                      setUnscheduledPage(1);
+                    }}
+                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
+                      unscheduledStatusFilter === "closed"
+                        ? "bg-white dark:bg-zinc-900 text-purple-700 dark:text-purple-300 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-purple-500" />
+                    Tally Short-Closed ({unscheduledClosedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUnscheduledStatusFilter("all");
+                      setUnscheduledPage(1);
+                    }}
+                    className={`px-3 py-1 rounded-md font-semibold transition-all flex items-center gap-1.5 ${
+                      unscheduledStatusFilter === "all"
+                        ? "bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 shadow-sm"
+                        : "text-zinc-500 hover:text-zinc-800"
+                    }`}
+                  >
+                    All Unscheduled ({unscheduledAllCount})
+                  </button>
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-zinc-50 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 uppercase text-[10px] tracking-wider border-b border-zinc-200 dark:border-zinc-700">
+                    <tr>
+                      <th className="py-3 px-4">PO & MR ID</th>
+                      <th className="py-3 px-4">Tally Status</th>
+                      <th className="py-3 px-4">PO Type</th>
+                      <th className="py-3 px-4">Vendor</th>
+                      <th className="py-3 px-4">PO Date</th>
+                      <th className="py-3 px-4">Items / SKUs</th>
+                      <th className="py-3 px-4 text-right">Total Ordered Qty</th>
+                      <th className="py-3 px-4 text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {unscheduledLoading ? (
+                      <tr>
+                        <td colSpan={8} className="py-12 text-center text-zinc-400">
+                          <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-pink-600" />
+                          Loading unscheduled POs...
+                        </td>
+                      </tr>
+                    ) : unscheduledPos.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-12 text-center text-zinc-400">
+                          <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2" />
+                          No unscheduled POs in this view!
+                        </td>
+                      </tr>
+                    ) : (
+                      unscheduledPos.map((po) => (
+                        <tr key={po.mrid} className="hover:bg-rose-50/30 dark:hover:bg-zinc-800/30 transition-colors">
+                          <td className="py-3 px-4 font-semibold text-zinc-900 dark:text-zinc-100">
+                            <span className="block text-sm font-bold text-pink-700 dark:text-pink-400">{po.po_number}</span>
+                            <span className="text-[11px] text-zinc-400 font-normal">MR #{po.mrid}</span>
+                          </td>
+                          <td className="py-3 px-4">
+                            {po.tally_status === "Overdue" ? (
+                              <Badge className="bg-red-100 text-red-800 border-red-300 text-[10px] font-bold">
+                                Overdue {po.due_on ? `(${po.due_on})` : ""}
+                              </Badge>
+                            ) : po.tally_status === "Tally Short-Closed" ? (
+                              <Badge variant="outline" className="text-zinc-500 border-zinc-300 text-[10px] bg-zinc-50">
+                                Short-Closed
+                              </Badge>
+                            ) : (
+                              <Badge className="bg-blue-100 text-blue-800 border-blue-300 text-[10px] font-medium">
+                                Open {po.due_on ? `(${po.due_on})` : ""}
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <Badge variant="outline" className="text-[10px] border-purple-200 text-purple-700 bg-purple-50/50">
+                              {po.po_type || "Standard PO"}
+                            </Badge>
+                          </td>
+                          <td className="py-3 px-4 capitalize font-medium text-zinc-800 dark:text-zinc-200">
+                            {po.vendor}
+                          </td>
+                          <td className="py-3 px-4 text-zinc-600 dark:text-zinc-400">{po.date || "—"}</td>
+                          <td className="py-3 px-4">
+                            <div className="flex flex-wrap gap-1 max-w-[320px]">
+                              {po.skus.map((s, idx) => (
+                                <Badge key={idx} variant="secondary" className="text-[10px] bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 font-mono">
+                                  {s.sku}: {s.qty} pcs
+                                </Badge>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 text-right font-bold text-sm text-zinc-900 dark:text-zinc-100">
+                            {po.total_qty} pcs
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {userRole === "executive" ? (
+                              <Button
+                                size="sm"
+                                onClick={() => handleOpenSetupModal(po)}
+                                className="bg-pink-600 hover:bg-pink-700 text-white h-7 px-3 text-xs gap-1 font-semibold shadow-sm"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Set Delivery Schedule
+                              </Button>
+                            ) : (
+                              <Badge variant="outline" className="text-zinc-400 text-xs">
+                                Setup Needed
+                              </Badge>
+                            )}
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
               </div>
+
+              {/* Pagination Bar */}
+              {unscheduledTotal > 20 && (
+                <div className="p-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
+                  <div>
+                    Showing {(unscheduledPage - 1) * 20 + 1} - {Math.min(unscheduledPage * 20, unscheduledTotal)} of {unscheduledTotal} POs
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={unscheduledPage <= 1}
+                      onClick={() => setUnscheduledPage((p) => Math.max(1, p - 1))}
+                      className="h-7 text-xs px-2.5"
+                    >
+                      Previous
+                    </Button>
+                    <span className="px-2 font-medium">Page {unscheduledPage}</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={unscheduledPage * 20 >= unscheduledTotal}
+                      onClick={() => setUnscheduledPage((p) => p + 1)}
+                      className="h-7 text-xs px-2.5"
+                    >
+                      Next
+                    </Button>
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
         </TabsContent>
@@ -1934,6 +2884,485 @@ export default function POTimelineMonitoringDashboard() {
           <DialogFooter>
             <Button size="sm" variant="outline" onClick={() => setDataIssuesOpen(false)}>
               Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* =========================================================================
+          MODAL 8: MARK DELIVERY DISPATCHED (Batch level)
+      ========================================================================= */}
+      <Dialog open={deliveryDispatchModalOpen} onOpenChange={setDeliveryDispatchModalOpen}>
+        <DialogContent className="max-w-xl bg-white dark:bg-zinc-900 border-rose-200">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
+              <Truck className="w-4 h-4 text-blue-600" />
+              Mark Delivery Dispatched: {deliveryDispatchTarget?.delivery_label}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Record dispatch for PO {deliveryDispatchTarget?.po_number} ({deliveryDispatchTarget?.vendor}). You can enter AWB and verify quantities for each SKU.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* AWB and Actual Dispatch Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-800/50 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  AWB / Tracking Number <span className="text-zinc-400 font-normal">(Optional)</span>
+                </label>
+                <Input
+                  placeholder="e.g. BLUEDART-99102834"
+                  value={deliveryDispatchAwb}
+                  onChange={(e) => setDeliveryDispatchAwb(e.target.value)}
+                  className="h-9 text-xs font-mono"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  Actual Dispatch Date <span className="text-red-500">*</span>
+                </label>
+                <Input
+                  type="date"
+                  value={toInputDate(deliveryDispatchDate)}
+                  onChange={(e) => setDeliveryDispatchDate(fromInputDate(e.target.value))}
+                  className="h-9 text-xs cursor-pointer font-medium"
+                />
+              </div>
+            </div>
+
+            {/* SKUs in this delivery */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-zinc-800 dark:text-zinc-200">
+                  SKUs in this Delivery ({deliveryDispatchTarget?.items.length || 0})
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="button"
+                  onClick={() => {
+                    if (!deliveryDispatchTarget) return;
+                    const full: Record<number, number> = {};
+                    deliveryDispatchTarget.items.forEach((it) => {
+                      full[it.id] = Math.max(0, it.pending_qty);
+                    });
+                    setDeliveryDispatchItems(full);
+                  }}
+                  className="h-6 text-[10px] text-blue-700 border-blue-200 hover:bg-blue-50"
+                >
+                  Dispatch All Pending
+                </Button>
+              </div>
+
+              <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-zinc-100/70 dark:bg-zinc-800 text-zinc-500 text-[10px] uppercase">
+                    <tr>
+                      <th className="py-2 px-3">SKU</th>
+                      <th className="py-2 px-3 text-right">Planned Qty</th>
+                      <th className="py-2 px-3 text-right">Pending Qty</th>
+                      <th className="py-2 px-3 text-right w-36">Dispatch Qty</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {deliveryDispatchTarget?.items.map((it) => (
+                      <tr key={it.id}>
+                        <td className="py-2 px-3 font-mono font-bold text-zinc-800 dark:text-zinc-200">
+                          {it.sku}
+                        </td>
+                        <td className="py-2 px-3 text-right font-medium text-zinc-500">{it.planned_qty}</td>
+                        <td className="py-2 px-3 text-right font-bold text-red-600 dark:text-red-400">{it.pending_qty}</td>
+                        <td className="py-2 px-3 text-right">
+                          <Input
+                            type="number"
+                            min={0}
+                            max={it.pending_qty}
+                            value={deliveryDispatchItems[it.id] ?? ""}
+                            onChange={(e) =>
+                              setDeliveryDispatchItems({
+                                ...deliveryDispatchItems,
+                                [it.id]: parseFloat(e.target.value) || 0,
+                              })
+                            }
+                            className="h-7 text-xs font-bold text-right"
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setDeliveryDispatchModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveDeliveryDispatch}
+              disabled={deliveryDispatchSaving}
+              className="bg-blue-600 hover:bg-blue-700 text-white font-medium"
+            >
+              {deliveryDispatchSaving ? "Saving..." : "Confirm Delivery Dispatch"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* =========================================================================
+          MODAL 9: SPLIT DELIVERY BATCH (Multi-SKU Split)
+      ========================================================================= */}
+      <Dialog open={deliverySplitModalOpen} onOpenChange={setDeliverySplitModalOpen}>
+        <DialogContent className="max-w-2xl bg-white dark:bg-zinc-900 border-rose-200">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
+              <Split className="w-4 h-4 text-pink-600" />
+              Split Delivery: {deliverySplitTarget?.delivery_label}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Split quantities across SKUs in {deliverySplitTarget?.delivery_label} into a new delivery milestone for PO {deliverySplitTarget?.po_number}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* Header info */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-800/50 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  New Delivery Milestone Label <span className="text-red-500">*</span>
+                </label>
+                <Input
+                  value={deliverySplitNewLabel}
+                  onChange={(e) => setDeliverySplitNewLabel(e.target.value)}
+                  placeholder="e.g. 2040/Delivery 2"
+                  className="h-9 text-xs font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  New Delivery Date <span className="text-red-500">*</span>
+                </label>
+                <Input
+                  type="date"
+                  min={new Date().toISOString().split("T")[0]}
+                  value={toInputDate(deliverySplitNewDate)}
+                  onChange={(e) => setDeliverySplitNewDate(fromInputDate(e.target.value))}
+                  className="h-9 text-xs cursor-pointer font-medium"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">Reason for Split</label>
+                <Select value={deliverySplitReason} onValueChange={setDeliverySplitReason}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder="Select reason" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Vendor split / partial dispatch">Vendor split / partial dispatch</SelectItem>
+                    <SelectItem value="Production delay">Production delay</SelectItem>
+                    <SelectItem value="Raw material shortage">Raw material shortage</SelectItem>
+                    <SelectItem value="Logistics capacity constraint">Logistics capacity constraint</SelectItem>
+                    <SelectItem value="Warehouse staggered delivery request">Warehouse staggered delivery request</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                  Vendor Confirmation Contact <span className="text-red-500">*</span>
+                </label>
+                <Input
+                  placeholder="e.g. Rajesh Kumar (Owner), +91 98250 12345"
+                  value={deliverySplitConfirmedBy}
+                  onChange={(e) => setDeliverySplitConfirmedBy(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Split Allocations per SKU Table */}
+            <div className="space-y-2">
+              <span className="font-bold text-zinc-800 dark:text-zinc-200">
+                Allocate Quantities between Deliveries
+              </span>
+              <div className="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-zinc-100/70 dark:bg-zinc-800 text-zinc-500 text-[10px] uppercase">
+                    <tr>
+                      <th className="py-2.5 px-3">SKU</th>
+                      <th className="py-2.5 px-3 text-right">Total Planned</th>
+                      <th className="py-2.5 px-3 text-right">Keep in {deliverySplitTarget?.delivery_label}</th>
+                      <th className="py-2.5 px-3 text-right">Move to {deliverySplitNewLabel || "New Delivery"}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                    {deliverySplitTarget?.items.map((it) => {
+                      const curSplit = deliverySplitSplits[it.id] || { current_qty: it.planned_qty, new_qty: 0 };
+                      const sum = curSplit.current_qty + curSplit.new_qty;
+                      const isMatch = sum === it.planned_qty;
+
+                      return (
+                        <tr key={it.id} className={!isMatch ? "bg-red-50/50" : ""}>
+                          <td className="py-2.5 px-3 font-mono font-bold text-zinc-800 dark:text-zinc-200">
+                            {it.sku}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-bold">{it.planned_qty} pcs</td>
+                          <td className="py-2.5 px-3 text-right">
+                            <Input
+                              type="number"
+                              min={0}
+                              max={it.planned_qty}
+                              value={curSplit.current_qty}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
+                                setDeliverySplitSplits({
+                                  ...deliverySplitSplits,
+                                  [it.id]: {
+                                    current_qty: val,
+                                    new_qty: Math.max(0, it.planned_qty - val),
+                                  },
+                                });
+                              }}
+                              className="h-7 w-28 text-xs font-bold text-right ml-auto"
+                            />
+                          </td>
+                          <td className="py-2.5 px-3 text-right">
+                            <Input
+                              type="number"
+                              min={0}
+                              max={it.planned_qty}
+                              value={curSplit.new_qty}
+                              onChange={(e) => {
+                                const val = parseFloat(e.target.value) || 0;
+                                setDeliverySplitSplits({
+                                  ...deliverySplitSplits,
+                                  [it.id]: {
+                                    current_qty: Math.max(0, it.planned_qty - val),
+                                    new_qty: val,
+                                  },
+                                });
+                              }}
+                              className="h-7 w-28 text-xs font-bold text-right text-pink-700 ml-auto"
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setDeliverySplitModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveDeliverySplit}
+              disabled={deliverySplitSaving}
+              className="bg-pink-600 hover:bg-pink-700 text-white font-medium"
+            >
+              {deliverySplitSaving ? "Splitting..." : "Save Delivery Split"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* =========================================================================
+          MODAL 10: SET UP DELIVERY TIMELINE (For Unscheduled POs)
+      ========================================================================= */}
+      <Dialog open={setupModalOpen} onOpenChange={setSetupModalOpen}>
+        <DialogContent className="max-w-3xl bg-white dark:bg-zinc-900 border-rose-200 max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
+              <Calendar className="w-4 h-4 text-pink-600" />
+              Set Delivery Timeline: {setupTargetPo?.po_number} (MR #{setupTargetPo?.mrid})
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Configure delivery milestones (e.g. Delivery 1, Delivery 2) and allocate SKU quantities for {setupTargetPo?.vendor}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            {/* Quick Actions Header */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-zinc-50 dark:bg-zinc-800/60 rounded-lg border border-zinc-200 dark:border-zinc-800">
+              <div>
+                <span className="font-bold text-sm text-zinc-900 dark:text-zinc-100">{setupTargetPo?.vendor}</span>
+                <span className="text-zinc-400 block text-[11px]">
+                  Total PO Qty: <strong className="text-zinc-700 dark:text-zinc-300">{setupTargetPo?.total_qty} pcs</strong> across {setupTargetPo?.skus.length} SKUs
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  type="button"
+                  onClick={handleQuickFillDelivery1}
+                  className="h-7 text-xs border-zinc-300 text-zinc-700"
+                >
+                  Quick Fill 100% to Delivery 1
+                </Button>
+                <Button
+                  size="sm"
+                  type="button"
+                  onClick={handleAddDeliveryMilestone}
+                  className="h-7 text-xs bg-pink-600 hover:bg-pink-700 text-white gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  + Add Delivery Milestone
+                </Button>
+              </div>
+            </div>
+
+            {/* Delivery Milestones Builder */}
+            <div className="space-y-3">
+              {setupDeliveries.map((delivery, dIdx) => (
+                <div
+                  key={dIdx}
+                  className="border border-rose-200/80 dark:border-zinc-800 rounded-xl p-3.5 space-y-3 bg-white dark:bg-zinc-900 shadow-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-zinc-100 dark:border-zinc-800">
+                    <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                      <Badge className="bg-pink-600 text-white text-xs px-2.5 py-0.5">Part {dIdx + 1}</Badge>
+                      <Input
+                        value={delivery.delivery_label}
+                        onChange={(e) => {
+                          const updated = [...setupDeliveries];
+                          updated[dIdx].delivery_label = e.target.value;
+                          setSetupDeliveries(updated);
+                        }}
+                        className="h-8 text-xs font-bold w-48"
+                        placeholder="Delivery Label"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="font-semibold text-zinc-600 dark:text-zinc-300">Delivery Date:</label>
+                      <Input
+                        type="date"
+                        min={new Date().toISOString().split("T")[0]}
+                        value={toInputDate(delivery.delivery_date)}
+                        onChange={(e) => {
+                          const updated = [...setupDeliveries];
+                          updated[dIdx].delivery_date = fromInputDate(e.target.value);
+                          setSetupDeliveries(updated);
+                        }}
+                        className="h-8 text-xs cursor-pointer font-medium w-40"
+                      />
+                      {setupDeliveries.length > 1 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            const updated = setupDeliveries.filter((_, i) => i !== dIdx);
+                            setSetupDeliveries(updated);
+                          }}
+                          className="h-8 px-2 text-zinc-400 hover:text-red-600"
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* SKUs in this delivery */}
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-zinc-50 dark:bg-zinc-800/40 text-zinc-500 text-[10px] uppercase">
+                        <tr>
+                          <th className="py-2 px-3">SKU</th>
+                          <th className="py-2 px-3">Product Name</th>
+                          <th className="py-2 px-3 text-right">PO Total Qty</th>
+                          <th className="py-2 px-3 text-right w-36">Qty in {delivery.delivery_label}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+                        {delivery.items.map((it, itIdx) => {
+                          const poSku = setupTargetPo?.skus.find((s) => s.skuid === it.skuid);
+                          return (
+                            <tr key={it.skuid}>
+                              <td className="py-2 px-3 font-mono font-bold text-zinc-800 dark:text-zinc-200">
+                                {it.sku}
+                              </td>
+                              <td className="py-2 px-3 text-zinc-500 max-w-[200px] truncate">{it.name || "—"}</td>
+                              <td className="py-2 px-3 text-right font-medium text-zinc-500">
+                                {poSku?.qty ?? "—"} pcs
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                <Input
+                                  type="number"
+                                  min={0}
+                                  max={poSku?.qty}
+                                  value={it.quantity ?? ""}
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value) || 0;
+                                    const updated = [...setupDeliveries];
+                                    updated[dIdx].items[itIdx].quantity = val;
+                                    setSetupDeliveries(updated);
+                                  }}
+                                  className="h-7 text-xs font-bold text-right"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Allocation Verification Summary */}
+            <div className="p-3 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-800 space-y-1.5">
+              <span className="font-bold text-xs text-zinc-700 dark:text-zinc-300 block">
+                Total Allocation Check across {setupDeliveries.length} Deliveries:
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {setupTargetPo?.skus.map((s) => {
+                  const totalAlloc = setupDeliveries.reduce((sum, d) => {
+                    const match = d.items.find((it) => it.skuid === s.skuid);
+                    return sum + (match ? Number(match.quantity) || 0 : 0);
+                  }, 0);
+                  const isMatch = totalAlloc === s.qty;
+                  return (
+                    <Badge
+                      key={s.skuid}
+                      variant="outline"
+                      className={`text-xs px-2.5 py-1 ${
+                        isMatch
+                          ? "bg-emerald-50 text-emerald-800 border-emerald-300 font-bold"
+                          : totalAlloc > s.qty
+                          ? "bg-red-50 text-red-800 border-red-300 font-bold"
+                          : "bg-amber-50 text-amber-800 border-amber-300"
+                      }`}
+                    >
+                      {s.sku}: {totalAlloc} / {s.qty} pcs {isMatch ? "✓ Complete" : totalAlloc > s.qty ? "⚠ Exceeded" : `(${s.qty - totalAlloc} unallocated)`}
+                    </Badge>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setSetupModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveSetup}
+              disabled={setupSaving}
+              className="bg-pink-600 hover:bg-pink-700 text-white font-medium"
+            >
+              {setupSaving ? "Saving..." : "Save Delivery Timeline to MR"}
             </Button>
           </DialogFooter>
         </DialogContent>

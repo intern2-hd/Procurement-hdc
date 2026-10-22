@@ -7,6 +7,7 @@ export interface PoVendorDetails {
   mr_id: number; // Assuming mr_id is a number
   vendor_name: string;
   vendor_number: string;
+  owner_name?: string;
 }
 export class OpenPurchaseOrderService {
   public static getAllOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {

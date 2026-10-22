@@ -3710,19 +3710,23 @@ def mark_qc_batch_received(batch_id):
         entry = GateEntry.query.get(batch.gate_entry_id)
 
         if batch.is_received_by_owner:
-            # If Job Work FG, re-send the Vinculum email if requested or if already received
-            mat_type_str = str(entry.material_type or "").strip() if entry else ""
-            is_job_work_fg = mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
-            if is_job_work_fg:
-                sent = send_jobwork_vinculum_email(batch, entry)
-                status_text = "<b>sent successfully</b> to Drashty, Preksha Ma'am, and Utsav" if sent else '<b style="color:red;">attempted</b>'
-                return f"""
-                <div style="font-family: Arial, sans-serif; padding: 30px; text-align: center;">
-                    <h2 style="color: #28a745;">QC Batch {batch.batch_no} is Confirmed!</h2>
-                    <p>Vinculum Stock Inward Confirmation email has been {status_text}.</p>
+            formatted_date = (
+                batch.is_received_by_owner_at.strftime("%d-%b-%Y %I:%M %p")
+                if batch.is_received_by_owner_at
+                else "previously"
+            )
+            return f"""
+            <html>
+            <body style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 40px; display: flex; justify-content: center; align-items: center;">
+                <div style="background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); max-width: 600px; width: 100%; border: 1px solid #e2e8f0; text-align: center;">
+                    <div style="display: inline-block; width: 48px; height: 48px; background-color: #dcfce7; border-radius: 50%; line-height: 48px; font-size: 24px; color: #16a34a; margin-bottom: 15px;">✓</div>
+                    <h2 style="color: #0f172a; margin-top: 0;">QC Batch {batch.batch_no} Already Confirmed</h2>
+                    <p style="color: #334155; font-size: 14px;">This QC Batch receipt was already confirmed on <b>{formatted_date}</b>.</p>
+                    <p style="color: #64748b; font-size: 12px; margin-top: 10px;">Vinculum Stock Inward notification has already been dispatched.</p>
                 </div>
-                """, 200
-            return "<h1>This Batch has already been marked as received.</h1>", 200
+            </body>
+            </html>
+            """, 200
 
         batch.is_received_by_owner = True
         batch.is_received_by_owner_at = helpers.get_ist_now()
@@ -3734,16 +3738,20 @@ def mark_qc_batch_received(batch_id):
         is_job_work_fg = mat_type_str.startswith("3") or "Job Work FG" in mat_type_str
 
         if is_job_work_fg and batch.items:
+            # Check if notification was already sent for items in this batch to prevent duplicates
+            already_sent = any(b_item.is_vinculum_updated for b_item in batch.items)
+
             # 1. Update batch items vinculum flags
             for b_item in batch.items:
                 b_item.is_vinculum_updated = True
                 b_item.vinculum_updated_at = helpers.get_ist_now()
                 b_item.vinculum_qty_added = b_item.passed_qty
 
-            # 2. Send Vinculum Stock Inward email
-            email_sent = send_jobwork_vinculum_email(batch, entry)
-            if email_sent:
-                message += "<br/><br/><b>Vinculum Stock Inward notification sent to Preksha Ma'am and Warehouse team.</b>"
+            # 2. Send Vinculum Stock Inward email only once
+            if not already_sent:
+                email_sent = send_jobwork_vinculum_email(batch, entry)
+                if email_sent:
+                    message += "<br/><br/><b>Vinculum Stock Inward notification sent to Preksha Ma'am and Warehouse team.</b>"
 
         # 🆕 Check if the Gate Entry is waiting for this batch
         if entry and entry.status in ["qc_receipient_pending", "qc_pending"]:
