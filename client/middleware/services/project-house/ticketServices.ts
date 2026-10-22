@@ -569,4 +569,18 @@ export class TicketServices {
     });
   }
 
+  public static triggerPlanningMatrixWhatsApp(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/cron/planning-matrix-whatsapp`,
+      errors: {
+        400: `Bad request`,
+        401: `Unauthorized`,
+        403: `Forbidden`,
+        500: `Internal server error`,
+      },
+    });
+  }
+
 }
+
