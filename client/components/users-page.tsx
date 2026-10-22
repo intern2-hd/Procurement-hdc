@@ -235,10 +235,13 @@ export default function UsersPage() {
       setEditingUser(null);
     } catch (error) {
       console.error("Delete failed", error);
+      const apiMessage = (error as { body?: { message?: string } })?.body
+        ?.message;
       toast.error(
-        activeTab === "vendors"
-          ? "Failed to delete vendor"
-          : "Failed to delete user",
+        apiMessage ||
+          (activeTab === "vendors"
+            ? "Failed to delete vendor"
+            : "Failed to delete user"),
       );
     }
   };

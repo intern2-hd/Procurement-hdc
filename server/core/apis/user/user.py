@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 from flask import Blueprint, redirect, request
 from sqlalchemy import func, update
+from sqlalchemy.exc import IntegrityError
 
 from core.libs.entra_auth import (
     get_entra_user_profile,
@@ -231,6 +232,7 @@ def microsoft_callback():
             # deleted, create a fresh pending request while retaining that history.
             from core.models.user import AccessRequest
 
+            new_access_request = None
             try:
                 pending_request = AccessRequest.get_pending_by_entra_identity(
                     tenant_id, object_id
@@ -256,6 +258,7 @@ def microsoft_callback():
                     )
                     db.session.add(access_req)
                     db.session.commit()
+                    new_access_request = access_req
             except Exception as e:
                 app.logger.exception(f"Error creating access request: {e}")
                 db.session.rollback()
@@ -267,6 +270,59 @@ def microsoft_callback():
                 if pending_request:
                     return _entra_frontend_redirect(status="request_pending")
                 return _entra_frontend_redirect(status="access_request_failed")
+
+            # Notify active Super Admins only when this callback created a new
+            # pending request. Notification failures must not undo the request.
+            if new_access_request is not None:
+                try:
+                    admins = User.query.filter(
+                        User.is_super_admin.is_(True),
+                        User.status == "active",
+                    ).all()
+                    admin_emails = sorted(
+                        {
+                            admin.email.strip()
+                            for admin in admins
+                            if admin.email and admin.email.strip()
+                        },
+                        key=str.lower,
+                    )
+
+                    if admin_emails:
+                        from html import escape
+
+                        requester_name = escape(
+                            new_access_request.display_name or "Unknown user"
+                        )
+                        requester_email = escape(new_access_request.email)
+                        sent = send_email(
+                            subject="New Procure access request",
+                            recipients=admin_emails,
+                            html=(
+                                "<p>A user has requested access to Procure.</p>"
+                                f"<p><strong>Name:</strong> {requester_name}<br>"
+                                f"<strong>Email:</strong> {requester_email}</p>"
+                                "<p>Review the request in Procure under "
+                                "<strong>Users &gt; Access Requests</strong>.</p>"
+                            ),
+                        )
+                        if not sent:
+                            app.logger.error(
+                                "Failed to send new access request notification "
+                                "for %s",
+                                new_access_request.email,
+                            )
+                    else:
+                        app.logger.warning(
+                            "No active Super Admin email addresses found for "
+                            "new access request from %s",
+                            new_access_request.email,
+                        )
+                except Exception:
+                    app.logger.exception(
+                        "Could not notify Super Admins about access request from %s",
+                        new_access_request.email,
+                    )
             
             return _entra_frontend_redirect(status="request_pending")
 
@@ -394,8 +450,29 @@ def delete(user_id, user_role):
         return APIResponse.respond(
             {"message": f"The user({user.email})'s account was deleted"}, 200
         )
-    except Exception as e:
-        HDCoError.server_error(rollback_db=True, error=e)
+    except IntegrityError:
+        db.session.rollback()
+        app.logger.info(
+            "User deletion blocked by existing database references (user_id=%s)",
+            user_id,
+            exc_info=True,
+        )
+        return APIResponse.respond(
+            {
+                "message": (
+                    "This account is referenced by existing records and cannot "
+                    "be permanently deleted. Set the account status to blocked "
+                    "to prevent sign-in while preserving its history."
+                )
+            },
+            409,
+        )
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Error deleting user (user_id=%s)", user_id)
+        return APIResponse.respond(
+            {"message": "The account could not be deleted."}, 500
+        )
 
 
 @user_resources.route("/list", methods=["GET"], strict_slashes=False)
