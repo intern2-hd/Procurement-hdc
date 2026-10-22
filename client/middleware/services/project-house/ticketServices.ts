@@ -547,7 +547,14 @@ export class TicketServices {
   } // forces nextjs cache clear
 
   public static sendMatrixSnapshotWhatsApp(
-    payload: { image_base64: string; caption?: string; targets?: string[] },
+    payload: {
+      image_base64?: string;
+      caption?: string;
+      summary_image_base64?: string;
+      summary_caption?: string;
+      images?: Array<{ image_base64: string; caption?: string }>;
+      targets?: string[];
+    },
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",

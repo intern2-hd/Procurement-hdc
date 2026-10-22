@@ -61,7 +61,7 @@ public static deletePoInvoice(invoice_id: number): CancelablePromise<any> {
   });
 }
 
-public static apporvedPoInvoice(order_number: number): CancelablePromise<any> {
+public static apporvedPoInvoice(order_number?: number | string): CancelablePromise<any> {
   return __request(OpenAPI, {
     method: "GET",
     url: `/procurement/po_processing_invoice/approved/${order_number}`,
