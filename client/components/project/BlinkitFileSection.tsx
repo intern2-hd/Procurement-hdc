@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import BlinkitPrintLabelDialog from "@/components/ui/blinkitPrintLabelDialog";
+import BlinkitMrpMismatchDialog from "./BlinkitMrpMismatchDialog";
 import BlinkitCheckList from "./BlinkitCheckList";
 import { toast } from "sonner";
 
@@ -23,8 +24,12 @@ export default function BlinkitSection({
   const [uploadingExcel, setUploadingExcel] = useState(false);
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [generatingExcel, setGeneratingExcel] = useState(false);
+  const [isCheckingMrp, setIsCheckingMrp] = useState(false);
 
   const [showPrintDialog, setShowPrintDialog] = useState(false);
+  const [showMismatchDialog, setShowMismatchDialog] = useState(false);
+  const [mismatches, setMismatches] = useState<any[]>([]);
+  const [dbSyncedCount, setDbSyncedCount] = useState(0);
 
   // ---------------- LOAD MAIN FILE ----------------
   const loadGeneratedExcel = async (fileId: number) => {
@@ -106,27 +111,85 @@ export default function BlinkitSection({
   };
 
   // ---------------- GENERATE FINAL EXCEL ----------------
-  const handleGenerateExcel = async () => {
+  const performGenerateExcel = async () => {
     if (!fileData?.file_id) return;
-
     setGeneratingExcel(true);
     try {
-      const res = await BlinkitServices.generateBlinkitExcel(
-        fileData.file_id
-      );
-
+      const res = await BlinkitServices.generateBlinkitExcel(fileData.file_id);
       await loadBlinkitFile();
-
+      setShowMismatchDialog(false);
+      toast.success("Final Excel generated successfully!");
       if (res.excel_url) {
         window.open(res.excel_url, "_blank");
       }
     } catch (err: any) {
       console.error("Excel generation failed:", err);
+      if (err?.body?.mismatches?.length > 0) {
+        setMismatches(err.body.mismatches);
+        setDbSyncedCount(err.body.db_synced_count || 0);
+        setShowMismatchDialog(true);
+      }
       toast.error(
         err?.body?.message || err?.message || "Excel generation failed"
       );
     } finally {
       setGeneratingExcel(false);
+    }
+  };
+
+  const handleGenerateExcel = async () => {
+    if (!fileData?.file_id) return;
+
+    setIsCheckingMrp(true);
+    try {
+      // 1. Check MRP against Vinculum ERP & sync local product table
+      const checkRes = await BlinkitServices.checkMrp(fileData.file_id);
+      setDbSyncedCount(checkRes.db_synced_count || 0);
+
+      if (checkRes.has_mismatch && checkRes.mismatches?.length > 0) {
+        setMismatches(checkRes.mismatches);
+        setShowMismatchDialog(true);
+        toast.warning(
+          `Found ${checkRes.mismatches.length} MRP mismatches with Vinculum ERP.`
+        );
+        return;
+      }
+
+      // 2. If all MRPs match, proceed to generate Excel
+      await performGenerateExcel();
+    } catch (err: any) {
+      console.error("MRP verification failed:", err);
+      toast.error(
+        err?.body?.message || err?.message || "Failed to verify MRP with Vinculum ERP"
+      );
+    } finally {
+      setIsCheckingMrp(false);
+    }
+  };
+
+  const handleRecheckAndGenerate = async () => {
+    if (!fileData?.file_id) return;
+    setIsCheckingMrp(true);
+    try {
+      const checkRes = await BlinkitServices.checkMrp(fileData.file_id);
+      setDbSyncedCount(checkRes.db_synced_count || 0);
+
+      if (checkRes.has_mismatch && checkRes.mismatches?.length > 0) {
+        setMismatches(checkRes.mismatches);
+        toast.error(
+          `Still found ${checkRes.mismatches.length} MRP mismatches in Vinculum ERP.`
+        );
+      } else {
+        toast.success("All MRPs now match Vinculum ERP! Generating Excel...");
+        setShowMismatchDialog(false);
+        await performGenerateExcel();
+      }
+    } catch (err: any) {
+      toast.error(
+        err?.body?.message || err?.message || "Error during MRP re-check"
+      );
+    } finally {
+      setIsCheckingMrp(false);
     }
   };
 
@@ -299,10 +362,14 @@ export default function BlinkitSection({
 
       <button
         onClick={handleGenerateExcel}
-        disabled={generatingExcel}
-        className="px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700"
+        disabled={generatingExcel || isCheckingMrp}
+        className="px-4 py-2 bg-green-600 text-white rounded-lg shadow hover:bg-green-700 disabled:opacity-50"
       >
-        {generatingExcel ? "Generating Excel..." : "Generate Final Excel"}
+        {isCheckingMrp
+          ? "Verifying MRP in Vinculum..."
+          : generatingExcel
+          ? "Generating Excel..."
+          : "Generate Final Excel"}
       </button>
     </>
   )}
@@ -319,6 +386,15 @@ export default function BlinkitSection({
             items={fileData?.items || []}
             ticketId={ticketId}
             allSkus={allSkus}
+          />
+
+          <BlinkitMrpMismatchDialog
+            open={showMismatchDialog}
+            onClose={() => setShowMismatchDialog(false)}
+            mismatches={mismatches}
+            onRecheckAndGenerate={handleRecheckAndGenerate}
+            isChecking={isCheckingMrp || generatingExcel}
+            dbSyncedCount={dbSyncedCount}
           />
 
          {hasRoNumber && generatedExcel?.generated_excel_url && (
