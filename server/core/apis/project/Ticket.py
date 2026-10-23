@@ -4868,14 +4868,14 @@ def send_matrix_snapshot_whatsapp(user_id, user_role):
 
             with Image.open(io.BytesIO(raw_bytes)) as img:
                 rgb_img = img.convert("RGB")
-                rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+                rgb_img.save(jpeg_path, "JPEG", quality=95, optimize=True, subsampling=0)
 
             public_url = f"{base_url}/upload/{jpeg_filename}"
             all_urls.append(public_url)
             helpers.delete_file_later(jpeg_path, delay=300)
 
             if idx > 0:
-                time.sleep(1.0)
+                time.sleep(1.5)
 
             openwa_sent = send_image_to_whatsapp(
                 image_url=public_url,

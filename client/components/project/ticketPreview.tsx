@@ -3392,17 +3392,18 @@ export default function TicketPreview({
               }
             };
 
-            const captureFullMatrixDataUrl = async (): Promise<string> => {
+            // ── Captures full detailed matrix with optional row chunking to prevent tall blurry images ──
+            const captureFullMatrixDataUrl = async (rowSlice?: [number, number]): Promise<string> => {
               const container = matrixContainerRef.current;
               if (!container) throw new Error("Matrix container is not available");
 
-              const scrollContainer = container.querySelector(".overflow-auto") as HTMLElement | null;
+              const scrollContainer = (container.querySelector("[data-matrix-scroll]") ||
+                container.querySelector(".overflow-auto")) as HTMLElement | null;
               const tableElement = (container.querySelector("[data-matrix-table]") ||
-                container.querySelector("table")) as HTMLTableElement | null;
-              const modalFooter = (container.querySelector("[data-matrix-footer]") ||
-                container.querySelector(".border-t.border-slate-200, .border-t.border-slate-800")) as HTMLElement | null;
+                container.querySelector("table")) as HTMLElement | null;
 
-              // Save original inline styles
+              const modalFooter = container.querySelector("[data-matrix-footer]") as HTMLElement | null;
+
               const prevContainerWidth = container.style.width;
               const prevContainerHeight = container.style.height;
               const prevContainerMaxHeight = container.style.maxHeight;
@@ -3418,9 +3419,22 @@ export default function TicketPreview({
                   ? modalFooter.style.display
                   : "";
 
-              // Save sticky elements so they sit in natural flow during full-unrolled capture
+              // Save sticky elements so they sit in natural flow during capture
               const stickyElements = Array.from(container.querySelectorAll<HTMLElement>(".sticky"));
               const prevStickyPositions = stickyElements.map((el) => el.style.position);
+
+              // Row filtering if rowSlice is specified (Part 1 vs Part 2)
+              const tbody = tableElement?.querySelector("tbody");
+              const allRows = tbody ? Array.from(tbody.querySelectorAll("tr")) : [];
+              const skuRows = allRows.slice(0, Math.max(0, allRows.length - 1)); // exclude bottom TOTAL DEMAND row
+              const prevRowDisplays = skuRows.map((r) => r.style.display);
+
+              if (rowSlice && skuRows.length > 0) {
+                const [startIdx, endIdx] = rowSlice;
+                skuRows.forEach((r, idx) => {
+                  r.style.display = idx >= startIdx && idx < endIdx ? "" : "none";
+                });
+              }
 
               try {
                 // Calculate full unrolled width to capture all date columns & Consolidated Total
@@ -3431,7 +3445,7 @@ export default function TicketPreview({
                   1380,
                 );
 
-                // Fully expand container and scroll area so all SKUs AND bottom TOTAL DEMAND row render in one continuous card
+                // Fully expand container and scroll area
                 container.style.width = `${contentWidth}px`;
                 container.style.height = "auto";
                 container.style.maxHeight = "none";
@@ -3468,6 +3482,11 @@ export default function TicketPreview({
                   onImageErrorHandler: () => "",
                 });
               } finally {
+                // Restore sku row displays
+                skuRows.forEach((r, idx) => {
+                  r.style.display = prevRowDisplays[idx] || "";
+                });
+
                 // Restore sticky element positioning
                 stickyElements.forEach((el, idx) => {
                   el.style.position = prevStickyPositions[idx];
@@ -3720,7 +3739,6 @@ export default function TicketPreview({
                 toast.info("📸 Capturing client-side snapshots for WhatsApp...");
                 try {
                   const summaryDataUrl = await captureSummaryMatrixDataUrl();
-                  const fullDataUrl = await captureFullMatrixDataUrl();
 
                   const todayFormatted = new Date().toLocaleDateString("en-GB", {
                     day: "2-digit",
@@ -3736,22 +3754,49 @@ export default function TicketPreview({
                     `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
                     `_Executive Summary from HDC Procurement System_`;
 
-                  const fullCaption =
-                    `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
-                    `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
-                    `_Generated from HDC Procurement System_`;
+                  const imagesToSend: Array<{ image_base64: string; caption: string }> = [
+                    {
+                      image_base64: summaryDataUrl,
+                      caption: summaryCaption,
+                    },
+                  ];
+
+                  if (filteredSkuIds.length <= 22) {
+                    const fullDataUrl = await captureFullMatrixDataUrl();
+                    const fullCaption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
+                      `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: fullDataUrl,
+                      caption: fullCaption,
+                    });
+                  } else {
+                    // Part 1 (Top 22 SKUs)
+                    const part1DataUrl = await captureFullMatrixDataUrl([0, 22]);
+                    const p1Caption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 1 of 2: SKUs 1–22)* (${todayFormatted})\n\n` +
+                      `Showing Top Priority SKUs 1 to 22 of ${allSkuIds.length} total SKUs.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: part1DataUrl,
+                      caption: p1Caption,
+                    });
+
+                    // Part 2 (Remaining SKUs 23 to end)
+                    const part2DataUrl = await captureFullMatrixDataUrl([22, filteredSkuIds.length]);
+                    const p2Caption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 2 of 2: SKUs 23–${allSkuIds.length})* (${todayFormatted})\n\n` +
+                      `Showing Remaining SKUs 23 to ${allSkuIds.length}.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: part2DataUrl,
+                      caption: p2Caption,
+                    });
+                  }
 
                   const res = await TicketServices.sendMatrixSnapshotWhatsApp({
-                    images: [
-                      {
-                        image_base64: summaryDataUrl,
-                        caption: summaryCaption,
-                      },
-                      {
-                        image_base64: fullDataUrl,
-                        caption: fullCaption,
-                      },
-                    ],
+                    images: imagesToSend,
                     targets: ["120363428680333033@g.us"],
                   });
 
