@@ -1260,8 +1260,14 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const userId = useStore((state) => state.user?.id);
   const [isTransferring, setIsTransferring] = useState(false);
   const canTransferToCommercial =
-    product?.main_product_type_id === 7 &&
-    (role === 7 || userId === 14 || userId === 16 || userId === 466);
+    (product?.main_product_type_id === 7 ||
+      product?.main_product_type_id === 3) &&
+    (role === 1 ||
+      role === 2 ||
+      role === 7 ||
+      userId === 14 ||
+      userId === 16 ||
+      userId === 466);
 
   const handleTransferToCommercial = async () => {
     try {

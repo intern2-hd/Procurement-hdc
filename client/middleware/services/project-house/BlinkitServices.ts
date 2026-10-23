@@ -60,6 +60,33 @@ public static uploadBlinkitFile(
         });
     }
 
+    public static checkMrp(
+        file_id: string | number
+    ): CancelablePromise<{
+        has_mismatch: boolean;
+        total_items: number;
+        mismatches: Array<{
+            item_code: string;
+            sku: string;
+            product_name: string;
+            ro_mrp: number;
+            vinculum_mrp: number | null;
+            diff: number | null;
+            reason: string;
+        }>;
+        db_synced_count: number;
+        message: string;
+    }> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/blinkit/check-mrp/${file_id}`,
+            errors: {
+                500: "Internal Server Error",
+                404: "File ID not found",
+            },
+        });
+    }
+
     public static generateBlinkitExcel(
     file_id: string
 ): CancelablePromise<{
