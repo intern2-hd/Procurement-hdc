@@ -616,10 +616,11 @@ public static getRepairTicketSkus(ticketId: number): CancelablePromise<Array<any
  * Get all dispatches with issued raw materials (issued_qty > 0).
  * Used for the Tally Issue Voucher Dashboard.
  */
-public static getTallyIssueDashboard(): CancelablePromise<Array<any>> {
+public static getTallyIssueDashboard(location?: string): CancelablePromise<Array<any>> {
     return __request(OpenAPI, {
         method: "GET",
         url: "/worker/manufacturing-plan/tally-issue-dashboard",
+        query: location ? { location } : undefined,
         errors: {
             500: "Internal Server Error",
         },
@@ -630,10 +631,11 @@ public static getTallyIssueDashboard(): CancelablePromise<Array<any>> {
  * Get dispatches with issued_completed status and returned_qty > 0.
  * Used for the Tally Return Voucher Dashboard.
  */
-public static getTallyReturnDashboard(): CancelablePromise<Array<any>> {
+public static getTallyReturnDashboard(location?: string): CancelablePromise<Array<any>> {
     return __request(OpenAPI, {
         method: "GET",
         url: "/worker/manufacturing-plan/tally-return-dashboard",
+        query: location ? { location } : undefined,
         errors: {
             500: "Internal Server Error",
         },

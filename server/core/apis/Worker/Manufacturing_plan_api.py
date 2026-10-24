@@ -4628,20 +4628,32 @@ def tally_issue_dashboard(user_id, user_role):
         from core.models.user.user import User
 
         req_user = User.query.get(user_id)
-        user_location = getattr(req_user, "location", "Ahmedabad")
-        
-        if user_location == "Ahmedabad":
-            loc_filter = or_(ManufacturingPlan.location == "Ahmedabad", ManufacturingPlan.location.is_(None))
+        req_loc = request.args.get("location")
+        if req_loc and req_loc.strip():
+            user_location = req_loc.strip()
         else:
-            loc_filter = ManufacturingPlan.location == user_location
+            user_location = getattr(req_user, "location", "Ahmedabad") or "Ahmedabad"
 
-        dispatches = (
+        if user_location.lower() == "all":
+            loc_filter = None
+        elif user_location.lower() == "ahmedabad":
+            loc_filter = or_(
+                ManufacturingPlan.location == "Ahmedabad",
+                ManufacturingPlan.location.ilike("%ahmedabad%"),
+                ManufacturingPlan.location.is_(None),
+            )
+        else:
+            loc_filter = or_(
+                ManufacturingPlan.location == user_location,
+                ManufacturingPlan.location.ilike(f"%{user_location}%"),
+            )
+
+        query = (
             db.session.query(ProductionDispatch)
             .join(ManufacturingPlan, ManufacturingPlan.id == ProductionDispatch.plan_id)
             .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
             .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
             .filter(
-                loc_filter,
                 ~ManufacturingPlan.status.ilike('closed'),
                 ~ManufacturingPlan.ticket_links.any(ManufacturingTicketLink.is_vinculum_updated == True),
                 or_(
@@ -4649,7 +4661,12 @@ def tally_issue_dashboard(user_id, user_role):
                     MaterialIssueLine.extra_issued_qty > 0,
                 )
             )
-            .options(
+        )
+        if loc_filter is not None:
+            query = query.filter(loc_filter)
+
+        dispatches = (
+            query.options(
                 joinedload(ProductionDispatch.manifest_items)
                 .joinedload(DispatchManifest.material_lines)
                 .joinedload(MaterialIssueLine.component)
@@ -4713,20 +4730,32 @@ def tally_return_dashboard(user_id, user_role):
         from core.models.user.user import User
 
         req_user = User.query.get(user_id)
-        user_location = getattr(req_user, "location", "Ahmedabad")
-        
-        if user_location == "Ahmedabad":
-            loc_filter = or_(ManufacturingPlan.location == "Ahmedabad", ManufacturingPlan.location.is_(None))
+        req_loc = request.args.get("location")
+        if req_loc and req_loc.strip():
+            user_location = req_loc.strip()
         else:
-            loc_filter = ManufacturingPlan.location == user_location
+            user_location = getattr(req_user, "location", "Ahmedabad") or "Ahmedabad"
 
-        dispatches = (
+        if user_location.lower() == "all":
+            loc_filter = None
+        elif user_location.lower() == "ahmedabad":
+            loc_filter = or_(
+                ManufacturingPlan.location == "Ahmedabad",
+                ManufacturingPlan.location.ilike("%ahmedabad%"),
+                ManufacturingPlan.location.is_(None),
+            )
+        else:
+            loc_filter = or_(
+                ManufacturingPlan.location == user_location,
+                ManufacturingPlan.location.ilike(f"%{user_location}%"),
+            )
+
+        query = (
             db.session.query(ProductionDispatch)
             .join(ManufacturingPlan, ManufacturingPlan.id == ProductionDispatch.plan_id)
             .join(DispatchManifest, DispatchManifest.dispatch_id == ProductionDispatch.id)
             .join(MaterialIssueLine, MaterialIssueLine.manifest_id == DispatchManifest.id)
             .filter(
-                loc_filter,
                 ~ManufacturingPlan.status.ilike('closed'),
                 DispatchManifest.status == "issued_completed",
                 or_(
@@ -4734,7 +4763,12 @@ def tally_return_dashboard(user_id, user_role):
                     MaterialIssueLine.extra_returned_qty > 0,
                 )
             )
-            .options(
+        )
+        if loc_filter is not None:
+            query = query.filter(loc_filter)
+
+        dispatches = (
+            query.options(
                 joinedload(ProductionDispatch.manifest_items)
                 .joinedload(DispatchManifest.material_lines)
                 .joinedload(MaterialIssueLine.component)

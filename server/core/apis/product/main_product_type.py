@@ -189,6 +189,24 @@ def get_next_sku(user_id, user_role):
                 f"{prefix}{cat_code}{kid_code}{size_code}{hyphen}{next_seq:04d}"
             )
 
+        # Self-healing: if suggested_sku already exists in Product table, advance until unique
+        from core.models.product.product import Product
+
+        while Product.query.filter_by(sku=suggested_sku).first():
+            next_seq += 1
+            if category.type == TypeEnum.packaging:
+                suggested_sku = f"P{cat_code}{next_seq:04d}"
+            else:
+                suggested_sku = (
+                    f"{prefix}{cat_code}{kid_code}{size_code}{hyphen}{next_seq:04d}"
+                )
+
+        # Sync back to CategorySequence if it was behind
+        seq_record = CategorySequence.get_sequence(category_id, seq_main_type_id)
+        if seq_record.last_sequence < next_seq - 1:
+            seq_record.last_sequence = next_seq - 1
+            db.session.commit()
+
         return APIResponse.respond(
             {
                 "suggested_sku": suggested_sku,

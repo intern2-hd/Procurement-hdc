@@ -28,6 +28,7 @@ from core.libs.barcode import (
     draw_myntaSjit_label,
     draw_ean_code_label,
     draw_simple_label,
+    draw_sample_label,
 )
 
 product_barcode_resources = Blueprint(
@@ -152,6 +153,10 @@ def print_barcode(user, role):
             "sizes",
             data.get("size", [])
         )
+        make = data.get(
+            "make",
+            []
+        )
         # =========================================================
         # CREATE PDF
         # =========================================================
@@ -235,6 +240,10 @@ def print_barcode(user, role):
                 # You can change this number (e.g. to 40) if your physical label is taller.
                 width_mm = 80
                 height_mm = 40
+
+            if btype in ["sample", "sample_barcode", "sample_label"]:
+                width_mm = 80
+                height_mm = 50
 
 
             # =====================================================
@@ -338,6 +347,19 @@ def print_barcode(user, role):
 
                     x_offset=margin_x,
                     y_offset=margin_y,
+                )
+
+            elif btype in ["sample", "sample_barcode", "sample_label"]:
+
+                draw_sample_label(
+                    c,
+                    width,
+                    height,
+                    sku=sku[i],
+                    product_name=productName[i] if i < len(productName) else "",
+                    category=category[i] if i < len(category) else "General",
+                    copies=quantity[i],
+                    make=make[i] if make and i < len(make) else "HandCrafted",
                 )
 
             # =====================================================
