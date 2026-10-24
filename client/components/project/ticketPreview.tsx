@@ -32,6 +32,11 @@ import {
   Camera,
   Send,
   Loader2,
+  Printer,
+  Barcode,
+  Tag,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import { toJpeg } from "html-to-image";
 import { formatDistanceToNow } from "date-fns";
@@ -144,6 +149,55 @@ const formatDate = (dateString: string | null | undefined): string => {
 type SortField = "project_id" | "deadline_date" | "none";
 type SortOrder = "asc" | "desc";
 
+const SkuThumbnail = ({
+  src,
+  alt,
+}: {
+  src?: string | null;
+  alt: string;
+}) => {
+  const [error, setError] = useState(false);
+
+  if (!src || error) {
+    return (
+      <div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400 flex-shrink-0">
+        <Package className="w-5 h-5 text-gray-400" />
+      </div>
+    );
+  }
+
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <img
+            src={src}
+            alt={alt}
+            onError={() => setError(true)}
+            className="w-10 h-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 flex-shrink-0 cursor-zoom-in bg-white dark:bg-gray-800"
+          />
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          className="p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-750 rounded-xl shadow-2xl z-50"
+        >
+          <div className="flex flex-col items-center gap-1.5 max-w-[280px]">
+            <img
+              src={src}
+              alt={alt}
+              onError={() => setError(true)}
+              className="w-56 h-56 rounded-lg object-contain bg-white dark:bg-gray-950"
+            />
+            <span className="text-xs font-semibold text-gray-700 dark:text-gray-300 text-center truncate w-full">
+              {alt}
+            </span>
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+};
+
 export default function TicketPreview({
   tickets,
   allUsers,
@@ -182,6 +236,8 @@ export default function TicketPreview({
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
   const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
+  const [skuSearchTerm, setSkuSearchTerm] = useState("");
+  const [isPrintingLabels, setIsPrintingLabels] = useState<"ean" | "general" | "sample" | null>(null);
 
   // ✅ Assembling (WH-Packaging) component deduction sheet flow
   const [assemblingDownloading, setAssemblingDownloading] = useState(false);
@@ -229,6 +285,7 @@ export default function TicketPreview({
   useEffect(() => {
     if (skuViewDialogOpen) {
       setSelectedSkuIds(viewSkus.map((s) => s.sku_id));
+      setSkuSearchTerm("");
     }
   }, [skuViewDialogOpen, viewSkus]);
 
@@ -1527,8 +1584,7 @@ export default function TicketPreview({
     window.open(url, "_blank");
   };
 
-  const handlePrintLabels = async (type: "ean_code_label" | "general") => {
-    if (!printTicket) return;
+  const handlePrintLabels = async (type: "ean_code_label" | "general" | "sample_barcode") => {
     const itemsToPrint = viewSkus.filter((item) =>
       selectedSkuIds.includes(item.sku_id),
     );
@@ -1538,7 +1594,19 @@ export default function TicketPreview({
       return;
     }
 
-    const labelName = type === "ean_code_label" ? "EAN" : "General";
+    const labelName =
+      type === "ean_code_label"
+        ? "EAN"
+        : type === "sample_barcode"
+          ? "Sample"
+          : "General";
+    setIsPrintingLabels(
+      type === "ean_code_label"
+        ? "ean"
+        : type === "sample_barcode"
+          ? "sample"
+          : "general",
+    );
     toast.info(`Generating ${labelName} labels...`);
 
     try {
@@ -1550,17 +1618,17 @@ export default function TicketPreview({
 
         price: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          if (!product) {
-            throw new Error(`Product not found for SKU ID ${item.sku_id}`);
-          }
-          return product.mrp !== undefined && product.mrp !== null
+          return product?.mrp !== undefined && product?.mrp !== null
             ? Number(product.mrp)
             : 0;
         }),
 
         productName: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          let name = product?.name || product?.sku || "N/A";
+          if (type === "sample_barcode") {
+            return product?.name || product?.sku || `SKU-${item.sku_id}`;
+          }
+          let name = product?.name || product?.sku || `SKU-${item.sku_id}`;
           if (
             !name.toLowerCase().includes("hdc") &&
             !name.toLowerCase().includes("hair drama")
@@ -1578,21 +1646,25 @@ export default function TicketPreview({
         category: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
           const cat = allCategories?.find((c) => c.id === product?.category);
-          return cat?.code || "General";
+          return cat?.description || cat?.code || "General";
         }),
 
+        make: itemsToPrint.map(() => "HandCrafted"),
         barcodetype: itemsToPrint.map(() => type as string),
-        quantity: itemsToPrint.map((item) => item.qty || 1),
+        quantity: itemsToPrint.map((item) => (item.qty && item.qty > 0 ? item.qty : 1)),
       };
 
       const response = await PrintLabelService.generateLabel(payload);
       PrintLabelService.openPdf(response);
     } catch (err: any) {
       toast.error(err.message || "Failed to generate labels.");
+    } finally {
+      setIsPrintingLabels(null);
     }
   };
 
   const handlePrintEanLabels = () => handlePrintLabels("ean_code_label");
+  const handlePrintSampleLabels = () => handlePrintLabels("sample_barcode");
   const handlePrintGeneralLabels = () => handlePrintLabels("general");
 
   const canPrint = Boolean(
@@ -2539,252 +2611,413 @@ export default function TicketPreview({
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl sm:max-w-[850px] w-full p-6">
-            {/* 🧾 Header */}
-            <DialogTitle className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center justify-between pr-8">
-              <span>
-                Ticket #{viewTicketId} SKUs
-                <span className="ml-2 text-sm text-gray-500 font-normal">
-                  ({viewSkus.length})
-                </span>
-              </span>
-              {viewSkus.length > 0 && !isAssemblingViewTicket && (
-                <button
-                  onClick={() => {
-                    const allSelected = selectedSkuIds.length === viewSkus.length;
-                    setSelectedSkuIds(
-                      allSelected ? [] : viewSkus.map((s) => s.sku_id),
-                    );
-                  }}
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
-                >
-                  {selectedSkuIds.length === viewSkus.length
-                    ? "Deselect All"
-                    : "Select All"}
-                </button>
-              )}
-            </DialogTitle>
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl sm:max-w-[780px] w-full p-0 overflow-hidden">
+            {(() => {
+              const activeViewTicket =
+                printTicket ||
+                statusTickets.find((t) => t.project_id === viewTicketId) ||
+                tickets.find((t) => t.project_id === viewTicketId);
 
-            {/* 📦 SKU LIST */}
-            <div className="max-h-80 overflow-y-auto mt-4 space-y-2 pr-2">
-              {viewSkus.map((s, i) => {
-                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-                const imageUrl = productDetails?.image_url;
-
+              const filteredViewSkus = viewSkus.filter((s) => {
+                if (!skuSearchTerm.trim()) return true;
+                const term = skuSearchTerm.toLowerCase().trim();
+                const product = allSkus.find((sku) => sku.id === s.sku_id);
+                const skuCode = (product?.sku || "").toLowerCase();
+                const productName = (product?.name || "").toLowerCase();
                 return (
-                  <div
-                    key={i}
-                    className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-4 py-2.5 rounded-lg text-sm border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
-                      selectedSkuIds.includes(s.sku_id)
-                        ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
-                        : "opacity-60"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      {!isAssemblingViewTicket && (
-                        <input
-                          type="checkbox"
-                          checked={selectedSkuIds.includes(s.sku_id)}
-                          onChange={(e) => {
-                            const isChecked = e.target.checked;
-                            setSelectedSkuIds((prev) =>
-                              isChecked
-                                ? [...prev, s.sku_id]
-                                : prev.filter((id) => id !== s.sku_id),
-                            );
-                          }}
-                          className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                      )}
+                  skuCode.includes(term) ||
+                  productName.includes(term) ||
+                  String(s.sku_id).includes(term)
+                );
+              });
 
-                      {imageUrl ? (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <img
-                                src={imageUrl}
-                                alt={skuLookup(s.sku_id)}
-                                className="w-8 h-8 rounded object-cover border cursor-zoom-in"
-                              />
-                            </TooltipTrigger>
-                            <TooltipContent className="p-2 rounded-lg shadow-lg">
-                              <img src={imageUrl} className="w-60 rounded" />
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ) : (
-                        <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
-                          📦
+              const isAllSelected =
+                viewSkus.length > 0 && selectedSkuIds.length === viewSkus.length;
+
+              return (
+                <>
+                  {/* 🧾 Header */}
+                  <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-800">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 flex items-center justify-center flex-shrink-0">
+                          <Package className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                        </div>
+                        <div>
+                          <DialogTitle className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2 flex-wrap">
+                            <span>Ticket #{viewTicketId} SKUs</span>
+                            <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+                              {viewSkus.length} {viewSkus.length === 1 ? "Item" : "Items"}
+                            </span>
+                            {activeViewTicket?.ticket_type && (
+                              <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                {activeViewTicket.ticket_type}
+                              </span>
+                            )}
+                            {activeViewTicket?.assigned_department && (
+                              <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                                {activeViewTicket.assigned_department}
+                              </span>
+                            )}
+                          </DialogTitle>
+                          <DialogDescription className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            Select SKUs below to print EAN or General labels, or link to a manufacturing plan.
+                          </DialogDescription>
+                        </div>
+                      </div>
+
+                      {/* Quick Select/Deselect All Toggle */}
+                      {viewSkus.length > 0 && !isAssemblingViewTicket && (
+                        <div className="flex items-center gap-2 flex-shrink-0 pr-6 sm:pr-0">
+                          <span className="text-xs font-medium text-gray-500 dark:text-gray-400 hidden sm:inline">
+                            {selectedSkuIds.length} of {viewSkus.length} selected
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedSkuIds(
+                                isAllSelected ? [] : viewSkus.map((s) => s.sku_id),
+                              );
+                            }}
+                            className="h-8 text-xs font-semibold px-2.5 border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800"
+                          >
+                            {isAllSelected ? (
+                              <>
+                                <CheckSquare className="w-3.5 h-3.5 mr-1 text-blue-600" />
+                                Deselect All
+                              </>
+                            ) : (
+                              <>
+                                <Square className="w-3.5 h-3.5 mr-1 text-gray-400" />
+                                Select All
+                              </>
+                            )}
+                          </Button>
                         </div>
                       )}
-
-                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                        {skuLookup(s.sku_id)}
-                      </span>
                     </div>
 
-                    <span className="text-gray-900 dark:text-white font-semibold">
-                      Qty: {s.qty}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 🔁 PLAN ACTION SECTION (not used for Assembling — will get a
-        "Download Component Deduction Sheet" action instead) */}
-            {!isAssemblingViewTicket && (
-              <div className="mt-4 border-t pt-4 space-y-4">
-                {/* Toggle */}
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setMode("existing")}
-                    className={`flex-1 py-1.5 text-sm rounded-md ${
-                      mode === "existing"
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-                    }`}
-                  >
-                    Existing Plan
-                  </button>
-
-                  <button
-                    onClick={() => setMode("new")}
-                    className={`flex-1 py-1.5 text-sm rounded-md ${
-                      mode === "new"
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-                    }`}
-                  >
-                    New Plan
-                  </button>
-                </div>
-
-                {/* Existing Plan */}
-                {mode === "existing" && (
-                  <div className="space-y-2">
-                    <label className="text-xs text-gray-500">Select Plan</label>
-                    <select
-                      value={selectedPlanId || ""}
-                      onChange={(e) => setSelectedPlanId(e.target.value)}
-                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-                    >
-                      <option value="">-- Select Plan --</option>
-                      {plans.map((plan) => (
-                        <option key={plan.id} value={plan.id}>
-                          {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
-                        </option>
-                      ))}
-                    </select>
-
-                    {selectedPlanId && (
-                      <p className="text-xs text-green-500">
-                        Will be added to selected plan
-                      </p>
+                    {/* Search bar inside dialog */}
+                    {viewSkus.length > 3 && (
+                      <div className="relative mt-3.5">
+                        <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={skuSearchTerm}
+                          onChange={(e) => setSkuSearchTerm(e.target.value)}
+                          placeholder="Search by SKU code or product name..."
+                          className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-gray-900 transition-all"
+                        />
+                        {skuSearchTerm && (
+                          <button
+                            onClick={() => setSkuSearchTerm("")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
 
-                {/* New Plan */}
-                {mode === "new" && (
-                  <div className="space-y-2">
-                    <label className="text-xs text-gray-500">Plan Name</label>
-                    <input
-                      type="text"
-                      value={newPlanName}
-                      onChange={(e) => setNewPlanName(e.target.value)}
-                      placeholder="Enter plan name"
-                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-                    />
+                  {/* 📦 SKU LIST */}
+                  <div className="p-6 py-3 max-h-[340px] overflow-y-auto space-y-2">
+                    {filteredViewSkus.length === 0 ? (
+                      <div className="py-10 text-center text-gray-400 dark:text-gray-500">
+                        <Package className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                        <p className="text-xs font-medium">No matching SKUs found</p>
+                      </div>
+                    ) : (
+                      filteredViewSkus.map((s, i) => {
+                        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+                        const imageUrl = productDetails?.image_url;
+                        const isSelected = selectedSkuIds.includes(s.sku_id);
+
+                        return (
+                          <div
+                            key={i}
+                            onClick={() => {
+                              if (!isAssemblingViewTicket) {
+                                setSelectedSkuIds((prev) =>
+                                  prev.includes(s.sku_id)
+                                    ? prev.filter((id) => id !== s.sku_id)
+                                    : [...prev, s.sku_id],
+                                );
+                              }
+                            }}
+                            className={`flex justify-between items-center p-2.5 rounded-xl text-sm border transition-all duration-150 cursor-pointer ${
+                              isSelected
+                                ? "ring-1 ring-blue-500/60 bg-blue-50/50 dark:bg-blue-950/25 border-blue-300 dark:border-blue-800 shadow-xs"
+                                : "bg-white dark:bg-gray-800/80 border-gray-200 dark:border-gray-700/80 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-50/50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {!isAssemblingViewTicket && (
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    const isChecked = e.target.checked;
+                                    setSelectedSkuIds((prev) =>
+                                      isChecked
+                                        ? [...prev, s.sku_id]
+                                        : prev.filter((id) => id !== s.sku_id),
+                                    );
+                                  }}
+                                  className="h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 cursor-pointer flex-shrink-0"
+                                />
+                              )}
+
+                              <div onClick={(e) => e.stopPropagation()}>
+                                <SkuThumbnail
+                                  src={imageUrl}
+                                  alt={productDetails?.sku || `SKU#${s.sku_id}`}
+                                />
+                              </div>
+
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-gray-900 dark:text-gray-100 font-bold text-xs tracking-tight">
+                                    {productDetails?.sku || `SKU#${s.sku_id}`}
+                                  </span>
+                                  {productDetails?.unit_of_measure && (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-medium">
+                                      {productDetails.unit_of_measure}
+                                    </span>
+                                  )}
+                                </div>
+                                {productDetails?.name && (
+                                  <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-[280px] sm:max-w-[420px] mt-0.5">
+                                    {productDetails.name}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-gray-700/70 text-gray-800 dark:text-gray-200 border border-gray-200/80 dark:border-gray-600">
+                                Qty: {s.qty}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
-                )}
-              </div>
-            )}
 
-            {isAssemblingViewTicket && viewTicketId && (
-              <AssemblingComponentPanel
-                isComponentSheetDownloaded={Boolean(
-                  printTicket?.is_component_sheet_downloaded,
-                )}
-                componentSheetDownloadedAt={
-                  printTicket?.component_sheet_downloaded_at
-                }
-                isProductionIssueConfirmed={Boolean(
-                  printTicket?.is_production_issue_confirmed,
-                )}
-                productionIssueConfirmedAt={
-                  printTicket?.production_issue_confirmed_at
-                }
-                isDownloading={assemblingDownloading}
-                onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
-                isConfirmingProduction={confirmingProductionIssue}
-                onConfirmProduction={handleConfirmProductionIssue}
-              />
-            )}
+                  {/* 🔁 MANUFACTURING PLAN LINK (Optional) */}
+                  {!isAssemblingViewTicket && (
+                    <div className="px-6 py-3.5 bg-gray-50/70 dark:bg-gray-800/40 border-t border-gray-200/80 dark:border-gray-800">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                          <span className="text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                            Manufacturing Plan
+                          </span>
+                          <span className="text-[11px] text-gray-400 font-normal">
+                            (Optional Link)
+                          </span>
+                        </div>
 
-            {/* 🔘 FOOTER */}
-            <DialogFooter className="pt-4 border-t mt-4 flex flex-col sm:flex-row gap-2">
-              {canPrintSkus && (
-                <>
-                  <Button
-                    onClick={handlePrintSkus}
-                    disabled={!canPrint}
-                    className={`flex-1 min-w-[110px] ${
-                      canPrint
-                        ? "bg-blue-600 hover:bg-blue-700 text-white"
-                        : "bg-gray-300 text-gray-600 cursor-not-allowed"
-                    }`}
-                  >
-                    Print Sheet
-                  </Button>
-                  <Button
-                    onClick={handlePrintEanLabels}
-                    disabled={selectedSkuIds.length === 0}
-                    className="flex-1 min-w-[130px] bg-purple-600 hover:bg-purple-700 text-white"
-                  >
-                    Print EAN Labels
-                  </Button>
-                  <Button
-                    onClick={handlePrintGeneralLabels}
-                    disabled={selectedSkuIds.length === 0}
-                    className="flex-1 min-w-[140px] bg-indigo-600 hover:bg-indigo-700 text-white"
-                  >
-                    Print General Labels
-                  </Button>
+                        {/* Segmented Switch */}
+                        <div className="inline-flex p-0.5 bg-gray-200/80 dark:bg-gray-700/80 rounded-lg text-xs font-medium self-start sm:self-auto">
+                          <button
+                            type="button"
+                            onClick={() => setMode("existing")}
+                            className={`px-3 py-1 rounded-md transition-all ${
+                              mode === "existing"
+                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 font-semibold shadow-sm"
+                                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                            }`}
+                          >
+                            Existing Plan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMode("new")}
+                            className={`px-3 py-1 rounded-md transition-all ${
+                              mode === "new"
+                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 font-semibold shadow-sm"
+                                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                            }`}
+                          >
+                            New Plan
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Plan Input / Select */}
+                      {mode === "existing" ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <div className="relative flex-1">
+                            <select
+                              value={selectedPlanId || ""}
+                              onChange={(e) => setSelectedPlanId(e.target.value)}
+                              className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                            >
+                              <option value="">-- Select Existing Plan to Link --</option>
+                              {plans.map((plan) => (
+                                <option key={plan.id} value={plan.id}>
+                                  {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {selectedPlanId && (
+                            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Ready to link
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <input
+                            type="text"
+                            value={newPlanName}
+                            onChange={(e) => setNewPlanName(e.target.value)}
+                            placeholder="Enter new manufacturing plan name..."
+                            className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isAssemblingViewTicket && viewTicketId && (
+                    <div className="px-6 py-3 border-t border-gray-200 dark:border-gray-800">
+                      <AssemblingComponentPanel
+                        isComponentSheetDownloaded={Boolean(
+                          printTicket?.is_component_sheet_downloaded,
+                        )}
+                        componentSheetDownloadedAt={
+                          printTicket?.component_sheet_downloaded_at
+                        }
+                        isProductionIssueConfirmed={Boolean(
+                          printTicket?.is_production_issue_confirmed,
+                        )}
+                        productionIssueConfirmedAt={
+                          printTicket?.production_issue_confirmed_at
+                        }
+                        isDownloading={assemblingDownloading}
+                        onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
+                        isConfirmingProduction={confirmingProductionIssue}
+                        onConfirmProduction={handleConfirmProductionIssue}
+                      />
+                    </div>
+                  )}
+
+                  {/* 🔘 FOOTER */}
+                  <DialogFooter className="px-6 py-4 bg-gray-50/90 dark:bg-gray-900/90 border-t border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    {/* Left: Label Printing Actions (Available for ALL ticket types) */}
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      {canPrintSkus && (
+                        <Button
+                          onClick={handlePrintSkus}
+                          disabled={!canPrint}
+                          size="sm"
+                          className={`h-9 px-3 text-xs font-semibold ${
+                            canPrint
+                              ? "bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
+                              : "bg-gray-200 dark:bg-gray-800 text-gray-400 cursor-not-allowed"
+                          }`}
+                          title={
+                            !canPrint
+                              ? "No sent quantity to print sheet"
+                              : "Print production sheet"
+                          }
+                        >
+                          <Printer className="w-3.5 h-3.5 mr-1.5" />
+                          Print Sheet
+                        </Button>
+                      )}
+
+                      <Button
+                        onClick={handlePrintEanLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition-all"
+                      >
+                        {isPrintingLabels === "ean" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Barcode className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Print EAN {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+
+                      <Button
+                        onClick={handlePrintSampleLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-all"
+                        title="Print Sample Label"
+                      >
+                        {isPrintingLabels === "sample" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Sample Barcode {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+
+                      <Button
+                        onClick={handlePrintGeneralLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all"
+                      >
+                        {isPrintingLabels === "general" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Tag className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Print General {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+                    </div>
+
+                    {/* Right: Plan Sync & Close actions */}
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                      {!isAssemblingViewTicket && (
+                        <Button
+                          onClick={handleSkuSync}
+                          disabled={
+                            isSubmitting ||
+                            selectedSkuIds.length === 0 ||
+                            (mode === "existing" && !selectedPlanId) ||
+                            (mode === "new" && !newPlanName.trim())
+                          }
+                          size="sm"
+                          className="h-9 px-4 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-all"
+                        >
+                          {isSubmitting ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                              Syncing...
+                            </>
+                          ) : (
+                            <>
+                              <ArrowUpDown className="w-3.5 h-3.5 mr-1.5" />
+                              {mode === "new" ? "Create & Sync" : "Sync Plan"}
+                            </>
+                          )}
+                        </Button>
+                      )}
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSkuViewDialogOpen(false)}
+                        className="h-9 px-4 text-xs font-semibold bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600"
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  </DialogFooter>
                 </>
-              )}
-
-              {!isAssemblingViewTicket && (
-                <Button
-                  onClick={handleSkuSync}
-                  disabled={
-                    isSubmitting ||
-                    selectedSkuIds.length === 0 ||
-                    (mode === "existing" && !selectedPlanId) ||
-                    (mode === "new" && !newPlanName)
-                  }
-                  className={`flex-1 min-w-[100px] ${
-                    isSubmitting
-                      ? "bg-gray-400"
-                      : "bg-green-600 hover:bg-green-700 text-white"
-                  }`}
-                >
-                  {isSubmitting
-                    ? "Syncing..."
-                    : mode === "new"
-                      ? "Create & Sync"
-                      : "Sync"}
-                </Button>
-              )}
-
-              <Button
-                variant="secondary"
-                onClick={() => setSkuViewDialogOpen(false)}
-                className="px-5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
-              >
-                Close
-              </Button>
-            </DialogFooter>
+              );
+            })()}
           </DialogContent>
         </Dialog>
 
