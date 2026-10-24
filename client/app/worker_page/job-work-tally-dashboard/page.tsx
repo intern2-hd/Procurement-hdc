@@ -3,13 +3,20 @@
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { JobWorkPlanService, JobWorkTallyComponentRow } from "@/middleware/services/procurement/JobWorkPlanService";
+import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 import {
   Briefcase, RefreshCw, Loader2, Search, Package2, CheckCircle2,
   BookOpen, ArrowLeftRight, AlertTriangle, FileText, Clock, Save, X,
-  ArrowLeft
+  ArrowLeft, MapPin, ChevronDown
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 type TabType = "issue" | "return";
 
@@ -22,6 +29,13 @@ function SkeletonTable() {
 }
 
 export default function JobWorkTallyVoucherDashboard() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+  const setSelectedLocation = useStore((state) => state.setSelectedLocation);
+  const user = useStore((state) => state.user);
+
+  const effectiveLocation = selectedLocation || user?.location || "Ahmedabad";
+  const canSwitchLocation = user?.role === 1 || user?.role === 7 || !user?.role;
+
   const [activeTab, setActiveTab] = useState<TabType>("issue");
   const [issueData, setIssueData] = useState<JobWorkTallyComponentRow[]>([]);
   const [returnData, setReturnData] = useState<JobWorkTallyComponentRow[]>([]);
@@ -32,15 +46,16 @@ export default function JobWorkTallyVoucherDashboard() {
   const [bulkInput, setBulkInput] = useState("");
   const [savingBulk, setSavingBulk] = useState(false);
 
-  const loadData = async (tab?: TabType) => {
+  const loadData = async (tab?: TabType, loc?: string) => {
     const t = tab ?? activeTab;
+    const l = loc ?? effectiveLocation;
     setLoading(true);
     try {
       if (t === "issue") {
-        const res = await JobWorkPlanService.getTallyIssueDashboard();
+        const res = await JobWorkPlanService.getTallyIssueDashboard(l);
         setIssueData(Array.isArray(res) ? res : (res as any)?.data ?? []);
       } else {
-        const res = await JobWorkPlanService.getTallyReturnDashboard();
+        const res = await JobWorkPlanService.getTallyReturnDashboard(l);
         setReturnData(Array.isArray(res) ? res : (res as any)?.data ?? []);
       }
       setSelectedKeys(new Set());
@@ -53,8 +68,8 @@ export default function JobWorkTallyVoucherDashboard() {
   };
 
   useEffect(() => {
-    loadData(activeTab);
-  }, [activeTab]);
+    loadData(activeTab, effectiveLocation);
+  }, [activeTab, effectiveLocation]);
 
   const currentData = activeTab === "issue" ? issueData : returnData;
 
@@ -113,7 +128,7 @@ export default function JobWorkTallyVoucherDashboard() {
       toast.success(
         `Job Work Tally voucher saved: ${trimmed} applied to ${selectedKeys.size} component(s)!`
       );
-      loadData();
+      loadData(activeTab, effectiveLocation);
     } catch (err: any) {
       if (err?.status === 409) {
         toast.error("Already recorded: " + (err?.body?.existing_voucher || "voucher exists"), {
@@ -159,6 +174,47 @@ export default function JobWorkTallyVoucherDashboard() {
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
+              {/* Location Badge / Dropdown Switcher */}
+              {canSwitchLocation ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      className="flex items-center gap-2 px-3.5 py-2 bg-amber-50 hover:bg-amber-100/80 border border-amber-200 text-amber-900 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all shadow-sm"
+                      title="Switch location filter"
+                    >
+                      <MapPin size={14} className="text-amber-600 shrink-0" />
+                      <span>{effectiveLocation}</span>
+                      <ChevronDown size={12} className="text-amber-400" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("Delhi")}
+                      className={`cursor-pointer ${effectiveLocation === "Delhi" ? "font-bold text-amber-600 bg-amber-50" : ""}`}
+                    >
+                      Delhi
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("Ahmedabad")}
+                      className={`cursor-pointer ${effectiveLocation === "Ahmedabad" ? "font-bold text-amber-600 bg-amber-50" : ""}`}
+                    >
+                      Ahmedabad
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("All")}
+                      className={`cursor-pointer ${effectiveLocation === "All" ? "font-bold text-amber-600 bg-amber-50" : ""}`}
+                    >
+                      All Locations
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-xl text-[11px] font-black uppercase tracking-wider text-slate-700">
+                  <MapPin size={14} className="text-slate-500 shrink-0" />
+                  <span>{effectiveLocation}</span>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 px-4 py-2 bg-amber-50 border border-amber-200 rounded-xl">
                 <Clock size={14} className="text-amber-600" />
                 <span className="text-[11px] font-black text-amber-700 uppercase tracking-wide">
@@ -181,7 +237,7 @@ export default function JobWorkTallyVoucherDashboard() {
               </Link>
 
               <button
-                onClick={() => loadData()}
+                onClick={() => loadData(activeTab, effectiveLocation)}
                 disabled={loading}
                 className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-[11px] font-black uppercase tracking-wide text-slate-600 transition-all disabled:opacity-50"
               >
@@ -253,8 +309,8 @@ export default function JobWorkTallyVoucherDashboard() {
           <AlertTriangle size={16} className="shrink-0 mt-0.5" />
           <span>
             {activeTab === "issue"
-              ? "Shows all Job Work Plans where raw materials have been physically issued to vendors. Select multiple components using the checkboxes, then enter ONE Tally Issue Voucher number at the bottom to apply it to all selected materials simultaneously."
-              : "Shows Job Work Plans where unused raw materials have been returned by vendors. Select multiple components using the checkboxes, then enter ONE Tally Return Voucher number at the bottom to apply it to all selected materials simultaneously."}
+              ? `Job Work Material Issued (${effectiveLocation}): Shows all Job Work Plans where raw materials have been physically issued to vendors in ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE Tally Issue Voucher number at the bottom to apply it to all selected materials simultaneously.`
+              : `Job Work Material Returned (${effectiveLocation}): Shows Job Work Plans where unused raw materials have been returned by vendors in ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE Tally Return Voucher number at the bottom to apply it to all selected materials simultaneously.`}
           </span>
         </div>
 
@@ -264,7 +320,7 @@ export default function JobWorkTallyVoucherDashboard() {
           <div className="flex flex-col items-center justify-center py-28 bg-white rounded-2xl border border-dashed border-slate-200">
             <Package2 size={64} strokeWidth={1} className="text-slate-200 mb-4" />
             <p className="text-slate-500 font-black text-base">
-              {search ? "No results match your search" : "No Job Work components pending voucher entry."}
+              {search ? "No results match your search" : `No Job Work components pending voucher entry for ${effectiveLocation}.`}
             </p>
           </div>
         ) : (

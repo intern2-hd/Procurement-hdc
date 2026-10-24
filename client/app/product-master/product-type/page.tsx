@@ -65,12 +65,14 @@ import {
   List,
   ChevronLeft,
   ChevronRight,
+  Ticket,
 } from "lucide-react";
 import { ProductFormDialog } from "@/components/product-create-dialog";
 import { ProductTable } from "@/components/product-table";
 import { ProductCardGrid } from "@/components/product-card-grid";
 import { PrintLabelDialog } from "@/components/print-label-dialog";
 import BulkPrintLabelDialog from "@/components/BulkPrintLabelDialog";
+import { VinculumHierarchyDialog } from "@/components/vinculum-hierarchy-dialog";
 import { Combobox } from "@/components/ui/combobox";
 import { Switch } from "@/components/ui/switch";
 import { MultiSelect } from "@/components/ui/multi-select";
@@ -262,12 +264,68 @@ function TypeProductsView({
   const [selectedProductIds, setSelectedProductIds] = useState<number[]>([]);
   const [showPrintLabelDialog, setShowPrintLabelDialog] = useState(false);
   const [showBulkPrintLabelDialog, setShowBulkPrintLabelDialog] = useState(false);
+  const [showVinculumDialog, setShowVinculumDialog] = useState(false);
+  const [initialVinculumTicketId, setInitialVinculumTicketId] = useState<number | null>(null);
+  const [ticketSearchNumber, setTicketSearchNumber] = useState<string>("");
+  const [isLoadingTicketSkus, setIsLoadingTicketSkus] = useState<boolean>(false);
+  const [ticketLoadedProducts, setTicketLoadedProducts] = useState<{ id: number; sku: string; name: string }[]>([]);
 
   const handleToggleProductSelection = (id: number, checked: boolean) => {
     setSelectedProductIds((prev) =>
       checked ? [...prev, id] : prev.filter((x) => x !== id),
     );
   };
+
+  const handleToggleAllSelection = (checked: boolean) => {
+    if (checked) {
+      const ids = products.map((p) => p.id).filter(Boolean);
+      setSelectedProductIds((prev) => Array.from(new Set([...prev, ...ids])));
+    } else {
+      const pageIds = new Set(products.map((p) => p.id));
+      setSelectedProductIds((prev) => prev.filter((id) => !pageIds.has(id)));
+    }
+  };
+
+  const handleSelectByTicket = async () => {
+    const tId = parseInt(ticketSearchNumber.trim());
+    if (!tId || isNaN(tId)) {
+      toast.error("Please enter a valid ticket number");
+      return;
+    }
+    setIsLoadingTicketSkus(true);
+    try {
+      const res = await ProductsService.getProductsByTicket(tId);
+      if (!res.products || res.products.length === 0) {
+        toast.info(`No SKUs found for Ticket #${tId}`);
+        return;
+      }
+      setTicketLoadedProducts(res.products);
+      setSelectedProductIds(res.product_ids);
+      setInitialVinculumTicketId(tId);
+      setShowVinculumDialog(true);
+      toast.success(
+        `Selected ${res.products.length} SKUs from Ticket #${tId} (${res.project_name || ""})`
+      );
+    } catch (err: any) {
+      console.error("Failed to select ticket SKUs", err);
+      toast.error(err?.message || `Failed to find Ticket #${tId}`);
+    } finally {
+      setIsLoadingTicketSkus(false);
+    }
+  };
+
+  const selectedProductsList = useMemo(() => {
+    return selectedProductIds.map((id) => {
+      const p =
+        products.find((prod) => prod.id === id) ||
+        ticketLoadedProducts.find((t) => t.id === id);
+      return {
+        id,
+        sku: p?.sku || `ID-${id}`,
+        name: p?.name || p?.sku || `SKU-${id}`,
+      };
+    });
+  }, [selectedProductIds, products, ticketLoadedProducts]);
   const [createOpen, setCreateOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
@@ -852,6 +910,61 @@ function TypeProductsView({
               Print Label ({selectedProductIds.length})
             </Button>
           )}
+          {selectedProductIds.length > 0 ? (
+            <Button
+              variant="outline"
+              className="border-indigo-500 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700 dark:border-indigo-700 dark:text-indigo-500"
+              onClick={() => setShowVinculumDialog(true)}
+            >
+              Download for Vinculum Generation ({selectedProductIds.length})
+            </Button>
+          ) : (
+            (mainType?.id === 7 ||
+              mainType?.name?.toLowerCase().includes("sample")) && (
+              <Button
+                variant="outline"
+                className="border-indigo-500 text-indigo-600 hover:bg-indigo-50 hover:text-indigo-700 dark:border-indigo-700 dark:text-indigo-500"
+                onClick={() => {
+                  const pageIds = products.map((p) => p.id).filter(Boolean);
+                  if (pageIds.length === 0) {
+                    toast.info("No sample products available to export.");
+                    return;
+                  }
+                  setSelectedProductIds(pageIds);
+                  setShowVinculumDialog(true);
+                }}
+              >
+                Download for Vinculum Generation
+              </Button>
+            )
+          )}
+          {/* Quick Ticket SKUs Selector */}
+          <div className="flex items-center gap-1.5 bg-muted/40 p-1 rounded-md border border-indigo-200 dark:border-indigo-900">
+            <Ticket className="h-4 w-4 text-indigo-600 dark:text-indigo-400 ml-1 shrink-0" />
+            <Input
+              type="number"
+              placeholder="Ticket # (e.g. 3595)"
+              value={ticketSearchNumber}
+              onChange={(e) => setTicketSearchNumber(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSelectByTicket();
+              }}
+              className="h-8 w-32 text-xs"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleSelectByTicket}
+              disabled={isLoadingTicketSkus || !ticketSearchNumber}
+              className="h-8 text-xs border-indigo-500 text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950 font-medium whitespace-nowrap"
+            >
+              {isLoadingTicketSkus ? (
+                <Loader2 className="h-3 w-3 animate-spin mr-1" />
+              ) : null}
+              Select Ticket SKUs
+            </Button>
+          </div>
+
           <Button
             variant="outline"
             onClick={() => setShowBulkPrintLabelDialog(true)}
@@ -1135,6 +1248,7 @@ function TypeProductsView({
             selectedProductIds={selectedProductIds}
             onViewProduct={(id) => router.push(`/product-master/products/${id}`)}
             onToggleProductSelection={handleToggleProductSelection}
+            onToggleAllSelection={handleToggleAllSelection}
             hasMore={false}
             onLoadMore={() => {}} // Disabled for manual pagination
             isLoading={isLoadingProducts}
@@ -1231,6 +1345,21 @@ function TypeProductsView({
           />
         </DialogContent>
       </Dialog>
+
+      <VinculumHierarchyDialog
+        open={showVinculumDialog}
+        setOpen={(open) => {
+          setShowVinculumDialog(open);
+          if (!open) setInitialVinculumTicketId(null);
+        }}
+        selectedProducts={selectedProductsList}
+        initialTicketId={initialVinculumTicketId}
+        onDownloadSuccess={() => {
+          setSelectedProductIds([]);
+          setInitialVinculumTicketId(null);
+          loadProducts(page);
+        }}
+      />
     </div>
   );
 }

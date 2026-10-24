@@ -592,11 +592,15 @@ export class ProductsService {
 
   public static downloadVinculumExport(
     hierarchyMapping: Record<string, string>,
+    productIds?: number[],
   ): CancelablePromise<Blob> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/product/pending/vinculum-export",
-      body: { hierarchy_mapping: hierarchyMapping },
+      body: {
+        hierarchy_mapping: hierarchyMapping,
+        product_ids: productIds,
+      },
 
       errors: {
         403: "Unauthorized",
@@ -605,4 +609,26 @@ export class ProductsService {
       },
     });
   }
+
+  public static getProductsByTicket(
+    ticketId: number,
+  ): CancelablePromise<{
+    ticket_id: number;
+    project_name: string;
+    products: { id: number; sku: string; name: string }[];
+    product_ids: number[];
+    count: number;
+    message?: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/product/ticket-products/${ticketId}`,
+      errors: {
+        403: "Unauthorized",
+        404: "Ticket not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
+

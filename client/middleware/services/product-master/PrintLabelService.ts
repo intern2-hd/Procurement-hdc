@@ -16,6 +16,7 @@ export class PrintLabelService {
     rm_bins?: string[];
     sizes?: string[];
     myntra_style_ids?: string[];
+    make?: string[];
   }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
