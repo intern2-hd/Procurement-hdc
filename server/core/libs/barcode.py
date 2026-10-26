@@ -2038,3 +2038,68 @@ def draw_multi_sku_master_carton(
 
             c.showPage()
 
+
+def draw_sample_label(
+    c,
+    width,
+    height,
+    sku,
+    product_name,
+    category=None,
+    copies=1,
+    make="HandCrafted"
+):
+    """
+    Sample Label Layout matching user specification:
+
+             SAMPLE
+    Name of the sample product
+       Make: HandCrafted
+         SKU: SSCN-0153
+    """
+    for _ in range(int(copies)):
+        center_x = width / 2
+        margin = 10
+        usable_width = width - (margin * 2)
+
+        # Proportional vertical distribution across label height
+        y1 = height * 0.76
+        y2 = height * 0.56
+        y3 = height * 0.36
+        y4 = height * 0.16
+
+        # 1. SAMPLE (Top Title)
+        sample_font_size = min(26.0, height * 0.18)
+        c.setFont("Helvetica-Bold", sample_font_size)
+        c.drawCentredString(center_x, y1, "SAMPLE")
+
+        # 2. Product Name
+        prod_text = str(product_name or "").strip()
+        name_font_size = min(13.0, height * 0.09)
+        while name_font_size > 7 and stringWidth(prod_text, "Helvetica-Bold", name_font_size) > usable_width:
+            name_font_size -= 0.5
+        c.setFont("Helvetica-Bold", name_font_size)
+        c.drawCentredString(center_x, y2, prod_text)
+
+        # 3. Make: HandCrafted
+        make_val = str(make or "Handcrafted").strip()
+        make_text = f"Make: {make_val}"
+        make_font_size = min(13.5, height * 0.095)
+        while make_font_size > 7 and stringWidth(make_text, "Helvetica-Bold", make_font_size) > usable_width:
+            make_font_size -= 0.5
+        c.setFont("Helvetica-Bold", make_font_size)
+        c.drawCentredString(center_x, y3, make_text)
+
+        # 4. SKU: <sku>
+        sku_str = str(sku or "").strip()
+        sku_text = f"SKU: {sku_str}"
+        sku_font_size = min(16.0, height * 0.11)
+        while sku_font_size > 8 and stringWidth(sku_text, "Helvetica-Bold", sku_font_size) > usable_width:
+            sku_font_size -= 0.5
+        c.setFont("Helvetica-Bold", sku_font_size)
+        c.drawCentredString(center_x, y4, sku_text)
+
+        c.showPage()
+
+
+

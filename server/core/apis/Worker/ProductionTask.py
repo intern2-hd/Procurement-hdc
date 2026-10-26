@@ -383,13 +383,7 @@ def task_creation(user_id, user_role):
 
                         demand_qty = qty * len(worker_ids) if flow_type == "parallel" else qty
                         remaining_avail = max(0.0, float(batched_qty) - already_assigned)
-                        if demand_qty > (remaining_avail + 0.001):
-                            return APIResponse.respond(
-                                {
-                                    "error": f"Over allocation for SKU {product.sku}. Only {int(remaining_avail)} units remaining to allocate."
-                                },
-                                400,
-                            )
+                        # Over-allocation lock removed: user can assign additional tasks if desired
 
             # Get BOM Recipe
             bombing_records = ProductBombing.get_by_product(sku_id)

@@ -156,16 +156,21 @@ export class JobWorkPlanService {
    * GET /worker/job-work-plan/all?search=<query>
    */
   public static getAllPlans(
-    search?: string
+    search?: string,
+    location?: string
   ): CancelablePromise<{
     data: JobWorkPlanResponse[];
     total: number;
     message: string;
   }> {
+    const query: Record<string, any> = {};
+    if (search) query.search = search;
+    if (location && location !== "All") query.location = location;
+
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/all",
-      query: search ? { search } : undefined,
+      query: Object.keys(query).length > 0 ? query : undefined,
       errors: {
         500: "Internal Server Error",
       },
@@ -341,10 +346,11 @@ export class JobWorkPlanService {
    * Used for the Job Work Tally Issue Voucher Dashboard.
    * GET /worker/job-work-plan/tally-issue-dashboard
    */
-  public static getTallyIssueDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+  public static getTallyIssueDashboard(location?: string): CancelablePromise<Array<JobWorkTallyComponentRow>> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/tally-issue-dashboard",
+      query: location ? { location } : undefined,
       errors: {
         500: "Internal Server Error",
       },
@@ -356,10 +362,11 @@ export class JobWorkPlanService {
    * Used for the Job Work Tally Return Voucher Dashboard.
    * GET /worker/job-work-plan/tally-return-dashboard
    */
-  public static getTallyReturnDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+  public static getTallyReturnDashboard(location?: string): CancelablePromise<Array<JobWorkTallyComponentRow>> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/tally-return-dashboard",
+      query: location ? { location } : undefined,
       errors: {
         500: "Internal Server Error",
       },

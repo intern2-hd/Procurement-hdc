@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta
 import io
 import csv
 from flask import Blueprint, request, jsonify, make_response
-from sqlalchemy import or_, and_, desc, asc
+from sqlalchemy import or_, and_, desc, asc, cast, String
 
 from core import db
 from core.libs.response import APIResponse
@@ -11,6 +11,7 @@ from core.models.procurement.mr import MR
 from core.models.procurement.mr_type import MRType
 from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
 from core.models.procurement.mr_payment_timeline import MRPaymentTimeline
+from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.product.product import Product
 from core.models.user.user import User
 from core.models.procurement.po_delivery_monitoring import (
@@ -55,29 +56,38 @@ def get_current_user_info():
     return user_name, user_role
 
 
-def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, received_qty=0, awb="", today=None):
+def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, received_qty=0, awb="", actual_dispatch_date="", status_override="", today=None):
     if today is None:
         today = get_ist_today()
 
-    pending_qty = max(0, planned_qty - (received_qty or 0))
-    delay_days = 0
-    if delivery_date and today > delivery_date and pending_qty > 0:
-        delay_days = (today - delivery_date).days
+    is_received = (received_qty or 0) >= planned_qty and planned_qty > 0
+    is_dispatched = (dispatched_qty or 0) >= planned_qty and planned_qty > 0
 
-    if (received_qty or 0) >= planned_qty and planned_qty > 0:
+    # If marked dispatched or completed, show as Completed
+    if status_override in ["Completed", "Dispatched"] or is_received or is_dispatched or (awb and (dispatched_qty or 0) > 0) or actual_dispatch_date:
         status = "Completed"
+        pending_qty = 0
+        delay_days = 0
     elif (received_qty or 0) > 0 and (received_qty or 0) < planned_qty:
         status = "Partially Received"
-    elif awb or ((dispatched_qty or 0) > 0 and (received_qty or 0) < (dispatched_qty or 0)):
-        status = "In Transit"
-    elif (dispatched_qty or 0) > 0:
+        pending_qty = max(0, planned_qty - (received_qty or 0))
+        delay_days = (today - delivery_date).days if (delivery_date and today > delivery_date) else 0
+    elif (dispatched_qty or 0) > 0 and (dispatched_qty or 0) < planned_qty:
         status = "Partially Dispatched"
+        pending_qty = max(0, planned_qty - (dispatched_qty or 0))
+        delay_days = (today - delivery_date).days if (delivery_date and today > delivery_date) else 0
     elif delivery_date == today:
         status = "Due Today"
-    elif delivery_date and delivery_date < today and pending_qty > 0:
+        pending_qty = planned_qty
+        delay_days = 0
+    elif delivery_date and delivery_date < today:
         status = "Delayed"
+        pending_qty = planned_qty
+        delay_days = (today - delivery_date).days
     else:
         status = "Pending"
+        pending_qty = planned_qty
+        delay_days = 0
 
     return {
         "status": status,
@@ -87,7 +97,8 @@ def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, receiv
 
 
 def get_timeline_audit_aggregates():
-    """Returns mapping of timeline_id -> {received_qty, dispatched_qty, awb, actual_dispatch_date}."""
+    """Returns mapping of timeline_id -> {received_qty, dispatched_qty, awb, actual_dispatch_date, status}."""
+    agg = {}
     logs = (
         AuditLog.query.filter(
             AuditLog.entity_name == "mr_delivery_timeline",
@@ -96,7 +107,6 @@ def get_timeline_audit_aggregates():
         .order_by(AuditLog.timestamp.asc())
         .all()
     )
-    agg = {}
     for log in logs:
         tid = str(log.entity_id)
         if tid not in agg:
@@ -105,16 +115,20 @@ def get_timeline_audit_aggregates():
                 "dispatched_qty": 0.0,
                 "awb": "",
                 "actual_dispatch_date": "",
+                "status": "Pending",
             }
         val = log.new_value or {}
         if log.action == "RECEIVE":
-            agg[tid]["received_qty"] += float(val.get("received_qty") or 0)
+            agg[tid]["received_qty"] = max(agg[tid]["received_qty"], float(val.get("received_qty") or 0))
         elif log.action == "DISPATCH":
-            agg[tid]["dispatched_qty"] += float(val.get("dispatch_qty") or 0)
+            d_qty = float(val.get("dispatch_qty") or 0)
+            agg[tid]["dispatched_qty"] = max(agg[tid]["dispatched_qty"], d_qty)
             if val.get("awb"):
                 agg[tid]["awb"] = val.get("awb")
             if val.get("actual_dispatch_date"):
                 agg[tid]["actual_dispatch_date"] = val.get("actual_dispatch_date")
+            if val.get("status"):
+                agg[tid]["status"] = val.get("status")
     return agg
 
 
@@ -177,6 +191,8 @@ def get_control_tower_metrics():
                 dispatched_qty=info["dispatched_qty"],
                 received_qty=info["received_qty"],
                 awb=info["awb"],
+                actual_dispatch_date=info.get("actual_dispatch_date", ""),
+                status_override=info.get("status", ""),
                 today=today,
             )
             st = status_info["status"]
@@ -309,6 +325,22 @@ def get_control_tower_metrics():
                 "splits_count": sum(1 for t in v_items if "Part" in (t.delivery_label or "")),
             })
 
+        # Count Open & Overdue POs missing delivery timelines (exclude Tally closed/short-closed)
+        open_opr_pos_subquery = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == True).distinct()
+        timelines_mrid_subquery = db.session.query(MRDeliveryTimeline.mrid).distinct()
+        unscheduled_pos_count = (
+            db.session.query(MR.id)
+            .filter(MR.po_number.in_(open_opr_pos_subquery))
+            .filter(~MR.id.in_(timelines_mrid_subquery))
+            .count()
+        )
+        all_unscheduled_pos_count = (
+            db.session.query(MR.id)
+            .filter(get_released_or_completed_mr_filter())
+            .filter(~MR.id.in_(timelines_mrid_subquery))
+            .count()
+        )
+
         return APIResponse.respond(
             {
                 "kpis": {
@@ -319,6 +351,7 @@ def get_control_tower_metrics():
                     "total_pending_qty": total_pending_qty,
                     "payments_due_next_7_days_count": payments_due_count,
                     "payments_due_next_7_days_amount": payments_due_amount,
+                    "unscheduled_pos_count": unscheduled_pos_count,
                 },
                 "needs_action_today": needs_action_today,
                 "delays_by_vendor": delays_by_vendor,
@@ -376,6 +409,7 @@ def list_delivery_schedules():
                     Product.sku.ilike(sf),
                     MRType.name.ilike(sf),
                     MRDeliveryTimeline.delivery_label.ilike(sf),
+                    cast(MR.id, String).ilike(sf),
                 )
             )
 
@@ -395,6 +429,8 @@ def list_delivery_schedules():
                 dispatched_qty=info["dispatched_qty"],
                 received_qty=info["received_qty"],
                 awb=info["awb"],
+                actual_dispatch_date=info.get("actual_dispatch_date", ""),
+                status_override=info.get("status", ""),
                 today=today,
             )
             st = calc["status"]
@@ -405,15 +441,21 @@ def list_delivery_schedules():
             if status_filter and status_filter.lower() != "all" and st.lower() != status_filter.lower():
                 continue
 
+            delivery_label = dt.delivery_label or f"{mr.id}/Delivery 1"
             rows.append({
                 "id": dt.id,
+                "schedule_id": dt.id,
                 "po_line_id": dt.skuid,
                 "mr_id": f"MR {mr.id}",
+                "mrid_raw": mr.id,
                 "po_number": po_number,
                 "po_type": po_type,
                 "vendor": vendor_name,
                 "sku": prod.sku,
-                "part_no": dt.delivery_label or "Part 1",
+                "product_name": prod.name or "",
+                "part_no": delivery_label,
+                "delivery_label": delivery_label,
+                "delivery_group_key": f"{mr.id}::{delivery_label}",
                 "promised_qty": planned_qty,
                 "original_promised_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
                 "planned_qty": planned_qty,
@@ -922,3 +964,480 @@ def export_csv():
         return response
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+# ==============================================================================
+# 6. UNSCHEDULED POS & SETUP TIMELINE (For POs missing delivery timelines)
+# ==============================================================================
+def get_mr_skus(mr_id):
+    """Returns list of {skuid, sku, name, qty} for an MR."""
+    mr = MR.get_by_id(mr_id)
+    if not mr:
+        return []
+    mr_type = MRType.get_by_id(mr.type) if mr.type else None
+    is_job_work = False
+    if mr_type and "job work" in (mr_type.name or "").lower():
+        is_job_work = True
+
+    skus = []
+    seen = set()
+    if is_job_work:
+        try:
+            from core.models.Worker.JobWorkPlan import JobWorkPlan
+            from core.models.procurement.job_work import JobWork
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            pr_bifs = SkuPRBifurcation.query.filter_by(mrid=mr_id).all()
+            pr_ids = list({b.prid for b in pr_bifs if b.prid})
+            if pr_ids:
+                for jw in JobWork.query.filter(JobWork.prid.in_(pr_ids)).all():
+                    prod = Product.get_by_id(jw.skuid)
+                    if prod and prod.id not in seen:
+                        seen.add(prod.id)
+                        skus.append({
+                            "skuid": prod.id,
+                            "sku": prod.sku,
+                            "name": prod.name or "",
+                            "qty": float(jw.qty or 0),
+                        })
+                for plan in JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all():
+                    for item in plan.items:
+                        prod = Product.get_by_id(item.sku_id)
+                        if prod and prod.id not in seen:
+                            seen.add(prod.id)
+                            skus.append({
+                                "skuid": prod.id,
+                                "sku": prod.sku,
+                                "name": prod.name or "",
+                                "qty": float(item.qty or 0),
+                            })
+        except Exception:
+            pass
+
+    if not skus:
+        from core.models.procurement.sku_bifurcation import SkuBifurcation
+        bifs = SkuBifurcation.get_by_mrid(mr_id)
+        for b in bifs:
+            prod = Product.get_by_id(b.skuid)
+            if prod and prod.id not in seen:
+                seen.add(prod.id)
+                skus.append({
+                    "skuid": prod.id,
+                    "sku": prod.sku,
+                    "name": prod.name or "",
+                    "qty": float(b.qty or 0),
+                })
+    return skus
+
+
+@po_monitoring_bp.route("/unscheduled-pos", methods=["GET"], strict_slashes=False)
+def list_unscheduled_pos():
+    """Lists POs that do not yet have delivery timelines set up, supporting filter for open/overdue vs closed."""
+    try:
+        page = request.args.get("page", 1, type=int)
+        limit = request.args.get("limit", 20, type=int)
+        search = request.args.get("search", "").strip()
+        status_filter = request.args.get("status", "open").strip().lower()
+
+        timelines_mrid_subquery = db.session.query(MRDeliveryTimeline.mrid).distinct()
+        open_opr_sub = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == True).distinct()
+        closed_opr_sub = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == False).distinct()
+
+        # Base query of eligible MRs missing delivery timelines
+        base_query = (
+            db.session.query(MR, User, MRType)
+            .outerjoin(User, MR.vendor_code == User.id)
+            .outerjoin(MRType, MR.type == MRType.id)
+            .filter(get_released_or_completed_mr_filter())
+            .filter(~MR.id.in_(timelines_mrid_subquery))
+        )
+
+        # Count active open vs closed
+        open_count = base_query.filter(MR.po_number.in_(open_opr_sub)).count()
+        closed_count = base_query.filter(MR.po_number.in_(closed_opr_sub)).count()
+        all_count = base_query.count()
+
+        query = base_query
+        if status_filter == "open":
+            query = query.filter(MR.po_number.in_(open_opr_sub))
+        elif status_filter == "closed":
+            query = query.filter(MR.po_number.in_(closed_opr_sub))
+
+        if search:
+            sf = f"%{search}%"
+            query = query.filter(
+                or_(
+                    MR.po_number.ilike(sf),
+                    User.name.ilike(sf),
+                    MRType.name.ilike(sf),
+                    cast(MR.id, String).ilike(sf),
+                )
+            )
+
+        total_count = query.count()
+        results = query.order_by(MR.id.desc()).offset((page - 1) * limit).limit(limit).all()
+
+        # Fetch OPR records for the current page
+        po_nums = [mr.po_number for mr, _, _ in results if mr.po_number]
+        opr_map = {}
+        if po_nums:
+            opr_records = db.session.query(OpenPurchaseOrder).filter(OpenPurchaseOrder.order_number.in_(po_nums)).all()
+            for opr in opr_records:
+                if opr.order_number not in opr_map:
+                    opr_map[opr.order_number] = opr
+
+        today = get_ist_today()
+        items = []
+        for mr, vendor_user, mr_type in results:
+            vendor_name = vendor_user.name if vendor_user else (mr.details or "Unknown")
+            po_number = mr.po_number or f"MR-{mr.id}"
+            po_type = mr_type.name if mr_type else "Standard PO"
+            skus = get_mr_skus(mr.id)
+            total_qty = sum(s["qty"] for s in skus)
+
+            opr_item = opr_map.get(mr.po_number)
+            if opr_item:
+                if not opr_item.is_open:
+                    tally_status = "Tally Short-Closed"
+                elif opr_item.due_on and opr_item.due_on < today:
+                    tally_status = "Overdue"
+                else:
+                    tally_status = "Open"
+            else:
+                tally_status = "Open" if not mr.purchase_booking_ref_number else "Closed"
+
+            items.append({
+                "mrid": mr.id,
+                "mr_id": f"MR {mr.id}",
+                "po_number": po_number,
+                "po_type": po_type,
+                "vendor": vendor_name,
+                "date": mr.date.strftime("%d-%m-%Y") if mr.date else "",
+                "po_released_date": mr.po_released_date.strftime("%d-%m-%Y") if mr.po_released_date else "",
+                "total_qty": total_qty,
+                "skus": skus,
+                "tally_status": tally_status,
+                "due_on": opr_item.due_on.strftime("%d-%m-%Y") if (opr_item and opr_item.due_on) else "",
+            })
+
+        return APIResponse.respond(
+            {
+                "items": items,
+                "total": total_count,
+                "open_count": open_count,
+                "closed_count": closed_count,
+                "all_count": all_count,
+                "page": page,
+                "limit": limit,
+                "total_pages": (total_count + limit - 1) // limit if limit > 0 else 1,
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@po_monitoring_bp.route("/po-timeline-status-map", methods=["GET"], strict_slashes=False)
+def get_po_timeline_status_map():
+    """Returns mapping of po_number -> timeline setup status for fast lookups in OPR PO tables."""
+    try:
+        results = (
+            db.session.query(
+                MR.po_number,
+                db.func.count(MRDeliveryTimeline.id),
+                db.func.min(MRDeliveryTimeline.delivery_date),
+                db.func.max(MRDeliveryTimeline.delivery_date),
+                MR.id,
+            )
+            .join(MRDeliveryTimeline, MR.id == MRDeliveryTimeline.mrid)
+            .group_by(MR.po_number, MR.id)
+            .all()
+        )
+        data = {}
+        for po_num, count, min_d, max_d, mrid in results:
+            if po_num:
+                data[po_num] = {
+                    "has_timeline": True,
+                    "mrid": mrid,
+                    "milestones_count": count,
+                    "earliest_date": min_d.strftime("%d-%m-%Y") if min_d else "",
+                    "latest_date": max_d.strftime("%d-%m-%Y") if max_d else "",
+                }
+        return APIResponse.respond(data, 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@po_monitoring_bp.route("/setup-timeline", methods=["POST"], strict_slashes=False)
+def setup_delivery_timeline():
+    """Sets up initial delivery timeline for an MR/PO with one or multiple delivery milestones."""
+    try:
+        data = request.get_json() or {}
+        mrid = data.get("mrid")
+        deliveries = data.get("deliveries", [])
+        user_name, _ = get_current_user_info()
+
+        if not mrid:
+            return APIResponse.respond({"message": "MR ID is required"}, 400)
+
+        mr = MR.get_by_id(int(mrid))
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
+
+        if not deliveries or not isinstance(deliveries, list):
+            return APIResponse.respond({"message": "At least one delivery milestone is required"}, 400)
+
+        existing = MRDeliveryTimeline.get_by_mrid(mr.id)
+        if existing:
+            agg = get_timeline_audit_aggregates()
+            has_activity = any(str(t.id) in agg for t in existing)
+            if has_activity:
+                return APIResponse.respond({
+                    "message": "Cannot overwrite delivery timeline: Dispatches or receipts already recorded. Use Split instead."
+                }, 400)
+            MRDeliveryTimeline.query.filter_by(mrid=mr.id).delete()
+
+        created_count = 0
+        for d_idx, d in enumerate(deliveries, start=1):
+            raw_label = (d.get("delivery_label") or "").strip()
+            if not raw_label:
+                raw_label = f"Delivery {d_idx}"
+            if not str(mr.id) in raw_label:
+                label = f"{mr.id}/{raw_label}"
+            else:
+                label = raw_label
+
+            date_str = d.get("delivery_date")
+            parsed_date = parse_strict_dmy(date_str)
+            if not parsed_date:
+                return APIResponse.respond({
+                    "message": f"Delivery '{label}': Valid delivery date (dd-mm-yyyy or yyyy-mm-dd) is required"
+                }, 400)
+
+            items = d.get("items", [])
+            for it in items:
+                skuid = it.get("skuid")
+                try:
+                    qty = float(it.get("quantity") or 0)
+                except (ValueError, TypeError):
+                    continue
+
+                if skuid and qty > 0:
+                    prod = Product.get_by_id(skuid)
+                    if not prod:
+                        continue
+                    dt = MRDeliveryTimeline(
+                        mrid=mr.id,
+                        skuid=skuid,
+                        delivery_label=label,
+                        delivery_date=parsed_date,
+                        quantity=qty,
+                    )
+                    db.session.add(dt)
+                    created_count += 1
+
+        if created_count == 0:
+            return APIResponse.respond({"message": "No valid delivery items with positive quantities found to save"}, 400)
+
+        audit = AuditLog(
+            entity_name="mr",
+            entity_id=str(mr.id),
+            action="SETUP_TIMELINE",
+            new_value={"deliveries_count": len(deliveries), "timelines_count": created_count},
+            user_id=user_name,
+        )
+        db.session.add(audit)
+        db.session.commit()
+
+        return APIResponse.respond(
+            {
+                "message": f"Successfully set up {created_count} delivery timeline schedules across {len(deliveries)} deliveries for MR #{mr.id} ({mr.po_number or 'PO'})!",
+                "mrid": mr.id,
+                "created_count": created_count,
+            },
+            201,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@po_monitoring_bp.route("/dispatch-delivery", methods=["POST", "OPTIONS"], strict_slashes=False)
+def dispatch_delivery_milestone():
+    """Records dispatch for an entire delivery milestone (or selected SKU quantities within it)."""
+    if request.method == "OPTIONS":
+        return make_response("", 200)
+
+    try:
+        data = request.get_json() or {}
+        delivery_label = (data.get("delivery_label") or "").strip()
+        mrid = data.get("mrid")
+        awb = (data.get("awb") or "").strip()
+        dispatch_date_str = data.get("actual_dispatch_date")
+        items = data.get("items", [])
+        user_name, _ = get_current_user_info()
+
+        if not items or not isinstance(items, list):
+            return APIResponse.respond({"message": "No SKU items provided for dispatch"}, 400)
+
+        dispatch_date = parse_strict_dmy(dispatch_date_str) or get_ist_today()
+
+        dispatched_items = []
+        for it in items:
+            schedule_id = it.get("schedule_id")
+            try:
+                d_qty = float(it.get("dispatch_qty") or 0)
+            except (ValueError, TypeError):
+                continue
+
+            if not schedule_id or d_qty <= 0:
+                continue
+
+            dt = db.session.get(MRDeliveryTimeline, schedule_id)
+            if not dt:
+                continue
+
+            status = "Completed" if d_qty >= float(dt.quantity or 0) else "Partially Dispatched"
+
+            audit = AuditLog(
+                entity_name="mr_delivery_timeline",
+                entity_id=str(dt.id),
+                action="DISPATCH",
+                new_value={
+                    "mrid": dt.mrid,
+                    "skuid": dt.skuid,
+                    "delivery_label": delivery_label or dt.delivery_label,
+                    "dispatch_qty": d_qty,
+                    "awb": awb,
+                    "actual_dispatch_date": dispatch_date.strftime("%d-%m-%Y"),
+                    "status": status,
+                },
+                user_id=user_name,
+            )
+            db.session.add(audit)
+            dispatched_items.append({"schedule_id": dt.id, "dispatch_qty": d_qty})
+
+        if not dispatched_items:
+            return APIResponse.respond({"message": "No valid dispatch items with positive quantities"}, 400)
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"Successfully marked dispatch for {len(dispatched_items)} items under {delivery_label or 'delivery'} (AWB: {awb or 'N/A'})!",
+                "delivery_label": delivery_label,
+                "dispatched_items": dispatched_items,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@po_monitoring_bp.route("/split-delivery", methods=["POST", "OPTIONS"], strict_slashes=False)
+def split_delivery_milestone():
+    """Splits a delivery milestone (e.g. 2040/Delivery 1) into a new delivery milestone (e.g. 2040/Delivery 2)."""
+    if request.method == "OPTIONS":
+        return make_response("", 200)
+
+    try:
+        data = request.get_json() or {}
+        mrid = data.get("mrid")
+        current_delivery_label = (data.get("current_delivery_label") or "").strip()
+        new_delivery_label = (data.get("new_delivery_label") or "").strip()
+        new_delivery_date_str = data.get("new_delivery_date")
+        delay_reason = (data.get("delay_reason") or "Vendor split request").strip()
+        confirmed_by_vendor = (data.get("confirmed_by_vendor") or "").strip()
+        splits = data.get("splits", [])
+        user_name, _ = get_current_user_info()
+
+        if not mrid:
+            return APIResponse.respond({"message": "MR ID is required"}, 400)
+        if not new_delivery_label:
+            return APIResponse.respond({"message": "New delivery label is required (e.g. Delivery 2)"}, 400)
+        if not new_delivery_date_str:
+            return APIResponse.respond({"message": "New delivery date is required"}, 400)
+
+        new_date = parse_strict_dmy(new_delivery_date_str)
+        if not new_date:
+            return APIResponse.respond({"message": "Valid new delivery date is required"}, 400)
+
+        today = get_ist_today()
+        if new_date < today:
+            return APIResponse.respond({"message": "New delivery date cannot be in the past"}, 400)
+
+        if not splits or not isinstance(splits, list):
+            return APIResponse.respond({"message": "Split lines are required"}, 400)
+
+        if not str(mrid) in new_delivery_label:
+            final_new_label = f"{mrid}/{new_delivery_label}"
+        else:
+            final_new_label = new_delivery_label
+
+        processed = []
+        for s in splits:
+            schedule_id = s.get("schedule_id")
+            keep_qty = float(s.get("current_qty") or 0)
+            move_qty = float(s.get("new_qty") or 0)
+
+            if not schedule_id or move_qty <= 0:
+                continue
+
+            dt = db.session.get(MRDeliveryTimeline, schedule_id)
+            if not dt:
+                continue
+
+            orig_qty = float(dt.quantity or 0)
+            if round(keep_qty + move_qty, 2) != round(orig_qty, 2):
+                return APIResponse.respond({
+                    "message": f"Quantity mismatch for timeline #{dt.id}: Keep ({keep_qty}) + Move ({move_qty}) must equal Original ({orig_qty})"
+                }, 400)
+
+            old_val = {"id": dt.id, "label": dt.delivery_label, "qty": dt.quantity, "date": str(dt.delivery_date)}
+            dt.quantity = keep_qty
+
+            new_dt = MRDeliveryTimeline(
+                mrid=dt.mrid,
+                skuid=dt.skuid,
+                delivery_label=final_new_label,
+                delivery_date=new_date,
+                quantity=move_qty,
+            )
+            db.session.add(new_dt)
+            db.session.flush()
+
+            audit = AuditLog(
+                entity_name="mr_delivery_timeline",
+                entity_id=str(dt.id),
+                action="SPLIT",
+                old_value=old_val,
+                new_value={
+                    "mrid": dt.mrid,
+                    "skuid": dt.skuid,
+                    "delay_reason": delay_reason,
+                    "confirmed_by_vendor": confirmed_by_vendor,
+                    "kept_qty": keep_qty,
+                    "moved_qty": move_qty,
+                    "new_delivery_label": final_new_label,
+                    "new_delivery_date": new_date.strftime("%d-%m-%Y"),
+                    "new_timeline_id": new_dt.id,
+                },
+                user_id=user_name,
+            )
+            db.session.add(audit)
+            processed.append({"old_id": dt.id, "new_id": new_dt.id, "move_qty": move_qty})
+
+        if not processed:
+            return APIResponse.respond({"message": "No items were moved to the new delivery"}, 400)
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": f"Successfully split delivery! Created '{final_new_label}' scheduled for {new_date.strftime('%d-%m-%Y')}.",
+                "processed": processed,
+            },
+            201,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+

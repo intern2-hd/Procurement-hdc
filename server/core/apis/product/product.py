@@ -131,6 +131,15 @@ def create(user_id, user_role):
                 else:
                     sku = f"{prefix}{cat_code}-{next_seq:04d}"
 
+                # Ensure generated SKU is truly unique
+                while Product.query.filter_by(sku=sku).first():
+                    next_seq += 1
+                    seq_record.last_sequence = next_seq
+                    if category.type == TypeEnum.packaging:
+                        sku = f"P{cat_code}{next_seq:04d}"
+                    else:
+                        sku = f"{prefix}{cat_code}-{next_seq:04d}"
+
                 payload["sku"] = sku
             else:
                 # If SKU is provided, check if we need to advance the sequence
@@ -651,10 +660,13 @@ def transfer_to_commercial(user_id, user_role):
     if not product:
         return APIResponse.respond({"message": "Product does not exist"}, 404)
 
-    # Validation: Ensure it is a Sample (main_product_type_id == 7)
-    if product.main_product_type_id != 7:
+    # Validation: Ensure it is a Sample (main_product_type_id == 7) or Customization (main_product_type_id == 3)
+    if product.main_product_type_id not in (3, 7):
         return APIResponse.respond(
-            {"message": "Only Sample products can be transferred."}, 400
+            {
+                "message": "Only Sample or Customization products can be transferred."
+            },
+            400,
         )
 
     try:
@@ -672,7 +684,17 @@ def transfer_to_commercial(user_id, user_role):
         sample_prefix = (
             sample_type.prefix_code if sample_type and sample_type.prefix_code else "S"
         )
+        customization_type = MainProductType.get_by_id(3)
+        customization_prefix = (
+            customization_type.prefix_code
+            if customization_type and customization_type.prefix_code
+            else "C"
+        )
         commercial_prefix = commercial_type.prefix_code or ""
+
+        source_type_name = (
+            "Customization" if product.main_product_type_id == 3 else "Sample"
+        )
 
         transferred_skus = []
         visited = set()
@@ -682,8 +704,8 @@ def transfer_to_commercial(user_id, user_role):
                 return
             visited.add(p.id)
 
-            # Check if it is a sample
-            if p.main_product_type_id != 7:
+            # Check if it is a sample or customization
+            if p.main_product_type_id not in (3, 7):
                 return
 
             old_sku = p.sku
@@ -707,22 +729,38 @@ def transfer_to_commercial(user_id, user_role):
                         old_sku.split("-")[0] if "-" in old_sku else old_sku
                     )
 
-                    # Safely remove the sample prefix from the string before the category code
+                    target_prefix = (
+                        customization_prefix
+                        if p.main_product_type_id == 3
+                        else sample_prefix
+                    )
+
+                    # Safely remove the sample/customization prefix from the string before the category code
                     # to handle cases like MSEBND -> MEBND (where 'S' is in the middle of the prefix)
+                    # or CBND -> BND, ECCLP -> ECLP, MCEBND -> MEBND
                     if cat_code in old_prefix_part:
                         pre_cat, post_cat = old_prefix_part.split(cat_code, 1)
-                        if sample_prefix in pre_cat:
-                            pre_cat = pre_cat.replace(sample_prefix, "", 1)
+                        if target_prefix and target_prefix in pre_cat:
+                            pre_cat = pre_cat.replace(target_prefix, "", 1)
                         new_prefix_part = pre_cat + cat_code + post_cat
                     else:
-                        if sample_prefix in old_prefix_part:
+                        if target_prefix and target_prefix in old_prefix_part:
                             new_prefix_part = old_prefix_part.replace(
-                                sample_prefix, "", 1
+                                target_prefix, "", 1
                             )
                         else:
                             new_prefix_part = old_prefix_part
 
                     new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
+
+                    # Ensure generated new_sku does not collide with existing SKUs
+                    while Product.get_by_sku(new_sku):
+                        next_seq += 1
+                        seq_record = CategorySequence.get_sequence(category_id, 2)
+                        seq_record.last_sequence = next_seq
+                        shared_seq = next_seq
+                        new_sku = f"{commercial_prefix}{new_prefix_part}-{next_seq:04d}"
+
                     p.sku = new_sku
                     p.main_product_type_id = 2
 
@@ -749,7 +787,7 @@ def transfer_to_commercial(user_id, user_role):
             boms = BOMMaterial.query.filter_by(parent_id=p.id).all()
             for bom in boms:
                 comp = bom.component
-                if comp and comp.main_product_type_id == 7:
+                if comp and comp.main_product_type_id in (3, 7):
                     transfer_product(comp, shared_seq)
 
         transfer_product(product)
@@ -760,7 +798,9 @@ def transfer_to_commercial(user_id, user_role):
         # Send mail
         from core.libs.product_email import send_product_transfer_notification
 
-        send_product_transfer_notification(transferred_skus, user_id)
+        send_product_transfer_notification(
+            transferred_skus, user_id, source_type=source_type_name
+        )
 
         from .schemas import product_schema
 
@@ -2083,18 +2123,84 @@ def get_vinculum_pending_list(user_id, user_role):
 
 
 @product_resources.route(
+    "/ticket-products/<int:ticket_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_products_by_ticket(user_id, user_role, ticket_id=None, **kwargs):
+    try:
+        ticket_id = ticket_id or kwargs.get("ticket_id")
+        from core.models.Project.Ticket import Ticket
+        from core.models.Project.Ticket_sku import TicketSku
+
+        ticket = Ticket.query.filter_by(project_id=ticket_id).first()
+        if not ticket:
+            return APIResponse.respond(
+                {"message": f"Ticket #{ticket_id} not found"}, 404
+            )
+
+        ticket_skus = TicketSku.query.filter_by(ticket_id=ticket_id).all()
+        sku_ids = [ts.sku_id for ts in ticket_skus if ts.sku_id]
+
+        if ticket.sku_id and ticket.sku_id not in sku_ids:
+            sku_ids.append(ticket.sku_id)
+
+        if not sku_ids:
+            return APIResponse.respond(
+                {
+                    "ticket_id": ticket_id,
+                    "project_name": ticket.project_name,
+                    "products": [],
+                    "product_ids": [],
+                    "message": f"No SKUs found for Ticket #{ticket_id}",
+                    "count": 0,
+                },
+                200,
+            )
+
+        products = Product.query.filter(Product.id.in_(sku_ids)).all()
+        prod_map = {p.id: p for p in products}
+        ordered_products = [prod_map[sid] for sid in sku_ids if sid in prod_map]
+
+        product_list = [
+            {
+                "id": p.id,
+                "sku": p.sku,
+                "name": p.name if p.name else p.sku,
+                "main_product_type_id": p.main_product_type_id,
+                "barcode": p.barcode,
+            }
+            for p in ordered_products
+        ]
+
+        return APIResponse.respond(
+            {
+                "ticket_id": ticket_id,
+                "project_name": ticket.project_name,
+                "products": product_list,
+                "product_ids": [p["id"] for p in product_list],
+                "count": len(product_list),
+            },
+            200,
+        )
+    except Exception as e:
+        HDCoError.server_error(rollback_db=False, error=e)
+        return APIResponse.respond({"message": "Internal Server Error"}, 500)
+
+
+@product_resources.route(
     "/pending/vinculum-export", methods=["POST"], strict_slashes=False
 )
 @check_jwt
 def export_vinculum_pending(user_id, user_role):
     try:
-        if int(user_role) != 7 and int(user_id) not in [23, 225]:
+        if int(user_role) not in [1, 7] and int(user_id) not in [23, 225]:
             return APIResponse.respond(
                 {"message": "Unauthorized to download vinculum export"}, 403
             )
 
-        payload = request.get_json()
+        payload = request.get_json() or {}
         hierarchy_mapping = payload.get("hierarchy_mapping", {})
+        product_ids = payload.get("product_ids", [])
 
         from core.models.product.hsn import hsnCode
         from core.libs.product_email import (
@@ -2102,8 +2208,11 @@ def export_vinculum_pending(user_id, user_role):
             send_stage_transition_notification,
         )
 
-        vinculum_cond = get_vinculum_cond()
-        products = Product.query.filter(vinculum_cond).all()
+        if product_ids:
+            products = Product.query.filter(Product.id.in_(product_ids)).all()
+        else:
+            vinculum_cond = get_vinculum_cond()
+            products = Product.query.filter(vinculum_cond).all()
 
         if not products:
             return APIResponse.respond(
@@ -2273,11 +2382,11 @@ def export_vinculum_pending(user_id, user_role):
                 "Save Type": "SAVE",
                 "SKU Classification": "Normal",
                 "Sku Code": p.sku,
-                "SKU Name": p.name,
+                "SKU Name": p.name if p.name else p.sku,
                 "Hierarchy Code": h_code,
-                "MSRP/MRP": p.mrp,
-                "Sale Price": p.asp,
-                "Base Cost": p.cogs,
+                "MSRP/MRP": p.mrp if p.mrp is not None else 0.0,
+                "Sale Price": p.asp if p.asp is not None else 0.0,
+                "Base Cost": p.cogs if p.cogs is not None else 0.0,
                 "HSN": hsn_code_val,
                 "Primary Vendor": "V00|kamini",
                 "SKU UOM": "Each",

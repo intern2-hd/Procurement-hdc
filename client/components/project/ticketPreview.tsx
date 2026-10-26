@@ -32,6 +32,11 @@ import {
   Camera,
   Send,
   Loader2,
+  Printer,
+  Barcode,
+  Tag,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import { toJpeg } from "html-to-image";
 import { formatDistanceToNow } from "date-fns";
@@ -144,6 +149,55 @@ const formatDate = (dateString: string | null | undefined): string => {
 type SortField = "project_id" | "deadline_date" | "none";
 type SortOrder = "asc" | "desc";
 
+const SkuThumbnail = ({
+  src,
+  alt,
+}: {
+  src?: string | null;
+  alt: string;
+}) => {
+  const [error, setError] = useState(false);
+
+  if (!src || error) {
+    return (
+      <div className="w-10 h-10 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 flex items-center justify-center text-gray-400 flex-shrink-0">
+        <Package className="w-5 h-5 text-gray-400" />
+      </div>
+    );
+  }
+
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <img
+            src={src}
+            alt={alt}
+            onError={() => setError(true)}
+            className="w-10 h-10 rounded-lg object-cover border border-gray-200 dark:border-gray-700 flex-shrink-0 cursor-zoom-in bg-white dark:bg-gray-800"
+          />
+        </TooltipTrigger>
+        <TooltipContent
+          side="right"
+          className="p-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-750 rounded-xl shadow-2xl z-50"
+        >
+          <div className="flex flex-col items-center gap-1.5 max-w-[280px]">
+            <img
+              src={src}
+              alt={alt}
+              onError={() => setError(true)}
+              className="w-56 h-56 rounded-lg object-contain bg-white dark:bg-gray-950"
+            />
+            <span className="text-xs font-semibold text-gray-700 dark:text-gray-300 text-center truncate w-full">
+              {alt}
+            </span>
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+};
+
 export default function TicketPreview({
   tickets,
   allUsers,
@@ -182,6 +236,8 @@ export default function TicketPreview({
   const [viewSkus, setViewSkus] = useState<SkuQty[]>([]);
   const [viewTicketId, setViewTicketId] = useState<number | null>(null);
   const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
+  const [skuSearchTerm, setSkuSearchTerm] = useState("");
+  const [isPrintingLabels, setIsPrintingLabels] = useState<"ean" | "general" | "sample" | null>(null);
 
   // ✅ Assembling (WH-Packaging) component deduction sheet flow
   const [assemblingDownloading, setAssemblingDownloading] = useState(false);
@@ -229,6 +285,7 @@ export default function TicketPreview({
   useEffect(() => {
     if (skuViewDialogOpen) {
       setSelectedSkuIds(viewSkus.map((s) => s.sku_id));
+      setSkuSearchTerm("");
     }
   }, [skuViewDialogOpen, viewSkus]);
 
@@ -1527,8 +1584,7 @@ export default function TicketPreview({
     window.open(url, "_blank");
   };
 
-  const handlePrintLabels = async (type: "ean_code_label" | "general") => {
-    if (!printTicket) return;
+  const handlePrintLabels = async (type: "ean_code_label" | "general" | "sample_barcode") => {
     const itemsToPrint = viewSkus.filter((item) =>
       selectedSkuIds.includes(item.sku_id),
     );
@@ -1538,7 +1594,19 @@ export default function TicketPreview({
       return;
     }
 
-    const labelName = type === "ean_code_label" ? "EAN" : "General";
+    const labelName =
+      type === "ean_code_label"
+        ? "EAN"
+        : type === "sample_barcode"
+          ? "Sample"
+          : "General";
+    setIsPrintingLabels(
+      type === "ean_code_label"
+        ? "ean"
+        : type === "sample_barcode"
+          ? "sample"
+          : "general",
+    );
     toast.info(`Generating ${labelName} labels...`);
 
     try {
@@ -1550,17 +1618,17 @@ export default function TicketPreview({
 
         price: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          if (!product) {
-            throw new Error(`Product not found for SKU ID ${item.sku_id}`);
-          }
-          return product.mrp !== undefined && product.mrp !== null
+          return product?.mrp !== undefined && product?.mrp !== null
             ? Number(product.mrp)
             : 0;
         }),
 
         productName: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
-          let name = product?.name || product?.sku || "N/A";
+          if (type === "sample_barcode") {
+            return product?.name || product?.sku || `SKU-${item.sku_id}`;
+          }
+          let name = product?.name || product?.sku || `SKU-${item.sku_id}`;
           if (
             !name.toLowerCase().includes("hdc") &&
             !name.toLowerCase().includes("hair drama")
@@ -1578,21 +1646,25 @@ export default function TicketPreview({
         category: itemsToPrint.map((item) => {
           const product = allSkus.find((p) => p.id === item.sku_id);
           const cat = allCategories?.find((c) => c.id === product?.category);
-          return cat?.code || "General";
+          return cat?.description || cat?.code || "General";
         }),
 
+        make: itemsToPrint.map(() => "HandCrafted"),
         barcodetype: itemsToPrint.map(() => type as string),
-        quantity: itemsToPrint.map((item) => item.qty || 1),
+        quantity: itemsToPrint.map((item) => (item.qty && item.qty > 0 ? item.qty : 1)),
       };
 
       const response = await PrintLabelService.generateLabel(payload);
       PrintLabelService.openPdf(response);
     } catch (err: any) {
       toast.error(err.message || "Failed to generate labels.");
+    } finally {
+      setIsPrintingLabels(null);
     }
   };
 
   const handlePrintEanLabels = () => handlePrintLabels("ean_code_label");
+  const handlePrintSampleLabels = () => handlePrintLabels("sample_barcode");
   const handlePrintGeneralLabels = () => handlePrintLabels("general");
 
   const canPrint = Boolean(
@@ -2539,252 +2611,413 @@ export default function TicketPreview({
 
         {/* ✳️ View All SKUs Modal */}
         <Dialog open={skuViewDialogOpen} onOpenChange={setSkuViewDialogOpen}>
-          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-2xl shadow-2xl sm:max-w-[850px] w-full p-6">
-            {/* 🧾 Header */}
-            <DialogTitle className="text-xl font-bold text-gray-900 dark:text-gray-100 flex items-center justify-between pr-8">
-              <span>
-                Ticket #{viewTicketId} SKUs
-                <span className="ml-2 text-sm text-gray-500 font-normal">
-                  ({viewSkus.length})
-                </span>
-              </span>
-              {viewSkus.length > 0 && !isAssemblingViewTicket && (
-                <button
-                  onClick={() => {
-                    const allSelected = selectedSkuIds.length === viewSkus.length;
-                    setSelectedSkuIds(
-                      allSelected ? [] : viewSkus.map((s) => s.sku_id),
-                    );
-                  }}
-                  className="text-xs text-blue-600 dark:text-blue-400 hover:text-blue-500 dark:hover:text-blue-300 font-semibold"
-                >
-                  {selectedSkuIds.length === viewSkus.length
-                    ? "Deselect All"
-                    : "Select All"}
-                </button>
-              )}
-            </DialogTitle>
+          <DialogContent className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl sm:max-w-[780px] w-full p-0 overflow-hidden">
+            {(() => {
+              const activeViewTicket =
+                printTicket ||
+                statusTickets.find((t) => t.project_id === viewTicketId) ||
+                tickets.find((t) => t.project_id === viewTicketId);
 
-            {/* 📦 SKU LIST */}
-            <div className="max-h-80 overflow-y-auto mt-4 space-y-2 pr-2">
-              {viewSkus.map((s, i) => {
-                const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
-                const imageUrl = productDetails?.image_url;
-
+              const filteredViewSkus = viewSkus.filter((s) => {
+                if (!skuSearchTerm.trim()) return true;
+                const term = skuSearchTerm.toLowerCase().trim();
+                const product = allSkus.find((sku) => sku.id === s.sku_id);
+                const skuCode = (product?.sku || "").toLowerCase();
+                const productName = (product?.name || "").toLowerCase();
                 return (
-                  <div
-                    key={i}
-                    className={`flex justify-between items-center bg-gray-50 dark:bg-gray-800 px-4 py-2.5 rounded-lg text-sm border border-gray-200 dark:border-gray-700 transition-all duration-150 ${
-                      selectedSkuIds.includes(s.sku_id)
-                        ? "ring-1 ring-blue-500/50 bg-blue-50/10 dark:bg-blue-900/10 border-blue-200 dark:border-blue-800"
-                        : "opacity-60"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      {!isAssemblingViewTicket && (
-                        <input
-                          type="checkbox"
-                          checked={selectedSkuIds.includes(s.sku_id)}
-                          onChange={(e) => {
-                            const isChecked = e.target.checked;
-                            setSelectedSkuIds((prev) =>
-                              isChecked
-                                ? [...prev, s.sku_id]
-                                : prev.filter((id) => id !== s.sku_id),
-                            );
-                          }}
-                          className="h-4 w-4 rounded border-gray-300 dark:border-gray-700 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                        />
-                      )}
+                  skuCode.includes(term) ||
+                  productName.includes(term) ||
+                  String(s.sku_id).includes(term)
+                );
+              });
 
-                      {imageUrl ? (
-                        <TooltipProvider>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <img
-                                src={imageUrl}
-                                alt={skuLookup(s.sku_id)}
-                                className="w-8 h-8 rounded object-cover border cursor-zoom-in"
-                              />
-                            </TooltipTrigger>
-                            <TooltipContent className="p-2 rounded-lg shadow-lg">
-                              <img src={imageUrl} className="w-60 rounded" />
-                            </TooltipContent>
-                          </Tooltip>
-                        </TooltipProvider>
-                      ) : (
-                        <div className="w-8 h-8 rounded bg-gray-200 dark:bg-gray-700 flex items-center justify-center text-xs">
-                          📦
+              const isAllSelected =
+                viewSkus.length > 0 && selectedSkuIds.length === viewSkus.length;
+
+              return (
+                <>
+                  {/* 🧾 Header */}
+                  <div className="p-6 pb-4 border-b border-gray-100 dark:border-gray-800">
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-100 dark:border-blue-900 flex items-center justify-center flex-shrink-0">
+                          <Package className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                        </div>
+                        <div>
+                          <DialogTitle className="text-lg font-bold text-gray-900 dark:text-gray-100 flex items-center gap-2 flex-wrap">
+                            <span>Ticket #{viewTicketId} SKUs</span>
+                            <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border border-gray-200 dark:border-gray-700">
+                              {viewSkus.length} {viewSkus.length === 1 ? "Item" : "Items"}
+                            </span>
+                            {activeViewTicket?.ticket_type && (
+                              <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 dark:bg-blue-950/80 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                                {activeViewTicket.ticket_type}
+                              </span>
+                            )}
+                            {activeViewTicket?.assigned_department && (
+                              <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
+                                {activeViewTicket.assigned_department}
+                              </span>
+                            )}
+                          </DialogTitle>
+                          <DialogDescription className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                            Select SKUs below to print EAN or General labels, or link to a manufacturing plan.
+                          </DialogDescription>
+                        </div>
+                      </div>
+
+                      {/* Quick Select/Deselect All Toggle */}
+                      {viewSkus.length > 0 && !isAssemblingViewTicket && (
+                        <div className="flex items-center gap-2 flex-shrink-0 pr-6 sm:pr-0">
+                          <span className="text-xs font-medium text-gray-500 dark:text-gray-400 hidden sm:inline">
+                            {selectedSkuIds.length} of {viewSkus.length} selected
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedSkuIds(
+                                isAllSelected ? [] : viewSkus.map((s) => s.sku_id),
+                              );
+                            }}
+                            className="h-8 text-xs font-semibold px-2.5 border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800"
+                          >
+                            {isAllSelected ? (
+                              <>
+                                <CheckSquare className="w-3.5 h-3.5 mr-1 text-blue-600" />
+                                Deselect All
+                              </>
+                            ) : (
+                              <>
+                                <Square className="w-3.5 h-3.5 mr-1 text-gray-400" />
+                                Select All
+                              </>
+                            )}
+                          </Button>
                         </div>
                       )}
-
-                      <span className="text-gray-700 dark:text-gray-200 truncate font-medium">
-                        {skuLookup(s.sku_id)}
-                      </span>
                     </div>
 
-                    <span className="text-gray-900 dark:text-white font-semibold">
-                      Qty: {s.qty}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* 🔁 PLAN ACTION SECTION (not used for Assembling — will get a
-        "Download Component Deduction Sheet" action instead) */}
-            {!isAssemblingViewTicket && (
-              <div className="mt-4 border-t pt-4 space-y-4">
-                {/* Toggle */}
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setMode("existing")}
-                    className={`flex-1 py-1.5 text-sm rounded-md ${
-                      mode === "existing"
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-                    }`}
-                  >
-                    Existing Plan
-                  </button>
-
-                  <button
-                    onClick={() => setMode("new")}
-                    className={`flex-1 py-1.5 text-sm rounded-md ${
-                      mode === "new"
-                        ? "bg-blue-600 text-white"
-                        : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300"
-                    }`}
-                  >
-                    New Plan
-                  </button>
-                </div>
-
-                {/* Existing Plan */}
-                {mode === "existing" && (
-                  <div className="space-y-2">
-                    <label className="text-xs text-gray-500">Select Plan</label>
-                    <select
-                      value={selectedPlanId || ""}
-                      onChange={(e) => setSelectedPlanId(e.target.value)}
-                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-                    >
-                      <option value="">-- Select Plan --</option>
-                      {plans.map((plan) => (
-                        <option key={plan.id} value={plan.id}>
-                          {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
-                        </option>
-                      ))}
-                    </select>
-
-                    {selectedPlanId && (
-                      <p className="text-xs text-green-500">
-                        Will be added to selected plan
-                      </p>
+                    {/* Search bar inside dialog */}
+                    {viewSkus.length > 3 && (
+                      <div className="relative mt-3.5">
+                        <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={skuSearchTerm}
+                          onChange={(e) => setSkuSearchTerm(e.target.value)}
+                          placeholder="Search by SKU code or product name..."
+                          className="w-full pl-9 pr-8 py-2 text-xs rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white dark:focus:bg-gray-900 transition-all"
+                        />
+                        {skuSearchTerm && (
+                          <button
+                            onClick={() => setSkuSearchTerm("")}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-                )}
 
-                {/* New Plan */}
-                {mode === "new" && (
-                  <div className="space-y-2">
-                    <label className="text-xs text-gray-500">Plan Name</label>
-                    <input
-                      type="text"
-                      value={newPlanName}
-                      onChange={(e) => setNewPlanName(e.target.value)}
-                      placeholder="Enter plan name"
-                      className="w-full border border-gray-300 dark:border-gray-700 rounded-md px-2 py-2 text-sm bg-white dark:bg-gray-900"
-                    />
+                  {/* 📦 SKU LIST */}
+                  <div className="p-6 py-3 max-h-[340px] overflow-y-auto space-y-2">
+                    {filteredViewSkus.length === 0 ? (
+                      <div className="py-10 text-center text-gray-400 dark:text-gray-500">
+                        <Package className="w-8 h-8 mx-auto mb-2 opacity-40" />
+                        <p className="text-xs font-medium">No matching SKUs found</p>
+                      </div>
+                    ) : (
+                      filteredViewSkus.map((s, i) => {
+                        const productDetails = allSkus.find((sku) => sku.id === s.sku_id);
+                        const imageUrl = productDetails?.image_url;
+                        const isSelected = selectedSkuIds.includes(s.sku_id);
+
+                        return (
+                          <div
+                            key={i}
+                            onClick={() => {
+                              if (!isAssemblingViewTicket) {
+                                setSelectedSkuIds((prev) =>
+                                  prev.includes(s.sku_id)
+                                    ? prev.filter((id) => id !== s.sku_id)
+                                    : [...prev, s.sku_id],
+                                );
+                              }
+                            }}
+                            className={`flex justify-between items-center p-2.5 rounded-xl text-sm border transition-all duration-150 cursor-pointer ${
+                              isSelected
+                                ? "ring-1 ring-blue-500/60 bg-blue-50/50 dark:bg-blue-950/25 border-blue-300 dark:border-blue-800 shadow-xs"
+                                : "bg-white dark:bg-gray-800/80 border-gray-200 dark:border-gray-700/80 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-50/50"
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {!isAssemblingViewTicket && (
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={(e) => {
+                                    e.stopPropagation();
+                                    const isChecked = e.target.checked;
+                                    setSelectedSkuIds((prev) =>
+                                      isChecked
+                                        ? [...prev, s.sku_id]
+                                        : prev.filter((id) => id !== s.sku_id),
+                                    );
+                                  }}
+                                  className="h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-blue-600 focus:ring-blue-500 cursor-pointer flex-shrink-0"
+                                />
+                              )}
+
+                              <div onClick={(e) => e.stopPropagation()}>
+                                <SkuThumbnail
+                                  src={imageUrl}
+                                  alt={productDetails?.sku || `SKU#${s.sku_id}`}
+                                />
+                              </div>
+
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-gray-900 dark:text-gray-100 font-bold text-xs tracking-tight">
+                                    {productDetails?.sku || `SKU#${s.sku_id}`}
+                                  </span>
+                                  {productDetails?.unit_of_measure && (
+                                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 font-medium">
+                                      {productDetails.unit_of_measure}
+                                    </span>
+                                  )}
+                                </div>
+                                {productDetails?.name && (
+                                  <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate max-w-[280px] sm:max-w-[420px] mt-0.5">
+                                    {productDetails.name}
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                              <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-gray-700/70 text-gray-800 dark:text-gray-200 border border-gray-200/80 dark:border-gray-600">
+                                Qty: {s.qty}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
-                )}
-              </div>
-            )}
 
-            {isAssemblingViewTicket && viewTicketId && (
-              <AssemblingComponentPanel
-                isComponentSheetDownloaded={Boolean(
-                  printTicket?.is_component_sheet_downloaded,
-                )}
-                componentSheetDownloadedAt={
-                  printTicket?.component_sheet_downloaded_at
-                }
-                isProductionIssueConfirmed={Boolean(
-                  printTicket?.is_production_issue_confirmed,
-                )}
-                productionIssueConfirmedAt={
-                  printTicket?.production_issue_confirmed_at
-                }
-                isDownloading={assemblingDownloading}
-                onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
-                isConfirmingProduction={confirmingProductionIssue}
-                onConfirmProduction={handleConfirmProductionIssue}
-              />
-            )}
+                  {/* 🔁 MANUFACTURING PLAN LINK (Optional) */}
+                  {!isAssemblingViewTicket && (
+                    <div className="px-6 py-3.5 bg-gray-50/70 dark:bg-gray-800/40 border-t border-gray-200/80 dark:border-gray-800">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 mb-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                          <span className="text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                            Manufacturing Plan
+                          </span>
+                          <span className="text-[11px] text-gray-400 font-normal">
+                            (Optional Link)
+                          </span>
+                        </div>
 
-            {/* 🔘 FOOTER */}
-            <DialogFooter className="pt-4 border-t mt-4 flex flex-col sm:flex-row gap-2">
-              {canPrintSkus && (
-                <>
-                  <Button
-                    onClick={handlePrintSkus}
-                    disabled={!canPrint}
-                    className={`flex-1 min-w-[110px] ${
-                      canPrint
-                        ? "bg-blue-600 hover:bg-blue-700 text-white"
-                        : "bg-gray-300 text-gray-600 cursor-not-allowed"
-                    }`}
-                  >
-                    Print Sheet
-                  </Button>
-                  <Button
-                    onClick={handlePrintEanLabels}
-                    disabled={selectedSkuIds.length === 0}
-                    className="flex-1 min-w-[130px] bg-purple-600 hover:bg-purple-700 text-white"
-                  >
-                    Print EAN Labels
-                  </Button>
-                  <Button
-                    onClick={handlePrintGeneralLabels}
-                    disabled={selectedSkuIds.length === 0}
-                    className="flex-1 min-w-[140px] bg-indigo-600 hover:bg-indigo-700 text-white"
-                  >
-                    Print General Labels
-                  </Button>
+                        {/* Segmented Switch */}
+                        <div className="inline-flex p-0.5 bg-gray-200/80 dark:bg-gray-700/80 rounded-lg text-xs font-medium self-start sm:self-auto">
+                          <button
+                            type="button"
+                            onClick={() => setMode("existing")}
+                            className={`px-3 py-1 rounded-md transition-all ${
+                              mode === "existing"
+                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 font-semibold shadow-sm"
+                                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                            }`}
+                          >
+                            Existing Plan
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMode("new")}
+                            className={`px-3 py-1 rounded-md transition-all ${
+                              mode === "new"
+                                ? "bg-white dark:bg-gray-900 text-blue-600 dark:text-blue-400 font-semibold shadow-sm"
+                                : "text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200"
+                            }`}
+                          >
+                            New Plan
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Plan Input / Select */}
+                      {mode === "existing" ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <div className="relative flex-1">
+                            <select
+                              value={selectedPlanId || ""}
+                              onChange={(e) => setSelectedPlanId(e.target.value)}
+                              className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                            >
+                              <option value="">-- Select Existing Plan to Link --</option>
+                              {plans.map((plan) => (
+                                <option key={plan.id} value={plan.id}>
+                                  {plan.plan_name} ({plan.plan_month}/{plan.plan_year})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          {selectedPlanId && (
+                            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Ready to link
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <input
+                            type="text"
+                            value={newPlanName}
+                            onChange={(e) => setNewPlanName(e.target.value)}
+                            placeholder="Enter new manufacturing plan name..."
+                            className="flex-1 border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {isAssemblingViewTicket && viewTicketId && (
+                    <div className="px-6 py-3 border-t border-gray-200 dark:border-gray-800">
+                      <AssemblingComponentPanel
+                        isComponentSheetDownloaded={Boolean(
+                          printTicket?.is_component_sheet_downloaded,
+                        )}
+                        componentSheetDownloadedAt={
+                          printTicket?.component_sheet_downloaded_at
+                        }
+                        isProductionIssueConfirmed={Boolean(
+                          printTicket?.is_production_issue_confirmed,
+                        )}
+                        productionIssueConfirmedAt={
+                          printTicket?.production_issue_confirmed_at
+                        }
+                        isDownloading={assemblingDownloading}
+                        onDownload={() => handleDownloadDeductionSheet(viewTicketId)}
+                        isConfirmingProduction={confirmingProductionIssue}
+                        onConfirmProduction={handleConfirmProductionIssue}
+                      />
+                    </div>
+                  )}
+
+                  {/* 🔘 FOOTER */}
+                  <DialogFooter className="px-6 py-4 bg-gray-50/90 dark:bg-gray-900/90 border-t border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row items-center justify-between gap-3">
+                    {/* Left: Label Printing Actions (Available for ALL ticket types) */}
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      {canPrintSkus && (
+                        <Button
+                          onClick={handlePrintSkus}
+                          disabled={!canPrint}
+                          size="sm"
+                          className={`h-9 px-3 text-xs font-semibold ${
+                            canPrint
+                              ? "bg-blue-600 hover:bg-blue-700 text-white shadow-sm"
+                              : "bg-gray-200 dark:bg-gray-800 text-gray-400 cursor-not-allowed"
+                          }`}
+                          title={
+                            !canPrint
+                              ? "No sent quantity to print sheet"
+                              : "Print production sheet"
+                          }
+                        >
+                          <Printer className="w-3.5 h-3.5 mr-1.5" />
+                          Print Sheet
+                        </Button>
+                      )}
+
+                      <Button
+                        onClick={handlePrintEanLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white shadow-sm transition-all"
+                      >
+                        {isPrintingLabels === "ean" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Barcode className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Print EAN {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+
+                      <Button
+                        onClick={handlePrintSampleLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition-all"
+                        title="Print Sample Label"
+                      >
+                        {isPrintingLabels === "sample" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Sample Barcode {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+
+                      <Button
+                        onClick={handlePrintGeneralLabels}
+                        disabled={selectedSkuIds.length === 0 || isPrintingLabels !== null}
+                        size="sm"
+                        className="h-9 px-3.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-all"
+                      >
+                        {isPrintingLabels === "general" ? (
+                          <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                        ) : (
+                          <Tag className="w-3.5 h-3.5 mr-1.5" />
+                        )}
+                        Print General {selectedSkuIds.length > 0 ? `(${selectedSkuIds.length})` : ""}
+                      </Button>
+                    </div>
+
+                    {/* Right: Plan Sync & Close actions */}
+                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                      {!isAssemblingViewTicket && (
+                        <Button
+                          onClick={handleSkuSync}
+                          disabled={
+                            isSubmitting ||
+                            selectedSkuIds.length === 0 ||
+                            (mode === "existing" && !selectedPlanId) ||
+                            (mode === "new" && !newPlanName.trim())
+                          }
+                          size="sm"
+                          className="h-9 px-4 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-all"
+                        >
+                          {isSubmitting ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                              Syncing...
+                            </>
+                          ) : (
+                            <>
+                              <ArrowUpDown className="w-3.5 h-3.5 mr-1.5" />
+                              {mode === "new" ? "Create & Sync" : "Sync Plan"}
+                            </>
+                          )}
+                        </Button>
+                      )}
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSkuViewDialogOpen(false)}
+                        className="h-9 px-4 text-xs font-semibold bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-200 border-gray-300 dark:border-gray-600"
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  </DialogFooter>
                 </>
-              )}
-
-              {!isAssemblingViewTicket && (
-                <Button
-                  onClick={handleSkuSync}
-                  disabled={
-                    isSubmitting ||
-                    selectedSkuIds.length === 0 ||
-                    (mode === "existing" && !selectedPlanId) ||
-                    (mode === "new" && !newPlanName)
-                  }
-                  className={`flex-1 min-w-[100px] ${
-                    isSubmitting
-                      ? "bg-gray-400"
-                      : "bg-green-600 hover:bg-green-700 text-white"
-                  }`}
-                >
-                  {isSubmitting
-                    ? "Syncing..."
-                    : mode === "new"
-                      ? "Create & Sync"
-                      : "Sync"}
-                </Button>
-              )}
-
-              <Button
-                variant="secondary"
-                onClick={() => setSkuViewDialogOpen(false)}
-                className="px-5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700"
-              >
-                Close
-              </Button>
-            </DialogFooter>
+              );
+            })()}
           </DialogContent>
         </Dialog>
 
@@ -3392,70 +3625,425 @@ export default function TicketPreview({
               }
             };
 
-            const handleDownloadMatrixSnapshot = async () => {
-              if (!matrixContainerRef.current) return;
-              setIsCapturingMatrix(true);
-              toast.info("Generating high-resolution snapshot...");
+            // ── Captures full detailed matrix with optional row chunking to prevent tall blurry images ──
+            const captureFullMatrixDataUrl = async (rowSlice?: [number, number]): Promise<string> => {
+              const container = matrixContainerRef.current;
+              if (!container) throw new Error("Matrix container is not available");
+
+              const scrollContainer = (container.querySelector("[data-matrix-scroll]") ||
+                container.querySelector(".overflow-auto")) as HTMLElement | null;
+              const tableElement = (container.querySelector("[data-matrix-table]") ||
+                container.querySelector("table")) as HTMLElement | null;
+
+              const modalFooter = container.querySelector("[data-matrix-footer]") as HTMLElement | null;
+
+              const prevContainerWidth = container.style.width;
+              const prevContainerHeight = container.style.height;
+              const prevContainerMaxHeight = container.style.maxHeight;
+              const prevContainerOverflow = container.style.overflow;
+
+              const prevScrollWidth = scrollContainer ? scrollContainer.style.width : "";
+              const prevScrollHeight = scrollContainer ? scrollContainer.style.height : "";
+              const prevScrollMaxHeight = scrollContainer ? scrollContainer.style.maxHeight : "";
+              const prevScrollOverflow = scrollContainer ? scrollContainer.style.overflow : "";
+
+              const prevFooterDisplay =
+                modalFooter && modalFooter !== container.firstElementChild
+                  ? modalFooter.style.display
+                  : "";
+
+              // Save sticky elements so they sit in natural flow during capture
+              const stickyElements = Array.from(container.querySelectorAll<HTMLElement>(".sticky"));
+              const prevStickyPositions = stickyElements.map((el) => el.style.position);
+
+              // Row filtering if rowSlice is specified (Part 1 vs Part 2)
+              const tbody = tableElement?.querySelector("tbody");
+              const allRows = tbody ? Array.from(tbody.querySelectorAll("tr")) : [];
+              const skuRows = allRows.slice(0, Math.max(0, allRows.length - 1)); // exclude bottom TOTAL DEMAND row
+              const prevRowDisplays = skuRows.map((r) => r.style.display);
+
+              if (rowSlice && skuRows.length > 0) {
+                const [startIdx, endIdx] = rowSlice;
+                skuRows.forEach((r, idx) => {
+                  r.style.display = idx >= startIdx && idx < endIdx ? "" : "none";
+                });
+              }
+
               try {
-                const dataUrl = await toJpeg(matrixContainerRef.current, {
+                // Calculate full unrolled width to capture all date columns & Consolidated Total
+                const contentWidth = Math.max(
+                  tableElement?.scrollWidth || 0,
+                  scrollContainer?.scrollWidth || 0,
+                  container.scrollWidth || 0,
+                  1380,
+                );
+
+                // Fully expand container and scroll area
+                container.style.width = `${contentWidth}px`;
+                container.style.height = "auto";
+                container.style.maxHeight = "none";
+                container.style.overflow = "visible";
+
+                if (scrollContainer) {
+                  scrollContainer.style.width = `${contentWidth}px`;
+                  scrollContainer.style.height = "auto";
+                  scrollContainer.style.maxHeight = "none";
+                  scrollContainer.style.overflow = "visible";
+                }
+
+                // Temporarily disable sticky positioning so Total Demand row and headers sit in exact natural layout
+                stickyElements.forEach((el) => {
+                  el.style.position = "static";
+                });
+
+                // Hide the modal footer ("Export Spreadsheet" & "Close" buttons) from the exported snapshot
+                if (modalFooter && modalFooter !== container.firstElementChild) {
+                  modalFooter.style.display = "none";
+                }
+
+                // Short delay to allow layout engine to recalculate full expanded DOM
+                await new Promise((resolve) => setTimeout(resolve, 150));
+
+                return await toJpeg(container, {
                   quality: 0.95,
                   pixelRatio: 2,
                   backgroundColor: "#020617",
+                  skipFonts: true,
+                  cacheBust: false,
+                  imagePlaceholder:
+                    "data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36' fill='%2364748b' viewBox='0 0 24 24'%3E%3Cpath d='M21 16.5c0 .38-.21.71-.53.88l-7.9 4.44c-.16.12-.36.18-.57.18s-.41-.06-.57-.18l-7.9-4.44A.991.991 0 0 1 3 16.5v-9c0-.38.21-.71.53-.88l7.9-4.44c.16-.12.36-.18.57-.18s.41.06.57.18l7.9 4.44c.32.17.53.5.53.88v9z'/%3E%3C/svg%3E",
+                  onImageErrorHandler: () => "",
                 });
+              } finally {
+                // Restore sku row displays
+                skuRows.forEach((r, idx) => {
+                  r.style.display = prevRowDisplays[idx] || "";
+                });
+
+                // Restore sticky element positioning
+                stickyElements.forEach((el, idx) => {
+                  el.style.position = prevStickyPositions[idx];
+                });
+
+                // Immediately restore the modal's original scrollable layout
+                container.style.width = prevContainerWidth;
+                container.style.height = prevContainerHeight;
+                container.style.maxHeight = prevContainerMaxHeight;
+                container.style.overflow = prevContainerOverflow;
+
+                if (scrollContainer) {
+                  scrollContainer.style.width = prevScrollWidth;
+                  scrollContainer.style.height = prevScrollHeight;
+                  scrollContainer.style.maxHeight = prevScrollMaxHeight;
+                  scrollContainer.style.overflow = prevScrollOverflow;
+                }
+
+                if (modalFooter && modalFooter !== container.firstElementChild) {
+                  modalFooter.style.display = prevFooterDisplay;
+                }
+              }
+            };
+
+            // ── Captures ONLY Header + Date Column Headers + Bottom Total Demand (compact Executive Summary) ──
+            const captureSummaryMatrixDataUrl = async (): Promise<string> => {
+              const container = matrixContainerRef.current;
+              if (!container) throw new Error("Matrix container is not available");
+
+              const tableElement = (container.querySelector("[data-matrix-table]") ||
+                container.querySelector("table")) as HTMLTableElement | null;
+              if (!tableElement || filteredSkuIds.length === 0) {
+                throw new Error("No SKU matrix data is currently loaded to capture");
+              }
+
+              const thead = tableElement.querySelector("thead");
+              const tbody = tableElement.querySelector("tbody");
+              if (!thead || !tbody) {
+                throw new Error("Matrix table structure is incomplete");
+              }
+
+              const allRows = Array.from(tbody.querySelectorAll("tr"));
+              const totalDemandRow = allRows[allRows.length - 1];
+              if (!totalDemandRow) {
+                throw new Error("Total Demand summary row not found");
+              }
+
+              const headerEl = (container.querySelector("[data-matrix-header]") ||
+                container.querySelector(".bg-slate-950")) as HTMLElement | null;
+              if (!headerEl) {
+                throw new Error("Header element not found");
+              }
+
+              // Compute clean capture width (minimum 1200px to accommodate all date columns)
+              const contentWidth = Math.max(
+                tableElement.scrollWidth || 0,
+                tableElement.offsetWidth || 0,
+                container.scrollWidth || 0,
+                1200,
+              );
+
+              // 1. Create an offscreen host behind the page viewport (z-index: -9999)
+              const offscreenHost = document.createElement("div");
+              offscreenHost.style.position = "fixed";
+              offscreenHost.style.left = "0px";
+              offscreenHost.style.top = "0px";
+              offscreenHost.style.width = `${contentWidth}px`;
+              offscreenHost.style.zIndex = "-9999";
+              offscreenHost.style.pointerEvents = "none";
+              offscreenHost.style.overflow = "hidden";
+
+              // 2. Create the summaryCard at standard relative position (left: 0, top: 0)
+              const summaryCard = document.createElement("div");
+              summaryCard.className =
+                "dark flex flex-col overflow-hidden bg-slate-950 text-white font-sans";
+              summaryCard.style.position = "relative";
+              summaryCard.style.left = "0px";
+              summaryCard.style.top = "0px";
+              summaryCard.style.width = `${contentWidth}px`;
+              summaryCard.style.backgroundColor = "#020617";
+              offscreenHost.appendChild(summaryCard);
+
+              // 3. Clone the Header (Title + KPI strip)
+              const clonedHeader = headerEl.cloneNode(true) as HTMLElement;
+              // Remove action buttons (Summary, Full Matrix, WhatsApp, Export) so the snapshot card is a clean executive banner
+              const buttonsContainer =
+                clonedHeader.querySelector(".flex.items-center.gap-2.mr-8") ||
+                clonedHeader.querySelector(".flex.items-center.gap-2");
+              if (buttonsContainer) {
+                Array.from(buttonsContainer.children).forEach((child) => {
+                  if (child.tagName === "BUTTON") {
+                    child.remove();
+                  }
+                });
+              }
+              // Ensure KPI strip is always displayed in snapshot
+              const kpiStrip = clonedHeader.querySelector(".bg-slate-900.border.border-slate-800");
+              if (kpiStrip) {
+                kpiStrip.classList.remove("hidden");
+                kpiStrip.classList.add("flex");
+              }
+              summaryCard.appendChild(clonedHeader);
+
+              // 4. Build a compact table containing ONLY thead + totalDemandRow
+              const summaryTableWrapper = document.createElement("div");
+              summaryTableWrapper.className = "p-4 bg-slate-900/40";
+
+              const summaryTableContainer = document.createElement("div");
+              summaryTableContainer.className =
+                "border border-slate-800 rounded-xl overflow-hidden shadow-xl bg-slate-950";
+              summaryTableContainer.style.width = "100%";
+
+              const summaryTable = document.createElement("table");
+              summaryTable.className = "w-full border-collapse text-left text-xs min-w-max";
+              summaryTable.style.width = "100%";
+
+              // Clone thead and reset sticky positioning
+              const clonedThead = thead.cloneNode(true) as HTMLElement;
+              clonedThead.style.position = "static";
+              clonedThead.querySelectorAll<HTMLElement>(".sticky").forEach((el) => {
+                el.style.position = "static";
+              });
+
+              // Synchronize exact column widths from rendered table
+              const originalThs = Array.from(thead.querySelectorAll("th"));
+              const clonedThs = Array.from(clonedThead.querySelectorAll("th"));
+              originalThs.forEach((th, idx) => {
+                if (clonedThs[idx]) {
+                  const w = th.getBoundingClientRect().width;
+                  if (w > 0) {
+                    clonedThs[idx].style.width = `${w}px`;
+                  }
+                }
+              });
+              summaryTable.appendChild(clonedThead);
+
+              // Clone tbody containing strictly the Total Demand summary row
+              const summaryTbody = document.createElement("tbody");
+              summaryTbody.className = "divide-y divide-slate-800";
+              const clonedTotalRow = totalDemandRow.cloneNode(true) as HTMLElement;
+              clonedTotalRow.style.position = "static";
+              clonedTotalRow.querySelectorAll<HTMLElement>(".sticky").forEach((el) => {
+                el.style.position = "static";
+              });
+
+              // Synchronize exact cell widths from rendered row
+              const originalTds = Array.from(totalDemandRow.querySelectorAll("td"));
+              const clonedTds = Array.from(clonedTotalRow.querySelectorAll("td"));
+              originalTds.forEach((td, idx) => {
+                if (clonedTds[idx]) {
+                  const w = td.getBoundingClientRect().width;
+                  if (w > 0) {
+                    clonedTds[idx].style.width = `${w}px`;
+                  }
+                }
+              });
+              summaryTbody.appendChild(clonedTotalRow);
+              summaryTable.appendChild(summaryTbody);
+
+              summaryTableContainer.appendChild(summaryTable);
+              summaryTableWrapper.appendChild(summaryTableContainer);
+              summaryCard.appendChild(summaryTableWrapper);
+
+              // 5. Append host offscreen to document body so layout & styles resolve
+              document.body.appendChild(offscreenHost);
+
+              try {
+                // Short delay for layout computation
+                await new Promise((resolve) => setTimeout(resolve, 80));
+
+                return await toJpeg(summaryCard, {
+                  quality: 0.95,
+                  pixelRatio: 2,
+                  backgroundColor: "#020617",
+                  skipFonts: true,
+                  cacheBust: false,
+                  style: {
+                    position: "relative",
+                    left: "0",
+                    top: "0",
+                    margin: "0",
+                  },
+                });
+              } finally {
+                offscreenHost.remove();
+              }
+            };
+
+            const handleDownloadSummarySnapshot = async () => {
+              if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
+              setIsCapturingMatrix(true);
+              toast.info("📸 Generating Executive Summary snapshot (Header + Total Demand)...");
+              try {
+                const dataUrl = await captureSummaryMatrixDataUrl();
                 const link = document.createElement("a");
-                link.download = `Warehouse_Planning_Matrix_${new Date().toISOString().slice(0, 10)}.jpeg`;
+                link.download = `Warehouse_Planning_Matrix_Summary_${new Date().toISOString().slice(0, 10)}.jpeg`;
                 link.href = dataUrl;
                 link.click();
-                toast.success("📸 Planning Matrix snapshot downloaded!");
-              } catch (err) {
+                toast.success("📸 Executive Summary snapshot downloaded!");
+              } catch (err: any) {
+                console.error("Failed to capture summary snapshot:", err);
+                toast.error(err?.message || "Failed to capture summary snapshot");
+              } finally {
+                setIsCapturingMatrix(false);
+              }
+            };
+
+            const handleDownloadMatrixSnapshot = async () => {
+              if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
+              setIsCapturingMatrix(true);
+              toast.info("📸 Generating combined full-matrix snapshot (all SKUs + Total Demand)...");
+              try {
+                const dataUrl = await captureFullMatrixDataUrl();
+                const link = document.createElement("a");
+                link.download = `Warehouse_Planning_Matrix_Full_${new Date().toISOString().slice(0, 10)}.jpeg`;
+                link.href = dataUrl;
+                link.click();
+                toast.success("📸 Full Planning Matrix snapshot downloaded!");
+              } catch (err: any) {
                 console.error("Failed to capture snapshot:", err);
-                toast.error("Failed to capture snapshot");
+                toast.error(err?.message || "Failed to capture snapshot");
               } finally {
                 setIsCapturingMatrix(false);
               }
             };
 
             const handleSendMatrixWhatsApp = async () => {
-              if (!matrixContainerRef.current) return;
+              if (filteredSkuIds.length === 0) {
+                toast.warning("No SKU data available to snapshot.");
+                return;
+              }
               setIsCapturingMatrix(true);
-              toast.info("📸 Capturing and sending snapshot to WhatsApp...");
+              toast.info("🚀 Triggering high-resolution WhatsApp Planning Matrix alert...");
               try {
-                const dataUrl = await toJpeg(matrixContainerRef.current, {
-                  quality: 0.92,
-                  pixelRatio: 2,
-                  backgroundColor: "#020617",
-                });
-
-                const todayFormatted = new Date().toLocaleDateString("en-GB", {
-                  day: "2-digit",
-                  month: "short",
-                  year: "numeric",
-                });
-
-                const caption =
-                  `@all 📊 *Warehouse SKU Planning Matrix Snapshot* (${todayFormatted})\n\n` +
-                  `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
-                  (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
-                  (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
-                  `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
-                  `_Generated from HDC Procurement System_`;
-
-                const res = await TicketServices.sendMatrixSnapshotWhatsApp({
-                  image_base64: dataUrl,
-                  caption: caption,
-                  targets: ["120363428680333033@g.us"],
-                });
-
-                if (res?.data?.openwa_success !== false) {
-                  toast.success("✅ Planning Matrix snapshot sent to WhatsApp group!");
-                } else {
-                  toast.warning("Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
-                }
-              } catch (err: any) {
-                console.error("Failed to send WhatsApp snapshot:", err);
-                toast.error(
-                  err?.body?.message || err?.message || "Failed to send snapshot to WhatsApp",
+                // Primary: Trigger the server-side cron endpoint with live DB data and high-DPI rendering
+                const res = await TicketServices.triggerPlanningMatrixWhatsApp();
+                toast.success(
+                  `✅ Executive Summary & SKU Breakdown alert dispatched to WhatsApp! (${res?.skus_included || allSkuIds.length} SKUs across ${res?.tickets_included || whTickets.length} tickets)`,
                 );
+              } catch (serverErr: any) {
+                console.warn("Backend matrix trigger failed, attempting client snapshot fallback:", serverErr);
+                toast.info("📸 Capturing client-side snapshots for WhatsApp...");
+                try {
+                  const summaryDataUrl = await captureSummaryMatrixDataUrl();
+
+                  const todayFormatted = new Date().toLocaleDateString("en-GB", {
+                    day: "2-digit",
+                    month: "short",
+                    year: "numeric",
+                  });
+
+                  const summaryCaption =
+                    `@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* (${todayFormatted})\n\n` +
+                    `📦 Total Demand: ${grandTotal.toLocaleString()} pcs (${allSkuIds.length} SKUs · ${whTickets.length} tickets)\n` +
+                    (overdueQty > 0 ? `⚡ Overdue: ${overdueQty.toLocaleString()} pcs\n` : "") +
+                    (todayQty > 0 ? `⏰ Today: ${todayQty.toLocaleString()} pcs\n` : "") +
+                    `📅 Upcoming: ${upcomingQty.toLocaleString()} pcs\n\n` +
+                    `_Executive Summary from HDC Procurement System_`;
+
+                  const imagesToSend: Array<{ image_base64: string; caption: string }> = [
+                    {
+                      image_base64: summaryDataUrl,
+                      caption: summaryCaption,
+                    },
+                  ];
+
+                  if (filteredSkuIds.length <= 22) {
+                    const fullDataUrl = await captureFullMatrixDataUrl();
+                    const fullCaption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* (${todayFormatted})\n\n` +
+                      `Detailed packing and assembly schedule for all ${allSkuIds.length} SKUs across ${whTickets.length} active tickets.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: fullDataUrl,
+                      caption: fullCaption,
+                    });
+                  } else {
+                    // Part 1 (Top 22 SKUs)
+                    const part1DataUrl = await captureFullMatrixDataUrl([0, 22]);
+                    const p1Caption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 1 of 2: SKUs 1–22)* (${todayFormatted})\n\n` +
+                      `Showing Top Priority SKUs 1 to 22 of ${allSkuIds.length} total SKUs.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: part1DataUrl,
+                      caption: p1Caption,
+                    });
+
+                    // Part 2 (Remaining SKUs 23 to end)
+                    const part2DataUrl = await captureFullMatrixDataUrl([22, filteredSkuIds.length]);
+                    const p2Caption =
+                      `@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 2 of 2: SKUs 23–${allSkuIds.length})* (${todayFormatted})\n\n` +
+                      `Showing Remaining SKUs 23 to ${allSkuIds.length}.\n\n` +
+                      `_Generated from HDC Procurement System_`;
+                    imagesToSend.push({
+                      image_base64: part2DataUrl,
+                      caption: p2Caption,
+                    });
+                  }
+
+                  const res = await TicketServices.sendMatrixSnapshotWhatsApp({
+                    images: imagesToSend,
+                    targets: ["120363428680333033@g.us"],
+                  });
+
+                  if (res?.data?.openwa_success !== false) {
+                    toast.success("✅ Executive Summary & Full Matrix sent to WhatsApp group as separate images!");
+                  } else {
+                    toast.warning("Snapshots saved, but WhatsApp dispatch may have failed (check OpenWA connection).");
+                  }
+                } catch (fallbackErr: any) {
+                  console.error("Failed to send WhatsApp snapshot:", fallbackErr);
+                  toast.error(
+                    fallbackErr?.body?.message || fallbackErr?.message || "Failed to send snapshot to WhatsApp",
+                  );
+                }
               } finally {
                 setIsCapturingMatrix(false);
               }
@@ -3464,7 +4052,7 @@ export default function TicketPreview({
             return (
               <div ref={matrixContainerRef} className="flex flex-col overflow-hidden" style={{ height: "min(92vh, 100%)" }}>
                 {/* ── Compact Header ── */}
-                <div className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
+                <div data-matrix-header className="bg-slate-950 text-white px-5 py-3 relative border-b border-slate-800 flex-shrink-0">
                   <div className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 via-indigo-500 to-emerald-400" />
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5">
@@ -3493,22 +4081,34 @@ export default function TicketPreview({
                         <span className="w-px h-3 bg-slate-700" />
                         <span className="text-slate-400">{allSkuIds.length} SKUs · {whTickets.length} tickets</span>
                       </div>
-                      {/* Snapshot / Download */}
+
+                      {/* Download Executive Summary (Header + Total Demand) */}
+                      <button
+                        onClick={handleDownloadSummarySnapshot}
+                        disabled={isCapturingMatrix}
+                        title="Download compact Executive Summary snapshot (Header + Total Demand)"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-950/80 hover:bg-indigo-900 border border-indigo-700/60 text-indigo-200 hover:text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50 shadow-xs"
+                      >
+                        <Camera className="w-3 h-3 text-indigo-400" />
+                        Summary
+                      </button>
+
+                      {/* Download Full Matrix */}
                       <button
                         onClick={handleDownloadMatrixSnapshot}
                         disabled={isCapturingMatrix}
-                        title="Download high-resolution image snapshot"
+                        title="Download full detailed Planning Matrix snapshot (all SKUs + Total Demand)"
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-[11px] font-semibold transition-all cursor-pointer disabled:opacity-50"
                       >
                         <Camera className="w-3 h-3 text-slate-300" />
-                        Snapshot
+                        Full Matrix
                       </button>
 
-                      {/* Send to WhatsApp */}
+                      {/* Send to WhatsApp (Both Summary & Full Matrix sent as separate images) */}
                       <button
                         onClick={handleSendMatrixWhatsApp}
                         disabled={isCapturingMatrix}
-                        title="Send Planning Matrix snapshot directly to WhatsApp group"
+                        title="Send Executive Summary & Full Matrix snapshots as separate images to WhatsApp group"
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition-all cursor-pointer shadow-sm hover:shadow-emerald-500/20 disabled:opacity-50"
                       >
                         {isCapturingMatrix ? (
@@ -3654,7 +4254,7 @@ export default function TicketPreview({
                     </div>
                   ) : (
                     <div className="border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs bg-white dark:bg-slate-950" style={{ minWidth: "max-content" }}>
-                      <table className="w-full border-collapse text-left text-xs min-w-max">
+                      <table data-matrix-table className="w-full border-collapse text-left text-xs min-w-max">
                         <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
                           <tr>
                             {/* SKU Column Header */}
@@ -4014,7 +4614,7 @@ export default function TicketPreview({
                 </div>
 
                 {/* ── Executive Modal Footer ── */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex-shrink-0">
+                <div data-matrix-footer className="flex flex-col sm:flex-row items-center justify-between gap-3 px-6 py-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400 flex-shrink-0">
                   <div className="flex items-center gap-2 text-[11px]">
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                     <span>

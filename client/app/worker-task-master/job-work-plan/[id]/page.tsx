@@ -11,12 +11,18 @@ import {
   MaterialIssueRecord,
 } from "@/middleware/services/procurement/JobWorkPlanService";
 import JobWorkPlanDetailView from "@/components/Production/JobWork/JobWorkPlanDetailView";
+import useStore from "@/stores/authStore";
 
 export default function JobWorkPlanDetailsPage() {
   const params = useParams();
   const router = useRouter();
   const queryClient = useQueryClient();
   const planId = Number(params?.id);
+
+  const user = useStore((state) => state.user);
+  const isDelhiUser = Boolean(
+    user?.location && user.location.toLowerCase().includes("delhi")
+  );
 
   // 1. Fetch Plan Details
   const {
@@ -129,6 +135,20 @@ export default function JobWorkPlanDetailsPage() {
         <h2 className="text-xl font-bold text-slate-800">Job Work Plan Not Found</h2>
         <p className="text-sm text-slate-500">
           The requested Job Work Plan could not be loaded or does not exist.
+        </p>
+        <Button onClick={() => router.push("/worker-task-master/job-work-plan")}>
+          <ArrowLeft className="w-4 h-4 mr-2" /> Back to Job Work Plans
+        </Button>
+      </div>
+    );
+  }
+
+  if (isDelhiUser && plan.location && !plan.location.toLowerCase().includes("delhi")) {
+    return (
+      <div className="p-12 text-center space-y-4">
+        <h2 className="text-xl font-bold text-slate-800">Access Restricted</h2>
+        <p className="text-sm text-slate-500">
+          This Job Work Plan belongs to {plan.location}. Your profile is assigned to Delhi only.
         </p>
         <Button onClick={() => router.push("/worker-task-master/job-work-plan")}>
           <ArrowLeft className="w-4 h-4 mr-2" /> Back to Job Work Plans

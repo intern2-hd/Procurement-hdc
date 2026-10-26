@@ -34,6 +34,7 @@ interface ProductTableProps {
   selectedProductIds: number[];
   onViewProduct: (productId: number) => void;
   onToggleProductSelection: (productId: number, checked: boolean) => void;
+  onToggleAllSelection?: (checked: boolean) => void;
   hasMore: boolean;
   onLoadMore: () => void;
   isLoading: boolean;
@@ -58,6 +59,7 @@ export const ProductTable = ({
   selectedProductIds,
   onViewProduct,
   onToggleProductSelection,
+  onToggleAllSelection,
   hasMore,
   onLoadMore,
   isLoading,
@@ -504,7 +506,25 @@ export const ProductTable = ({
           <TableHeader className="sticky top-0 bg-background z-10">
             <TableRow>
               {role !== undefined && [1, 4, 7].includes(role) && showSelection && (
-                <TableHead>Select</TableHead>
+                <TableHead className="w-12">
+                  {onToggleAllSelection ? (
+                    <div className="flex items-center gap-1.5">
+                      <Checkbox
+                        checked={
+                          products.length > 0 &&
+                          products.every((p) => selectedProductIds.includes(p.id ?? 0))
+                        }
+                        onCheckedChange={(checked) =>
+                          onToggleAllSelection(Boolean(checked))
+                        }
+                        aria-label="Select all"
+                      />
+                      <span>Select</span>
+                    </div>
+                  ) : (
+                    "Select"
+                  )}
+                </TableHead>
               )}
               {columnConfigs
                 .filter((col) => visibleColumns.includes(col.key))

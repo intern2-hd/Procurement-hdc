@@ -23,6 +23,18 @@ const STATUS_SLUG: Record<SocialTicketStatus, string> = {
 };
 
 export class SocialTicketServices {
+  /** Checks if ticket creation is locked due to pending completed main tickets */
+  public static checkCreationLock(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/project/socialTicket/check-creation-lock",
+      errors: {
+        403: `Forbidden: Token missing or invalid.`,
+        500: `Internal server error.`,
+      },
+    });
+  }
+
   public static createSocialTicket(body: FormData): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",

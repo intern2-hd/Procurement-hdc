@@ -4,13 +4,20 @@ import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { ManufacturingPlanService } from "@/middleware/services/mfg_plan/mfg_plan_services";
 import { JobWorkPlanService } from "@/middleware/services/procurement/JobWorkPlanService";
+import useStore from "@/stores/authStore";
 import { toast } from "sonner";
 import {
   Receipt, RefreshCw, Loader2, Search, Package2, CheckCircle2,
   BookOpen, ArrowLeftRight, AlertTriangle, FileText, Clock, Save, X,
-  ExternalLink, Factory, Briefcase
+  ExternalLink, Factory, Briefcase, MapPin, ChevronDown
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface ComponentRow {
   line_ids: number[];
@@ -100,6 +107,13 @@ function SkeletonTable() {
 }
 
 export default function TallyVoucherDashboard() {
+  const selectedLocation = useStore((state) => state.selectedLocation);
+  const setSelectedLocation = useStore((state) => state.setSelectedLocation);
+  const user = useStore((state) => state.user);
+
+  const effectiveLocation = selectedLocation || user?.location || "Ahmedabad";
+  const canSwitchLocation = user?.role === 1 || user?.role === 7 || !user?.role;
+
   const [activeTab, setActiveTab] = useState<TabType>("mfg_issue");
   const [mfgIssueData, setMfgIssueData] = useState<ComponentRow[]>([]);
   const [mfgReturnData, setMfgReturnData] = useState<ComponentRow[]>([]);
@@ -116,21 +130,22 @@ export default function TallyVoucherDashboard() {
   const isIssue = currentTabDef.type === "issue";
   const isJobWork = currentTabDef.source === "job_work";
 
-  const loadData = async (tab?: TabType) => {
+  const loadData = async (tab?: TabType, loc?: string) => {
     const t = tab ?? activeTab;
+    const l = loc ?? effectiveLocation;
     setLoading(true);
     try {
       if (t === "mfg_issue") {
-        const res = await ManufacturingPlanService.getTallyIssueDashboard();
+        const res = await ManufacturingPlanService.getTallyIssueDashboard(l);
         setMfgIssueData(Array.isArray(res) ? res : res?.data ?? []);
       } else if (t === "mfg_return") {
-        const res = await ManufacturingPlanService.getTallyReturnDashboard();
+        const res = await ManufacturingPlanService.getTallyReturnDashboard(l);
         setMfgReturnData(Array.isArray(res) ? res : res?.data ?? []);
       } else if (t === "jw_issue") {
-        const res = await JobWorkPlanService.getTallyIssueDashboard();
+        const res = await JobWorkPlanService.getTallyIssueDashboard(l);
         setJwIssueData(Array.isArray(res) ? res : (res as any)?.data ?? []);
       } else if (t === "jw_return") {
-        const res = await JobWorkPlanService.getTallyReturnDashboard();
+        const res = await JobWorkPlanService.getTallyReturnDashboard(l);
         setJwReturnData(Array.isArray(res) ? res : (res as any)?.data ?? []);
       }
       setSelectedKeys(new Set());
@@ -143,8 +158,8 @@ export default function TallyVoucherDashboard() {
   };
 
   useEffect(() => {
-    loadData(activeTab);
-  }, [activeTab]);
+    loadData(activeTab, effectiveLocation);
+  }, [activeTab, effectiveLocation]);
 
   const currentData = useMemo(() => {
     switch (activeTab) {
@@ -216,7 +231,7 @@ export default function TallyVoucherDashboard() {
       toast.success(
         `Tally voucher saved: ${trimmed} applied to ${selectedKeys.size} component(s)!`
       );
-      loadData();
+      loadData(activeTab, effectiveLocation);
     } catch (err: any) {
       if (err?.status === 409) {
         toast.error("Already recorded: " + (err?.body?.existing_voucher || "voucher exists"), {
@@ -272,6 +287,47 @@ export default function TallyVoucherDashboard() {
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
+              {/* Location Badge / Dropdown Switcher */}
+              {canSwitchLocation ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      className="flex items-center gap-2 px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100/80 border border-indigo-200 text-indigo-900 rounded-xl text-[11px] font-black uppercase tracking-wider transition-all shadow-sm"
+                      title="Switch location filter"
+                    >
+                      <MapPin size={14} className="text-indigo-600 shrink-0" />
+                      <span>{effectiveLocation}</span>
+                      <ChevronDown size={12} className="text-indigo-400" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("Delhi")}
+                      className={`cursor-pointer ${effectiveLocation === "Delhi" ? "font-bold text-indigo-600 bg-indigo-50" : ""}`}
+                    >
+                      Delhi
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("Ahmedabad")}
+                      className={`cursor-pointer ${effectiveLocation === "Ahmedabad" ? "font-bold text-indigo-600 bg-indigo-50" : ""}`}
+                    >
+                      Ahmedabad
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={() => setSelectedLocation("All")}
+                      className={`cursor-pointer ${effectiveLocation === "All" ? "font-bold text-indigo-600 bg-indigo-50" : ""}`}
+                    >
+                      All Locations
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <div className="flex items-center gap-2 px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-xl text-[11px] font-black uppercase tracking-wider text-slate-700">
+                  <MapPin size={14} className="text-slate-500 shrink-0" />
+                  <span>{effectiveLocation}</span>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 px-4 py-2 bg-amber-50 border border-amber-200 rounded-xl">
                 <Clock size={14} className="text-amber-600" />
                 <span className="text-[11px] font-black text-amber-700 uppercase tracking-wide">
@@ -295,7 +351,7 @@ export default function TallyVoucherDashboard() {
               </Link>
 
               <button
-                onClick={() => loadData()}
+                onClick={() => loadData(activeTab, effectiveLocation)}
                 disabled={loading}
                 className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-[11px] font-black uppercase tracking-wide text-slate-600 transition-all disabled:opacity-50"
               >
@@ -372,12 +428,12 @@ export default function TallyVoucherDashboard() {
           <span>
             {isJobWork ? (
               isIssue
-                ? "Job Work Material Issued: Shows all Job Work Plans where raw materials have been physically issued to job work vendors. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to record it in Tally."
-                : "Job Work Material Returned: Shows Job Work Plans where unused raw materials have been returned by job work vendors. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to record it in Tally."
+                ? `Job Work Material Issued (${effectiveLocation}): Shows all Job Work Plans where raw materials have been physically issued to job work vendors in ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to record it in Tally.`
+                : `Job Work Material Returned (${effectiveLocation}): Shows Job Work Plans where unused raw materials have been returned by job work vendors in ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to record it in Tally.`
             ) : isIssue ? (
-              "In-House Material Issued: Shows all unclosed dispatches where raw material has been physically issued. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to apply it to all selected materials simultaneously."
+              `In-House Material Issued (${effectiveLocation}): Shows all unclosed dispatches where raw material has been physically issued for ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to apply it to all selected materials simultaneously.`
             ) : (
-              "In-House Material Returned: Shows unclosed dispatches marked 'issued_completed' where materials have been returned. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to apply it to all selected materials simultaneously."
+              `In-House Material Returned (${effectiveLocation}): Shows unclosed dispatches marked 'issued_completed' where materials have been returned for ${effectiveLocation}. Select multiple components using the checkboxes, then enter ONE voucher number at the bottom to apply it to all selected materials simultaneously.`
             )}
           </span>
         </div>
@@ -388,7 +444,7 @@ export default function TallyVoucherDashboard() {
           <div className="flex flex-col items-center justify-center py-28 bg-white rounded-2xl border border-dashed border-slate-200">
             <Package2 size={64} strokeWidth={1} className="text-slate-200 mb-4" />
             <p className="text-slate-500 font-black text-base">
-              {search ? "No results match your search" : "No components pending voucher entry."}
+              {search ? "No results match your search" : `No components pending voucher entry for ${effectiveLocation}.`}
             </p>
           </div>
         ) : (

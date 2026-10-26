@@ -1361,9 +1361,11 @@ def send_product_approval_notification(product_id):
     bg_thread.start()
 
 
-def send_product_transfer_notification(transferred_skus, user_id=None):
+def send_product_transfer_notification(
+    transferred_skus, user_id=None, source_type="Sample"
+):
     """
-    Sends an email when a product (and its BOM) is transferred from Sample to Commercial.
+    Sends an email when a product (and its BOM) is transferred from Sample/Customization to Commercial.
     """
 
     def thread_task():
@@ -1396,10 +1398,10 @@ def send_product_transfer_notification(transferred_skus, user_id=None):
                 <html>
                 <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
                     <h2 style="color: #1976D2; border-bottom: 2px solid #1976D2; padding-bottom: 8px;">
-                        Sample to Commercial Transfer Notice
+                        {source_type} to Commercial Transfer Notice
                     </h2>
                     <p>Hello Team,</p>
-                    <p>A Sample Product (and its relevant BOM components) has been successfully transferred to Commercial.</p>
+                    <p>A {source_type} Product (and its relevant BOM components) has been successfully transferred to Commercial.</p>
                     <p>The following SKUs were generated:</p>
                     <ul>
                         {skus_list_html}
@@ -1412,12 +1414,14 @@ def send_product_transfer_notification(transferred_skus, user_id=None):
                 """
 
                 msg = Message(
-                    subject="Sample to Commercial Transfer Notification",
+                    subject=f"{source_type} to Commercial Transfer Notification",
                     recipients=recipients,
                     html=mail_body,
                 )
                 mail.send(msg)
-                logging.info(f"Transfer email sent for {len(transferred_skus)} SKUs")
+                logging.info(
+                    f"{source_type} transfer email sent for {len(transferred_skus)} SKUs"
+                )
             except Exception as e:
                 logging.error(f"Failed sending transfer email: {e}")
 

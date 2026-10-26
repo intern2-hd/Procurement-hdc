@@ -396,13 +396,28 @@ export default function CreateJobWorkForm({
   onEditSuccess,
   onLoading,
 }: CreateJobWorkFormProps) {
+  const user = useStore((state) => state.user);
+  const isDelhiUser = Boolean(
+    user?.location && user.location.toLowerCase().includes("delhi")
+  );
+
   const [planName, setPlanName] = useState(initialData?.planName || "");
   const [items, setItems] = useState<JobWorkItem[]>(initialData?.items || []);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedLocation, setSelectedLocation] = useState<string>(
-    initialData?.location || useStore((state) => state.selectedLocation) || "Ahmedabad"
+    isDelhiUser
+      ? "Delhi"
+      : initialData?.location || useStore.getState().selectedLocation || "Ahmedabad"
   );
+
+  useEffect(() => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+    }
+  }, [isDelhiUser]);
+
+  const effectiveLocation = isDelhiUser ? "Delhi" : (selectedLocation || "Ahmedabad");
 
   // ── Existing-PR linking mode ──────────────────────────────
   const [existingPrId, setExistingPrId] = useState<number | null>(
@@ -897,7 +912,7 @@ export default function CreateJobWorkForm({
         toast.info("Updating Job Work Plan and synchronizing PR...");
         const editPayload = {
           plan_name: planName.trim(),
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           items: items.map((item) => ({
             sku_id: item.sku_id,
             qty: item.qty,
@@ -984,7 +999,7 @@ export default function CreateJobWorkForm({
         const planPayload = {
           plan_name: planName.trim(),
           pr_id: existingPrId,
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           items: items.map((item) => ({
             sku_id: item.sku_id,
             qty: item.qty,
@@ -1001,7 +1016,7 @@ export default function CreateJobWorkForm({
         onSuccess({
           planName: planName.trim(),
           prId: existingPrId,
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           status: "PR",
           items,
           createdAt: new Date().toISOString(),
@@ -1041,7 +1056,7 @@ export default function CreateJobWorkForm({
 
       // 2. Automatically generate PR payload
       const prPayload: any = {
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         type: "Job Work",
         department: "Production",
         reason: "Inventory",
@@ -1110,7 +1125,7 @@ export default function CreateJobWorkForm({
       const planPayload = {
         plan_name: planName.trim(),
         pr_id: prId,
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         items: items.map((item) => ({
           sku_id: item.sku_id,
           qty: item.qty,
@@ -1126,7 +1141,7 @@ export default function CreateJobWorkForm({
       const planData = {
         planName: planName.trim(),
         prId: prId,
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         status: "PR",
         items: items,
         createdAt: new Date().toISOString(),
@@ -1305,23 +1320,30 @@ export default function CreateJobWorkForm({
             <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">
               Plan Location *
             </Label>
-            <Select
-              value={selectedLocation}
-              onValueChange={setSelectedLocation}
-              disabled={isSaving}
-            >
-              <SelectTrigger className="h-11 rounded-xl bg-white border-slate-200 text-xs font-bold text-slate-700">
-                <SelectValue placeholder="Select Location" />
-              </SelectTrigger>
-              <SelectContent className="z-[99999]">
-                <SelectItem value="Ahmedabad" className="text-xs font-medium">
-                  Ahmedabad
-                </SelectItem>
-                <SelectItem value="Delhi" className="text-xs font-medium">
-                  Delhi
-                </SelectItem>
-              </SelectContent>
-            </Select>
+            {isDelhiUser ? (
+              <div className="h-11 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5">
+                <span>📍</span>
+                <span>Delhi (Assigned to your profile)</span>
+              </div>
+            ) : (
+              <Select
+                value={selectedLocation}
+                onValueChange={setSelectedLocation}
+                disabled={isSaving}
+              >
+                <SelectTrigger className="h-11 rounded-xl bg-white border-slate-200 text-xs font-bold text-slate-700">
+                  <SelectValue placeholder="Select Location" />
+                </SelectTrigger>
+                <SelectContent className="z-[99999]">
+                  <SelectItem value="Ahmedabad" className="text-xs font-medium">
+                    Ahmedabad
+                  </SelectItem>
+                  <SelectItem value="Delhi" className="text-xs font-medium">
+                    Delhi
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </div>
 

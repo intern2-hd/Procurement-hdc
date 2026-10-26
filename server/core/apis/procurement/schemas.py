@@ -257,7 +257,13 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
 
 
+# Sentinel used by MRLightSchema to detect when _jw_status_prefetched has been set
+# (distinguishes between "not set" and "set to None")
+_SENTINEL = object()
+
+
 class MRLightSchema(ma.SQLAlchemyAutoSchema):
+
     class Meta:
         model = MR
         load_instance = True
@@ -368,17 +374,38 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
 
     is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
 
+    # Cache the Job Work MRType ID so we don't re-query the DB once per row per request
+    _job_work_type_id_cache = None
+    _job_work_type_id_checked = False
+
+    @classmethod
+    def _get_job_work_type_id(cls):
+        if not cls._job_work_type_id_checked:
+            from core.models.procurement.mr_type import MRType
+            jw = MRType.get_by_name("Job Work")
+            cls._job_work_type_id_cache = jw.id if jw else None
+            cls._job_work_type_id_checked = True
+        return cls._job_work_type_id_cache
+
     def get_is_jobwork_material_final_issued(self, obj):
         """
         Returns:
           True  — all JobWorkPlan items are Final Issued (safe to upload PO)
           False — a plan exists but ≥1 item is NOT Final Issued (block upload)
           None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+
+        Fast path: if _jw_status_prefetched is set by _batch_compute_jobwork_status
+        in the API route, return it directly to avoid any DB queries.
         """
+        # Fast path: use pre-computed batch result (set by API route before dump)
+        prefetched = getattr(obj, "_jw_status_prefetched", _SENTINEL)
+        if prefetched is not _SENTINEL:
+            return prefetched
+
+        # Fallback (e.g. single-record GET via MRSchema): compute per-row
         try:
-            from core.models.procurement.mr_type import MRType
-            job_work_type = MRType.get_by_name("Job Work")
-            if not job_work_type or obj.type != job_work_type.id:
+            job_work_type_id = self.__class__._get_job_work_type_id()
+            if not job_work_type_id or obj.type != job_work_type_id:
                 return True  # Not a Job Work MR — no restriction
 
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
@@ -413,6 +440,8 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
             return True
         except Exception:
             return True
+
+
 
 
 mr_light_schema = MRLightSchema(many=True)

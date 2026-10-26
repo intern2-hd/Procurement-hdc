@@ -7742,10 +7742,20 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None, repor
 #  Warehouse SKU Planning Matrix Screenshot Generator (for WhatsApp Cron)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> dict:
+def save_planning_matrix_screenshot(
+    matrix_data: dict,
+    url_root: str = None,
+    summary_only: bool = False,
+    sku_slice: tuple = None,
+    part_label: str = None,
+) -> dict:
     """
-    Renders the Executive Warehouse SKU Planning Matrix into a high-resolution
-    image and saves it to server/upload/, returning public_url for OpenWA.
+    Renders the Warehouse SKU Planning Matrix into a high-resolution, ultra-crisp image
+    and saves it to server/upload/, returning public_url for OpenWA.
+    When summary_only=True, renders just the Executive Header, Date Columns, and
+    Bottom Demand Summary Row (omitting detailed SKU rows).
+    When sku_slice is provided, renders a chunk (e.g. Part 1: SKUs 1-22) to avoid
+    WhatsApp's vertical downscaling and compression blur.
     """
     import os
     import shutil
@@ -7768,17 +7778,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     sku_count = matrix_data.get("sku_count", 0)
     ticket_count = matrix_data.get("ticket_count", 0)
     deadlines = matrix_data.get("deadlines", [])
-    sku_rows = matrix_data.get("sku_rows", [])
+    all_sku_rows = matrix_data.get("sku_rows", [])
+
+    # Always compute complete column totals over ALL SKUs so bottom row is 100% accurate
+    col_totals = {d: {"qty": 0, "completed": 0} for d in deadlines}
+    for r in all_sku_rows:
+        dates_map = r.get("dates", {})
+        for dl in deadlines:
+            cell = dates_map.get(dl)
+            if cell and cell.get("qty", 0) > 0:
+                col_totals[dl]["qty"] += cell.get("qty", 0)
+                col_totals[dl]["completed"] += cell.get("completion_qty", 0)
+
+    # Determine which rows to render
+    if summary_only:
+        render_rows = []
+    elif sku_slice:
+        start_idx, end_idx = sku_slice
+        render_rows = all_sku_rows[start_idx:end_idx] if end_idx is not None else all_sku_rows[start_idx:]
+    else:
+        render_rows = all_sku_rows
+
+    accent_colors = ["#2563eb", "#059669", "#d97706", "#4f46e5"]
 
     # Column headers HTML
     th_cols_html = ""
-    col_totals = {d: {"qty": 0, "completed": 0} for d in deadlines}
-    accent_colors = ["#2563eb", "#10b981", "#f59e0b", "#6366f1"]
-
     for idx, dl in enumerate(deadlines):
         if dl == "No Deadline":
             th_cols_html += """
-            <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#64748b; font-size:11px; text-transform:uppercase; border:1px solid #e2e8f0; width:150px;">
+            <th align="center" style="padding:14px 12px; background-color:#f1f5f9; color:#475569; font-size:11px; text-transform:uppercase; border:1px solid #cbd5e1; width:150px;">
                 <div>NO DEADLINE</div>
             </th>"""
         else:
@@ -7789,27 +7817,27 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
                 diff = (d_obj - today_date).days
 
                 if diff < 0:
-                    badge = f'<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#b91c1c; border-radius:12px; font-size:10px; font-weight:700;">{abs(diff)}d overdue</div>'
+                    badge = f'<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#991b1b; border-radius:12px; font-size:10px; font-weight:800;">{abs(diff)}d overdue</div>'
                     th_color = "#991b1b"
                 elif diff == 0:
-                    badge = '<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#b45309; border-radius:12px; font-size:10px; font-weight:700;">TODAY</div>'
-                    th_color = "#b45309"
+                    badge = '<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#92400e; border-radius:12px; font-size:10px; font-weight:800;">TODAY</div>'
+                    th_color = "#92400e"
                 else:
-                    badge = f'<div style="display:inline-block; margin-top:4px; font-size:10px; color:#64748b; font-weight:600;">in {diff}d</div>'
-                    th_color = "#1e293b"
+                    badge = f'<div style="display:inline-block; margin-top:4px; font-size:10px; color:#475569; font-weight:700;">in {diff}d</div>'
+                    th_color = "#0f172a"
 
                 th_cols_html += f"""
-                <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:{th_color}; border:1px solid #e2e8f0; width:150px;">
-                    <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">{day_name}</div>
-                    <div style="font-size:16px; font-weight:900; margin-top:2px;">{date_disp}</div>
+                <th align="center" style="padding:14px 12px; background-color:#f1f5f9; color:{th_color}; border:1px solid #cbd5e1; width:150px;">
+                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">{day_name}</div>
+                    <div style="font-size:17px; font-weight:900; margin-top:2px; color:#0f172a;">{date_disp}</div>
                     {badge}
                 </th>"""
             except Exception:
-                th_cols_html += f"""<th align="center" style="padding:12px; background-color:#f8fafc; border:1px solid #e2e8f0;">{dl}</th>"""
+                th_cols_html += f"""<th align="center" style="padding:12px; background-color:#f1f5f9; border:1px solid #cbd5e1;">{dl}</th>"""
 
     # Rows HTML
     tbody_html = ""
-    for r in sku_rows:
+    for r in render_rows:
         sku_code = r.get("sku_code", "—")
         prod_name = r.get("product_name", "")
         planned_total = r.get("planned_total", 0)
@@ -7817,28 +7845,25 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         pct = r.get("pct", 0)
         dates_map = r.get("dates", {})
 
-        pct_badge_color = "#16a34a" if pct >= 80 else ("#d97706" if pct >= 50 else "#2563eb")
+        pct_badge_color = "#15803d" if pct >= 80 else ("#b45309" if pct >= 50 else "#1d4ed8")
         pct_badge_bg = "#dcfce7" if pct >= 80 else ("#fef3c7" if pct >= 50 else "#dbeafe")
 
         cells_html = ""
         for idx, dl in enumerate(deadlines):
             cell = dates_map.get(dl)
             if not cell or cell.get("qty", 0) <= 0:
-                cells_html += '<td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>'
+                cells_html += '<td align="center" style="padding:14px 10px; border:1px solid #cbd5e1; color:#94a3b8; font-size:14px; font-weight:700;">-</td>'
             else:
                 q = cell.get("qty", 0)
                 cq = cell.get("completion_qty", 0)
                 t_ids = cell.get("ticket_ids", [])
                 line_color = accent_colors[idx % len(accent_colors)]
-                t_badge = f'<div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#{t_ids[0]}</div>' if t_ids else ""
-                comp_badge = f'<div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ {cq:,}</div>' if cq > 0 else ""
-
-                col_totals[dl]["qty"] += q
-                col_totals[dl]["completed"] += cq
+                t_badge = f'<div style="color:#64748b; font-size:10px; font-weight:700; margin-top:2px;">#{t_ids[0]}</div>' if t_ids else ""
+                comp_badge = f'<div style="color:#15803d; font-size:12px; font-weight:900; margin-top:4px;">✓ {cq:,}</div>' if cq > 0 else ""
 
                 cells_html += f"""
-                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
-                    <div style="font-size:16px; font-weight:900; color:{line_color if q > 5000 else '#0f172a'};">{q:,}</div>
+                <td align="center" style="padding:14px 10px; border:1px solid #cbd5e1; vertical-align:middle;">
+                    <div style="font-size:17px; font-weight:900; color:{line_color if q > 5000 else '#0f172a'};">{q:,}</div>
                     <div style="width:50px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
                     {comp_badge}
                     {t_badge}
@@ -7846,32 +7871,32 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 
         tbody_html += f"""
         <tr style="background-color:#ffffff;">
-            <!-- SKU Column -->
-            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+            <!-- SKU Column (High contrast dark fonts for instant readability) -->
+            <td style="padding:14px 16px; border:1px solid #cbd5e1; vertical-align:middle;">
                 <div style="display:flex; align-items:flex-start; gap:12px;">
-                    <div style="width:40px; height:40px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
-                        🎁
+                    <div style="width:40px; height:40px; border-radius:8px; background:linear-gradient(135deg, #f8fafc, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
+                        📦
                     </div>
                     <div style="flex:1; min-width:0;">
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">{sku_code}</span>
+                            <span style="font-size:15px; font-weight:900; color:#020617; font-family:'SFMono-Regular',Consolas,monospace;">{sku_code}</span>
                             <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
-                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#f1f5f9; color:#475569; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
                         </div>
-                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                        <div style="font-size:13px; font-weight:600; color:#1e293b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:250px;">
                             {prod_name}
                         </div>
                         <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
                             <div>
-                                <span style="font-size:12px; font-weight:800; color:#2563eb;">{completed_total:,}</span>
-                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / {planned_total:,}</span>
+                                <span style="font-size:13px; font-weight:900; color:#1d4ed8;">{completed_total:,}</span>
+                                <span style="font-size:12px; color:#475569; font-weight:700;"> / {planned_total:,}</span>
                             </div>
-                            <span style="font-size:10px; font-weight:800; background-color:{pct_badge_bg}; color:{pct_badge_color}; padding:2px 8px; border-radius:12px;">
+                            <span style="font-size:11px; font-weight:900; background-color:{pct_badge_bg}; color:{pct_badge_color}; padding:2px 8px; border-radius:12px;">
                                 {pct}%
                             </span>
                         </div>
                         <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
-                            <div style="width:{pct}%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                            <div style="width:{pct}%; height:4px; background-color:#1d4ed8; border-radius:2px;"></div>
                         </div>
                     </div>
                 </div>
@@ -7880,7 +7905,7 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
             {cells_html}
 
             <!-- Consolidated Total Column -->
-            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+            <td align="center" style="padding:14px 12px; border:1px solid #cbd5e1; background-color:#faf5ff; vertical-align:middle;">
                 <div style="font-size:18px; font-weight:900; color:#4338ca;">{planned_total:,}</div>
                 <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
                 <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">{completed_total:,} done - {pct}%</div>
@@ -7894,16 +7919,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         tc = col_totals[dl]["completed"]
         pct_col = min(100, int((tc / tq) * 100)) if tq else 0
         line_color = accent_colors[idx % len(accent_colors)]
-        comp_text = f'<div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ {tc:,} · {pct_col}%</div>' if tc > 0 else '<div style="font-size:11px; color:#64748b; margin-top:4px;">—</div>'
+        comp_text = f'<div style="font-size:12px; color:#86efac; font-weight:900; margin-top:4px;">✓ {tc:,} · {pct_col}%</div>' if tc > 0 else '<div style="font-size:12px; color:#64748b; margin-top:4px;">—</div>'
 
         total_cells_html += f"""
         <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
-            <div style="font-size:18px; font-weight:900; color:#ffffff;">{tq:,}</div>
+            <div style="font-size:19px; font-weight:900; color:#ffffff;">{tq:,}</div>
             <div style="width:60px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
             {comp_text}
         </td>"""
 
     grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
+
+    if summary_only:
+        badge_text = "EXECUTIVE SUMMARY"
+        badge_style = "background-color:rgba(16,185,129,0.25); color:#6ee7b7; border:1px solid rgba(110,231,183,0.4);"
+        sub_title = "Daily Summary by Packing Deadline · Total Demand &amp; Packed Status"
+        sku_col_title = "METRIC / STATUS"
+        sku_col_sub = f"Consolidated totals across {sku_count} SKUs"
+    elif part_label:
+        badge_text = part_label
+        badge_style = "background-color:rgba(99,102,241,0.25); color:#a5b4fc; border:1px solid rgba(165,180,252,0.3);"
+        sub_title = f"Effective Deadline · Packing &amp; Assembly Schedule ({len(render_rows)} of {sku_count} SKUs)"
+        sku_col_title = "SKU &amp; PRODUCT DETAILS"
+        sku_col_sub = "Packed ✓ / Planned qty · High priority items highlighted"
+    else:
+        badge_text = "FULL MATRIX REPORT"
+        badge_style = "background-color:rgba(99,102,241,0.25); color:#a5b4fc; border:1px solid rgba(165,180,252,0.3);"
+        sub_title = "Effective Deadline · Packing &amp; Assembly Schedule"
+        sku_col_title = "SKU &amp; PRODUCT DETAILS"
+        sku_col_sub = "Packed ✓ / Planned qty · SET items highlighted"
 
     full_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -7912,8 +7956,8 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 <title>Warehouse SKU Planning Matrix</title>
 <style>
   * {{ box-sizing: border-box; }}
-  body {{ margin:0; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; }}
-  .matrix-wrapper {{ max-width:1380px; margin:0 auto; background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:1px solid #1e293b; }}
+  body {{ margin:0; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; -webkit-font-smoothing:antialiased; }}
+  .matrix-wrapper {{ max-width:1400px; margin:0 auto; background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:2px solid #1e293b; }}
   table {{ border-collapse:collapse; width:100%; }}
 </style>
 </head>
@@ -7922,35 +7966,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 <div class="matrix-wrapper">
 
   <!-- Header -->
-  <div style="background-color:#020617; padding:16px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
-    <div style="position:absolute; top:0; left:0; right:0; height:3px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
+  <div style="background-color:#020617; padding:18px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
+    <div style="position:absolute; top:0; left:0; right:0; height:4px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
 
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <div style="display:flex; align-items:center; gap:12px;">
-        <div style="width:36px; height:36px; border-radius:10px; background-color:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.35); display:flex; align-items:center; justify-content:center; font-size:18px;">
+        <div style="width:38px; height:38px; border-radius:10px; background-color:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); display:flex; align-items:center; justify-content:center; font-size:20px;">
           📊
         </div>
         <div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <h1 style="margin:0; font-size:16px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
-            <span style="font-size:9px; font-weight:800; background-color:rgba(99,102,241,0.25); color:#a5b4fc; padding:2px 8px; border-radius:12px; border:1px solid rgba(165,180,252,0.3); text-transform:uppercase;">EXECUTIVE</span>
+            <h1 style="margin:0; font-size:18px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
+            <span style="font-size:10px; font-weight:800; {badge_style} padding:3px 10px; border-radius:12px; text-transform:uppercase;">{badge_text}</span>
           </div>
-          <p style="margin:3px 0 0; font-size:11px; color:#94a3b8;">Effective Deadline · Packing &amp; Assembly Schedule</p>
+          <p style="margin:3px 0 0; font-size:12px; color:#94a3b8; font-weight:600;">{sub_title}</p>
         </div>
       </div>
 
       <!-- KPI Pills -->
-      <div style="display:flex; align-items:center; gap:10px; font-size:11px; background-color:#0f172a; padding:7px 16px; border-radius:10px; border:1px solid #1e293b;">
-        <span style="color:#94a3b8;">Total:</span>
-        <strong style="color:#ffffff; font-size:13px; font-weight:900;">{grand_total:,}</strong>
+      <div style="display:flex; align-items:center; gap:12px; font-size:12px; background-color:#0f172a; padding:8px 18px; border-radius:10px; border:1px solid #334155;">
+        <span style="color:#94a3b8; font-weight:600;">Total:</span>
+        <strong style="color:#ffffff; font-size:14px; font-weight:900;">{grand_total:,}</strong>
         <span style="color:#334155;">|</span>
-        <strong style="color:#f87171; font-weight:900;">{overdue_qty:,}</strong> <span style="color:#f87171; opacity:0.8;">overdue</span>
+        <strong style="color:#f87171; font-weight:900;">{overdue_qty:,}</strong> <span style="color:#f87171; font-weight:700;">overdue</span>
         <span style="color:#334155;">|</span>
-        <strong style="color:#fbbf24; font-weight:900;">{today_qty:,}</strong> <span style="color:#fbbf24; opacity:0.8;">today</span>
+        <strong style="color:#fbbf24; font-weight:900;">{today_qty:,}</strong> <span style="color:#fbbf24; font-weight:700;">today</span>
         <span style="color:#334155;">|</span>
-        <strong style="color:#34d399; font-weight:900;">{upcoming_qty:,}</strong> <span style="color:#34d399; opacity:0.8;">upcoming</span>
+        <strong style="color:#34d399; font-weight:900;">{upcoming_qty:,}</strong> <span style="color:#34d399; font-weight:700;">upcoming</span>
         <span style="color:#334155;">|</span>
-        <span style="color:#94a3b8;">{sku_count} SKUs · {ticket_count} tickets</span>
+        <span style="color:#94a3b8; font-weight:700;">{sku_count} SKUs · {ticket_count} tickets</span>
       </div>
     </div>
   </div>
@@ -7960,12 +8004,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     <table>
       <thead>
         <tr>
-          <th align="left" style="padding:14px 18px; background-color:#f8fafc; color:#475569; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e2e8f0; width:300px;">
-            <div>SKU &amp; PRODUCT DETAILS</div>
-            <div style="font-size:10px; color:#94a3b8; font-weight:600; text-transform:none; margin-top:2px;">Packed ✓ / Planned qty · SET items highlighted</div>
+          <th align="left" style="padding:14px 18px; background-color:#f1f5f9; color:#1e293b; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #cbd5e1; width:300px;">
+            <div>{sku_col_title}</div>
+            <div style="font-size:10px; color:#64748b; font-weight:700; text-transform:none; margin-top:2px;">{sku_col_sub}</div>
           </th>
           {th_cols_html}
-          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e9d5ff; width:170px;">
+          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #cbd5e1; width:170px;">
             CONSOLIDATED TOTAL
           </th>
         </tr>
@@ -7977,12 +8021,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         <tr style="background-color:#020617; color:#ffffff;">
           <td style="padding:16px 20px; border:1px solid #1e293b;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
-              <span style="font-size:13px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
-              <span style="font-size:10px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">{sku_count} SKUs</span>
+              <span style="font-size:14px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
+              <span style="font-size:11px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">{sku_count} SKUs</span>
             </div>
-            <div style="font-size:12px; color:#4ade80; font-weight:800; margin-top:4px;">
+            <div style="font-size:13px; color:#4ade80; font-weight:900; margin-top:4px;">
               ✓ {grand_completed:,} packed
-              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.18); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:800;">{grand_pct}%</span>
+              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.2); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:900;">{grand_pct}%</span>
             </div>
             <div style="width:100%; height:4px; background-color:#1e293b; border-radius:2px; margin-top:6px; overflow:hidden;">
               <div style="width:{grand_pct}%; height:4px; background-color:#4ade80; border-radius:2px;"></div>
@@ -7990,9 +8034,9 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
           </td>
           {total_cells_html}
           <td align="center" style="padding:16px 12px; background-color:#312e81; border:1px solid #4338ca;">
-            <div style="font-size:20px; font-weight:900; color:#ffffff;">{grand_total:,}</div>
+            <div style="font-size:22px; font-weight:900; color:#ffffff;">{grand_total:,}</div>
             <div style="width:70px; height:3px; background-color:#a5b4fc; border-radius:2px; margin:4px auto 0;"></div>
-            <div style="font-size:12px; color:#86efac; font-weight:800; margin-top:4px;">✓ {grand_completed:,} · {grand_pct}%</div>
+            <div style="font-size:13px; color:#86efac; font-weight:900; margin-top:4px;">✓ {grand_completed:,} · {grand_pct}%</div>
           </td>
         </tr>
       </tfoot>
@@ -8018,10 +8062,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         else None
     )
 
+    # Use zoom 1.35 and 1400 width to render high-DPI crystal clear fonts
     options = {
         "format": "png",
-        "width": 1350,
-        "quality": 95,
+        "width": 1400,
+        "zoom": "1.35",
+        "quality": 100,
         "enable-local-file-access": None,
         "disable-smart-width": None,
     }
@@ -8029,17 +8075,28 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
     os.makedirs(upload_dir, exist_ok=True)
     token = uuid.uuid4().hex
-    png_filename = f"matrix_report_{token}.png"
+
+    if summary_only:
+        file_prefix = "matrix_summary"
+    elif part_label and "PART 1" in part_label.upper():
+        file_prefix = "matrix_part1"
+    elif part_label and "PART 2" in part_label.upper():
+        file_prefix = "matrix_part2"
+    else:
+        file_prefix = "matrix_report"
+
+    png_filename = f"{file_prefix}_{token}.png"
     png_path = os.path.abspath(os.path.join(upload_dir, png_filename))
-    jpeg_filename = f"matrix_report_{token}.jpeg"
+    jpeg_filename = f"{file_prefix}_{token}.jpeg"
     jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
 
     try:
         imgkit.from_string(full_html, png_path, options=options, config=config)
 
+        # Save with subsampling=0 to prevent text edge blur and preserve 100% color crispness
         with Image.open(png_path) as img:
             rgb_img = img.convert("RGB")
-            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+            rgb_img.save(jpeg_path, "JPEG", quality=95, optimize=True, subsampling=0)
 
         try:
             if os.path.exists(png_path):
@@ -8056,7 +8113,11 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         logging.error(f"Planning matrix imgkit failed: {e}")
         raise
 
-    base_url = (url_root or "").rstrip("/")
+    base_url = (
+        os.getenv("SERVER_PUBLIC_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or (url_root or "").rstrip("/")
+    )
     if "ngrok" in base_url:
         pass
     elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:

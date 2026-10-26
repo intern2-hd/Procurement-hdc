@@ -547,7 +547,14 @@ export class TicketServices {
   } // forces nextjs cache clear
 
   public static sendMatrixSnapshotWhatsApp(
-    payload: { image_base64: string; caption?: string; targets?: string[] },
+    payload: {
+      image_base64?: string;
+      caption?: string;
+      summary_image_base64?: string;
+      summary_caption?: string;
+      images?: Array<{ image_base64: string; caption?: string }>;
+      targets?: string[];
+    },
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
@@ -562,4 +569,18 @@ export class TicketServices {
     });
   }
 
+  public static triggerPlanningMatrixWhatsApp(): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/ticket/cron/planning-matrix-whatsapp`,
+      errors: {
+        400: `Bad request`,
+        401: `Unauthorized`,
+        403: `Forbidden`,
+        500: `Internal server error`,
+      },
+    });
+  }
+
 }
+

@@ -353,7 +353,12 @@ class MR(db.Model):
             .outerjoin(VendorAlias, VendorAlias.id == cls.vendor_code)
             .outerjoin(OwnerAlias, OwnerAlias.id == cls.owner)
             .outerjoin(MRType, MRType.id == cls.type)
-            .options(selectinload(cls.quality_return_terms))
+            .options(
+                selectinload(cls.quality_return_terms),
+                selectinload(cls.delivery_timeline),
+                selectinload(cls.payment_timeline),
+                selectinload(cls.vendor_coordinator_rel),
+            )
         )
 
         if only_new:
