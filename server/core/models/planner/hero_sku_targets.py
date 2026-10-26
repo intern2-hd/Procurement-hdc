@@ -397,3 +397,56 @@ class HeroMonthlySnapshot(db.Model):
     __table_args__ = (
         db.UniqueConstraint("sku", "month", name="unique_hero_snapshot_sku_month"),
     )
+
+
+class HeroSKUTargetChangeLog(db.Model):
+    """
+    Audit log for tracking modifications to hero SKU targets.
+    Logs changes to sales_qty, inventory_qty, asp, priority, ready_by_date, or additions/deletions.
+    Can be created via manual edit or bulk sheet upload.
+    """
+
+    __tablename__ = "hero_sku_target_change_logs"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    month = db.Column(db.String(7), nullable=False, index=True)  # "YYYY-MM"
+    revision = db.Column(db.Integer, nullable=False, default=0, index=True)
+    sku = db.Column(
+        db.String(50),
+        db.ForeignKey("products.sku", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    channel_name = db.Column(db.String(100), nullable=True, index=True)
+
+    action = db.Column(
+        db.String(50), nullable=False, default="UPDATED", index=True
+    )  # "ADDED", "UPDATED", "REMOVED"
+    field_name = db.Column(
+        db.String(50), nullable=True, index=True
+    )  # "sales_qty", "inventory_qty", "asp", "priority", "ready_by_date", "target", "sku_row"
+    old_value = db.Column(db.Text, nullable=True)
+    new_value = db.Column(db.Text, nullable=True)
+    source = db.Column(
+        db.String(50), nullable=False, default="MANUAL"
+    )  # "MANUAL", "BULK_UPLOAD", "DELETE"
+
+    changed_by = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    changed_by_name = db.Column(db.String(100), nullable=True)
+
+    created_at = db.Column(
+        db.DateTime(timezone=True), default=helpers.get_ist_now_aware, index=True
+    )
+
+    product = db.relationship(
+        "Product",
+        foreign_keys=[sku],
+        primaryjoin="HeroSKUTargetChangeLog.sku == Product.sku",
+    )
+    user = db.relationship(
+        "User",
+        foreign_keys=[changed_by],
+        primaryjoin="HeroSKUTargetChangeLog.changed_by == User.id",
+    )

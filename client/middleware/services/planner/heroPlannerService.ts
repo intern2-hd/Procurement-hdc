@@ -463,4 +463,77 @@ export class HeroPlannerService {
       body: { month, channels, revision },
     });
   }
+
+  /** Fetch paginated target change logs */
+  public static getTargetChangeLogs(params: {
+    month: string;
+    revision?: number;
+    sku?: string;
+    channel?: string;
+    limit?: number;
+    offset?: number;
+  }): CancelablePromise<HeroTargetChangeLogsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/targets/change-logs",
+      query: params,
+    });
+  }
+
+  /** Fetch eligible months for target template download */
+  public static getTemplateMonths(): CancelablePromise<TemplateMonthsResponse> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/hero/targets/template-months",
+    });
+  }
+
+  /** Download pre-filled target CSV template for selected months */
+  public static downloadTemplate(
+    months: string[],
+  ): CancelablePromise<Blob | string> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/hero/targets/download-template",
+      body: { months },
+    });
+  }
+}
+
+export interface TemplateMonthItem {
+  month: string;
+  month_name: string;
+  latest_revision: number;
+  is_locked: boolean;
+  target_revision: number;
+  sku_count: number;
+  is_current_month: boolean;
+}
+
+export interface TemplateMonthsResponse {
+  months: TemplateMonthItem[];
+}
+
+export interface HeroTargetChangeLogItem {
+  id: number;
+  month: string;
+  revision: number;
+  sku: string;
+  channel_name: string | null;
+  action: string;
+  field_name: string | null;
+  old_value: string | null;
+  new_value: string | null;
+  source: string;
+  changed_by: number | null;
+  changed_by_name: string | null;
+  created_at: string | null;
+}
+
+export interface HeroTargetChangeLogsResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  logs: HeroTargetChangeLogItem[];
 }
