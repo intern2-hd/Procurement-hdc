@@ -98,6 +98,13 @@ export class PlannerService {
     });
   }
 
+  public static getPlannerSkuDetails(): CancelablePromise<any[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/planner/skus/details",
+    });
+  }
+
   public static addSkuToPlanner(
     sku: string,
   ): CancelablePromise<{ message: string }> {
@@ -138,6 +145,21 @@ export class PlannerService {
     return __request(OpenAPI, {
       method: "POST",
       url: "/planner/update",
+      body: data,
+    });
+  }
+
+  public static bulkSavePlannerData(data: {
+    receipts?: Array<{ component_sku: string; drop_id: number; quantity: number }>;
+    dispatches?: Array<{
+      bundle_sku_id: number;
+      drop_id: number;
+      quantity: number;
+    }>;
+  }): CancelablePromise<{ status: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: "/planner/bulk-save",
       body: data,
     });
   }
