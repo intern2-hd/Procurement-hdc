@@ -50,6 +50,9 @@ from core.libs.helpers import (
     send_Vinculum_dispatch_approval_mail,
 )
 from core.models.Project.States import State
+from core.models.Project.HamleysStores import HamleysStore
+from core.models.Project.Ticket_sku import TicketSku
+from core.models.Project.Notification_ticket import TicketNotification
 from core.models.Project.Blinkit_Vinculum import VinculumInvoice, VinculumInvoiceData
 from core.models.Project.Eway_bill import EWayBill, EWayBillData
 from core.models.Project.Ticket import Ticket
@@ -216,6 +219,575 @@ def upload_hamleys_file(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+def resolve_hamleys_store_and_location(header_info, original_filename="", page1_text=""):
+    """
+    Intelligently identifies the HamleysStore, destination State, and destination City
+    from extracted PO header, delivery address, GST number, filename, and page text.
+    Returns: (HamleysStore object or None, State object or None, city_name or None)
+    """
+    all_stores = HamleysStore.query.all()
+    all_states = State.query.all()
+
+    combined_text = f"{original_filename} {header_info.get('store_name') or ''} {header_info.get('ship_address') or ''} {page1_text or ''}".lower()
+    gst_no = str(header_info.get("gst_no") or "").strip()
+
+    STORE_KEYWORDS = [
+        ("1000082_JWD", ["jwd", "jio world drive", "jwd mumbai", "bandra kurla", "bkc"]),
+        ("1000082_PAL", ["palladium", "high street phoenix", "lower parel"]),
+        ("1000053", ["hamleys play", "hamleysplay"]),
+        ("1000096", ["mall of asia", "mallofasia", "yelahanka"]),
+        ("1000080", ["pmc bangalore", "pmc banglore", "phoenix market city bangalore", "phoenix marketcity bangalore", "whitefield"]),
+        ("1000078_EXP", ["express avenue", "royapettah"]),
+        ("1000078_PMC", ["pmc chennai", "phoenix market city chennai", "phoenix marketcity chennai", "velachery"]),
+        ("1000057", ["elante", "chandigarh"]),
+        ("1000054", ["ambience mall - v", "ambience mall v", "vasant kunj", "vasantkunj", "avk"]),
+        ("1000085", ["ambience mall gur", "ambience gurgaon", "ambience gurugram", "gurugram"]),
+        ("1000055", ["select city", "selectcity", "saket", "select citywalk", "select city walk"]),
+        ("1000059", ["mall of india", "noida", "sector 18"]),
+        ("1000065", ["hyd", "hyderabad", "inorbit hyd", "sarath city"]),
+        ("1000071", ["south city", "southcity", "kolkata"]),
+        ("1000081", ["hsr", "hsr layout", "hsrlayout"]),
+    ]
+
+    matched_store = None
+
+    # 1. Match by keyword fingerprints
+    for key, kws in STORE_KEYWORDS:
+        if any(kw in combined_text for kw in kws):
+            if key == "1000082_JWD":
+                matched_store = next((s for s in all_stores if "jwd" in (s.store_name or "").lower()), None)
+            elif key == "1000082_PAL":
+                matched_store = next((s for s in all_stores if "palladium" in (s.store_name or "").lower() and "play" not in (s.store_name or "").lower()), None)
+            elif key == "1000053":
+                matched_store = next((s for s in all_stores if "play" in (s.store_name or "").lower()), None)
+            elif key == "1000078_EXP":
+                matched_store = next((s for s in all_stores if "express" in (s.store_name or "").lower()), None)
+            elif key == "1000078_PMC":
+                matched_store = next((s for s in all_stores if "pmc chennai" in (s.store_name or "").lower() or s.id == 8), None)
+            else:
+                matched_store = next((s for s in all_stores if s.store_code == key), None)
+            if matched_store:
+                break
+
+    # 2. Check direct store code if present
+    if not matched_store:
+        for store in all_stores:
+            if store.store_code and store.store_code in combined_text:
+                matched_store = store
+                break
+
+    # 3. Fuzzy store name check against existing stores
+    if not matched_store:
+        for store in all_stores:
+            s_name = (store.store_name or "").lower()
+            clean_s_name = re.sub(r"^(?:rbl|rlhl)[\s\-_]+(?:hamleys[\s\-_]*)?", "", s_name).strip()
+            if clean_s_name and clean_s_name in combined_text:
+                matched_store = store
+                break
+
+    # 4. Resolve City and State
+    GST_STATE_MAP = {
+        "01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
+        "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan",
+        "09": "Uttar Pradesh", "10": "Bihar", "19": "West Bengal", "24": "Gujarat",
+        "27": "Maharashtra", "29": "Karnataka", "33": "Tamil Nadu", "36": "Telangana"
+    }
+
+    matched_state = None
+    if gst_no and len(gst_no) >= 2 and gst_no[:2] in GST_STATE_MAP:
+        state_name = GST_STATE_MAP[gst_no[:2]]
+        matched_state = next((s for s in all_states if s.state_name.lower() == state_name.lower()), None)
+
+    COMMON_CITIES = [
+        ("Mumbai", ["mumbai", "bombay", "thane", "lower parel", "bkc"]),
+        ("Delhi", ["delhi", "new delhi", "saket", "vasant kunj"]),
+        ("Gurgaon", ["gurgaon", "gurugram"]),
+        ("Bangalore", ["bangalore", "bengaluru", "whitefield", "hsr"]),
+        ("Chandigarh", ["chandigarh"]),
+        ("Chennai", ["chennai", "madras", "velachery", "royapettah"]),
+        ("Noida", ["noida"]),
+        ("Kolkata", ["kolkata", "calcutta"]),
+        ("Hyderabad", ["hyderabad", "secunderabad"]),
+        ("Pune", ["pune"]),
+        ("Ahmedabad", ["ahmedabad"]),
+    ]
+
+    matched_city = None
+    for city_name, city_kws in COMMON_CITIES:
+        if any(kw in combined_text for kw in city_kws):
+            matched_city = city_name
+            break
+
+    if not matched_state:
+        CITY_STATE_MAP = {
+            "Mumbai": "Maharashtra", "Pune": "Maharashtra", "Delhi": "Delhi",
+            "Gurgaon": "Haryana", "Bangalore": "Karnataka", "Chandigarh": "Chandigarh",
+            "Chennai": "Tamil Nadu", "Noida": "Uttar Pradesh", "Kolkata": "West Bengal",
+            "Hyderabad": "Telangana", "Ahmedabad": "Gujarat"
+        }
+        if matched_city and matched_city in CITY_STATE_MAP:
+            s_name = CITY_STATE_MAP[matched_city]
+            matched_state = next((s for s in all_states if s.state_name.lower() == s_name.lower()), None)
+
+    if not matched_state:
+        for s in all_states:
+            if s.state_name.lower() in combined_text:
+                matched_state = s
+                break
+
+    return matched_store, matched_state, matched_city
+
+
+@Hamleys_file_processing_resources.route("/stores", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def get_all_hamleys_stores(user_id, user_role):
+    """Returns list of all available Hamleys stores for mapping and selection."""
+    try:
+        stores = HamleysStore.query.order_by(HamleysStore.id).all()
+        return APIResponse.respond([
+            {
+                "id": s.id,
+                "store_name": s.store_name,
+                "store_code": s.store_code,
+                "gst_no": s.gst_no,
+            }
+            for s in stores
+        ], 200)
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Hamleys_file_processing_resources.route("/auto-create-po-ticket", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def auto_create_po_ticket(user_id, user_role):
+    """
+    Automated Hamleys PO Ingestion Endpoint:
+    1. Validates and extracts PO data (PO No, Store, Line Items, Barcodes).
+    2. Validates all line item barcodes against Product master.
+       -> If any barcode is missing, stops and returns actionable error.
+    3. Resolves Hamleys store, city, and state.
+       -> If store is unresolvable, stops and returns actionable error.
+    4. Creates Ticket (Bulk / Hamleys-Stores).
+    5. Saves PO file to storage and creates HamleysFile.
+    6. Populates HamleysFileItem table.
+    7. Adds all unique SKUs to TicketSku table with aggregated quantities.
+    8. Logs activity and returns detailed success summary.
+    """
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return jsonify({
+            "status": "error",
+            "file_name": getattr(file, "filename", "Unknown"),
+            "error_type": "NO_FILE",
+            "message": "No file was uploaded.",
+            "resolution": "Please choose a valid Hamleys PO PDF file to process."
+        }), 400
+
+    if not file.filename.lower().endswith(".pdf"):
+        return jsonify({
+            "status": "error",
+            "file_name": file.filename,
+            "error_type": "INVALID_FILE_FORMAT",
+            "message": f"File '{file.filename}' is not a PDF file.",
+            "resolution": "Hamleys PO automatic processing requires PDF format."
+        }), 400
+
+    owner_id = request.form.get("owner_id", type=int) or user_id
+    deadline_date_str = request.form.get("deadline_date")
+    assigned_department = request.form.get("assigned_department") or "collection"
+    location = request.form.get("location") or "Ahmedabad"
+    manual_store_id = request.form.get("manual_store_id", type=int)
+
+    if deadline_date_str:
+        try:
+            deadline_date = datetime.strptime(deadline_date_str.strip(), "%Y-%m-%d").date()
+        except Exception:
+            deadline_date = (datetime.now() + timedelta(days=7)).date()
+    else:
+        deadline_date = (datetime.now() + timedelta(days=7)).date()
+
+    # Save file temporarily for pdfplumber extraction
+    ext = file.filename.rsplit(".", 1)[1].lower()
+    unique_name = f"{uuid4().hex}.{ext}"
+    temp_dir = os.path.join(os.getcwd(), "upload")
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_path = os.path.join(temp_dir, unique_name)
+    file.save(temp_path)
+
+    try:
+        extracted_data = extract_hamleys_po_data(temp_path)
+        header_info = extracted_data.get("header", {})
+        item_rows = extracted_data.get("items", [])
+
+        # 1. Validate line items
+        if not item_rows or len(item_rows) == 0:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return jsonify({
+                "status": "error",
+                "file_name": file.filename,
+                "error_type": "NO_ITEMS_FOUND",
+                "message": f"No item rows could be parsed from '{file.filename}'.",
+                "resolution": "Ensure this PDF contains line items on page 2+ with Article Number, EAN barcode, and prices."
+            }), 400
+
+        # 2. Extract PO Number
+        po_number = header_info.get("external_no")
+        if not po_number:
+            po_fn_match = re.search(r"\b(5\d{7,9})\b", file.filename)
+            if po_fn_match:
+                po_number = po_fn_match.group(1)
+            else:
+                po_fn_match2 = re.search(r"\b(\d{7,10})\b", file.filename)
+                if po_fn_match2:
+                    po_number = po_fn_match2.group(1)
+
+        if not po_number:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return jsonify({
+                "status": "error",
+                "file_name": file.filename,
+                "error_type": "PO_NUMBER_NOT_FOUND",
+                "message": f"Could not find PO Number in '{file.filename}'.",
+                "resolution": "Ensure the PDF header contains 'PO NO.: <number>' or include the PO number in the file name."
+            }), 400
+
+        # 3. Check for existing duplicate ticket (ignore completed, closed, or cancelled tickets)
+        allow_reimport = request.form.get("allow_reimport", "false").lower() in ["true", "1"]
+        if not allow_reimport:
+            existing_file_items = HamleysFileItem.query.filter_by(external_order_number=str(po_number)).all()
+            active_ticket = None
+            for item in existing_file_items:
+                if item.file and item.file.ticket_id:
+                    t = db.session.get(Ticket, item.file.ticket_id)
+                    if t:
+                        t_status = (t.status or "").strip().lower()
+                        t_state = (t.state or "").strip().lower()
+                        # If the ticket is completed, closed, or cancelled, it is NOT an active duplicate
+                        if t_status not in ["completed", "closed", "cancelled"] and t_state not in ["completed", "closed", "cancelled"]:
+                            active_ticket = t
+                            break
+
+            if active_ticket:
+                existing_ticket_id = active_ticket.project_id
+                if os.path.exists(temp_path):
+                    os.remove(temp_path)
+                return jsonify({
+                    "status": "error",
+                    "file_name": file.filename,
+                    "error_type": "DUPLICATE_PO",
+                    "message": f"Hamleys PO #{po_number} is already active as Ticket #{existing_ticket_id} (Status: {active_ticket.status}).",
+                    "resolution": f"Ticket #{existing_ticket_id} is currently active ({active_ticket.status}). Skip this file or click 'Import Anyway' to create a new ticket.",
+                    "details": {
+                        "po_number": str(po_number),
+                        "existing_ticket_id": existing_ticket_id,
+                        "existing_ticket_status": active_ticket.status,
+                    }
+                }), 400
+
+        # 4. Validate all product barcodes against Product master
+        missing_barcodes = []
+        processed_rows = []
+
+        for row in item_rows:
+            ean = str(row.get("ean_code") or "").strip()
+            art_no = str(row.get("article_no") or "").strip()
+
+            prod = None
+            if ean:
+                prod = Product.query.filter(Product.barcode == ean).first()
+                if not prod:
+                    prod = Product.query.filter(db.func.trim(Product.barcode) == ean).first()
+            if not prod and art_no:
+                prod = Product.query.filter(Product.sku == art_no).first()
+                if not prod:
+                    prod = Product.query.filter(db.func.trim(Product.sku) == art_no).first()
+
+            if not prod:
+                missing_barcodes.append({
+                    "ean_code": ean,
+                    "article_no": art_no,
+                    "qty": row.get("qty"),
+                    "mrp": row.get("mrp")
+                })
+            else:
+                def safe_float(v):
+                    try:
+                        return float(str(v).replace(",", "").strip()) if v else 0.0
+                    except ValueError:
+                        return 0.0
+
+                base_cost = safe_float(row.get("base_cost"))
+                raw_tax = row.get("tax_rate") or row.get("igst_percent")
+                tax_rate = safe_float(raw_tax) if raw_tax is not None else 0.0
+                if tax_rate <= 0:
+                    tax_rate = 18.0
+                tax_value = (base_cost * tax_rate) / 100.0
+                final_unit_price = round(base_cost + tax_value, 2)
+                qty_val = safe_float(row.get("qty"))
+                mrp_val = safe_float(row.get("mrp"))
+
+                processed_rows.append({
+                    "product": prod,
+                    "sku_id": prod.id,
+                    "ean_code": ean,
+                    "article_no": art_no,
+                    "qty": qty_val,
+                    "mrp": mrp_val,
+                    "base_cost": base_cost,
+                    "tax_rate": tax_rate,
+                    "final_unit_price": final_unit_price,
+                })
+
+        if len(missing_barcodes) > 0:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            seen_eans = set()
+            unique_missing = []
+            for m in missing_barcodes:
+                k = m["ean_code"] or m["article_no"]
+                if k not in seen_eans:
+                    seen_eans.add(k)
+                    unique_missing.append(m)
+
+            missing_desc = ", ".join([f"Barcode: {m['ean_code'] or 'N/A'} (Art: {m['article_no'] or 'N/A'})" for m in unique_missing[:3]])
+            if len(unique_missing) > 3:
+                missing_desc += f" and {len(unique_missing) - 3} more"
+
+            return jsonify({
+                "status": "error",
+                "file_name": file.filename,
+                "error_type": "PRODUCT_NOT_FOUND",
+                "message": f"Product barcode(s) in '{file.filename}' not found in Product Master: {missing_desc}",
+                "resolution": "Please add or update the missing barcode in Product Master, then click Retry to process this file.",
+                "details": {
+                    "po_number": str(po_number),
+                    "missing_count": len(unique_missing),
+                    "missing_items": unique_missing
+                }
+            }), 400
+
+        # 5. Resolve Store, City, and State
+        matched_store = None
+        matched_state = None
+        matched_city = None
+
+        if manual_store_id:
+            matched_store = HamleysStore.query.get(manual_store_id)
+
+        if not matched_store:
+            matched_store, matched_state, matched_city = resolve_hamleys_store_and_location(
+                header_info, original_filename=file.filename
+            )
+
+        if not matched_store:
+            extracted_store_title = header_info.get("store_name")
+            if extracted_store_title:
+                existing = None
+                if header_info.get("gst_no"):
+                    existing = HamleysStore.query.filter(
+                        (HamleysStore.store_name.ilike(f"%{extracted_store_title}%")) |
+                        (HamleysStore.gst_no == header_info.get("gst_no"))
+                    ).first()
+                else:
+                    existing = HamleysStore.query.filter(HamleysStore.store_name.ilike(f"%{extracted_store_title}%")).first()
+
+                if existing:
+                    matched_store = existing
+                else:
+                    site_code = header_info.get("site_code")
+                    if not site_code and "ship_address" in header_info and "Site :" in str(header_info.get("ship_address", "")):
+                        sm = re.search(r"Site\s*:\s*([A-Za-z0-9]+)", header_info["ship_address"])
+                        if sm:
+                            site_code = sm.group(1)
+
+                    # Inherit store_code from existing store with the same Reliance GSTIN if available
+                    inherited_code = None
+                    if header_info.get("gst_no"):
+                        same_gst_store = HamleysStore.query.filter_by(gst_no=header_info.get("gst_no")).filter(HamleysStore.store_code != None).first()
+                        if same_gst_store:
+                            inherited_code = same_gst_store.store_code
+
+                    matched_store = HamleysStore(
+                        store_name=extracted_store_title,
+                        store_code=inherited_code or site_code,
+                        gst_no=header_info.get("gst_no")
+                    )
+                    db.session.add(matched_store)
+                    db.session.flush()
+
+        if not matched_store:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return jsonify({
+                "status": "error",
+                "file_name": file.filename,
+                "error_type": "STORE_NOT_FOUND",
+                "message": f"Could not automatically detect the Hamleys Store for '{file.filename}'.",
+                "resolution": "Select the Hamleys store manually from the dropdown below and click Retry.",
+                "details": {
+                    "po_number": str(po_number),
+                    "extracted_store_name": header_info.get("store_name"),
+                    "extracted_address": header_info.get("ship_address"),
+                    "extracted_pincode": header_info.get("pincode"),
+                    "gst_no": header_info.get("gst_no"),
+                }
+            }), 400
+
+        if not matched_state and matched_store:
+            _, matched_state, matched_city = resolve_hamleys_store_and_location(
+                {"store_name": matched_store.store_name, "ship_address": header_info.get("ship_address")},
+                original_filename=file.filename
+            )
+
+        store_name_for_ticket = matched_store.store_name or "Store"
+        state_id = matched_state.id if matched_state else None
+        state_name = matched_state.state_name if matched_state else None
+        city_name = matched_city or "Mumbai"
+
+        total_qty = sum(r["qty"] for r in processed_rows)
+        total_amount = header_info.get("net_amount") or sum(r["qty"] * r["final_unit_price"] for r in processed_rows)
+
+        # 6. Create the Ticket
+        ticket = Ticket(
+            requester_id=user_id,
+            created_by=user_id,
+            updated_by=user_id,
+            project_name=f"Hamleys {store_name_for_ticket} - PO {po_number}",
+            owner_id=owner_id,
+            ticket_type="Bulk",
+            channel="Hamleys-Stores",
+            assigned_department=assigned_department,
+            location=location,
+            deadline_date=deadline_date,
+            shipped_to_state_id=state_id,
+            shipped_to_city=city_name,
+            hamleys_store_id=matched_store.id,
+            qty=int(total_qty),
+            status="Raised",
+            state="raised",
+        )
+        db.session.add(ticket)
+        db.session.flush()
+
+        # 7. Upload PO file to Azure/storage
+        view_url = f"hamleys_files/ticket_{ticket.project_id}/file_path/{unique_name}"
+        try:
+            token = get_token()
+            folder_id = f"hamleys_files/ticket_{ticket.project_id}/file_path"
+            item_id = upload_file_by_id(
+                access_token=token,
+                folder_id=folder_id,
+                file_path=temp_path,
+                file_name=unique_name,
+            )
+            view_url = get_public_link(token, item_id)["link"]["webUrl"].split("?")[0]
+        except Exception as upload_err:
+            print(f"Warning: File storage upload failed ({upload_err}), storing fallback path: {view_url}")
+
+        file_record = HamleysFile(
+            ticket_id=ticket.project_id,
+            file_path=view_url,
+            original_filename=file.filename,
+            uploaded_by=user_id,
+        )
+        db.session.add(file_record)
+        db.session.flush()
+
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+        # 8. Create HamleysFileItem records
+        for r in processed_rows:
+            item = HamleysFileItem(
+                file_id=file_record.id,
+                ean_code=r["ean_code"],
+                article_no=r["article_no"],
+                sku_id=r["sku_id"],
+                qty=r["qty"],
+                mrp=r["mrp"],
+                unit_rate=r["base_cost"],
+                igst_rate=r["tax_rate"],
+                final_unit_price=r["final_unit_price"],
+                external_order_number=str(po_number),
+                store_name=header_info.get("store_name") or matched_store.store_name,
+                store_code=(matched_store.store_code if matched_store else None) or header_info.get("site_code"),
+                ship_address=header_info.get("ship_address"),
+                ship_pincode=header_info.get("pincode"),
+                ship_city=city_name,
+                ship_state=state_name,
+                gst_no=header_info.get("gst_no"),
+                net_amount=header_info.get("net_amount"),
+            )
+            db.session.add(item)
+
+        # 9. Add all SKUs to TicketSku table (grouped by sku_id)
+        sku_qty_agg = {}
+        for r in processed_rows:
+            s_id = r["sku_id"]
+            sku_qty_agg[s_id] = sku_qty_agg.get(s_id, 0) + int(r["qty"])
+
+        for s_id, s_qty in sku_qty_agg.items():
+            ts = TicketSku(
+                ticket_id=ticket.project_id,
+                sku_id=s_id,
+                qty=s_qty,
+            )
+            db.session.add(ts)
+
+        # 10. Notifications and Ticket Log
+        user_obj = db.session.get(User, user_id)
+        creator_email = user_obj.email if user_obj else "System"
+        ticket.add_log(
+            f"Auto-created from Hamleys PO {po_number} ({file.filename}) with {len(processed_rows)} line items. {len(sku_qty_agg)} unique SKUs linked.",
+            creator_email,
+        )
+
+        notification = TicketNotification(
+            ticket_id=ticket.project_id,
+            recipient_id=ticket.owner_id,
+            sender_id=user_id,
+            event_type="TICKET_ASSIGNED",
+            title=f"New Hamleys Ticket: {ticket.project_name}",
+            message=f"Ticket #{ticket.project_id} (PO #{po_number}) created with {len(sku_qty_agg)} SKUs.",
+        )
+        db.session.add(notification)
+
+        db.session.commit()
+
+        return jsonify({
+            "status": "success",
+            "file_name": file.filename,
+            "ticket_id": ticket.project_id,
+            "project_name": ticket.project_name,
+            "po_number": str(po_number),
+            "store_name": store_name_for_ticket,
+            "store_id": matched_store.id,
+            "city": city_name,
+            "state_id": state_id,
+            "state_name": state_name,
+            "items_count": len(processed_rows),
+            "skus_count": len(sku_qty_agg),
+            "total_qty": int(total_qty),
+            "net_amount": float(total_amount),
+        }), 200
+
+    except Exception as e:
+        db.session.rollback()
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        return jsonify({
+            "status": "error",
+            "file_name": getattr(file, "filename", "Unknown"),
+            "error_type": "SERVER_ERROR",
+            "message": f"Server processing error: {str(e)}",
+            "resolution": "Please check server logs or contact support if the problem persists."
+        }), 500
 
 
 @Hamleys_file_processing_resources.route(
@@ -443,62 +1015,71 @@ def generate_hamleys_excel(user_id, user_role, file_id):
             raw_address = item.ship_address or ""
             final_address = clean_hamleys_address(raw_address)
 
+            # Customer code fallback
+            cust_code = item.store_code or ""
+            if not cust_code and item.file and item.file.ticket and item.file.ticket.hamleys_store:
+                cust_code = item.file.ticket.hamleys_store.store_code or ""
+            if not cust_code and item.gst_no:
+                same_gst = HamleysStore.query.filter_by(gst_no=item.gst_no).filter(HamleysStore.store_code != None).first()
+                if same_gst:
+                    cust_code = same_gst.store_code or ""
+
             ws.append(
                 [
-                    item.external_order_number or "",  # External Order Number (PO No)
-                    "Prepaid",  # Order Type
-                    "HAIR",  # Order Owner
-                    "INR",  # Order Currency
-                    item.store_code or "",  # Customer Code (Hamleys Store ID)
-                    "Hamleys (Reliance Brand Limited)",  # Site Location
-                    "",  # Customer_TinNo (GST)
+                    item.external_order_number or "",  # 1. External Order Number (PO No)
+                    "Prepaid",  # 2. Order Type
+                    "HAIR",  # 3. Order Owner
+                    "INR",  # 4. Order Currency
+                    cust_code,  # 5. Customer Code (Hamleys Store ID)
+                    "Hamleys (Reliance Brand Limited)",  # 6. Site Location
+                    "",  # 7. Customer_TinNo (GST)
                     "",
-                    "",  # Discount Code, Discount Amt
-                    "",  # Address Type
-                    "Reliance Brands Limited",  # Ship To Name
-                    final_address or "",  # Ship Address 1
-                    "",  # Ship Address 2
-                    "9289090710",  # Ship Phone1 (Hamleys POs often lack phone)
-                    "Abhishek@hairdramacompany.com",  # Ship Email1
-                    "India",  # Ship Country
-                    item.ship_state or "",  # Ship State
-                    item.ship_city or "",  # Ship City
-                    item.ship_pincode or "",  # Ship Pincode
-                    "YES",  # Bill Address Same as Ship Address
-                    "",
-                    "",
+                    "",  # 8-9. Discount Code, Discount Amt
+                    "",  # 10. Address Type
+                    "Reliance Brands Limited",  # 11. Ship To Name
+                    final_address or "",  # 12. Ship Address 1
+                    "",  # 13. Ship Address 2
+                    "9289090710",  # 14. Ship Phone1 (Hamleys POs often lack phone)
+                    "Abhishek@hairdramacompany.com",  # 15. Ship Email1
+                    "India",  # 16. Ship Country
+                    item.ship_state or "",  # 17. Ship State
+                    item.ship_city or "",  # 18. Ship City
+                    item.ship_pincode or "",  # 19. Ship Pincode
+                    "YES",  # 20. Bill Address Same as Ship Address
                     "",
                     "",
                     "",
                     "",
                     "",
                     "",
-                    "",  # Billing fields (Same as Ship)
+                    "",
+                    "",
+                    "",  # 21-29. Billing fields (Same as Ship)
                     "",
                     "",
                     "",
                     "",
                     "",
-                    "Gujarat-Bulk",  # Charges/Fees
+                    "Gujarat-Bulk",  # 35. Warehouse Location
                     "",
                     "",
                     "",
-                    "",  # Wh Location, Hold, status
-                    "Confirmed",  # Status
-                    order_date,  # Order Date
-                    sku_code,  # SKU
-                    "",  # Alternate SKU Code (Hamleys Article No)
-                    item.qty or 0,  # Order Qty
-                    "01",  # UOM
-                    item.final_unit_price or 0,  # Unit Cost (Base Rate)
-                    "",  # Tax Percent
-                    "",  # Discount Amount
-                    "",  # MRP
-                    "",  # MFG Date
+                    "",  # 36-39. Hold, Payment, Commissions, Shipping Fees
+                    "Confirmed",  # 40. Status
+                    order_date,  # 41. Order Date
+                    sku_code,  # 42. SKU
+                    item.article_no or "",  # 43. Alternate SKU Code (Hamleys Article No)
+                    item.qty or 0,  # 44. Order Qty
+                    "01",  # 45. UOM
+                    item.final_unit_price or 0,  # 46. Unit Cost (Base Rate + Tax)
+                    "",  # 47. Tax Percent
+                    "",  # 48. Discount Amount
+                    "",  # 49. MRP
+                    "",  # 50. MFG Date
                     "",
                     "",
-                    "",  # UDF fields
-                    "Normal",  # Priority
+                    "",  # 51-53. UDF fields
+                    "Normal",  # 54. Priority
                 ]
             )
 
