@@ -16,6 +16,8 @@ from core.models.planner.hero_sku_targets import (
     HERO_CHANNELS,
     HeroSKUPlanStatusEnum,
     HeroSKUPlanItemStatusEnum,
+    HeroSKUReadyDate,
+    HeroSKUTargetChangeLog,
 )
 from core.models.product.product import Product, TypeEnum, ProductStatusEnum
 from core.models.sales.sales_data import ProductMTDSales
@@ -912,6 +914,61 @@ def save_hero_targets(user_id, user_role):
             400,
         )
 
+    from core.models.user.user import User
+
+    user_obj = db.session.get(User, user_id)
+    user_name = (user_obj.name or user_obj.email) if user_obj else f"User #{user_id}"
+
+    # Load existing targets & ready dates to compute diffs
+    existing_targets = (
+        db.session.query(HeroSKUTarget)
+        .filter(
+            HeroSKUTarget.month == month,
+            HeroSKUTarget.revision == revision,
+            HeroSKUTarget.sku.in_(skus),
+        )
+        .all()
+    )
+    existing_target_map = {(t.sku, t.channel_name): t for t in existing_targets}
+
+    existing_rds = (
+        db.session.query(HeroSKUReadyDate)
+        .filter(
+            HeroSKUReadyDate.month == month,
+            HeroSKUReadyDate.revision == revision,
+            HeroSKUReadyDate.sku.in_(skus),
+        )
+        .all()
+    )
+    existing_rd_map = {(r.sku, r.channel_name): r.ready_by_date for r in existing_rds}
+
+    # If revision > 0, also load prior revision targets as baseline for any target not yet in this revision
+    prev_target_map = {}
+    prev_rd_map = {}
+    if revision > 0:
+        prev_rev = revision - 1
+        prev_targets = (
+            db.session.query(HeroSKUTarget)
+            .filter(
+                HeroSKUTarget.month == month,
+                HeroSKUTarget.revision == prev_rev,
+                HeroSKUTarget.sku.in_(skus),
+            )
+            .all()
+        )
+        prev_target_map = {(t.sku, t.channel_name): t for t in prev_targets}
+        prev_rds = (
+            db.session.query(HeroSKUReadyDate)
+            .filter(
+                HeroSKUReadyDate.month == month,
+                HeroSKUReadyDate.revision == prev_rev,
+                HeroSKUReadyDate.sku.in_(skus),
+            )
+            .all()
+        )
+        prev_rd_map = {(r.sku, r.channel_name): r.ready_by_date for r in prev_rds}
+
+    change_logs = []
     hero_payload = []
     mtd_payload = []
     ready_date_payload = []
@@ -953,6 +1010,143 @@ def save_hero_targets(user_id, user_role):
                 }
             )
 
+        # ── Diff logging with cross-revision baseline & zero-qty filtering ──
+        old_target = existing_target_map.get((sku, channel))
+        old_rd = existing_rd_map.get((sku, channel))
+        if not old_target and revision > 0:
+            old_target = prev_target_map.get((sku, channel))
+            old_rd = prev_rd_map.get((sku, channel))
+
+        old_sqty = float(old_target.sales_qty or 0) if old_target else 0.0
+        old_iqty = float(old_target.inventory_qty or 0) if old_target else 0.0
+        old_asp = float(old_target.asp or 0) if old_target else 0.0
+        old_p = (
+            (
+                old_target.priority.name
+                if hasattr(old_target.priority, "name")
+                else str(old_target.priority or "NORMAL")
+            )
+            if old_target and old_target.priority
+            else "NORMAL"
+        )
+        old_rd_str = old_rd.strftime("%d-%m-%Y") if old_rd else None
+
+        has_old_qty = old_sqty > 0 or old_iqty > 0
+        has_new_qty = sqty > 0 or iqty > 0
+
+        # RULE: If neither old nor new has quantity, SKIP logging entirely!
+        # (Zero quantities on a channel means no target exists or changed)
+        if not has_old_qty and not has_new_qty:
+            continue
+        elif not has_old_qty and has_new_qty:
+            # Newly added target for this channel!
+            change_logs.append(
+                HeroSKUTargetChangeLog(
+                    month=month,
+                    revision=revision,
+                    sku=sku,
+                    channel_name=channel,
+                    action="ADDED",
+                    field_name="target",
+                    old_value="No target",
+                    new_value=f"Sales: {sqty:g}, Inv: {iqty:g}, ASP: ₹{asp_val:g}, Priority: {priority_str}"
+                    + (f", Ready: {r_date_val}" if r_date_val else ""),
+                    source="MANUAL",
+                    changed_by=user_id,
+                    changed_by_name=user_name,
+                )
+            )
+        else:
+            # Channel had quantity before. Compare each field and log EXACT changes:
+            if round(old_sqty, 2) != round(sqty, 2):
+                change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=revision,
+                        sku=sku,
+                        channel_name=channel,
+                        action="UPDATED",
+                        field_name="sales_qty",
+                        old_value=f"{old_sqty:g}",
+                        new_value=f"{sqty:g}",
+                        source="MANUAL",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+            if round(old_iqty, 2) != round(iqty, 2):
+                change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=revision,
+                        sku=sku,
+                        channel_name=channel,
+                        action="UPDATED",
+                        field_name="inventory_qty",
+                        old_value=f"{old_iqty:g}",
+                        new_value=f"{iqty:g}",
+                        source="MANUAL",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+            if (
+                has_new_qty
+                and round(old_asp, 2) != round(asp_val, 2)
+                and (old_asp > 0 or asp_val > 0)
+            ):
+                change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=revision,
+                        sku=sku,
+                        channel_name=channel,
+                        action="UPDATED",
+                        field_name="asp",
+                        old_value=f"₹{old_asp:g}",
+                        new_value=f"₹{asp_val:g}",
+                        source="MANUAL",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+            if has_new_qty and old_p.upper() != priority_str.upper():
+                change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=revision,
+                        sku=sku,
+                        channel_name=channel,
+                        action="UPDATED",
+                        field_name="priority",
+                        old_value=old_p,
+                        new_value=priority_str,
+                        source="MANUAL",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+            if (
+                has_new_qty
+                and (r_date_val or old_rd_str)
+                and (r_date_val != old_rd_str)
+            ):
+                change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=revision,
+                        sku=sku,
+                        channel_name=channel,
+                        action="UPDATED",
+                        field_name="ready_by_date",
+                        old_value=old_rd_str or "None",
+                        new_value=r_date_val or "None",
+                        source="MANUAL",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+
         # Sync to product_mtd_sales ONLY when there is an actual sales target
         if sqty > 0:
             asp = float(t.get("asp", 0)) or asp_map.get(sku, 0)
@@ -972,6 +1166,8 @@ def save_hero_targets(user_id, user_role):
         _bulk_upsert_hero(hero_payload)
         _bulk_upsert_ready_dates(ready_date_payload)
         _bulk_upsert_mtd(mtd_payload)
+        if change_logs:
+            db.session.add_all(change_logs)
         db.session.commit()
         cache.clear()
         return APIResponse.respond(
@@ -990,7 +1186,7 @@ def save_hero_targets(user_id, user_role):
 @role_required(ALLOWED_ROLES)
 def delete_hero_sku_targets(user_id, user_role, sku, month):
     """
-    Remove a SKU from the hero plan for a given month.
+    Remove a SKU from the hero plan for a given month and revision.
     Zeroes out the matching MTD target rows too.
     """
     # Guard: past months are read-only
@@ -1000,19 +1196,37 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
             400,
         )
 
+    rev_param = request.args.get("revision")
+    if rev_param is not None and str(rev_param).strip() != "":
+        try:
+            rev_val = int(rev_param)
+        except ValueError:
+            rev_val = _get_latest_revision_for_month(month)
+    else:
+        rev_val = _get_latest_revision_for_month(month)
+
     # Guard: manually locked months are read-only
-    if _is_month_locked(month):
+    if _is_month_locked(month, rev_val):
         return APIResponse.respond(
-            {"error": f"Month {month} is locked. Unlock it first to make changes."},
+            {
+                "error": f"Month {month} revision {rev_val} is locked. Unlock it first to make changes."
+            },
             423,
         )
 
     try:
+        from core.models.user.user import User
+
+        user_obj = db.session.get(User, user_id)
+        user_name = (
+            (user_obj.name or user_obj.email) if user_obj else f"User #{user_id}"
+        )
+
         # Collect which channels this SKU had targets for (before deleting)
         channels_to_zero = [
             r.channel_name
             for r in db.session.query(HeroSKUTarget.channel_name)
-            .filter_by(sku=sku, month=month)
+            .filter_by(sku=sku, month=month, revision=rev_val)
             .all()
         ]
 
@@ -1025,6 +1239,15 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
             sa_delete(HeroSKUTarget).where(
                 HeroSKUTarget.sku == sku,
                 HeroSKUTarget.month == month,
+                HeroSKUTarget.revision == rev_val,
+            )
+        )
+
+        db.session.execute(
+            sa_delete(HeroSKUReadyDate).where(
+                HeroSKUReadyDate.sku == sku,
+                HeroSKUReadyDate.month == month,
+                HeroSKUReadyDate.revision == rev_val,
             )
         )
 
@@ -1036,12 +1259,118 @@ def delete_hero_sku_targets(user_id, user_role, sku, month):
             )
         )
 
+        # Log deletion
+        del_log = HeroSKUTargetChangeLog(
+            month=month,
+            revision=rev_val,
+            sku=sku,
+            channel_name=None,
+            action="REMOVED",
+            field_name="sku_row",
+            old_value=f"Target SKU removed from {len(channels_to_zero)} channels",
+            new_value=None,
+            source="MANUAL",
+            changed_by=user_id,
+            changed_by_name=user_name,
+        )
+        db.session.add(del_log)
+
         db.session.commit()
         cache.clear()
         return APIResponse.respond({"message": f"{sku} removed from hero plan"}, 200)
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+# ── GET /hero/targets/change-logs ─────────────────────────────────────────────
+
+
+@hero_planner_bp.route("/targets/change-logs", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_hero_target_change_logs(user_id, user_role):
+    """
+    Fetch paginated target change logs.
+    Query params:
+        month (required): "2026-06"
+        revision (optional): int
+        sku (optional): string
+        channel (optional): string
+        limit (optional): int, default 5
+        offset (optional): int, default 0
+    """
+    month = request.args.get("month")
+    if not month:
+        return APIResponse.respond({"error": "month is required"}, 400)
+
+    revision = request.args.get("revision")
+    sku = request.args.get("sku")
+    channel = request.args.get("channel")
+    try:
+        limit = max(1, min(100, int(request.args.get("limit", 5))))
+    except (ValueError, TypeError):
+        limit = 5
+    try:
+        offset = max(0, int(request.args.get("offset", 0)))
+    except (ValueError, TypeError):
+        offset = 0
+
+    query = HeroSKUTargetChangeLog.query.filter(HeroSKUTargetChangeLog.month == month)
+
+    if (
+        revision is not None
+        and str(revision).strip() != ""
+        and str(revision).strip().lower() != "all"
+    ):
+        try:
+            query = query.filter(HeroSKUTargetChangeLog.revision == int(revision))
+        except ValueError:
+            pass
+
+    if sku and sku != "GRAND TOTALS":
+        query = query.filter(HeroSKUTargetChangeLog.sku == sku.strip().upper())
+
+    if channel and channel != "Total Qty" and channel.lower() != "all":
+        query = query.filter(HeroSKUTargetChangeLog.channel_name == channel.strip())
+
+    total_count = query.count()
+    logs = (
+        query.order_by(HeroSKUTargetChangeLog.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    items = [
+        {
+            "id": log.id,
+            "month": log.month,
+            "revision": log.revision,
+            "sku": log.sku,
+            "channel_name": log.channel_name,
+            "action": log.action,
+            "field_name": log.field_name,
+            "old_value": log.old_value,
+            "new_value": log.new_value,
+            "source": log.source,
+            "changed_by": log.changed_by,
+            "changed_by_name": log.changed_by_name,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log in logs
+    ]
+
+    return APIResponse.respond(
+        {
+            "total": total_count,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + len(logs)) < total_count,
+            "logs": items,
+        },
+        200,
+    )
 
 
 # ── GET /hero/channels ────────────────────────────────────────────────────────
@@ -1119,11 +1448,6 @@ def get_hero_lock_status(user_id, user_role):
 # ── POST /hero/lock-month ─────────────────────────────────────────────────────
 
 
-# Only role 7 or user_id 11 may lock/unlock months
-LOCK_ALLOWED_ROLES = [1, 2, 7]
-LOCK_ALLOWED_USER_IDS = [1, 11]
-
-
 @hero_planner_bp.route("/lock-month", methods=["POST"])
 @check_jwt
 @role_required(ALLOWED_ROLES)
@@ -1132,12 +1456,6 @@ def toggle_hero_lock_month(user_id, user_role):
     Toggle the lock state of a month revision.
     Body: { "month": "2026-06", "revision": 0 }
     """
-    if user_role not in LOCK_ALLOWED_ROLES and user_id not in LOCK_ALLOWED_USER_IDS:
-        return APIResponse.respond(
-            {"error": "You do not have permission to lock/unlock months."},
-            403,
-        )
-
     data = request.json or {}
     month = data.get("month")
     rev_val = data.get("revision")
@@ -1201,6 +1519,258 @@ def toggle_hero_lock_month(user_id, user_role):
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+# ── GET /hero/targets/template-months ─────────────────────────────────────
+
+
+@hero_planner_bp.route("/targets/template-months", methods=["GET"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def get_template_months(user_id, user_role):
+    """
+    Return eligible months for downloading target template:
+    - Excludes past months (< current month).
+    - Includes current month.
+    - Includes future months ONLY IF they have at least 1 SKU target in HeroSKUTarget.
+    For each month, returns latest_revision, is_locked, target_revision, and sku_count.
+    """
+    from datetime import datetime
+    from sqlalchemy import distinct
+
+    cur_m = _current_month()
+    try:
+        # Fetch distinct months >= cur_m that have targets
+        months_with_targets = (
+            db.session.query(distinct(HeroSKUTarget.month))
+            .filter(HeroSKUTarget.month >= cur_m)
+            .all()
+        )
+        target_month_set = {m[0] for m in months_with_targets if m[0]}
+        # Current month is always included
+        eligible_months = sorted(list(target_month_set | {cur_m}))
+
+        result = []
+        for m in eligible_months:
+            latest_rev = _get_latest_revision_for_month(m)
+            locked = _is_month_locked(m, latest_rev)
+            target_rev = (latest_rev + 1) if locked else latest_rev
+            sku_count = (
+                db.session.query(distinct(HeroSKUTarget.sku))
+                .filter(HeroSKUTarget.month == m, HeroSKUTarget.revision == latest_rev)
+                .count()
+            )
+            try:
+                m_dt = datetime.strptime(m, "%Y-%m")
+                m_name = m_dt.strftime("%B %Y")
+            except Exception:
+                m_name = m
+
+            result.append(
+                {
+                    "month": m,
+                    "month_name": m_name,
+                    "latest_revision": latest_rev,
+                    "is_locked": locked,
+                    "target_revision": target_rev,
+                    "sku_count": sku_count,
+                    "is_current_month": (m == cur_m),
+                }
+            )
+
+        return APIResponse.respond({"months": result}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+
+# ── POST /hero/targets/download-template ──────────────────────────────────
+
+
+@hero_planner_bp.route("/targets/download-template", methods=["POST"])
+@check_jwt
+@role_required(ALLOWED_ROLES)
+def download_hero_targets_template(user_id, user_role):
+    """
+    Download CSV template pre-filled with the latest revision data
+    for the selected months.
+    Columns:
+      SKU, Month, Revision, <Channel>_Inventory, <Channel>_Sales, <Channel>_Priority, <Channel>_Ready_Date, <Channel>_asp
+    """
+    import csv
+    from io import StringIO
+    from flask import Response
+
+    data = request.get_json() or {}
+    months = data.get("months", [])
+    if not isinstance(months, list) or not months:
+        return APIResponse.respond(
+            {"error": "months must be a non-empty list of YYYY-MM strings"}, 400
+        )
+
+    cur_m = _current_month()
+    # Filter and sort months
+    valid_months = sorted(
+        list(
+            set(
+                str(m).strip()
+                for m in months
+                if re.match(r"^\d{4}-\d{2}$", str(m).strip())
+                and str(m).strip() >= cur_m
+            )
+        )
+    )
+
+    if not valid_months:
+        return APIResponse.respond(
+            {"error": "No valid future or current months selected"}, 400
+        )
+
+    # Headers
+    headers = ["SKU", "Month", "Revision"]
+    for ch in HERO_CHANNELS:
+        headers.extend(
+            [
+                f"{ch}_Inventory",
+                f"{ch}_Sales",
+                f"{ch}_Priority",
+                f"{ch}_Ready_Date",
+                f"{ch}_asp",
+            ]
+        )
+
+    all_rows = []
+
+    # Pre-fetch product ASPs
+    product_asps = dict(db.session.query(Product.sku, Product.asp).all())
+
+    for m in valid_months:
+        latest_rev = _get_latest_revision_for_month(m)
+        locked = _is_month_locked(m, latest_rev)
+        target_rev = (latest_rev + 1) if locked else latest_rev
+
+        # Fetch targets for (m, latest_rev)
+        targets = (
+            db.session.query(HeroSKUTarget)
+            .filter(HeroSKUTarget.month == m, HeroSKUTarget.revision == latest_rev)
+            .all()
+        )
+
+        # Fetch ready dates for (m, latest_rev)
+        ready_dates = (
+            db.session.query(HeroSKUReadyDate)
+            .filter(
+                HeroSKUReadyDate.month == m, HeroSKUReadyDate.revision == latest_rev
+            )
+            .all()
+        )
+        rd_map = {}
+        for rd in ready_dates:
+            if rd.ready_by_date:
+                key = (rd.sku, rd.channel_name)
+                rd_map.setdefault(key, []).append(rd.ready_by_date)
+
+        if targets:
+            # Group by SKU
+            sku_targets = {}
+            for t in targets:
+                sku_targets.setdefault(t.sku, {})[t.channel_name] = t
+
+            for sku in sorted(sku_targets.keys()):
+                ch_map = sku_targets[sku]
+                row = [sku, m, str(target_rev)]
+                for ch in HERO_CHANNELS:
+                    t = ch_map.get(ch)
+                    inv_qty = (
+                        t.inventory_qty if (t and t.inventory_qty is not None) else 0
+                    )
+                    sales_qty = t.sales_qty if (t and t.sales_qty is not None) else 0
+                    prio = t.priority.name if (t and t.priority) else "NORMAL"
+
+                    dates = sorted(rd_map.get((sku, ch), []))
+                    rd_str = (
+                        ", ".join(d.strftime("%d-%m-%Y") for d in dates)
+                        if dates
+                        else ""
+                    )
+
+                    target_asp = (
+                        t.asp
+                        if (t and t.asp is not None and t.asp > 0)
+                        else product_asps.get(sku, 0)
+                    )
+                    try:
+                        asp_val = float(target_asp or 0)
+                    except Exception:
+                        asp_val = 0.0
+
+                    inv_str = (
+                        str(int(inv_qty))
+                        if float(inv_qty).is_integer()
+                        else str(inv_qty)
+                    )
+                    sales_str = (
+                        str(int(sales_qty))
+                        if float(sales_qty).is_integer()
+                        else str(sales_qty)
+                    )
+                    asp_str = (
+                        str(int(asp_val))
+                        if float(asp_val).is_integer()
+                        else str(asp_val)
+                    )
+
+                    row.extend([inv_str, sales_str, prio, rd_str, asp_str])
+                all_rows.append(row)
+        else:
+            # If no targets exist for this month yet, populate with active candidate SKUs
+            active_products = (
+                db.session.query(Product.sku, Product.asp)
+                .filter(
+                    (Product.type == TypeEnum.finished_goods)
+                    | (Product.is_bundle == True)
+                )
+                .filter(Product.status == ProductStatusEnum.active)
+                .order_by(Product.sku)
+                .all()
+            )
+            if active_products:
+                for p in active_products:
+                    asp_val = float(p.asp or 0)
+                    asp_str = (
+                        str(int(asp_val)) if asp_val.is_integer() else str(asp_val)
+                    )
+                    row = [p.sku, m, str(target_rev)]
+                    for _ in HERO_CHANNELS:
+                        row.extend(["0", "0", "NORMAL", "", asp_str])
+                    all_rows.append(row)
+            else:
+                # Sample row fallback
+                row = ["HDC-EXAMPLE-001", m, str(target_rev)]
+                for _ in HERO_CHANNELS:
+                    row.extend(["0", "0", "NORMAL", "", "0"])
+                all_rows.append(row)
+
+    out = StringIO()
+    writer = csv.writer(out)
+    writer.writerow(headers)
+    for r in all_rows:
+        writer.writerow(r)
+
+    csv_data = out.getvalue()
+    filename = (
+        f"hero_sku_targets_template_{'_'.join(valid_months)}.csv"
+        if len(valid_months) <= 3
+        else "hero_sku_targets_template.csv"
+    )
+
+    return Response(
+        csv_data,
+        mimetype="text/csv",
+        headers={
+            "Content-Disposition": f"attachment; filename={filename}",
+            "Content-Type": "text/csv; charset=utf-8",
+        },
+    )
 
 
 # ── POST /hero/targets/bulk-upload ───────────────────────────────────────
@@ -1280,7 +1850,57 @@ def bulk_upload_hero_targets(user_id, user_role):
             400,
         )
 
-    # Uppercase the SKUs from the file
+    # ── Filter out rows where all channel values are empty or zero ────────────
+    # E.g. SKU rows where sales qty and inventory qty are empty or 0 across all channels.
+    # We skip them completely from validation, inserting, and updating.
+    def _is_actionable_row(row_series):
+        row_dict = row_series.to_dict()
+        for ch in HERO_CHANNELS:
+            ch_lower = ch.lower()
+            raw_sales = str(
+                row_dict.get(f"{ch_lower}_sales") or row_dict.get(ch_lower) or ""
+            ).strip()
+            raw_inv = str(row_dict.get(f"{ch_lower}_inventory") or "").strip()
+            raw_rd = str(
+                row_dict.get(f"{ch_lower}_ready_date")
+                or row_dict.get(f"{ch_lower}_ready_dates")
+                or row_dict.get(f"{ch_lower}_readydate")
+                or row_dict.get(f"{ch_lower}_ready_by_date")
+                or ""
+            ).strip()
+
+            if raw_sales and raw_sales.lower() != "nan":
+                try:
+                    if float(raw_sales) > 0:
+                        return True
+                except ValueError:
+                    pass
+
+            if raw_inv and raw_inv.lower() != "nan":
+                try:
+                    if float(raw_inv) > 0:
+                        return True
+                except ValueError:
+                    pass
+
+            if raw_rd and raw_rd.lower() != "nan":
+                return True
+
+        return False
+
+    active_mask = df.apply(_is_actionable_row, axis=1)
+    df = df[active_mask].copy()
+
+    if df.empty:
+        return APIResponse.respond(
+            {
+                "message": "All SKU rows in the sheet were empty or had 0 quantities across all channels. No targets were processed.",
+                "saved_count": 0,
+            },
+            200,
+        )
+
+    # Uppercase the SKUs from the actionable rows in the file
     skus_in_file = [
         str(x).strip().upper()
         for x in df["sku"].dropna().unique().tolist()
@@ -1369,6 +1989,19 @@ def bulk_upload_hero_targets(user_id, user_role):
             )
             continue
 
+        latest_rev = _get_latest_revision_for_month(month)
+        if rev_val < latest_rev:
+            validation_errors.append(
+                f"Row {idx + 2}: Revision {rev_val} for month {month} is an older revision (latest is {latest_rev}). Edits are strictly allowed for the latest revision only."
+            )
+            continue
+
+        if rev_val > latest_rev + 1:
+            validation_errors.append(
+                f"Row {idx + 2}: Revision {rev_val} for month {month} is invalid. Revisions must increment sequentially (latest is {latest_rev})."
+            )
+            continue
+
         if rev_val > 0 and not _is_month_locked(month, rev_val - 1):
             validation_errors.append(
                 f"Row {idx + 2}: Revision {rev_val} cannot be uploaded for month {month} because Revision {rev_val - 1} is not locked."
@@ -1444,6 +2077,45 @@ def bulk_upload_hero_targets(user_id, user_role):
         )
 
     # ── Phase 2: Build Payloads for Bulk Insertion ───────────────────────────
+    from core.models.user.user import User
+
+    user_obj = db.session.get(User, user_id)
+    user_name = (user_obj.name or user_obj.email) if user_obj else f"User #{user_id}"
+
+    # Pre-fetch existing targets and ready dates for diffing
+    months_in_file = list(
+        {
+            str(r.get("month") or "").strip()
+            for _, r in df.iterrows()
+            if str(r.get("month") or "").strip()
+        }
+    )
+    existing_targets = (
+        db.session.query(HeroSKUTarget)
+        .filter(
+            HeroSKUTarget.month.in_(months_in_file),
+            HeroSKUTarget.sku.in_(skus_in_file),
+        )
+        .all()
+    )
+    existing_target_map = {
+        (t.month, t.revision, t.sku, t.channel_name): t for t in existing_targets
+    }
+
+    existing_rds = (
+        db.session.query(HeroSKUReadyDate)
+        .filter(
+            HeroSKUReadyDate.month.in_(months_in_file),
+            HeroSKUReadyDate.sku.in_(skus_in_file),
+        )
+        .all()
+    )
+    existing_rd_map = {
+        (r.month, r.revision, r.sku, r.channel_name): r.ready_by_date
+        for r in existing_rds
+    }
+
+    upload_change_logs = []
     saved_count = 0
 
     for idx, row in df.iterrows():
@@ -1541,6 +2213,159 @@ def bulk_upload_hero_targets(user_id, user_role):
                     }
                 )
 
+            # Change logging for upload with cross-revision baseline & zero-qty filtering
+            old_target = existing_target_map.get((month, rev_val, sku, ch))
+            old_rd = existing_rd_map.get((month, rev_val, sku, ch))
+            if not old_target and rev_val > 0:
+                old_target = existing_target_map.get((month, rev_val - 1, sku, ch))
+                old_rd = existing_rd_map.get((month, rev_val - 1, sku, ch))
+
+            old_sqty = float(old_target.sales_qty or 0) if old_target else 0.0
+            old_iqty = float(old_target.inventory_qty or 0) if old_target else 0.0
+            old_asp = float(old_target.asp or 0) if old_target else 0.0
+            old_p = (
+                (
+                    old_target.priority.name
+                    if hasattr(old_target.priority, "name")
+                    else str(old_target.priority or "NORMAL")
+                )
+                if old_target and old_target.priority
+                else "NORMAL"
+            )
+            old_rd_str = old_rd.strftime("%d-%m-%Y") if old_rd else None
+
+            has_old_qty = old_sqty > 0 or old_iqty > 0
+            has_new_qty = sqty > 0 or iqty > 0
+
+            # RULE: If neither old nor new has quantity, SKIP logging entirely!
+            if not has_old_qty and not has_new_qty:
+                pass
+            elif not has_old_qty and has_new_qty:
+                upload_change_logs.append(
+                    HeroSKUTargetChangeLog(
+                        month=month,
+                        revision=rev_val,
+                        sku=sku,
+                        channel_name=ch,
+                        action="ADDED",
+                        field_name="target",
+                        old_value="No target",
+                        new_value=f"Sales: {sqty:g}, Inv: {iqty:g}, ASP: ₹{ch_asp:g}, Priority: {valid_priority}"
+                        + (
+                            f", Ready: {raw_ready_date}"
+                            if raw_ready_date and raw_ready_date.lower() != "nan"
+                            else ""
+                        ),
+                        source="BULK_UPLOAD",
+                        changed_by=user_id,
+                        changed_by_name=user_name,
+                    )
+                )
+            else:
+                if (
+                    raw_sales
+                    and raw_sales.lower() != "nan"
+                    and round(old_sqty, 2) != round(sqty, 2)
+                ):
+                    upload_change_logs.append(
+                        HeroSKUTargetChangeLog(
+                            month=month,
+                            revision=rev_val,
+                            sku=sku,
+                            channel_name=ch,
+                            action="UPDATED",
+                            field_name="sales_qty",
+                            old_value=f"{old_sqty:g}",
+                            new_value=f"{sqty:g}",
+                            source="BULK_UPLOAD",
+                            changed_by=user_id,
+                            changed_by_name=user_name,
+                        )
+                    )
+                if (
+                    raw_inv
+                    and raw_inv.lower() != "nan"
+                    and round(old_iqty, 2) != round(iqty, 2)
+                ):
+                    upload_change_logs.append(
+                        HeroSKUTargetChangeLog(
+                            month=month,
+                            revision=rev_val,
+                            sku=sku,
+                            channel_name=ch,
+                            action="UPDATED",
+                            field_name="inventory_qty",
+                            old_value=f"{old_iqty:g}",
+                            new_value=f"{iqty:g}",
+                            source="BULK_UPLOAD",
+                            changed_by=user_id,
+                            changed_by_name=user_name,
+                        )
+                    )
+                if (
+                    has_new_qty
+                    and raw_asp
+                    and raw_asp.lower() != "nan"
+                    and round(old_asp, 2) != round(ch_asp, 2)
+                    and (old_asp > 0 or ch_asp > 0)
+                ):
+                    upload_change_logs.append(
+                        HeroSKUTargetChangeLog(
+                            month=month,
+                            revision=rev_val,
+                            sku=sku,
+                            channel_name=ch,
+                            action="UPDATED",
+                            field_name="asp",
+                            old_value=f"₹{old_asp:g}",
+                            new_value=f"₹{ch_asp:g}",
+                            source="BULK_UPLOAD",
+                            changed_by=user_id,
+                            changed_by_name=user_name,
+                        )
+                    )
+                if (
+                    has_new_qty
+                    and raw_priority
+                    and old_p.upper() != valid_priority.upper()
+                ):
+                    upload_change_logs.append(
+                        HeroSKUTargetChangeLog(
+                            month=month,
+                            revision=rev_val,
+                            sku=sku,
+                            channel_name=ch,
+                            action="UPDATED",
+                            field_name="priority",
+                            old_value=old_p,
+                            new_value=valid_priority,
+                            source="BULK_UPLOAD",
+                            changed_by=user_id,
+                            changed_by_name=user_name,
+                        )
+                    )
+                if (
+                    has_new_qty
+                    and raw_ready_date
+                    and raw_ready_date.lower() != "nan"
+                    and raw_ready_date != old_rd_str
+                ):
+                    upload_change_logs.append(
+                        HeroSKUTargetChangeLog(
+                            month=month,
+                            revision=rev_val,
+                            sku=sku,
+                            channel_name=ch,
+                            action="UPDATED",
+                            field_name="ready_by_date",
+                            old_value=old_rd_str or "None",
+                            new_value=raw_ready_date,
+                            source="BULK_UPLOAD",
+                            changed_by=user_id,
+                            changed_by_name=user_name,
+                        )
+                    )
+
         if row_had_value:
             saved_count += 1
 
@@ -1549,6 +2374,8 @@ def bulk_upload_hero_targets(user_id, user_role):
         _bulk_upsert_hero(hero_payload)
         _bulk_upsert_ready_dates(ready_date_payload)
         _bulk_upsert_mtd(mtd_payload)
+        if upload_change_logs:
+            db.session.add_all(upload_change_logs)
         db.session.commit()
         cache.clear()
         return APIResponse.respond(

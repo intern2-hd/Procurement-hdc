@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import React, {
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  useDeferredValue,
+} from "react";
 import { useRouter } from "next/navigation";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
@@ -8,9 +15,13 @@ import {
   HeroPlannerService,
   HeroSKUCandidate,
   HeroSKURow,
+  HeroTargetPayloadItem,
+  HeroAllocationLog,
   HERO_CHANNELS,
   HeroAllocationData,
   MonthRevisionItem,
+  HeroTargetChangeLogItem,
+  TemplateMonthItem,
 } from "@/middleware/services/planner/heroPlannerService";
 import {
   DashboardService,
@@ -96,6 +107,9 @@ import {
   Circle,
   Package,
   PackageOpen,
+  History,
+  RefreshCw,
+  ArrowRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getDaysInMonth, getDate } from "date-fns";
@@ -114,7 +128,6 @@ function generateMonthOptions(): { label: string; value: string }[] {
 
 const MONTH_OPTIONS = generateMonthOptions();
 const CURRENT_MONTH = format(startOfMonth(new Date()), "yyyy-MM");
-const SAVE_DEBOUNCE_MS = 2000;
 
 // ── Sub-component: SKU image hover ─────────────────────────────────────────
 
@@ -784,7 +797,7 @@ const PriorityIcon = ({ priority }: { priority?: string }) => {
 interface MemoizedRowProps {
   index: number;
   measureRef: (node: Element | null) => void;
-  row: HeroSkuData;
+  row: HeroSKURow;
   edits: any;
   allocations: any;
   bundleDetails: Record<string, any>;
@@ -792,10 +805,11 @@ interface MemoizedRowProps {
   toggleRow: (sku: string) => void;
   isLockedView: boolean;
   selectedMonth: string;
-  progressDate: string | null;
+  progressDate?: string;
   sortCriteria: SortCriterion[];
   setActiveLogs: (val: any) => void;
   setLogsModalOpen: (val: boolean) => void;
+  onOpenLogsModal?: (val: any, preferredTab?: "allocation" | "changes") => void;
   handleEditPriority: (sku: string, ch: string, val: string) => void;
   handleEditInventory: (sku: string, ch: string, val: string) => void;
   handleEditSales: (sku: string, ch: string, val: string) => void;
@@ -804,7 +818,50 @@ interface MemoizedRowProps {
   handleCommitReadyDate: (sku: string, ch: string) => void;
   handleBlur: (sku: string, ch: string) => void;
   handleDeleteRow: (sku: string) => void;
+  validationErrors?: Record<string, string>;
 }
+
+// ── Ultra-fast isolated input to eliminate typing lag across hundreds of SKUs ──
+interface FastInputProps
+  extends Omit<React.ComponentProps<typeof Input>, "value" | "onChange"> {
+  value: string;
+  onCommit: (val: string) => void;
+}
+
+const FastInput = React.memo(function FastInput({
+  value,
+  onCommit,
+  ...props
+}: FastInputProps) {
+  const [localVal, setLocalVal] = useState(value);
+  const isFocused = useRef(false);
+
+  useEffect(() => {
+    if (!isFocused.current) {
+      setLocalVal(value);
+    }
+  }, [value]);
+
+  return (
+    <Input
+      {...props}
+      value={localVal}
+      onFocus={(e) => {
+        isFocused.current = true;
+        props.onFocus?.(e);
+      }}
+      onChange={(e) => {
+        setLocalVal(e.target.value);
+        onCommit(e.target.value);
+      }}
+      onBlur={(e) => {
+        isFocused.current = false;
+        props.onBlur?.(e);
+      }}
+    />
+  );
+});
+FastInput.displayName = "FastInput";
 
 const MemoizedRow = React.memo(
   ({
@@ -822,6 +879,7 @@ const MemoizedRow = React.memo(
     sortCriteria,
     setActiveLogs,
     setLogsModalOpen,
+    onOpenLogsModal,
     handleEditPriority,
     handleEditInventory,
     handleEditSales,
@@ -830,6 +888,7 @@ const MemoizedRow = React.memo(
     handleCommitReadyDate,
     handleBlur,
     handleDeleteRow,
+    validationErrors,
   }: MemoizedRowProps) => {
     const rowInvQty = HERO_CHANNELS.reduce((acc, ch) => {
       return acc + Number(edits[row.sku]?.[ch]?.inventory || 0);
@@ -883,7 +942,7 @@ const MemoizedRow = React.memo(
         data-index={index}
         className="[&_tr:last-child]:border-0"
       >
-        <TableRow className="hover:bg-muted/30 transition-colors">
+        <TableRow className="group hover:bg-muted/30 transition-colors">
           {/* SKU sticky column */}
           <TableCell
             className={cn(
@@ -936,7 +995,7 @@ const MemoizedRow = React.memo(
               <div
                 className="flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors"
                 onClick={() => {
-                  setActiveLogs({
+                  const logData = {
                     sku: row.sku,
                     channel: "Total Qty",
                     data: {
@@ -949,8 +1008,13 @@ const MemoizedRow = React.memo(
                     salesTarget: rowSalesQty,
                     allocActual: rowAllocQty,
                     allocTarget: rowInvQty,
-                  });
-                  setLogsModalOpen(true);
+                  };
+                  if (onOpenLogsModal) {
+                    onOpenLogsModal(logData, "allocation");
+                  } else {
+                    setActiveLogs(logData);
+                    setLogsModalOpen(true);
+                  }
                 }}
               >
                 <ConcentricProgressCircles
@@ -973,7 +1037,32 @@ const MemoizedRow = React.memo(
                 />
               </div>
             ) : (
-              <div className="flex flex-col items-center">
+              <div
+                className="flex flex-col items-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors group"
+                onClick={() => {
+                  const logData = {
+                    sku: row.sku,
+                    channel: "Total Qty",
+                    data: {
+                      total_allocated: rowAllocQty,
+                      logs: HERO_CHANNELS.flatMap(
+                        (c) => allocations[row.sku]?.[c]?.logs || [],
+                      ),
+                    },
+                    salesActual: rowMtdQty,
+                    salesTarget: rowSalesQty,
+                    allocActual: rowAllocQty,
+                    allocTarget: rowInvQty,
+                  };
+                  if (onOpenLogsModal) {
+                    onOpenLogsModal(logData, "changes");
+                  } else {
+                    setActiveLogs(logData);
+                    setLogsModalOpen(true);
+                  }
+                }}
+                title="Click to view target changes for this SKU"
+              >
                 <div className="flex w-full justify-between gap-1 text-xs">
                   <span className="flex-1 text-center font-bold text-foreground">
                     {rowInvQty > 0 ? rowInvQty.toLocaleString("en-IN") : "0"}
@@ -1000,6 +1089,9 @@ const MemoizedRow = React.memo(
             const revenue =
               valS !== "" && !isNaN(numS) && chAsp > 0 ? numS * chAsp : null;
             const isChannelActive = isSortedByPrefix(`${ch}_`);
+            // ASP is required — highlight if targets are set but ASP is missing
+            const aspVal = Number(edits[row.sku]?.[ch]?.asp || 0);
+            const needsAsp = (numI > 0 || numS > 0) && aspVal <= 0;
             return (
               <TableCell
                 key={ch}
@@ -1018,15 +1110,20 @@ const MemoizedRow = React.memo(
                         <div
                           className="relative flex w-full justify-center cursor-pointer hover:bg-muted/50 rounded p-1 transition-colors group"
                           onClick={() => {
-                            setActiveLogs({
+                            const logData = {
                               sku: row.sku,
                               channel: ch,
                               data: allocations[row.sku]?.[ch] || {
                                 total_allocated: 0,
                                 logs: [],
                               },
-                            });
-                            setLogsModalOpen(true);
+                            };
+                            if (onOpenLogsModal) {
+                              onOpenLogsModal(logData, "allocation");
+                            } else {
+                              setActiveLogs(logData);
+                              setLogsModalOpen(true);
+                            }
                           }}
                         >
                           <ConcentricProgressCircles
@@ -1075,13 +1172,12 @@ const MemoizedRow = React.memo(
                         </SelectContent>
                       </Select>
                       <div className="flex items-center gap-1 w-full">
-                        <Input
+                        <FastInput
                           type="number"
                           min={0}
                           value={valI}
-                          onChange={(e) =>
-                            handleEditInventory(row.sku, ch, e.target.value)
-                          }
+                          data-field-key={`${row.sku}:${ch}:inventory`}
+                          onCommit={(val) => handleEditInventory(row.sku, ch, val)}
                           onBlur={() => handleBlur(row.sku, ch)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
@@ -1096,13 +1192,12 @@ const MemoizedRow = React.memo(
                               "border-primary/40 bg-primary/5 font-semibold",
                           )}
                         />
-                        <Input
+                        <FastInput
                           type="number"
                           min={0}
                           value={valS}
-                          onChange={(e) =>
-                            handleEditSales(row.sku, ch, e.target.value)
-                          }
+                          data-field-key={`${row.sku}:${ch}:sales`}
+                          onCommit={(val) => handleEditSales(row.sku, ch, val)}
                           onBlur={() => handleBlur(row.sku, ch)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter") {
@@ -1118,49 +1213,76 @@ const MemoizedRow = React.memo(
                           )}
                         />
                       </div>
-                      <Input
-                        type="text"
-                        value={edits[row.sku]?.[ch]?.ready_by_date || ""}
-                        onChange={(e) =>
-                          handleEditReadyDate(row.sku, ch, e.target.value)
-                        }
-                        onBlur={() => handleCommitReadyDate(row.sku, ch)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            (e.target as HTMLInputElement).blur();
-                          }
-                        }}
-                        placeholder="DD-MM-YYYY"
-                        title="Target Ready Date(s) (e.g. 15-09-2026, 30-09-2026)"
-                        className="h-6 w-full text-center text-[10px] px-1 bg-muted/10 font-mono mt-0.5"
-                      />
-                      <div className="flex items-center gap-1 w-full justify-between mt-1">
-                        <Input
-                          type="number"
-                          min={0}
-                          value={edits[row.sku]?.[ch]?.asp || ""}
-                          onChange={(e) =>
-                            handleEditAsp(row.sku, ch, e.target.value)
-                          }
-                          onBlur={() => handleBlur(row.sku, ch)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              (e.target as HTMLInputElement).blur();
-                            }
-                          }}
-                          placeholder="ASP"
-                          title="ASP (Average Selling Price)"
-                          className="h-6 w-14 text-center text-[10px] px-0.5 bg-muted/5 border-muted-foreground/30"
-                        />
-                        {revenue !== null && revenue > 0 && (
-                          <span
-                            className="text-[9px] text-muted-foreground truncate"
-                            title={`Revenue: ${formatCurrency(revenue)}`}
-                          >
-                            {formatCurrency(revenue)}
-                          </span>
-                        )}
-                      </div>
+                      {(() => {
+                        const dateError =
+                          validationErrors?.[`${row.sku}:${ch}:ready_date`];
+                        const aspError = validationErrors?.[`${row.sku}:${ch}:asp`];
+                        return (
+                          <>
+                            <FastInput
+                              type="text"
+                              value={edits[row.sku]?.[ch]?.ready_by_date || ""}
+                              data-field-key={`${row.sku}:${ch}:ready_date`}
+                              onCommit={(val) =>
+                                handleEditReadyDate(row.sku, ch, val)
+                              }
+                              onBlur={() => handleCommitReadyDate(row.sku, ch)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  (e.target as HTMLInputElement).blur();
+                                }
+                              }}
+                              placeholder="DD-MM-YYYY"
+                              title={
+                                dateError ||
+                                "Target Ready Date(s) (e.g. 15-09-2026, 30-09-2026)"
+                              }
+                              className={cn(
+                                "h-6 w-full text-center text-[10px] px-1 bg-muted/10 font-mono mt-0.5",
+                                dateError &&
+                                  "border-destructive ring-2 ring-destructive/50 bg-destructive/10 text-destructive font-bold",
+                              )}
+                            />
+                            <div className="flex items-center gap-1 w-full justify-between mt-1">
+                              <FastInput
+                                type="number"
+                                min={0}
+                                value={edits[row.sku]?.[ch]?.asp || ""}
+                                data-field-key={`${row.sku}:${ch}:asp`}
+                                onCommit={(val) => handleEditAsp(row.sku, ch, val)}
+                                onBlur={() => handleBlur(row.sku, ch)}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") {
+                                    (e.target as HTMLInputElement).blur();
+                                  }
+                                }}
+                                placeholder="ASP *"
+                                title={
+                                  aspError ||
+                                  (needsAsp
+                                    ? "ASP is required — this entry won't be saved without a valid ASP"
+                                    : "ASP (Average Selling Price)")
+                                }
+                                className={cn(
+                                  "h-6 w-14 text-center text-[10px] px-0.5 bg-muted/5 border-muted-foreground/30",
+                                  (needsAsp || aspError) &&
+                                    "border-amber-500 ring-1 ring-amber-400/50 bg-amber-50/40 dark:bg-amber-900/20",
+                                  aspError &&
+                                    "border-destructive ring-2 ring-destructive/60 bg-destructive/10 text-destructive font-bold",
+                                )}
+                              />
+                              {revenue !== null && revenue > 0 && (
+                                <span
+                                  className="text-[9px] text-muted-foreground truncate"
+                                  title={`Revenue: ${formatCurrency(revenue)}`}
+                                >
+                                  {formatCurrency(revenue)}
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -1168,23 +1290,27 @@ const MemoizedRow = React.memo(
             );
           })}
 
-          {/* Delete — hidden for locked months */}
-          <TableCell className="py-2 px-2">
-            {!isLockedView && (
+          {/* Delete — sticky right so it's always visible and never cut off (hidden in lock view) */}
+          {!isLockedView && (
+            <TableCell className="sticky right-0 z-10 bg-background group-hover:bg-muted/40 border-l w-[64px] min-w-[64px] py-2 px-1 text-center transition-colors shadow-[-2px_0_5px_rgba(0,0,0,0.06)]">
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 text-destructive/50 hover:text-destructive hover:bg-destructive/10"
+                className="h-7 w-7 text-destructive/60 hover:text-destructive hover:bg-destructive/10 mx-auto"
                 onClick={() => handleDeleteRow(row.sku)}
+                title={`Delete ${row.sku}`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
-            )}
-          </TableCell>
+            </TableCell>
+          )}
         </TableRow>
         {isExpanded && hasComponents && (
           <TableRow className="bg-muted/20 border-b">
-            <TableCell colSpan={5 + HERO_CHANNELS.length} className="p-4">
+            <TableCell
+              colSpan={(isLockedView ? 3 : 4) + HERO_CHANNELS.length}
+              className="p-4"
+            >
               <div className="pl-6 border-l-2 border-primary/20 ml-3">
                 <p className="text-[10px] font-bold mb-3 text-muted-foreground uppercase tracking-wider">
                   Bundle Components
@@ -1289,6 +1415,7 @@ const MemoizedRow = React.memo(
       return false;
     if (prev.bundleDetails[prev.row.sku] !== next.bundleDetails[next.row.sku])
       return false;
+    if (prev.validationErrors !== next.validationErrors) return false;
     return true;
   },
 );
@@ -1321,9 +1448,19 @@ export default function HeroTargetsTab() {
   // ── Export Report State ──
   const [exportOpen, setExportOpen] = useState(false);
   const [exportRevision, setExportRevision] = useState<number>(0);
-  const [selectedExportChannels, setSelectedExportChannels] =
-    useState<string[]>(HERO_CHANNELS);
+  const [selectedExportChannels, setSelectedExportChannels] = useState<string[]>([
+    ...HERO_CHANNELS,
+  ]);
   const [isExporting, setIsExporting] = useState(false);
+
+  // ── Download Template Dialog State ──
+  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+  const [templateMonths, setTemplateMonths] = useState<TemplateMonthItem[]>([]);
+  const [selectedTemplateMonths, setSelectedTemplateMonths] = useState<string[]>(
+    [],
+  );
+  const [isLoadingTemplateMonths, setIsLoadingTemplateMonths] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
 
   useEffect(() => {
     setExportRevision(selectedRevision);
@@ -1435,89 +1572,161 @@ export default function HeroTargetsTab() {
     allocTarget?: number;
   } | null>(null);
 
-  // ── Debounced auto-save infrastructure ──
-  const dirtyRef = useRef<Set<string>>(new Set());
-  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const editsRef = useRef(edits);
-  const rowsRef = useRef(rows);
-  useEffect(() => {
-    editsRef.current = edits;
-    rowsRef.current = rows;
-  }, [edits, rows]);
+  const [modalTab, setModalTab] = useState<"allocation" | "changes">("allocation");
+  const [changeLogs, setChangeLogs] = useState<HeroTargetChangeLogItem[]>([]);
+  const [changeLogsLoading, setChangeLogsLoading] = useState(false);
+  const [changeLogsOffset, setChangeLogsOffset] = useState(0);
+  const [changeLogsHasMore, setChangeLogsHasMore] = useState(false);
+  const [changeLogsTotal, setChangeLogsTotal] = useState(0);
+  const changeLogsReqIdRef = useRef(0);
 
-  const flushSave = useCallback(async () => {
-    const dirty = dirtyRef.current;
-    if (dirty.size === 0) return;
-    const currentEdits = editsRef.current;
-    const targets: Array<{
-      sku: string;
-      channel: string;
-      sales_qty: number;
-      inventory_qty: number;
-      priority: string;
-      ready_by_date?: string;
-      asp?: number;
-    }> = [];
-    dirty.forEach((key) => {
-      const [sku, channel] = key.split("|");
-      const raw = currentEdits[sku]?.[channel];
-      if (!raw) return;
-      const sqty =
-        raw.sales === "" || raw.sales === undefined ? 0 : Number(raw.sales);
-      const iqty =
-        raw.inventory === "" || raw.inventory === undefined
-          ? 0
-          : Number(raw.inventory);
-
-      const row = rowsRef.current.find((r) => r.sku === sku);
-      const rawAsp = raw.asp;
-      const chAsp =
-        rawAsp === "" || rawAsp === undefined
-          ? row?.channels[channel]?.asp ?? 0
-          : Number(rawAsp);
-
-      targets.push({
-        sku,
-        channel,
-        sales_qty: sqty,
-        inventory_qty: iqty,
-        priority: (raw as any).priority || "NORMAL",
-        ready_by_date: raw.ready_by_date || undefined,
-        asp: chAsp,
-      });
-    });
-    dirtyRef.current = new Set();
-    if (targets.length > 0) {
-      try {
-        await HeroPlannerService.saveTargets(
-          selectedMonth,
-          targets,
-          selectedRevision,
-        );
-      } catch {
-        toast.error("Failed to auto-save changes");
+  const fetchChangeLogs = useCallback(
+    async (
+      targetLogs: { sku: string; channel: string } | null,
+      offset = 0,
+      isAppend = false,
+    ) => {
+      const logsTarget = targetLogs || activeLogs;
+      if (!logsTarget) return;
+      const reqId = ++changeLogsReqIdRef.current;
+      setChangeLogsLoading(true);
+      if (!isAppend) {
+        setChangeLogs([]);
+        setChangeLogsTotal(0);
+        setChangeLogsOffset(0);
       }
-    }
-  }, [selectedMonth, selectedRevision]);
-
-  const scheduleSave = useCallback(
-    (sku: string, channel: string) => {
-      dirtyRef.current.add(`${sku}|${channel}`);
-      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = setTimeout(() => flushSave(), SAVE_DEBOUNCE_MS);
+      try {
+        const skuParam =
+          logsTarget.sku === "GRAND TOTALS" ? undefined : logsTarget.sku;
+        const chParam =
+          logsTarget.channel === "Total Qty" ||
+          logsTarget.channel === "All Channels"
+            ? undefined
+            : logsTarget.channel;
+        const res = await HeroPlannerService.getTargetChangeLogs({
+          month: selectedMonth,
+          sku: skuParam,
+          channel: chParam,
+          limit: 5,
+          offset: offset,
+        });
+        if (reqId !== changeLogsReqIdRef.current) return;
+        if (isAppend) {
+          setChangeLogs((prev) => [...prev, ...(res.logs || [])]);
+        } else {
+          setChangeLogs(res.logs || []);
+        }
+        setChangeLogsOffset(offset + (res.logs?.length || 0));
+        setChangeLogsHasMore(res.has_more);
+        setChangeLogsTotal(res.total);
+      } catch (err: any) {
+        if (reqId === changeLogsReqIdRef.current) {
+          toast.error("Failed to load target change logs");
+        }
+      } finally {
+        if (reqId === changeLogsReqIdRef.current) {
+          setChangeLogsLoading(false);
+        }
+      }
     },
-    [flushSave],
+    [activeLogs, selectedMonth],
   );
 
-  // Cleanup: flush pending saves on unmount or month change
+  const handleOpenModal = useCallback(
+    (
+      logData: NonNullable<typeof activeLogs>,
+      preferredTab: "allocation" | "changes" = "allocation",
+    ) => {
+      // Immediately reset previous cell data so no stale logs or counts ever flash
+      setChangeLogs([]);
+      setChangeLogsTotal(0);
+      setChangeLogsOffset(0);
+      setChangeLogsHasMore(false);
+      setChangeLogsLoading(true);
+      setActiveLogs(logData);
+      setModalTab(preferredTab);
+      setLogsModalOpen(true);
+      fetchChangeLogs(logData, 0, false);
+    },
+    [fetchChangeLogs],
+  );
+
+  // ── Past month = read-only ──
+  const isPastMonth = selectedMonth < CURRENT_MONTH;
+  const isLockedView = isPastMonth || isMonthLocked;
+
+  // Lock/unlock only applies to the latest revision of a month
+  const latestRevision = useMemo(
+    () => revisions.find((r) => r.is_latest)?.revision ?? 0,
+    [revisions],
+  );
+  const isViewingLatest = selectedRevision === latestRevision;
+
+  // ── Explicit save state (no debounce auto-save) ──
+  const [isDirty, setIsDirty] = useState(false);
+  const [validationErrors, setValidationErrors] = useState<Record<string, string>>(
+    {},
+  );
+  // Snapshot of edits at the time targets were loaded, used to compute dirty SKU count
+  const initialEditsRef = useRef<typeof edits>({});
+  const editsRef = useRef(edits);
   useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
+    editsRef.current = edits;
+  }, [edits]);
+
+  // Deferred edits for smooth typing with hundreds of rows
+  const deferredEdits = useDeferredValue(edits);
+  const rowVirtualizerRef = useRef<any>(null);
+  const filteredRowsRef = useRef<HeroSKURow[]>([]);
+
+  // Count distinct dirty SKUs (for the floating bar label)
+  const dirtySKUCount = useMemo(() => {
+    if (!isDirty) return 0;
+    const initial = initialEditsRef.current;
+    const skus = new Set<string>();
+    // Check rows for changes
+    for (const sku of Object.keys(deferredEdits)) {
+      const isNewSku = !(sku in initial);
+      if (isNewSku) {
+        // Only count newly added SKU if user entered quantities
+        const hasAnyQty = HERO_CHANNELS.some((ch) => {
+          const s = Number(deferredEdits[sku]?.[ch]?.sales || 0);
+          const i = Number(deferredEdits[sku]?.[ch]?.inventory || 0);
+          return s > 0 || i > 0;
+        });
+        if (hasAnyQty) {
+          skus.add(sku);
+        }
+        continue;
       }
-      flushSave();
-    };
-  }, [flushSave]);
+
+      for (const ch of HERO_CHANNELS) {
+        const cur = deferredEdits[sku]?.[ch];
+        const ini = initial[sku]?.[ch];
+        if (!cur) continue;
+        if (!ini) {
+          const s = Number(cur.sales || 0);
+          const i = Number(cur.inventory || 0);
+          if (s > 0 || i > 0) {
+            skus.add(sku);
+            break;
+          }
+          continue;
+        }
+        if (
+          cur.sales !== ini.sales ||
+          cur.inventory !== ini.inventory ||
+          cur.asp !== ini.asp ||
+          cur.priority !== ini.priority ||
+          cur.ready_by_date !== ini.ready_by_date
+        ) {
+          skus.add(sku);
+          break;
+        }
+      }
+    }
+    return skus.size;
+  }, [isDirty, deferredEdits]);
 
   // ── Auth check ──
   useEffect(() => {
@@ -1585,7 +1794,10 @@ export default function HeroTargetsTab() {
           };
         });
       });
+      // Snapshot the baseline — diffs computed against this on save
+      initialEditsRef.current = JSON.parse(JSON.stringify(initEdits));
       setEdits(initEdits);
+      setIsDirty(false);
 
       if (res.locked) setIsMonthLocked(true);
       else setIsMonthLocked(false);
@@ -1673,12 +1885,12 @@ export default function HeroTargetsTab() {
     const newRow: HeroSKURow = {
       sku: candidate.sku,
       name: candidate.name,
-      asp: candidate.asp,
+      asp: 0,
       image_url: candidate.image_url,
       channels: Object.fromEntries(
         HERO_CHANNELS.map((ch) => [
           ch,
-          { sales_qty: 0, inventory_qty: 0, priority: "NORMAL" },
+          { sales_qty: 0, inventory_qty: 0, priority: "NORMAL", asp: 0 },
         ]),
       ),
     };
@@ -1692,40 +1904,52 @@ export default function HeroTargetsTab() {
             sales: "",
             inventory: "",
             priority: "NORMAL",
-            asp: String(candidate.asp || 0),
+            asp: "0",
           },
         ]),
       ),
     }));
+    // New SKU added — isDirty activates once values are typed
     setAddOpen(false);
     setSkuSearch("");
   };
 
-  const handleEditAsp = useCallback(
-    (sku: string, channel: string, val: string) => {
-      if (val !== "" && isNaN(Number(val))) return;
-      setEdits((prev) => ({
-        ...prev,
-        [sku]: {
-          ...(prev[sku] || {}),
-          [channel]: {
-            ...(prev[sku]?.[channel] || {
-              sales: "",
-              inventory: "",
-              priority: "NORMAL",
-            }),
-            asp: val,
-          },
+  const handleEditAsp = useCallback((sku: string, channel: string, val: string) => {
+    if (val !== "" && isNaN(Number(val))) return;
+    const key = `${sku}:${channel}:asp`;
+    setValidationErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    setEdits((prev) => ({
+      ...prev,
+      [sku]: {
+        ...(prev[sku] || {}),
+        [channel]: {
+          ...(prev[sku]?.[channel] || {
+            sales: "",
+            inventory: "",
+            priority: "NORMAL",
+          }),
+          asp: val,
         },
-      }));
-      scheduleSave(sku, channel);
-    },
-    [scheduleSave],
-  );
+      },
+    }));
+    setIsDirty(true);
+  }, []);
 
   const handleEditSales = useCallback(
     (sku: string, channel: string, val: string) => {
       if (val !== "" && isNaN(Number(val))) return;
+      const key = `${sku}:${channel}:asp`;
+      setValidationErrors((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       setEdits((prev) => ({
         ...prev,
         [sku]: {
@@ -1740,14 +1964,21 @@ export default function HeroTargetsTab() {
           },
         },
       }));
-      scheduleSave(sku, channel);
+      setIsDirty(true);
     },
-    [scheduleSave],
+    [],
   );
 
   const handleEditInventory = useCallback(
     (sku: string, channel: string, val: string) => {
       if (val !== "" && isNaN(Number(val))) return;
+      const key = `${sku}:${channel}:asp`;
+      setValidationErrors((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       setEdits((prev) => ({
         ...prev,
         [sku]: {
@@ -1762,9 +1993,9 @@ export default function HeroTargetsTab() {
           },
         },
       }));
-      scheduleSave(sku, channel);
+      setIsDirty(true);
     },
-    [scheduleSave],
+    [],
   );
 
   const handleEditPriority = useCallback(
@@ -1783,9 +2014,9 @@ export default function HeroTargetsTab() {
           },
         },
       }));
-      scheduleSave(sku, channel);
+      setIsDirty(true);
     },
-    [scheduleSave],
+    [],
   );
 
   const isValidReadyDateString = (val: string): boolean => {
@@ -1805,6 +2036,13 @@ export default function HeroTargetsTab() {
 
   const handleEditReadyDate = useCallback(
     (sku: string, channel: string, val: string) => {
+      const key = `${sku}:${channel}:ready_date`;
+      setValidationErrors((prev) => {
+        if (!prev[key]) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
       setEdits((prev) => ({
         ...prev,
         [sku]: {
@@ -1819,22 +2057,20 @@ export default function HeroTargetsTab() {
           },
         },
       }));
-      // NOTE: Ready Date auto-save is triggered on Enter or onBlur via handleCommitReadyDate
+      setIsDirty(true);
     },
     [],
   );
 
-  const handleCommitReadyDate = useCallback(
-    (sku: string, channel: string) => {
-      const val = editsRef.current[sku]?.[channel]?.ready_by_date || "";
-      if (val.trim() !== "" && !isValidReadyDateString(val)) {
-        toast.info("Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)");
-        return;
-      }
-      scheduleSave(sku, channel);
-    },
-    [scheduleSave],
-  );
+  const handleCommitReadyDate = useCallback((sku: string, channel: string) => {
+    const val = editsRef.current[sku]?.[channel]?.ready_by_date || "";
+    if (val.trim() !== "" && !isValidReadyDateString(val)) {
+      toast.info("Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)");
+      return;
+    }
+    // Mark dirty — will be saved on next explicit Save
+    setIsDirty(true);
+  }, []);
 
   const handleBlur = useCallback((_sku: string, _channel: string) => {
     // Intentionally empty for numbers
@@ -1896,39 +2132,122 @@ export default function HeroTargetsTab() {
 
   const handleSave = async () => {
     if (isSaving) return;
-    // Flush any pending debounced saves before full save
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-    dirtyRef.current = new Set();
-    setIsSaving(true);
-    try {
-      const targets: HeroTargetPayloadItem[] = [];
-      rows.forEach((row) => {
-        HERO_CHANNELS.forEach((ch) => {
-          const rawS = edits[row.sku]?.[ch]?.sales;
-          const rawI = edits[row.sku]?.[ch]?.inventory;
-          const p = edits[row.sku]?.[ch]?.priority || "NORMAL";
-          const rDate = edits[row.sku]?.[ch]?.ready_by_date || undefined;
-          const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
-          const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
-          const rawAsp = edits[row.sku]?.[ch]?.asp;
-          const chAsp =
-            rawAsp === "" || rawAsp === undefined
-              ? row.channels[ch]?.asp ?? 0
-              : Number(rawAsp);
-          targets.push({
-            sku: row.sku,
-            channel: ch,
-            sales_qty: sqty,
-            inventory_qty: iqty,
-            priority: p,
-            ready_by_date: rDate || undefined,
-            asp: chAsp,
-          });
+
+    // Client-side validations before saving
+    const errors: Record<string, string> = {};
+    const targets: HeroTargetPayloadItem[] = [];
+    const todayIst = new Date().toISOString().split("T")[0];
+
+    rows.forEach((row) => {
+      const isNewSku = !(row.sku in initialEditsRef.current);
+      const hasAnyQty = HERO_CHANNELS.some((ch) => {
+        const s = Number(edits[row.sku]?.[ch]?.sales || 0);
+        const i = Number(edits[row.sku]?.[ch]?.inventory || 0);
+        return s > 0 || i > 0;
+      });
+
+      // Ignore manually added SKUs if all channels have 0/empty quantity (same as upload)
+      if (isNewSku && !hasAnyQty) {
+        return;
+      }
+
+      HERO_CHANNELS.forEach((ch) => {
+        const rawS = edits[row.sku]?.[ch]?.sales;
+        const rawI = edits[row.sku]?.[ch]?.inventory;
+        const p = edits[row.sku]?.[ch]?.priority || "NORMAL";
+        const rDate = edits[row.sku]?.[ch]?.ready_by_date || undefined;
+        const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
+        const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
+        const rawAsp = edits[row.sku]?.[ch]?.asp;
+        const chAsp =
+          rawAsp === "" || rawAsp === undefined
+            ? row.channels[ch]?.asp ?? 0
+            : Number(rawAsp);
+
+        // Validation 1: If targets are set, ASP must be > 0
+        if ((sqty > 0 || iqty > 0) && chAsp <= 0) {
+          errors[`${row.sku}:${ch}:asp`] =
+            `${row.sku} (${ch}): ASP must be > 0 when target qty is set`;
+        }
+
+        // Validation 2: Ready date format & not in past
+        if (rDate && rDate.trim() !== "") {
+          if (!isValidReadyDateString(rDate)) {
+            errors[`${row.sku}:${ch}:ready_date`] =
+              `${row.sku} (${ch}): Invalid ready date format (use DD-MM-YYYY)`;
+          } else {
+            const parts = rDate.split("-");
+            if (parts.length === 3) {
+              const dStr = `${parts[2]}-${parts[1].padStart(
+                2,
+                "0",
+              )}-${parts[0].padStart(2, "0")}`;
+              if (dStr < todayIst) {
+                errors[`${row.sku}:${ch}:ready_date`] =
+                  `${row.sku} (${ch}): Ready date cannot be in the past`;
+              }
+            }
+          }
+        }
+
+        targets.push({
+          sku: row.sku,
+          channel: ch,
+          sales_qty: sqty,
+          inventory_qty: iqty,
+          priority: p,
+          ready_by_date: rDate || undefined,
+          asp: chAsp,
         });
       });
+    });
+
+    // If validation failed, STOP IMMEDIATELY. Highlight invalid fields without resetting user's edits!
+    const errorKeys = Object.keys(errors);
+    if (errorKeys.length > 0) {
+      setValidationErrors(errors);
+      const firstKey = errorKeys[0];
+      const firstMsg = errors[firstKey];
+      toast.error(
+        `Cannot save: ${firstMsg}${
+          errorKeys.length > 1
+            ? ` (+${errorKeys.length - 1} more errors highlighted)`
+            : ""
+        }`,
+        { duration: 7000 },
+      );
+
+      // Auto-focus & scroll directly to the first error field!
+      const [firstSku] = firstKey.split(":");
+      const rowIndex = filteredRowsRef.current.findIndex((r) => r.sku === firstSku);
+      if (rowIndex !== -1 && rowVirtualizerRef.current) {
+        rowVirtualizerRef.current.scrollToIndex(rowIndex, {
+          align: "center",
+          behavior: "smooth",
+        });
+      }
+
+      setTimeout(() => {
+        const inputEl = document.querySelector<HTMLInputElement>(
+          `[data-field-key="${firstKey}"]`,
+        );
+        if (inputEl) {
+          inputEl.scrollIntoView({
+            block: "nearest",
+            inline: "center",
+            behavior: "smooth",
+          });
+          inputEl.focus();
+          inputEl.select();
+        }
+      }, 150);
+
+      return;
+    }
+
+    setValidationErrors({});
+    setIsSaving(true);
+    try {
       await HeroPlannerService.saveTargets(
         selectedMonth,
         targets,
@@ -1939,12 +2258,39 @@ export default function HeroTargetsTab() {
       );
       // Reload to get fresh server state
       await loadTargets(selectedMonth, selectedRevision);
-    } catch {
-      toast.error("Failed to save targets");
+    } catch (err: any) {
+      // KEEP EDITS INTACT! Never reload or reset user's work on error
+      toast.error(
+        err?.body?.data?.error || err?.body?.error || "Failed to save targets",
+        { duration: 7000 },
+      );
     } finally {
       setIsSaving(false);
     }
   };
+
+  const handleDiscardChanges = useCallback(() => {
+    // Restore edits to the last saved baseline
+    setEdits(JSON.parse(JSON.stringify(initialEditsRef.current)));
+    // Restore rows to match only the initially loaded SKUs
+    setRows((prev) => prev.filter((r) => r.sku in initialEditsRef.current));
+    setValidationErrors({});
+    setIsDirty(false);
+    toast.info("Changes discarded");
+  }, []);
+
+  // ── Ctrl+S / Cmd+S keyboard shortcut ──
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+        e.preventDefault();
+        if (isDirty && !isLockedView && !isSaving) handleSave();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDirty, isLockedView, isSaving]);
 
   // ── Bulk upload ──
   const handleBulkUpload = async (file: File) => {
@@ -1973,33 +2319,63 @@ export default function HeroTargetsTab() {
   };
 
   // ── Download template ──
-  const handleDownloadTemplate = () => {
-    const headers = [
-      "SKU",
-      "Month",
-      "Revision",
-      ...HERO_CHANNELS.flatMap((ch) => [
-        `${ch}_Inventory`,
-        `${ch}_Sales`,
-        `${ch}_Priority`,
-        `${ch}_Ready_Date`,
-        `${ch}_asp`,
-      ]),
-    ];
-    const example = [
-      "HDC-EXAMPLE-001",
-      format(startOfMonth(new Date()), "yyyy-MM"),
-      "0",
-      ...HERO_CHANNELS.flatMap(() => ["0", "0", "NORMAL", "15-09-2026", "0"]),
-    ];
-    const csvContent = [headers, example].map((r) => r.join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "hero_sku_targets_template.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleOpenDownloadTemplate = async () => {
+    setTemplateDialogOpen(true);
+    setIsLoadingTemplateMonths(true);
+    try {
+      const res = await HeroPlannerService.getTemplateMonths();
+      const months = ((res as any)?.months ||
+        (res as any)?.data?.months ||
+        []) as TemplateMonthItem[];
+      setTemplateMonths(months);
+      // Pre-select current month or the currently viewed month if eligible
+      const defaultSelected =
+        months.find((m) => m.month === selectedMonth)?.month ||
+        months.find((m) => m.is_current_month)?.month ||
+        (months.length > 0 ? months[0].month : "");
+      setSelectedTemplateMonths(defaultSelected ? [defaultSelected] : []);
+    } catch (err: any) {
+      toast.error(
+        err?.body?.data?.error ||
+          err?.body?.error ||
+          "Failed to load template months",
+      );
+    } finally {
+      setIsLoadingTemplateMonths(false);
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    if (selectedTemplateMonths.length === 0) {
+      toast.error("Please select at least one month to download");
+      return;
+    }
+    setIsDownloadingTemplate(true);
+    try {
+      const res = await HeroPlannerService.downloadTemplate(selectedTemplateMonths);
+      const blob =
+        typeof res === "string"
+          ? new Blob([res], { type: "text/csv;charset=utf-8;" })
+          : res;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const filename =
+        selectedTemplateMonths.length <= 3
+          ? `hero_sku_targets_template_${selectedTemplateMonths.join("_")}.csv`
+          : "hero_sku_targets_template.csv";
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setTemplateDialogOpen(false);
+      toast.success("Template downloaded successfully");
+    } catch (err: any) {
+      toast.error(
+        err?.body?.data?.error || err?.body?.error || "Failed to download template",
+      );
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
   };
 
   // ── Export Report ──
@@ -2032,10 +2408,6 @@ export default function HeroTargetsTab() {
     }
   };
 
-  // ── Past month = read-only ──
-  const isPastMonth = selectedMonth < CURRENT_MONTH;
-  const isLockedView = isPastMonth || isMonthLocked;
-
   const searchedRows = useMemo(() => {
     const q = (searchTerm || "").toLowerCase().trim();
     if (!q) return rows;
@@ -2059,7 +2431,7 @@ export default function HeroTargetsTab() {
         HERO_CHANNELS.forEach((ch) => {
           const p = isLockedView
             ? r.channels[ch]?.priority
-            : edits[r.sku]?.[ch]?.priority;
+            : deferredEdits[r.sku]?.[ch]?.priority;
           if (p === "DIAMOND") hasDiamond = true;
           if (p === "HERO") hasHero = true;
         });
@@ -2096,7 +2468,7 @@ export default function HeroTargetsTab() {
       searchedRows,
       typeFilter,
       priorityFilter,
-      edits,
+      deferredEdits,
       isLockedView,
       bundleDetails,
     ]);
@@ -2108,7 +2480,7 @@ export default function HeroTargetsTab() {
       HERO_CHANNELS.forEach((ch) => {
         const p = isLockedView
           ? r.channels[ch]?.priority
-          : edits[r.sku]?.[ch]?.priority;
+          : deferredEdits[r.sku]?.[ch]?.priority;
         if (p === "DIAMOND") hasDiamond = true;
         if (p === "HERO") hasHero = true;
       });
@@ -2128,7 +2500,7 @@ export default function HeroTargetsTab() {
     searchedRows,
     priorityFilter,
     typeFilter,
-    edits,
+    deferredEdits,
     isLockedView,
     bundleDetails,
   ]);
@@ -2359,19 +2731,19 @@ export default function HeroTargetsTab() {
 
   // Make filteredRows point to the sorted output for backward compatibility in the component
   const filteredRows = sortedFilteredRows;
+  useEffect(() => {
+    filteredRowsRef.current = filteredRows;
+  }, [filteredRows]);
 
-  // ── Computed totals (Consolidated single pass) ──
+  // ── Computed totals (Consolidated single pass with deferred edits) ──
   const computedTotals = useMemo(() => {
     const invTotals: Record<string, number> = {};
     const salesTotals: Record<string, number> = {};
     const revTotals: Record<string, number> = {};
     const mtdT: Record<string, number> = {};
     const allocT: Record<string, number> = {};
-    const allocLogsByCh: Record<
-      string,
-      { qty: number; timestamp: string | null }[]
-    > = {};
-    const allLogs: { qty: number; timestamp: string | null }[] = [];
+    const allocLogsByCh: Record<string, HeroAllocationLog[]> = {};
+    const allLogs: HeroAllocationLog[] = [];
 
     let grandInvTotal = 0;
     let grandSalesTotal = 0;
@@ -2392,7 +2764,7 @@ export default function HeroTargetsTab() {
 
     // Single pass over the filtered rows
     for (const row of filteredRows) {
-      const rowEdits = edits[row.sku];
+      const rowEdits = deferredEdits[row.sku];
       const rowAllocs = allocations[row.sku];
 
       for (const ch of HERO_CHANNELS) {
@@ -2454,7 +2826,7 @@ export default function HeroTargetsTab() {
       grandMtdTotal,
       grandAllocTotal,
     };
-  }, [filteredRows, edits, allocations]);
+  }, [filteredRows, deferredEdits, allocations]);
 
   // Destructure for component use
   const {
@@ -2485,6 +2857,9 @@ export default function HeroTargetsTab() {
     },
     overscan: 5,
   });
+  useEffect(() => {
+    rowVirtualizerRef.current = rowVirtualizer;
+  }, [rowVirtualizer]);
 
   // ── Loading skeleton ──
   if (isLoading && rows.length === 0) {
@@ -2592,13 +2967,21 @@ export default function HeroTargetsTab() {
             </SelectContent>
           </Select>
 
-          {/* Revision Selector */}
+          {/* Revision Selector — disabled in edit mode (edits are always for the latest revision) */}
           <div className="flex items-center gap-1">
             <Select
               value={String(selectedRevision)}
               onValueChange={handleRevisionChange}
+              disabled={!isLockedView}
             >
-              <SelectTrigger className="w-[110px] h-9 font-semibold text-xs shadow-sm">
+              <SelectTrigger
+                className="w-[110px] h-9 font-semibold text-xs shadow-sm"
+                title={
+                  !isLockedView
+                    ? "Revision switching is disabled in edit mode — edits always apply to the latest revision"
+                    : "Switch revision"
+                }
+              >
                 <SelectValue placeholder="Rev 0" />
               </SelectTrigger>
               <SelectContent>
@@ -2612,7 +2995,7 @@ export default function HeroTargetsTab() {
             </Select>
           </div>
 
-          {/* Lock/Unlock Button */}
+          {/* Lock/Unlock Button — only operates on the latest revision */}
           {!isPastMonth ? (
             <Button
               variant={isMonthLocked ? "secondary" : "outline"}
@@ -2621,13 +3004,16 @@ export default function HeroTargetsTab() {
                 "gap-2 h-9 shadow-sm transition-all",
                 isMonthLocked &&
                   "bg-amber-50 text-amber-700 hover:bg-amber-100 border-amber-200 dark:bg-amber-950/40 dark:text-amber-400",
+                !isViewingLatest && "opacity-50",
               )}
               onClick={handleToggleLock}
-              disabled={isLocking}
+              disabled={isLocking || !isViewingLatest}
               title={
-                isMonthLocked
-                  ? "Unlock targets for this month"
-                  : "Lock targets for this month"
+                !isViewingLatest
+                  ? `Lock/Unlock only applies to the latest revision (Rev ${latestRevision}) — switch to it first`
+                  : isMonthLocked
+                    ? "Unlock targets for this month"
+                    : "Lock targets for this month"
               }
             >
               {isLocking ? (
@@ -2722,8 +3108,8 @@ export default function HeroTargetsTab() {
             </Popover>
           )}
 
-          {/* Import Dropdown — hidden for locked months */}
-          {!isLockedView && (
+          {/* Import Dropdown — visible for all non-past months (locked or not) */}
+          {!isPastMonth && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -2741,7 +3127,7 @@ export default function HeroTargetsTab() {
                 className="w-[180px] p-1.5 shadow-lg rounded-xl border"
               >
                 <DropdownMenuItem
-                  onClick={handleDownloadTemplate}
+                  onClick={handleOpenDownloadTemplate}
                   className="flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors"
                 >
                   <FileDown className="h-4 w-4 text-primary shrink-0" />
@@ -2956,9 +3342,9 @@ export default function HeroTargetsTab() {
       {rows.length > 0 && (
         <div
           ref={parentRef}
-          className="rounded-xl border bg-card shadow-sm overflow-auto max-h-[calc(100vh-80px)] flex flex-col relative"
+          className="rounded-xl border bg-card shadow-sm overflow-auto max-h-[calc(100vh-80px)] relative"
         >
-          <table className="w-full caption-bottom text-sm relative">
+          <table className="w-full min-w-max caption-bottom text-sm relative">
             <TableHeader className="sticky top-0 z-50 shadow-sm bg-muted outline outline-1 outline-border">
               <TableRow className="bg-muted hover:bg-muted">
                 <TableHead
@@ -3330,7 +3716,11 @@ export default function HeroTargetsTab() {
                     </TableHead>
                   );
                 })}
-                <TableHead className="w-10" />
+                {!isLockedView && (
+                  <TableHead className="sticky right-0 z-40 bg-muted border-l w-[64px] min-w-[64px] text-center font-semibold text-xs text-muted-foreground shadow-[-2px_0_5px_rgba(0,0,0,0.06)]">
+                    Action
+                  </TableHead>
+                )}
               </TableRow>
               {/* Combined totals row */}
               <TableRow className="bg-muted/90 backdrop-blur-sm border-b-2 font-bold shadow-sm hover:bg-muted/90">
@@ -3343,19 +3733,21 @@ export default function HeroTargetsTab() {
                     <div
                       className="flex w-full justify-center py-1 cursor-pointer hover:bg-muted/50 rounded transition-colors"
                       onClick={() => {
-                        setActiveLogs({
-                          sku: "GRAND TOTALS",
-                          channel: "Total Qty",
-                          data: {
-                            total_allocated: grandAllocTotal,
-                            logs: allAllocLogs,
+                        handleOpenModal(
+                          {
+                            sku: "GRAND TOTALS",
+                            channel: "Total Qty",
+                            data: {
+                              total_allocated: grandAllocTotal,
+                              logs: allAllocLogs,
+                            },
+                            salesActual: grandMtdTotal,
+                            salesTarget: grandSalesTotal,
+                            allocActual: grandAllocTotal,
+                            allocTarget: grandInvTotal,
                           },
-                          salesActual: grandMtdTotal,
-                          salesTarget: grandSalesTotal,
-                          allocActual: grandAllocTotal,
-                          allocTarget: grandInvTotal,
-                        });
-                        setLogsModalOpen(true);
+                          "allocation",
+                        );
                       }}
                     >
                       <ConcentricProgressCircles
@@ -3371,7 +3763,27 @@ export default function HeroTargetsTab() {
                       />
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center">
+                    <div
+                      className="flex flex-col items-center cursor-pointer hover:bg-muted/50 rounded py-1 transition-colors group"
+                      onClick={() => {
+                        handleOpenModal(
+                          {
+                            sku: "GRAND TOTALS",
+                            channel: "Total Qty",
+                            data: {
+                              total_allocated: grandAllocTotal,
+                              logs: allAllocLogs,
+                            },
+                            salesActual: grandMtdTotal,
+                            salesTarget: grandSalesTotal,
+                            allocActual: grandAllocTotal,
+                            allocTarget: grandInvTotal,
+                          },
+                          "changes",
+                        );
+                      }}
+                      title="Click to view all target changes across all SKUs"
+                    >
                       <div className="flex w-full justify-between gap-1 text-sm font-bold">
                         <span className="flex-1 text-center text-foreground">
                           {grandInvTotal.toLocaleString("en-IN")}
@@ -3395,19 +3807,21 @@ export default function HeroTargetsTab() {
                       <div
                         className="flex w-full justify-center py-1 cursor-pointer hover:bg-muted/50 rounded transition-colors"
                         onClick={() => {
-                          setActiveLogs({
-                            sku: "GRAND TOTALS",
-                            channel: ch,
-                            data: {
-                              total_allocated: allocTotals[ch] || 0,
-                              logs: allocLogsByChannel[ch] || [],
+                          handleOpenModal(
+                            {
+                              sku: "GRAND TOTALS",
+                              channel: ch,
+                              data: {
+                                total_allocated: allocTotals[ch] || 0,
+                                logs: allocLogsByChannel[ch] || [],
+                              },
+                              salesActual: mtdTotals[ch] || 0,
+                              salesTarget: totals.sales[ch] || 0,
+                              allocActual: allocTotals[ch] || 0,
+                              allocTarget: totals.inventory[ch] || 0,
                             },
-                            salesActual: mtdTotals[ch] || 0,
-                            salesTarget: totals.sales[ch] || 0,
-                            allocActual: allocTotals[ch] || 0,
-                            allocTarget: totals.inventory[ch] || 0,
-                          });
-                          setLogsModalOpen(true);
+                            "allocation",
+                          );
                         }}
                       >
                         <ConcentricProgressCircles
@@ -3423,7 +3837,27 @@ export default function HeroTargetsTab() {
                         />
                       </div>
                     ) : (
-                      <div className="flex flex-col items-center">
+                      <div
+                        className="flex flex-col items-center cursor-pointer hover:bg-muted/50 rounded py-0.5 transition-colors group"
+                        onClick={() => {
+                          handleOpenModal(
+                            {
+                              sku: "GRAND TOTALS",
+                              channel: ch,
+                              data: {
+                                total_allocated: allocTotals[ch] || 0,
+                                logs: allocLogsByChannel[ch] || [],
+                              },
+                              salesActual: mtdTotals[ch] || 0,
+                              salesTarget: totals.sales[ch] || 0,
+                              allocActual: allocTotals[ch] || 0,
+                              allocTarget: totals.inventory[ch] || 0,
+                            },
+                            "changes",
+                          );
+                        }}
+                        title={`Click to view ${ch} target changes across all SKUs`}
+                      >
                         <div className="flex w-full justify-between gap-1 text-xs">
                           <span
                             className={cn(
@@ -3459,7 +3893,9 @@ export default function HeroTargetsTab() {
                     )}
                   </TableCell>
                 ))}
-                <TableCell className="bg-muted/50 py-1" />
+                {!isLockedView && (
+                  <TableCell className="sticky right-0 z-40 bg-muted border-l w-[64px] min-w-[64px] py-1 text-center shadow-[-2px_0_5px_rgba(0,0,0,0.06)]" />
+                )}
               </TableRow>
             </TableHeader>
 
@@ -3471,7 +3907,7 @@ export default function HeroTargetsTab() {
                       style={{
                         height: `${rowVirtualizer.getVirtualItems()[0].start}px`,
                       }}
-                      colSpan={99}
+                      colSpan={(isLockedView ? 3 : 4) + HERO_CHANNELS.length}
                     />
                   </tr>
                 </tbody>
@@ -3496,6 +3932,7 @@ export default function HeroTargetsTab() {
                   sortCriteria={sortCriteria}
                   setActiveLogs={setActiveLogs}
                   setLogsModalOpen={setLogsModalOpen}
+                  onOpenLogsModal={handleOpenModal}
                   handleEditPriority={handleEditPriority}
                   handleEditInventory={handleEditInventory}
                   handleEditSales={handleEditSales}
@@ -3504,6 +3941,7 @@ export default function HeroTargetsTab() {
                   handleCommitReadyDate={handleCommitReadyDate}
                   handleBlur={handleBlur}
                   handleDeleteRow={handleDeleteRow}
+                  validationErrors={validationErrors}
                 />
               );
             })}
@@ -3520,7 +3958,7 @@ export default function HeroTargetsTab() {
                         ].end
                       }px`,
                     }}
-                    colSpan={99}
+                    colSpan={(isLockedView ? 3 : 4) + HERO_CHANNELS.length}
                   />
                 </tr>
               </tbody>
@@ -3557,12 +3995,46 @@ export default function HeroTargetsTab() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* ── Allocation Logs Modal ── */}
-      <Dialog open={logsModalOpen} onOpenChange={setLogsModalOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Allocation History</DialogTitle>
-            <DialogDescription>
+      {/* ── Logs Modal (Allocation Logs & Target Change Logs) ── */}
+      <Dialog
+        open={logsModalOpen}
+        onOpenChange={(open) => {
+          setLogsModalOpen(open);
+          if (!open) {
+            setActiveLogs(null);
+            setChangeLogs([]);
+            setChangeLogsTotal(0);
+            setChangeLogsOffset(0);
+            setChangeLogsHasMore(false);
+            setChangeLogsLoading(false);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-xl max-h-[85vh] flex flex-col p-6">
+          <DialogHeader className="pb-2 border-b">
+            <div className="flex items-center justify-between">
+              <DialogTitle className="text-base font-bold flex items-center gap-2">
+                History
+              </DialogTitle>
+              {modalTab === "changes" && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  onClick={() => fetchChangeLogs(activeLogs, 0, false)}
+                  disabled={changeLogsLoading}
+                  title="Refresh changes"
+                >
+                  <RefreshCw
+                    className={cn(
+                      "h-3.5 w-3.5",
+                      changeLogsLoading && "animate-spin",
+                    )}
+                  />
+                </Button>
+              )}
+            </div>
+            <DialogDescription className="text-xs">
               {activeLogs?.sku} - {activeLogs?.channel}
               {activeLogs &&
                 activeLogs.sku !== "GRAND TOTALS" &&
@@ -3580,75 +4052,112 @@ export default function HeroTargetsTab() {
                 )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 mt-2">
-            {activeLogs &&
-              (() => {
-                const row = filteredRows.find((r) => r.sku === activeLogs.sku);
-                const ch = activeLogs.channel;
-                const numI =
-                  activeLogs.allocTarget ??
-                  Number(edits[row?.sku || ""]?.[ch]?.inventory || 0);
-                const numS =
-                  activeLogs.salesTarget ??
-                  Number(edits[row?.sku || ""]?.[ch]?.sales || 0);
-                const alloc =
-                  activeLogs.allocActual ?? (activeLogs.data.total_allocated || 0);
-                const mtdQty =
-                  activeLogs.salesActual ?? (row?.channels[ch]?.mtd_qty || 0);
-                return (
-                  <div className="flex flex-col w-full gap-4 items-center bg-muted/20 p-4 rounded-lg border">
-                    <div className="w-full flex justify-center">
-                      <ConcentricProgressCircles
-                        salesActual={mtdQty}
-                        salesTarget={numS}
-                        allocActual={alloc}
-                        allocTarget={numI}
-                        allocLogs={activeLogs.data.logs}
-                        selectedMonth={selectedMonth}
-                        progressDate={progressDate}
-                        size="large"
-                      />
+
+          {/* Top Progress & Metrics Summary */}
+          {activeLogs &&
+            (() => {
+              const row = filteredRows.find((r) => r.sku === activeLogs.sku);
+              const ch = activeLogs.channel;
+              const numI =
+                activeLogs.allocTarget ??
+                Number(edits[row?.sku || ""]?.[ch]?.inventory || 0);
+              const numS =
+                activeLogs.salesTarget ??
+                Number(edits[row?.sku || ""]?.[ch]?.sales || 0);
+              const alloc =
+                activeLogs.allocActual ?? (activeLogs.data?.total_allocated || 0);
+              const mtdQty =
+                activeLogs.salesActual ?? (row?.channels[ch]?.mtd_qty || 0);
+              return (
+                <div className="flex flex-col w-full gap-3 items-center bg-muted/20 p-3 rounded-lg border mt-2 shrink-0">
+                  <div className="w-full flex justify-center">
+                    <ConcentricProgressCircles
+                      salesActual={mtdQty}
+                      salesTarget={numS}
+                      allocActual={alloc}
+                      allocTarget={numI}
+                      allocLogs={activeLogs.data?.logs || []}
+                      selectedMonth={selectedMonth}
+                      progressDate={progressDate}
+                      size="large"
+                    />
+                  </div>
+                  <div className="flex w-full gap-3 text-sm">
+                    <div className="flex-1 bg-background p-2.5 rounded-lg border text-center shadow-sm">
+                      <p className="font-semibold text-emerald-600 mb-1 border-b pb-1 uppercase text-[10px] tracking-wider">
+                        Allocation (Inner)
+                      </p>
+                      <p className="text-base font-bold text-foreground">
+                        {alloc.toLocaleString("en-IN")}{" "}
+                        <span className="text-muted-foreground text-xs font-normal">
+                          / {numI.toLocaleString("en-IN")}
+                        </span>
+                      </p>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                        (allocated / requested)
+                      </p>
                     </div>
-                    <div className="flex w-full gap-4 text-sm mt-2">
-                      <div className="flex-1 bg-background p-3 rounded-lg border text-center shadow-sm">
-                        <p className="font-semibold text-emerald-600 mb-2 border-b pb-2 uppercase text-[10px] tracking-wider">
-                          Allocation (Inner)
-                        </p>
-                        <p className="text-lg font-bold text-foreground">
-                          {alloc.toLocaleString("en-IN")}{" "}
-                          <span className="text-muted-foreground text-xs font-normal">
-                            / {numI.toLocaleString("en-IN")}
-                          </span>
-                        </p>
-                        <p className="text-[10px] text-muted-foreground mt-1">
-                          (allocated / requested)
-                        </p>
-                      </div>
-                      <div className="flex-1 bg-background p-3 rounded-lg border text-center shadow-sm">
-                        <p className="font-semibold text-rose-500 mb-2 border-b pb-2 uppercase text-[10px] tracking-wider">
-                          Sales (Outer)
-                        </p>
-                        <p className="text-lg font-bold text-foreground">
-                          {mtdQty.toLocaleString("en-IN")}{" "}
-                          <span className="text-muted-foreground text-xs font-normal">
-                            / {numS.toLocaleString("en-IN")}
-                          </span>
-                        </p>
-                        <p className="text-[10px] text-muted-foreground mt-1">
-                          (actual / target)
-                        </p>
-                      </div>
+                    <div className="flex-1 bg-background p-2.5 rounded-lg border text-center shadow-sm">
+                      <p className="font-semibold text-rose-500 mb-1 border-b pb-1 uppercase text-[10px] tracking-wider">
+                        Sales (Outer)
+                      </p>
+                      <p className="text-base font-bold text-foreground">
+                        {mtdQty.toLocaleString("en-IN")}{" "}
+                        <span className="text-muted-foreground text-xs font-normal">
+                          / {numS.toLocaleString("en-IN")}
+                        </span>
+                      </p>
+                      <p className="text-[10px] text-muted-foreground mt-0.5">
+                        (actual / target)
+                      </p>
                     </div>
                   </div>
-                );
-              })()}
-            <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
-              <h4 className="text-xs font-semibold uppercase text-muted-foreground mt-2">
-                Logs
+                </div>
+              );
+            })()}
+
+          {/* Segmented Toggle Bar */}
+          <div className="flex items-center p-1 bg-muted rounded-lg w-full mt-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setModalTab("allocation")}
+              className={cn(
+                "flex-1 py-1.5 text-xs font-semibold rounded-md transition-all text-center",
+                modalTab === "allocation"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Allocation Logs
+            </button>
+            <button
+              type="button"
+              onClick={() => setModalTab("changes")}
+              className={cn(
+                "flex-1 py-1.5 text-xs font-semibold rounded-md transition-all text-center flex items-center justify-center gap-1.5",
+                modalTab === "changes"
+                  ? "bg-background text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <span>Target Changes</span>
+              {changeLogsTotal > 0 && (
+                <span className="px-1.5 py-0.5 text-[10px] bg-primary/10 text-primary font-bold rounded-full">
+                  {changeLogsTotal}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {/* Modal Tab 1: Allocation Logs */}
+          {modalTab === "allocation" && (
+            <div className="space-y-2 mt-2 overflow-y-auto pr-1 flex-1">
+              <h4 className="text-xs font-semibold uppercase text-muted-foreground mt-1">
+                Allocation Events
               </h4>
-              {!activeLogs?.data.logs || activeLogs.data.logs.length === 0 ? (
-                <p className="text-sm text-muted-foreground italic">
-                  No allocations yet.
+              {!activeLogs?.data?.logs || activeLogs.data.logs.length === 0 ? (
+                <p className="text-sm text-muted-foreground italic py-6 text-center">
+                  No allocations recorded yet.
                 </p>
               ) : (
                 activeLogs.data.logs.map((log, i) => (
@@ -3673,7 +4182,159 @@ export default function HeroTargetsTab() {
                 ))
               )}
             </div>
-          </div>
+          )}
+
+          {/* Modal Tab 2: Target Change Logs */}
+          {modalTab === "changes" && (
+            <div className="space-y-3 mt-3 overflow-y-auto pr-1 flex-1">
+              {changeLogsLoading && changeLogs.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                  <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                  <span className="text-xs">Loading target change logs...</span>
+                </div>
+              ) : changeLogs.length === 0 ? (
+                <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+                  <History className="h-8 w-8 text-muted-foreground/40" />
+                  <p className="text-sm font-medium">No target change logs found</p>
+                  <p className="text-xs text-muted-foreground/70 text-center max-w-xs">
+                    Target additions, edits (ASP, quantities, priority), and uploads
+                    will appear here.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    {changeLogs.map((log) => (
+                      <div
+                        key={log.id}
+                        className="p-3 bg-muted/30 hover:bg-muted/50 rounded-lg border text-xs space-y-2 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-primary/10 text-primary border border-primary/20">
+                              Rev {log.revision}
+                            </span>
+                            {log.sku && activeLogs?.sku === "GRAND TOTALS" && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-secondary text-secondary-foreground font-mono">
+                                {log.sku}
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border">
+                              {log.channel_name || "All Channels"}
+                            </span>
+                            <span
+                              className={cn(
+                                "px-1.5 py-0.5 rounded text-[10px] font-bold uppercase",
+                                log.action === "ADDED"
+                                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                  : log.action === "REMOVED"
+                                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                    : "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+                              )}
+                            >
+                              {log.action}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-normal text-muted-foreground bg-background border">
+                              {log.source === "BULK_UPLOAD"
+                                ? "Sheet Upload"
+                                : "Manual Edit"}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-muted-foreground">
+                            {log.created_at
+                              ? format(
+                                  new Date(log.created_at),
+                                  "dd MMM yyyy, hh:mm a",
+                                )
+                              : ""}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/40">
+                          <div className="flex items-center gap-2 flex-wrap text-xs">
+                            <span className="font-semibold text-foreground capitalize">
+                              {log.field_name
+                                ? log.field_name.replace(/_/g, " ")
+                                : "Target"}
+                              :
+                            </span>
+                            {log.action === "UPDATED" ? (
+                              <div className="flex items-center gap-1.5">
+                                <span className="line-through text-muted-foreground font-mono text-[11px]">
+                                  {log.old_value ?? "—"}
+                                </span>
+                                <ArrowRight className="h-3 w-3 text-muted-foreground inline" />
+                                <span className="font-bold text-emerald-600 dark:text-emerald-400 font-mono text-[11px]">
+                                  {log.new_value ?? "—"}
+                                </span>
+                              </div>
+                            ) : log.action === "ADDED" ? (
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-muted-foreground line-through font-mono text-[11px]">
+                                  {log.old_value || "No target"}
+                                </span>
+                                <ArrowRight className="h-3 w-3 text-muted-foreground inline" />
+                                <span className="font-semibold text-emerald-600 dark:text-emerald-400 text-[11px]">
+                                  {log.new_value}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <span className="line-through text-rose-500/80 font-mono text-[11px]">
+                                  {log.old_value || log.new_value}
+                                </span>
+                                <ArrowRight className="h-3 w-3 text-muted-foreground inline" />
+                                <span className="font-bold text-rose-600 dark:text-rose-400 font-mono text-[11px]">
+                                  Removed (0)
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-muted-foreground font-medium">
+                            by{" "}
+                            {log.changed_by_name ||
+                              (log.changed_by
+                                ? `User #${log.changed_by}`
+                                : "System")}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Load More Button */}
+                  <div className="pt-2 flex flex-col items-center gap-1">
+                    {changeLogsHasMore ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          fetchChangeLogs(activeLogs, changeLogsOffset, true)
+                        }
+                        disabled={changeLogsLoading}
+                        className="h-8 text-xs font-semibold gap-1.5 w-full"
+                      >
+                        {changeLogsLoading && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        Load More (+5 Changes)
+                      </Button>
+                    ) : (
+                      changeLogs.length > 0 && (
+                        <span className="text-[11px] text-muted-foreground italic">
+                          All {changeLogsTotal} change logs loaded
+                        </span>
+                      )
+                    )}
+                    <span className="text-[10px] text-muted-foreground">
+                      Showing {changeLogs.length} of {changeLogsTotal} recorded
+                      changes
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -3783,6 +4444,241 @@ export default function HeroTargetsTab() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* ── Download Template Dialog ── */}
+      <Dialog open={templateDialogOpen} onOpenChange={setTemplateDialogOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <div className="flex items-center gap-2">
+              <div className="p-2 bg-primary/10 rounded-lg text-primary">
+                <FileDown className="h-5 w-5" />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-bold">
+                  Download Targets Template
+                </DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+                  Select month(s) to include. Existing target data from the latest
+                  revision will be pre-filled as reference for your next revision.
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-3 py-2">
+            {isLoadingTemplateMonths ? (
+              <div className="flex flex-col items-center justify-center py-10 gap-2">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+                <span className="text-xs text-muted-foreground">
+                  Loading available target months...
+                </span>
+              </div>
+            ) : templateMonths.length === 0 ? (
+              <div className="text-center py-8 text-xs text-muted-foreground">
+                No active or future target months found.
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between px-1 pb-1 border-b">
+                  <span className="text-xs font-semibold text-muted-foreground">
+                    {selectedTemplateMonths.length} of {templateMonths.length}{" "}
+                    month(s) selected
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 text-xs px-2"
+                    onClick={() => {
+                      if (selectedTemplateMonths.length === templateMonths.length) {
+                        setSelectedTemplateMonths([]);
+                      } else {
+                        setSelectedTemplateMonths(
+                          templateMonths.map((m) => m.month),
+                        );
+                      }
+                    }}
+                  >
+                    {selectedTemplateMonths.length === templateMonths.length
+                      ? "Deselect All"
+                      : "Select All"}
+                  </Button>
+                </div>
+
+                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                  {templateMonths.map((item) => {
+                    const isSelected = selectedTemplateMonths.includes(item.month);
+                    return (
+                      <div
+                        key={item.month}
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedTemplateMonths((prev) =>
+                              prev.filter((m) => m !== item.month),
+                            );
+                          } else {
+                            setSelectedTemplateMonths((prev) => [
+                              ...prev,
+                              item.month,
+                            ]);
+                          }
+                        }}
+                        className={cn(
+                          "flex items-center justify-between p-3 rounded-lg border transition-all cursor-pointer",
+                          isSelected
+                            ? "bg-primary/5 border-primary/40 shadow-xs"
+                            : "bg-background hover:bg-muted/50 border-border",
+                        )}
+                      >
+                        <div className="flex items-center gap-3">
+                          <Checkbox
+                            id={`tpl-month-${item.month}`}
+                            checked={isSelected}
+                            onCheckedChange={(checked) => {
+                              if (checked) {
+                                setSelectedTemplateMonths((prev) => [
+                                  ...prev,
+                                  item.month,
+                                ]);
+                              } else {
+                                setSelectedTemplateMonths((prev) =>
+                                  prev.filter((m) => m !== item.month),
+                                );
+                              }
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-semibold text-foreground">
+                                {item.month_name}
+                              </span>
+                              {item.is_current_month && (
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300">
+                                  Current
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-muted-foreground mt-0.5 flex items-center gap-2">
+                              <span>
+                                Latest:{" "}
+                                <strong className="font-medium text-foreground">
+                                  Rev {item.latest_revision}
+                                </strong>{" "}
+                                ({item.is_locked ? "Locked 🔒" : "Draft ✏️"})
+                              </span>
+                              <span>•</span>
+                              <span>{item.sku_count} targeted SKUs</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right pl-2">
+                          <span className="text-[11px] font-semibold px-2 py-1 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800">
+                            Template Rev: {item.target_revision}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2 border-t">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setTemplateDialogOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleDownloadTemplate}
+              disabled={
+                selectedTemplateMonths.length === 0 || isDownloadingTemplate
+              }
+              className="gap-2"
+            >
+              {isDownloadingTemplate ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <Download className="h-4 w-4" />
+                  Download ({selectedTemplateMonths.length})
+                </>
+              )}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Floating Save Bar ── visible when edits are pending in edit mode */}
+      {isDirty && dirtySKUCount > 0 && !isLockedView && (
+        <div
+          className={cn(
+            "fixed bottom-6 left-1/2 -translate-x-1/2 z-50",
+            "flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border",
+            "bg-background/90 backdrop-blur-md",
+            "animate-in slide-in-from-bottom-4 duration-300",
+          )}
+          style={{ minWidth: "340px" }}
+        >
+          {/* Pulsing dot indicator */}
+          <span className="relative flex h-2.5 w-2.5 shrink-0">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
+          </span>
+
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-semibold text-foreground leading-tight">
+              {dirtySKUCount > 0
+                ? `${dirtySKUCount} SKU${dirtySKUCount !== 1 ? "s" : ""} modified`
+                : "Unsaved changes"}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Press{" "}
+              <kbd className="inline-flex items-center px-1 py-0.5 rounded border bg-muted text-[10px] font-mono">
+                Ctrl+S
+              </kbd>{" "}
+              to save quickly
+            </p>
+          </div>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleDiscardChanges}
+            disabled={isSaving}
+            className="h-8 px-3 text-muted-foreground hover:text-foreground hover:bg-muted/70 shrink-0"
+          >
+            Discard
+          </Button>
+
+          <Button
+            size="sm"
+            onClick={handleSave}
+            disabled={isSaving}
+            className="h-8 px-4 gap-2 bg-primary text-primary-foreground hover:bg-primary/90 shadow-md shrink-0"
+          >
+            {isSaving ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Saving…
+              </>
+            ) : (
+              <>
+                <Save className="h-3.5 w-3.5" />
+                Save Changes
+              </>
+            )}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }
