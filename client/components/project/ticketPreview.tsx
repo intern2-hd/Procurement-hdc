@@ -58,6 +58,11 @@ import { Button } from "@/components/ui/button";
 import SkuQtyEditor from "./SkuQtyEditor";
 import SKUCompletionQtyEditor from "./skuCompletionqty";
 import ExportSkuPriceDialog from "./ExportSkuPriceDialog";
+import dynamic from "next/dynamic";
+const BulkHamleysPoDialog = dynamic(
+  () => import("./BulkHamleysPoDialog"),
+  { ssr: false }
+);
 import { Product, ProductsService, ProductCategoriesService } from "@/middleware";
 import { TicketServices } from "@/middleware/services/project-house/ticketServices";
 import { ExportOrderServices } from "@/middleware/services/project-house/ExportOrderServices";
@@ -238,6 +243,7 @@ export default function TicketPreview({
   const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([]);
   const [skuSearchTerm, setSkuSearchTerm] = useState("");
   const [isPrintingLabels, setIsPrintingLabels] = useState<"ean" | "general" | "sample" | null>(null);
+  const [bulkHamleysDialogOpen, setBulkHamleysDialogOpen] = useState(false);
 
   // ✅ Assembling (WH-Packaging) component deduction sheet flow
   const [assemblingDownloading, setAssemblingDownloading] = useState(false);
@@ -1730,6 +1736,15 @@ export default function TicketPreview({
         </h2>
 
         <div className="flex gap-3">
+          <button
+            onClick={() => setBulkHamleysDialogOpen(true)}
+            className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold px-4 py-2.5 rounded-lg shadow-md transition-all duration-200 transform hover:scale-[1.02]"
+            title="Bulk upload Hamleys PO files to create tickets"
+          >
+            <Building2 className="h-5 w-5" />
+            <span>Bulk Hamleys POs</span>
+          </button>
+
           <Link href="/project-house/transfer">
             <button className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold px-5 py-2.5 rounded-lg shadow-md transition-all duration-200 transform hover:scale-[1.02]">
               <svg
@@ -4647,6 +4662,15 @@ export default function TicketPreview({
           })()}
         </DialogContent>
       </Dialog>
+
+      <BulkHamleysPoDialog
+        open={bulkHamleysDialogOpen}
+        onOpenChange={setBulkHamleysDialogOpen}
+        users={allUsers}
+        onSuccess={() => {
+          if (onRefresh) onRefresh();
+        }}
+      />
     </div>
   );
 }

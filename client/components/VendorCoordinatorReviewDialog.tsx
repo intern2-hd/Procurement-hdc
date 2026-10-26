@@ -48,6 +48,8 @@ interface CandidateSku {
   sku: string;
   name: string;
   qty: number;
+  rate?: number;
+  tax?: number;
   process_type?: string | null;
   image_url?: string | null;
   source?: string;
@@ -71,9 +73,27 @@ interface PaymentRow {
   label: string;
   paymentType: "postpaid" | "advance" | "immediate" | "custom";
   linkedDeliveryLabel?: string;
-  creditDays?: number; // 0, 7, 15, 30, 60, 90
+  creditDays?: number; // 0, 7, 15, 30, 60, 90 or custom days
   paymentDate: string; // yyyy-MM-dd
   amount: number;
+}
+
+function calculateDeliveryGroupAmount(
+  group: DeliveryGroup | undefined,
+  candidateList: CandidateSku[]
+): number {
+  if (!group || !group.items || group.items.length === 0) return 0;
+  let total = 0;
+  for (const it of group.items) {
+    const meta = candidateList.find((s) => s.skuid === it.skuid || s.sku === it.sku);
+    const rate = Number(meta?.rate) || 0;
+    const tax = Number(meta?.tax) || 0;
+    const qty = Number(it.quantity) || 0;
+    const beforeTax = Math.round(rate * qty * 100) / 100;
+    const afterTax = Math.round((1 + tax / 100) * beforeTax * 100) / 100;
+    total += afterTax;
+  }
+  return Math.round(total * 100) / 100;
 }
 
 interface VendorCoordinatorReviewDialogProps {
@@ -161,27 +181,41 @@ export function VendorCoordinatorReviewDialog({
 
     // Fetch candidate SKUs (Job work or standard)
     setLoadingSkus(true);
-    MRService.getTimelineSkus(mr.id)
-      .then(async (res) => {
-        setIsJobWork(Boolean(res.is_job_work));
-        let skus = res.skus || [];
+    Promise.all([
+      MRService.getTimelineSkus(mr.id).catch((err) => {
+        console.error("Failed to load timeline skus:", err);
+        return null;
+      }),
+      SkuBifurcationService.getByMR(mr.id).catch((err) => {
+        console.error("Failed to load sku bifurcations:", err);
+        return [];
+      }),
+    ])
+      .then(async ([res, bifs]) => {
+        setIsJobWork(Boolean(res?.is_job_work));
+        let skus = res?.skus || [];
 
         // Fallback to SkuBifurcation if empty
-        if (skus.length === 0) {
-          try {
-            const bifs = await SkuBifurcationService.getByMR(mr.id);
-            if (bifs && bifs.length > 0) {
-              skus = bifs.map((b: any) => ({
-                skuid: b.skuid,
-                sku: b.sku || `SKU-${b.skuid}`,
-                name: b.name || "",
-                qty: Number(b.qty) || 0,
-                source: "sku_bifurcation",
-              }));
-            }
-          } catch (e) {
-            console.error("Fallback SkuBifurcation fetch error:", e);
-          }
+        if (skus.length === 0 && bifs && bifs.length > 0) {
+          skus = bifs.map((b: any) => ({
+            skuid: b.skuid,
+            sku: b.sku || `SKU-${b.skuid}`,
+            name: b.name || "",
+            qty: Number(b.qty) || 0,
+            rate: Number(b.rate) || 0,
+            tax: Number(b.tax) || 0,
+            source: "sku_bifurcation",
+          }));
+        } else if (bifs && bifs.length > 0) {
+          // Merge rate and tax from SkuBifurcation if missing
+          skus = skus.map((s: any) => {
+            const matchedBif = bifs.find((b: any) => b.skuid === s.skuid);
+            return {
+              ...s,
+              rate: s.rate !== undefined ? s.rate : Number(matchedBif?.rate) || 0,
+              tax: s.tax !== undefined ? s.tax : Number(matchedBif?.tax) || 0,
+            };
+          });
         }
 
         setCandidateSkus(skus);
@@ -319,26 +353,51 @@ export function VendorCoordinatorReviewDialog({
             })
           );
         } else {
-          // Default 1 postpaid payment linked to delivery 1 with 30 days
-          const firstDeliveryLabel = `${mr.id}/delivery 1`;
-          let calculatedPayDate = defaultDue;
-          try {
-            calculatedPayDate = format(addDays(parseISO(defaultDue), 30), "yyyy-MM-dd");
-          } catch {
-            // fallback
-          }
+          // Default milestones from computedDeliveryGroups
+          if (computedDeliveryGroups.length > 1) {
+            setPaymentRows(
+              computedDeliveryGroups.map((g, idx) => {
+                const gAmt = calculateDeliveryGroupAmount(g, skus);
+                let payDate = g.date;
+                try {
+                  payDate = format(addDays(parseISO(g.date), 30), "yyyy-MM-dd");
+                } catch {}
+                return {
+                  id: `pr-${idx + 1}-${Date.now() + idx}`,
+                  label: idx === 0 ? "Post-paid" : `Payment ${idx + 1}`,
+                  paymentType: "postpaid",
+                  linkedDeliveryLabel: g.label,
+                  creditDays: 30,
+                  paymentDate: payDate,
+                  amount: gAmt,
+                };
+              })
+            );
+          } else {
+            const firstDeliveryLabel = computedDeliveryGroups[0]?.label || `${mr.id}/Delivery 1`;
+            let calculatedPayDate = defaultDue;
+            try {
+              calculatedPayDate = format(addDays(parseISO(defaultDue), 30), "yyyy-MM-dd");
+            } catch {
+              // fallback
+            }
 
-          setPaymentRows([
-            {
-              id: `pr-1-${Date.now()}`,
-              label: `Payment 1`,
-              paymentType: "postpaid",
-              linkedDeliveryLabel: firstDeliveryLabel,
-              creditDays: 30,
-              paymentDate: calculatedPayDate,
-              amount: Number(mr.total_amount) || 0,
-            },
-          ]);
+            const initialAmt = computedDeliveryGroups[0]
+              ? calculateDeliveryGroupAmount(computedDeliveryGroups[0], skus)
+              : Number(mr.total_amount) || 0;
+
+            setPaymentRows([
+              {
+                id: `pr-1-${Date.now()}`,
+                label: `Payment 1`,
+                paymentType: "postpaid",
+                linkedDeliveryLabel: firstDeliveryLabel,
+                creditDays: 30,
+                paymentDate: calculatedPayDate,
+                amount: initialAmt > 0 ? initialAmt : Number(mr.total_amount) || 0,
+              },
+            ]);
+          }
         }
       })
       .catch((err) => {
@@ -415,56 +474,99 @@ export function VendorCoordinatorReviewDialog({
     const remainingQty = Math.max(0, totalQty - scheduledInOtherParts);
     const defaultQty = remainingQty > 0 ? remainingQty : totalQty;
 
-    setDeliveryGroups((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        if (g.items.some((it) => it.skuid === skuid)) {
-          toast.error("SKU already added in this delivery part.");
-          return g;
-        }
-        return {
-          ...g,
-          items: [
-            ...g.items,
-            {
-              skuid: skuMeta.skuid,
-              sku: skuMeta.sku,
-              quantity: defaultQty,
-            },
-          ],
-        };
-      })
-    );
+    let targetGroupLabel = "";
+    const updatedGroups = deliveryGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      if (g.items.some((it) => it.skuid === skuid)) {
+        toast.error("SKU already added in this delivery part.");
+        return g;
+      }
+      targetGroupLabel = g.label;
+      return {
+        ...g,
+        items: [
+          ...g.items,
+          {
+            skuid: skuMeta.skuid,
+            sku: skuMeta.sku,
+            quantity: defaultQty,
+          },
+        ],
+      };
+    });
+    setDeliveryGroups(updatedGroups);
+
+    if (targetGroupLabel) {
+      const changed = updatedGroups.find((g) => g.id === groupId);
+      const newAmt = calculateDeliveryGroupAmount(changed, candidateSkus);
+      setPaymentRows((prev) =>
+        prev.map((pr) => {
+          if (pr.paymentType === "postpaid" && pr.linkedDeliveryLabel === targetGroupLabel) {
+            return { ...pr, amount: newAmt };
+          }
+          return pr;
+        })
+      );
+    }
+
     toast.success(`Added ${skuMeta.sku} (${defaultQty} units) to delivery part`);
   };
 
   // Remove SKU from group
   const handleRemoveItemFromGroup = (groupId: string, skuid: number) => {
-    setDeliveryGroups((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        return {
-          ...g,
-          items: g.items.filter((it) => it.skuid !== skuid),
-        };
-      })
-    );
+    let targetGroupLabel = "";
+    const updatedGroups = deliveryGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      targetGroupLabel = g.label;
+      return {
+        ...g,
+        items: g.items.filter((it) => it.skuid !== skuid),
+      };
+    });
+    setDeliveryGroups(updatedGroups);
+
+    if (targetGroupLabel) {
+      const changed = updatedGroups.find((g) => g.id === groupId);
+      const newAmt = calculateDeliveryGroupAmount(changed, candidateSkus);
+      setPaymentRows((prev) =>
+        prev.map((pr) => {
+          if (pr.paymentType === "postpaid" && pr.linkedDeliveryLabel === targetGroupLabel) {
+            return { ...pr, amount: newAmt };
+          }
+          return pr;
+        })
+      );
+    }
   };
 
   // Update item quantity inside a group
   const handleItemQuantityChange = (groupId: string, skuid: number, qty: number) => {
-    setDeliveryGroups((prev) =>
-      prev.map((g) => {
-        if (g.id !== groupId) return g;
-        return {
-          ...g,
-          items: g.items.map((it) => (it.skuid === skuid ? { ...it, quantity: qty } : it)),
-        };
-      })
-    );
+    let targetGroupLabel = "";
+    const updatedGroups = deliveryGroups.map((g) => {
+      if (g.id !== groupId) return g;
+      targetGroupLabel = g.label;
+      return {
+        ...g,
+        items: g.items.map((it) => (it.skuid === skuid ? { ...it, quantity: qty } : it)),
+      };
+    });
+    setDeliveryGroups(updatedGroups);
+
+    if (targetGroupLabel) {
+      const changed = updatedGroups.find((g) => g.id === groupId);
+      const newAmt = calculateDeliveryGroupAmount(changed, candidateSkus);
+      setPaymentRows((prev) =>
+        prev.map((pr) => {
+          if (pr.paymentType === "postpaid" && pr.linkedDeliveryLabel === targetGroupLabel) {
+            return { ...pr, amount: newAmt };
+          }
+          return pr;
+        })
+      );
+    }
   };
 
-  // Handle Post-paid Credit Days Change for a Payment Row
+  // Handle Post-paid Credit Days Change for a Payment Row (presets or custom)
   const handleCreditDaysChange = (rowId: string, days: number) => {
     setPaymentRows((prev) =>
       prev.map((pr) => {
@@ -490,7 +592,7 @@ export function VendorCoordinatorReviewDialog({
     );
   };
 
-  // Handle Linked Delivery Label Change for a Payment Row
+  // Handle Linked Delivery Label Change for a Payment Row (auto-calculate date AND amount)
   const handleLinkedDeliveryLabelChange = (rowId: string, label: string) => {
     setPaymentRows((prev) =>
       prev.map((pr) => {
@@ -498,18 +600,24 @@ export function VendorCoordinatorReviewDialog({
 
         const linkedGroup = deliveryGroups.find((g) => g.label === label);
         let computedDate = pr.paymentDate;
-        if (linkedGroup && linkedGroup.date && pr.creditDays !== undefined) {
-          try {
-            computedDate = format(addDays(parseISO(linkedGroup.date), pr.creditDays), "yyyy-MM-dd");
-          } catch (e) {
-            console.error("Date calc error:", e);
+        let computedAmount = pr.amount;
+
+        if (linkedGroup) {
+          if (linkedGroup.date && pr.creditDays !== undefined) {
+            try {
+              computedDate = format(addDays(parseISO(linkedGroup.date), pr.creditDays), "yyyy-MM-dd");
+            } catch (e) {
+              console.error("Date calc error:", e);
+            }
           }
+          computedAmount = calculateDeliveryGroupAmount(linkedGroup, candidateSkus);
         }
 
         return {
           ...pr,
           linkedDeliveryLabel: label,
           paymentDate: computedDate,
+          amount: computedAmount,
         };
       })
     );
@@ -518,14 +626,27 @@ export function VendorCoordinatorReviewDialog({
   // Add Payment Row
   const handleAddPaymentRow = () => {
     const nextIdx = paymentRows.length + 1;
-    const firstDeliveryLabel = deliveryGroups[0]?.label || `${mr?.id}/delivery 1`;
-    const firstDeliveryDate = deliveryGroups[0]?.date || format(new Date(), "yyyy-MM-dd");
-    let computedDate = firstDeliveryDate;
+    // Smart matching: pick the first delivery group not yet linked to any postpaid milestone
+    const usedLabels = new Set(
+      paymentRows
+        .filter((r) => r.paymentType === "postpaid" && r.linkedDeliveryLabel)
+        .map((r) => r.linkedDeliveryLabel)
+    );
+    const unlinkedGroup = deliveryGroups.find((g) => !usedLabels.has(g.label));
+    const targetGroup = unlinkedGroup || deliveryGroups[0];
+
+    const targetLabel = targetGroup?.label || `${mr?.id}/Delivery ${nextIdx}`;
+    const targetDate = targetGroup?.date || format(new Date(), "yyyy-MM-dd");
+    let computedDate = targetDate;
     try {
-      computedDate = format(addDays(parseISO(firstDeliveryDate), 30), "yyyy-MM-dd");
+      computedDate = format(addDays(parseISO(targetDate), 30), "yyyy-MM-dd");
     } catch {
       // fallback
     }
+
+    const calculatedAmt = targetGroup
+      ? calculateDeliveryGroupAmount(targetGroup, candidateSkus)
+      : 0;
 
     setPaymentRows((prev) => [
       ...prev,
@@ -533,12 +654,49 @@ export function VendorCoordinatorReviewDialog({
         id: `pr-${nextIdx}-${Date.now()}`,
         label: `Payment ${nextIdx}`,
         paymentType: "postpaid",
-        linkedDeliveryLabel: firstDeliveryLabel,
+        linkedDeliveryLabel: targetLabel,
         creditDays: 30,
         paymentDate: computedDate,
-        amount: 0,
+        amount: calculatedAmt,
       },
     ]);
+  };
+
+  // Auto-generate milestones matching each configured delivery part
+  const handleAutoGenerateMilestonesFromDeliveryGroups = () => {
+    if (deliveryGroups.length === 0) {
+      toast.error("Please configure at least one Delivery Part first.");
+      return;
+    }
+
+    const newRows: PaymentRow[] = deliveryGroups.map((group, idx) => {
+      const groupAmt = calculateDeliveryGroupAmount(group, candidateSkus);
+      const groupDate = group.date || format(new Date(), "yyyy-MM-dd");
+      let payDate = groupDate;
+      try {
+        payDate = format(addDays(parseISO(groupDate), 30), "yyyy-MM-dd");
+      } catch {}
+
+      return {
+        id: `pr-${idx + 1}-${Date.now() + idx}`,
+        label: idx === 0 ? "Post-paid" : `Payment ${idx + 1}`,
+        paymentType: "postpaid",
+        linkedDeliveryLabel: group.label,
+        creditDays: 30,
+        paymentDate: payDate,
+        amount: groupAmt,
+      };
+    });
+
+    // Check rounding difference vs totalPOAmount
+    const totalScheduled = newRows.reduce((sum, r) => sum + r.amount, 0);
+    const diff = Math.round((totalPOAmount - totalScheduled) * 100) / 100;
+    if (Math.abs(diff) > 0 && Math.abs(diff) <= 1 && newRows.length > 0) {
+      newRows[newRows.length - 1].amount = Math.round((newRows[newRows.length - 1].amount + diff) * 100) / 100;
+    }
+
+    setPaymentRows(newRows);
+    toast.success(`Generated ${newRows.length} payment milestone(s) from delivery parts.`);
   };
 
   const handleRemovePaymentRow = (rowId: string) => {
@@ -557,6 +715,10 @@ export function VendorCoordinatorReviewDialog({
   const totalPOQty = candidateSkus.reduce((sum, s) => sum + (Number(s.qty) || 0), 0);
   const totalScheduledQty = deliveryGroups.reduce(
     (sum, g) => sum + g.items.reduce((iSum, it) => iSum + (Number(it.quantity) || 0), 0),
+    0
+  );
+  const totalScheduledDeliveryValue = deliveryGroups.reduce(
+    (sum, g) => sum + calculateDeliveryGroupAmount(g, candidateSkus),
     0
   );
 
@@ -602,6 +764,15 @@ export function VendorCoordinatorReviewDialog({
           quantity: it.quantity,
         });
       }
+    }
+
+    // Check scheduled quantity vs required PO quantity
+    if (totalPOQty > 0 && Math.abs(totalScheduledQty - totalPOQty) > 0.01) {
+      toast.error(
+        `Scheduled quantity (${totalScheduledQty.toLocaleString()} units) must equal Total Required Quantity (${totalPOQty.toLocaleString()} units). Difference: ${(totalScheduledQty - totalPOQty).toLocaleString()} units`
+      );
+      setActiveTab("delivery");
+      return;
     }
 
     // 2. Validate Payment Timeline
@@ -959,7 +1130,7 @@ export function VendorCoordinatorReviewDialog({
                   <div key={group.id} className="border rounded-lg bg-card overflow-hidden shadow-sm">
                     {/* Part Header */}
                     <div className="p-3.5 bg-rose-50/70 dark:bg-rose-950/30 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <Badge className="bg-rose-600 text-white font-mono text-xs">
                           Part #{gIdx + 1}
                         </Badge>
@@ -967,13 +1138,27 @@ export function VendorCoordinatorReviewDialog({
                           value={group.label}
                           onChange={(e) => {
                             const newLabel = e.target.value;
+                            const oldLabel = group.label;
                             setDeliveryGroups((prev) =>
                               prev.map((g) => (g.id === group.id ? { ...g, label: newLabel } : g))
+                            );
+                            setPaymentRows((prev) =>
+                              prev.map((pr) =>
+                                pr.linkedDeliveryLabel === oldLabel
+                                  ? { ...pr, linkedDeliveryLabel: newLabel }
+                                  : pr
+                              )
                             );
                           }}
                           className="h-8 w-48 text-xs font-bold bg-white dark:bg-slate-900 border-rose-300"
                           placeholder={`${mr.id}/delivery ${gIdx + 1}`}
                         />
+                        <Badge
+                          variant="outline"
+                          className="text-xs bg-white/90 dark:bg-slate-900 border-rose-300 text-rose-950 dark:text-rose-100 font-bold"
+                        >
+                          Part Value: ₹{calculateDeliveryGroupAmount(group, candidateSkus).toLocaleString("en-IN")}
+                        </Badge>
                       </div>
 
                       <div className="flex items-center gap-3">
@@ -1018,46 +1203,73 @@ export function VendorCoordinatorReviewDialog({
                             <thead>
                               <tr className="border-b text-muted-foreground font-medium text-left">
                                 <th className="pb-2">SKU Code</th>
+                                <th className="pb-2">PO Rate</th>
                                 <th className="pb-2">Quantity</th>
+                                <th className="pb-2 text-right">Amount (₹)</th>
                                 <th className="pb-2 text-right">Action</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y">
-                              {group.items.map((it) => (
-                                <tr key={it.skuid} className="hover:bg-muted/30">
-                                  <td className="py-2.5 font-medium flex items-center gap-2">
-                                    <Package className="h-3.5 w-3.5 text-muted-foreground" />
-                                    <span>{it.sku}</span>
-                                    {isJobWork && (
-                                      <Badge variant="outline" className="text-[10px] px-1 py-0">
-                                        Job Work
-                                      </Badge>
-                                    )}
-                                  </td>
-                                  <td className="py-2.5">
-                                    <Input
-                                      type="number"
-                                      value={it.quantity}
-                                      onChange={(e) =>
-                                        handleItemQuantityChange(group.id, it.skuid, Number(e.target.value) || 0)
-                                      }
-                                      className="h-7 w-28 text-xs font-semibold"
-                                      min="0"
-                                    />
-                                  </td>
-                                  <td className="py-2.5 text-right">
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon"
-                                      onClick={() => handleRemoveItemFromGroup(group.id, it.skuid)}
-                                      className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </td>
-                                </tr>
-                              ))}
+                              {group.items.map((it) => {
+                                const skuMeta = candidateSkus.find(
+                                  (s) => s.skuid === it.skuid || s.sku === it.sku
+                                );
+                                const rate = Number(skuMeta?.rate) || 0;
+                                const tax = Number(skuMeta?.tax) || 0;
+                                const beforeTax = Math.round(rate * (Number(it.quantity) || 0) * 100) / 100;
+                                const afterTax = Math.round((1 + tax / 100) * beforeTax * 100) / 100;
+
+                                return (
+                                  <tr key={it.skuid} className="hover:bg-muted/30">
+                                    <td className="py-2.5 font-medium flex items-center gap-2">
+                                      <Package className="h-3.5 w-3.5 text-muted-foreground" />
+                                      <span>{it.sku}</span>
+                                      {isJobWork && (
+                                        <Badge variant="outline" className="text-[10px] px-1 py-0">
+                                          Job Work
+                                        </Badge>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5 text-muted-foreground">
+                                      ₹{rate.toLocaleString("en-IN")}
+                                      {tax > 0 && (
+                                        <span className="text-[10px] ml-1 text-slate-500">
+                                          (+{tax}% GST)
+                                        </span>
+                                      )}
+                                    </td>
+                                    <td className="py-2.5">
+                                      <Input
+                                        type="number"
+                                        value={it.quantity}
+                                        onChange={(e) =>
+                                          handleItemQuantityChange(
+                                            group.id,
+                                            it.skuid,
+                                            Number(e.target.value) || 0
+                                          )
+                                        }
+                                        className="h-7 w-28 text-xs font-semibold"
+                                        min="0"
+                                      />
+                                    </td>
+                                    <td className="py-2.5 text-right font-semibold text-slate-800 dark:text-slate-200">
+                                      ₹{afterTax.toLocaleString("en-IN")}
+                                    </td>
+                                    <td className="py-2.5 text-right">
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        onClick={() => handleRemoveItemFromGroup(group.id, it.skuid)}
+                                        className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                      </Button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -1096,13 +1308,14 @@ export function VendorCoordinatorReviewDialog({
                                 }, 0);
                                 const total = Number(sku.qty) || 0;
                                 const remaining = Math.max(0, total - scheduledQty);
+                                const rate = Number(sku.rate) || 0;
                                 return (
                                   <SelectItem
                                     key={`${sku.skuid}-${sku.process_type || ""}-${sIdx}`}
                                     value={String(sku.skuid)}
                                     disabled={isAlreadyInGroup}
                                   >
-                                    {sku.sku} {sku.process_type ? `(${sku.process_type})` : ""} — Total: {total} {isAlreadyInGroup ? "(Added)" : remaining > 0 ? `(${remaining} remaining)` : "(0 rem)"}
+                                    {sku.sku} {sku.process_type ? `(${sku.process_type})` : ""} — Rate: ₹{rate.toLocaleString("en-IN")} | Total: {total} {isAlreadyInGroup ? "(Added)" : remaining > 0 ? `(${remaining} rem)` : "(0 rem)"}
                                   </SelectItem>
                                 );
                               })}
@@ -1115,216 +1328,381 @@ export function VendorCoordinatorReviewDialog({
                 ))}
               </div>
 
-              {/* Quantity Summary Card */}
-              <div className="p-3.5 rounded-lg border bg-muted/30 flex items-center justify-between text-xs">
-                <span className="font-medium text-muted-foreground">Total Required Quantity: <strong>{totalPOQty.toLocaleString()} units</strong></span>
-                <span className={`font-semibold ${Math.abs(totalScheduledQty - totalPOQty) < 0.01 ? "text-emerald-700" : "text-amber-700"}`}>
-                  Scheduled Quantity: {totalScheduledQty.toLocaleString()} units
-                  {Math.abs(totalScheduledQty - totalPOQty) > 0.01 && (
-                    <span className="ml-1 text-[11px]">({(totalScheduledQty - totalPOQty > 0 ? "+" : "") + (totalScheduledQty - totalPOQty).toLocaleString()} difference)</span>
-                  )}
-                </span>
+              {/* Quantity & Value Summary Card */}
+              <div className="p-3.5 rounded-lg border bg-muted/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-4 flex-wrap">
+                  <span className="font-medium text-muted-foreground">
+                    Required PO Quantity: <strong>{totalPOQty.toLocaleString()} units</strong>
+                  </span>
+                  <span className="font-medium text-muted-foreground">
+                    PO Total Value: <strong>₹{totalPOAmount.toLocaleString("en-IN")}</strong>
+                  </span>
+                </div>
+                <div className="flex items-center gap-4 flex-wrap">
+                  <span className={`font-semibold ${Math.abs(totalScheduledQty - totalPOQty) < 0.01 ? "text-emerald-700" : "text-amber-700"}`}>
+                    Scheduled Qty: {totalScheduledQty.toLocaleString()} units
+                    {Math.abs(totalScheduledQty - totalPOQty) > 0.01 && (
+                      <span className="ml-1 text-[11px]">({(totalScheduledQty - totalPOQty > 0 ? "+" : "") + (totalScheduledQty - totalPOQty).toLocaleString()} diff)</span>
+                    )}
+                  </span>
+                  <span className={`font-semibold ${Math.abs(totalScheduledDeliveryValue - totalPOAmount) < 1 ? "text-emerald-700" : "text-amber-700"}`}>
+                    Delivery Value: ₹{totalScheduledDeliveryValue.toLocaleString("en-IN")}
+                    {Math.abs(totalScheduledDeliveryValue - totalPOAmount) >= 1 && (
+                      <span className="ml-1 text-[11px]">
+                        (Diff: ₹{(totalScheduledDeliveryValue - totalPOAmount).toLocaleString("en-IN")})
+                      </span>
+                    )}
+                  </span>
+                </div>
               </div>
             </TabsContent>
 
             {/* TAB 3: PAYMENT TIMELINE (POST-PAID AUTO-CALCULATOR) */}
             <TabsContent value="payment" className="mt-0 space-y-5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-semibold text-foreground">
                     Payment Timeline & Post-paid Milestones
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    When Post-paid is selected, choose the Delivery Part and Credit Days (0, 7, 15, 30, 60, 90). The payment date auto-calculates from delivery date!
+                    When Post-paid is selected, choose the Delivery Part and Credit Days (presets or custom). Milestone amounts auto-calculate from linked delivery SKUs and PO rates!
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={handleAddPaymentRow}
-                  className="gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-50"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add Milestone
-                </Button>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {deliveryGroups.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={handleAutoGenerateMilestonesFromDeliveryGroups}
+                      className="gap-1.5 border-blue-300 text-blue-700 hover:bg-blue-50 text-xs font-semibold"
+                    >
+                      <Truck className="h-3.5 w-3.5" />
+                      Auto-fill from Delivery Parts ({deliveryGroups.length})
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleAddPaymentRow}
+                    className="gap-1.5 border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add Milestone
+                  </Button>
+                </div>
               </div>
 
               {/* Payment Rows */}
               <div className="space-y-3">
-                {paymentRows.map((row, rIdx) => (
-                  <div key={row.id} className="p-4 border rounded-lg bg-card space-y-3 shadow-sm">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
-                      <div className="flex items-center gap-2">
-                        <Badge className="bg-slate-700 text-white font-mono text-xs">
-                          Milestone #{rIdx + 1}
-                        </Badge>
-                        <Input
-                          value={row.label}
-                          onChange={(e) =>
-                            setPaymentRows((prev) =>
-                              prev.map((r) => (r.id === row.id ? { ...r, label: e.target.value } : r))
-                            )
-                          }
-                          className="h-8 w-44 text-xs font-semibold"
-                          placeholder={`Payment ${rIdx + 1}`}
-                        />
-                      </div>
+                {paymentRows.map((row, rIdx) => {
+                  const linkedGroup = deliveryGroups.find((g) => g.label === row.linkedDeliveryLabel);
+                  const linkedPartAmount = linkedGroup ? calculateDeliveryGroupAmount(linkedGroup, candidateSkus) : 0;
+                  const linkedPartQty = linkedGroup?.items?.reduce((s, it) => s + (Number(it.quantity) || 0), 0) || 0;
+                  const isMatchingDelivery =
+                    row.paymentType === "postpaid" &&
+                    Boolean(linkedGroup) &&
+                    Math.abs((Number(row.amount) || 0) - linkedPartAmount) < 0.01;
 
-                      <div className="flex items-center gap-2">
-                        <Label className="text-xs font-semibold">Terms Type:</Label>
-                        <Select
-                          value={row.paymentType}
-                          onValueChange={(val: any) =>
-                            setPaymentRows((prev) =>
-                              prev.map((r) => {
-                                if (r.id !== row.id) return r;
-                                let newLabel = r.label;
-                                if (val === "advance") {
-                                  newLabel = "Advance";
-                                } else if (r.label === "Advance") {
-                                  newLabel = val === "immediate" ? "Immediate" : `Payment ${rIdx + 1}`;
-                                }
-                                return { ...r, paymentType: val, label: newLabel };
-                              })
-                            )
-                          }
-                        >
-                          <SelectTrigger className="h-8 w-36 text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="postpaid">Post-paid (Days)</SelectItem>
-                            <SelectItem value="advance">Advance</SelectItem>
-                            <SelectItem value="immediate">Immediate</SelectItem>
-                            <SelectItem value="custom">Custom Date</SelectItem>
-                          </SelectContent>
-                        </Select>
+                  return (
+                    <div key={row.id} className="p-4 border rounded-lg bg-card space-y-3 shadow-sm">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-3">
+                        <div className="flex items-center gap-2">
+                          <Badge className="bg-slate-700 text-white font-mono text-xs">
+                            Milestone #{rIdx + 1}
+                          </Badge>
+                          <Input
+                            value={row.label}
+                            onChange={(e) =>
+                              setPaymentRows((prev) =>
+                                prev.map((r) => (r.id === row.id ? { ...r, label: e.target.value } : r))
+                              )
+                            }
+                            className="h-8 w-44 text-xs font-semibold"
+                            placeholder={`Payment ${rIdx + 1}`}
+                          />
+                        </div>
 
-                        {paymentRows.length > 1 && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleRemovePaymentRow(row.id)}
-                            className="h-8 w-8 text-rose-600 hover:text-rose-800"
+                        <div className="flex items-center gap-2">
+                          <Label className="text-xs font-semibold">Terms Type:</Label>
+                          <Select
+                            value={row.paymentType}
+                            onValueChange={(val: any) =>
+                              setPaymentRows((prev) =>
+                                prev.map((r) => {
+                                  if (r.id !== row.id) return r;
+                                  let newLabel = r.label;
+                                  if (val === "advance") {
+                                    newLabel = "Advance";
+                                  } else if (r.label === "Advance") {
+                                    newLabel = val === "immediate" ? "Immediate" : `Payment ${rIdx + 1}`;
+                                  }
+
+                                  let newAmt = r.amount;
+                                  let newDate = r.paymentDate;
+                                  const linkedPart = r.linkedDeliveryLabel || deliveryGroups[0]?.label;
+                                  const creditDaysVal = r.creditDays ?? 30;
+
+                                  if (val === "postpaid") {
+                                    const matchedG = deliveryGroups.find((g) => g.label === linkedPart);
+                                    if (matchedG) {
+                                      newAmt = calculateDeliveryGroupAmount(matchedG, candidateSkus);
+                                      if (matchedG.date) {
+                                        try {
+                                          newDate = format(
+                                            addDays(parseISO(matchedG.date), creditDaysVal),
+                                            "yyyy-MM-dd"
+                                          );
+                                        } catch {}
+                                      }
+                                    }
+                                  }
+
+                                  return {
+                                    ...r,
+                                    paymentType: val,
+                                    label: newLabel,
+                                    amount: newAmt,
+                                    paymentDate: newDate,
+                                    linkedDeliveryLabel: linkedPart,
+                                    creditDays: creditDaysVal,
+                                  };
+                                })
+                              )
+                            }
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
+                            <SelectTrigger className="h-8 w-36 text-xs">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="postpaid">Post-paid (Days)</SelectItem>
+                              <SelectItem value="advance">Advance</SelectItem>
+                              <SelectItem value="immediate">Immediate</SelectItem>
+                              <SelectItem value="custom">Custom Date</SelectItem>
+                            </SelectContent>
+                          </Select>
 
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-                      {/* Linked Delivery Part (if Post-paid) */}
-                      {row.paymentType === "postpaid" ? (
-                        <>
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-semibold text-rose-950 dark:text-rose-200">
-                              Linked Delivery Part
-                            </Label>
-                            <Select
-                              value={row.linkedDeliveryLabel || deliveryGroups[0]?.label}
-                              onValueChange={(val) => handleLinkedDeliveryLabelChange(row.id, val)}
+                          {paymentRows.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => handleRemovePaymentRow(row.id)}
+                              className="h-8 w-8 text-rose-600 hover:text-rose-800"
                             >
-                              <SelectTrigger className="h-9 text-xs">
-                                <SelectValue placeholder="Select delivery part" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {deliveryGroups.map((g) => (
-                                  <SelectItem key={g.id} value={g.label}>
-                                    {g.label} ({g.date})
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          </div>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
 
-                          {/* Credit Days buttons: 0, 7, 15, 30, 60, 90 */}
-                          <div className="space-y-1.5">
-                            <Label className="text-xs font-semibold text-rose-950 dark:text-rose-200">
-                              Credit Days:
-                            </Label>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {[0, 7, 15, 30, 60, 90].map((days) => (
-                                <Button
-                                  key={days}
-                                  type="button"
-                                  variant={row.creditDays === days ? "default" : "outline"}
-                                  size="sm"
-                                  onClick={() => handleCreditDaysChange(row.id, days)}
-                                  className={`h-7 px-2.5 text-xs font-bold ${
-                                    row.creditDays === days ? "bg-rose-600 hover:bg-rose-700 text-white" : ""
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+                        {/* Linked Delivery Part (if Post-paid) */}
+                        {row.paymentType === "postpaid" ? (
+                          <>
+                            <div className="space-y-1.5">
+                              <Label className="text-xs font-semibold text-rose-950 dark:text-rose-200">
+                                Linked Delivery Part
+                              </Label>
+                              <Select
+                                value={row.linkedDeliveryLabel || deliveryGroups[0]?.label}
+                                onValueChange={(val) => handleLinkedDeliveryLabelChange(row.id, val)}
+                              >
+                                <SelectTrigger className="h-9 text-xs">
+                                  <SelectValue placeholder="Select delivery part" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {deliveryGroups.map((g) => {
+                                    const gAmt = calculateDeliveryGroupAmount(g, candidateSkus);
+                                    return (
+                                      <SelectItem key={g.id} value={g.label}>
+                                        {g.label} ({g.date}) — ₹{gAmt.toLocaleString("en-IN")}
+                                      </SelectItem>
+                                    );
+                                  })}
+                                </SelectContent>
+                              </Select>
+                            </div>
+
+                            {/* Credit Days buttons: presets & custom days option */}
+                            <div className="space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <Label className="text-xs font-semibold text-rose-950 dark:text-rose-200">
+                                  Credit Days:
+                                </Label>
+                                {row.creditDays !== undefined && (
+                                  <span className="text-[10px] font-semibold text-rose-600">
+                                    +{row.creditDays} {row.creditDays === 1 ? "day" : "days"} from delivery
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {[0, 7, 15, 30, 60, 90].map((days) => {
+                                  const isSelected = row.creditDays === days;
+                                  return (
+                                    <Button
+                                      key={days}
+                                      type="button"
+                                      variant={isSelected ? "default" : "outline"}
+                                      size="sm"
+                                      onClick={() => handleCreditDaysChange(row.id, days)}
+                                      className={`h-7 px-2.5 text-xs font-bold transition-all ${
+                                        isSelected
+                                          ? "bg-rose-600 hover:bg-rose-700 text-white shadow-sm"
+                                          : "hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300"
+                                      }`}
+                                    >
+                                      {days}d
+                                    </Button>
+                                  );
+                                })}
+
+                                {/* Custom Days input */}
+                                <div className="flex items-center gap-1">
+                                  <Input
+                                    type="number"
+                                    min="0"
+                                    max="365"
+                                    placeholder="Custom"
+                                    value={
+                                      row.creditDays !== undefined &&
+                                      ![0, 7, 15, 30, 60, 90].includes(row.creditDays)
+                                        ? row.creditDays
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const raw = e.target.value;
+                                      if (raw === "") {
+                                        handleCreditDaysChange(row.id, 0);
+                                      } else {
+                                        const num = parseInt(raw, 10);
+                                        if (!isNaN(num) && num >= 0) {
+                                          handleCreditDaysChange(row.id, num);
+                                        }
+                                      }
+                                    }}
+                                    className={`h-7 w-20 text-xs px-2 font-semibold ${
+                                      row.creditDays !== undefined &&
+                                      ![0, 7, 15, 30, 60, 90].includes(row.creditDays)
+                                        ? "border-rose-600 ring-2 ring-rose-500/30 bg-rose-50/50 dark:bg-rose-950/30 text-rose-950 dark:text-rose-100 font-bold"
+                                        : "border-input"
+                                    }`}
+                                  />
+                                  <span className="text-[11px] text-muted-foreground font-medium">days</span>
+                                </div>
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="space-y-1.5 md:col-span-2">
+                            <Label className="text-xs font-semibold text-muted-foreground">Terms Description</Label>
+                            <p className="text-xs text-muted-foreground pt-1">
+                              {row.paymentType === "advance"
+                                ? "Upfront payment required prior to manufacturing/dispatch."
+                                : row.paymentType === "immediate"
+                                ? "Immediate payment due on delivery acceptance."
+                                : "Manual custom due date."}
+                            </p>
+                          </div>
+                        )}
+
+                        {/* Computed / Chosen Payment Date */}
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold flex items-center justify-between">
+                            <span>Payment Date</span>
+                            {row.paymentType === "postpaid" && (
+                              <span className="text-[10px] text-rose-600 font-bold uppercase tracking-wider">
+                                Auto-calculated
+                              </span>
+                            )}
+                          </Label>
+                          <DatePicker
+                            value={row.paymentDate}
+                            onChange={(d) => {
+                              if (d && isValid(d)) {
+                                const dStr = format(d, "yyyy-MM-dd");
+                                setPaymentRows((prev) =>
+                                  prev.map((r) => (r.id === row.id ? { ...r, paymentDate: dStr } : r))
+                                );
+                              }
+                            }}
+                            className="h-9 text-xs"
+                          />
+                        </div>
+
+                        {/* Amount */}
+                        <div className="space-y-1.5 md:col-span-3 pt-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Label className="text-xs font-semibold">Payment Amount (₹)</Label>
+                              {row.paymentType === "postpaid" && linkedGroup && (
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] font-medium gap-1 ${
+                                    isMatchingDelivery
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                      : "bg-blue-50 text-blue-700 border-blue-300 dark:bg-blue-950/40 dark:text-blue-300"
                                   }`}
                                 >
-                                  {days}d
+                                  {isMatchingDelivery ? (
+                                    <>
+                                      <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                                      Auto-calculated from {linkedGroup.label} (₹{linkedPartAmount.toLocaleString("en-IN")})
+                                    </>
+                                  ) : (
+                                    <>
+                                      Delivery Part Value: ₹{linkedPartAmount.toLocaleString("en-IN")} ({linkedPartQty.toLocaleString()} units)
+                                    </>
+                                  )}
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {row.paymentType === "postpaid" && linkedGroup && !isMatchingDelivery && (
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setPaymentRows((prev) =>
+                                      prev.map((r) =>
+                                        r.id === row.id ? { ...r, amount: linkedPartAmount } : r
+                                      )
+                                    );
+                                    toast.success(
+                                      `Set amount to ₹${linkedPartAmount.toLocaleString("en-IN")} from ${linkedGroup.label}`
+                                    );
+                                  }}
+                                  className="h-6 px-2 text-[11px] font-semibold text-rose-600 hover:text-rose-700 hover:bg-rose-50 border border-rose-200"
+                                >
+                                  Apply Part Value (₹{linkedPartAmount.toLocaleString("en-IN")})
                                 </Button>
-                              ))}
+                              )}
+                              <span className="text-[11px] text-muted-foreground">
+                                {((Number(row.amount) / (totalPOAmount || 1)) * 100).toFixed(1)}% of total PO
+                              </span>
                             </div>
                           </div>
-                        </>
-                      ) : (
-                        <div className="space-y-1.5 md:col-span-2">
-                          <Label className="text-xs font-semibold text-muted-foreground">Terms Description</Label>
-                          <p className="text-xs text-muted-foreground pt-1">
-                            {row.paymentType === "advance"
-                              ? "Upfront payment required prior to manufacturing/dispatch."
-                              : row.paymentType === "immediate"
-                              ? "Immediate payment due on delivery acceptance."
-                              : "Manual custom due date."}
-                          </p>
-                        </div>
-                      )}
-
-                      {/* Computed / Chosen Payment Date */}
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold flex items-center justify-between">
-                          <span>Payment Date</span>
-                          {row.paymentType === "postpaid" && (
-                            <span className="text-[10px] text-rose-600 font-bold uppercase tracking-wider">
-                              Auto-calculated
-                            </span>
-                          )}
-                        </Label>
-                        <DatePicker
-                          value={row.paymentDate}
-                          onChange={(d) => {
-                            if (d && isValid(d)) {
-                              const dStr = format(d, "yyyy-MM-dd");
+                          <Input
+                            type="number"
+                            value={row.amount}
+                            onChange={(e) =>
                               setPaymentRows((prev) =>
-                                prev.map((r) => (r.id === row.id ? { ...r, paymentDate: dStr } : r))
-                              );
-                            }
-                          }}
-                          className="h-9 text-xs"
-                        />
-                      </div>
-
-                      {/* Amount */}
-                      <div className="space-y-1.5 md:col-span-3 pt-2">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-xs font-semibold">Payment Amount (₹)</Label>
-                          <span className="text-[11px] text-muted-foreground">
-                            {((Number(row.amount) / (totalPOAmount || 1)) * 100).toFixed(1)}% of total PO
-                          </span>
-                        </div>
-                        <Input
-                          type="number"
-                          value={row.amount}
-                          onChange={(e) =>
-                            setPaymentRows((prev) =>
-                              prev.map((r) =>
-                                r.id === row.id ? { ...r, amount: Number(e.target.value) || 0 } : r
+                                prev.map((r) =>
+                                  r.id === row.id ? { ...r, amount: Number(e.target.value) || 0 } : r
+                                )
                               )
-                            )
-                          }
-                          className="h-9 text-xs font-semibold"
-                          min="0"
-                        />
+                            }
+                            className="h-9 text-xs font-semibold"
+                            min="0"
+                            step="0.01"
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {/* Total Balance Check */}
