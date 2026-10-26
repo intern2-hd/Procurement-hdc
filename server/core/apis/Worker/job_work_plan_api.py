@@ -143,16 +143,19 @@ def _batch_serialize_plans(plans: list) -> list:
         except Exception:
             pass
 
-    # 4. Pre-fetch Gate Entries and Inward status for all plans in 1 fast query
+    # 4. Pre-fetch Gate Entries, Inward status, and OpenPurchaseOrder PO status in fast batch
     plan_to_ge_stats = {}
+    plan_to_po_status = {}
     if plans:
         try:
             from core.models.procurement.gate_entry_point import GateEntry
             from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
+            from core.models.procurement.open_purchase_order import OpenPurchaseOrder
             from sqlalchemy import or_, func
 
             plan_po_map = {}
             all_clean_identifiers = set()
+            all_po_numbers = set()
             for p in plans:
                 if not p.pr_id:
                     continue
@@ -161,9 +164,43 @@ def _batch_serialize_plans(plans: list) -> list:
                     ident_set.add(str(m_id).strip())
                     m = mr_map.get(m_id)
                     if m and m.po_number and m.po_number.strip():
-                        ident_set.add(m.po_number.strip())
+                        po_clean = m.po_number.strip()
+                        ident_set.add(po_clean)
+                        all_po_numbers.add(po_clean)
                 plan_po_map[p.id] = ident_set
                 all_clean_identifiers.update(ident_set)
+
+            # Query OpenPurchaseOrder to check if POs are closed (is_open == False)
+            po_to_oprs = {}
+            if all_po_numbers:
+                try:
+                    oprs = OpenPurchaseOrder.query.filter(
+                        OpenPurchaseOrder.order_number.in_(list(all_po_numbers))
+                    ).all()
+                    for o in oprs:
+                        if o.order_number:
+                            po_to_oprs.setdefault(o.order_number.strip(), []).append(o)
+                except Exception as opr_ex:
+                    print(f"Error pre-fetching OpenPurchaseOrder records: {opr_ex}")
+
+            for p in plans:
+                plan_po_list = [
+                    m.po_number.strip()
+                    for m_id in pr_to_mr_ids.get(p.pr_id, [])
+                    if (m := mr_map.get(m_id)) and m.po_number and m.po_number.strip()
+                ]
+                plan_oprs = []
+                for po_num in plan_po_list:
+                    plan_oprs.extend(po_to_oprs.get(po_num, []))
+
+                # A PO is closed in OpenPurchaseOrder if records exist and all lines have is_open == False
+                is_po_closed = bool(plan_oprs and all(o.is_open is False for o in plan_oprs))
+                has_open_po = bool(plan_oprs and any(o.is_open is True for o in plan_oprs))
+                plan_to_po_status[p.id] = {
+                    "is_po_closed": is_po_closed,
+                    "has_open_po": has_open_po,
+                    "has_opr_records": bool(plan_oprs),
+                }
 
             if all_clean_identifiers:
                 clean_list = [x for x in all_clean_identifiers if x]
@@ -184,94 +221,120 @@ def _batch_serialize_plans(plans: list) -> list:
                         rcpts_by_ge.setdefault(r.gate_entry_id, []).append(r)
 
                 for p in plans:
-                    idents = plan_po_map.get(p.id, set())
-                    idents_lower = [i.lower() for i in idents]
-                    matching_ges = [
-                        g
-                        for g in ges
-                        if (g.po_number and g.po_number.strip() in idents)
-                        or (g.po_number and g.po_number.strip().lower() in idents_lower)
-                    ]
+                    try:
+                        idents = plan_po_map.get(p.id, set())
+                        idents_lower = [i.lower() for i in idents]
+                        matching_ges = [
+                            g
+                            for g in ges
+                            if (g.po_number and g.po_number.strip() in idents)
+                            or (g.po_number and g.po_number.strip().lower() in idents_lower)
+                        ]
 
-                    ge_count = len(matching_ges)
-                    action_label = "No Gate Entry Yet"
-                    action_badge = "bg-slate-100 text-slate-600 border-slate-200"
+                        ge_count = len(matching_ges)
+                        action_label = "No Gate Entry Yet"
+                        action_badge = "bg-slate-100 text-slate-600 border-slate-200"
 
-                    if ge_count == 0:
-                        all_issued = (
-                            all(
-                                (
-                                    getattr(item, "material_issue_status", None).value
-                                    if hasattr(
-                                        getattr(item, "material_issue_status", None),
-                                        "value",
-                                    )
-                                    else str(
-                                        getattr(item, "material_issue_status", "Pending")
-                                    )
-                                )
-                                in ["Final Issued", "Final_Issued"]
-                                for item in p.items
-                            )
-                            if p.items
-                            else False
-                        )
-                        _loc_cfg = _get_location_config(getattr(p, 'location', None))
-                        if not all_issued:
-                            action_label = f"{_loc_cfg['materials_person']}: Issue Raw Materials"
-                            action_badge = "bg-blue-50 text-blue-700 border-blue-200"
-                        else:
-                            action_label = "Awaiting Gate Entry"
-                            action_badge = "bg-amber-50 text-amber-700 border-amber-200"
-                    else:
-                        invoice_pending = any(
-                            not (g.is_physical_invoice_checked or g.physical_invoice_checked_at)
-                            for g in matching_ges
-                        )
-                        routing_pending = False
-                        qc_pending = False
-                        prod_voucher_pending = False
+                        po_stat = plan_to_po_status.get(p.id, {})
+                        is_po_closed = po_stat.get("is_po_closed", False)
 
-                        for g in matching_ges:
-                            r_list = rcpts_by_ge.get(g.id, [])
-                            if not r_list:
-                                routing_pending = True
-                            for r in r_list:
-                                if not r.material_type or r.is_qc_required is None:
-                                    routing_pending = True
-                                elif r.is_qc_required and not r.qc_completed:
-                                    qc_pending = True
-                                elif not r.production_voucher_no:
-                                    prod_voucher_pending = True
+                        # Auto-completion rule:
+                        # If gate entries are done AND PO is closed in ERP (/procurement/add-new-purchse-order, is_open=False)
+                        if ge_count > 0 and is_po_closed and p.status != JobWorkPlanStatusEnum.Completed:
+                            try:
+                                p.status = JobWorkPlanStatusEnum.Completed
+                                if not p.closed_at:
+                                    p.closed_at = helpers.get_ist_now()
+                                if not p.closure_notes:
+                                    p.closure_notes = "Auto-completed: Gate entries received and PO closed in ERP (is_open=False)."
+                                db.session.add(p)
+                                db.session.commit()
+                            except Exception as auto_err:
+                                db.session.rollback()
+                                print(f"Error auto-completing plan #{p.id}: {auto_err}")
 
-                        _loc_cfg = _get_location_config(getattr(p, 'location', None))
-                        if invoice_pending:
-                            action_label = f"{_loc_cfg['invoice_person']}: Invoice Pending"
-                            action_badge = "bg-rose-50 text-rose-700 border-rose-200"
-                        elif routing_pending:
-                            action_label = f"{_loc_cfg['inward_person']}: Set FG/SFG & QC"
-                            action_badge = "bg-amber-50 text-amber-700 border-amber-200"
-                        elif qc_pending:
-                            action_label = "QC Team: Inspection Pending"
-                            action_badge = "bg-orange-50 text-orange-700 border-orange-200"
-                        elif not getattr(p, "is_returns_confirmed", False):
-                            action_label = f"{_loc_cfg['returns_person']}: Return Material"
-                            action_badge = "bg-purple-50 text-purple-700 border-purple-200"
-                        elif prod_voucher_pending:
-                            action_label = f"{_loc_cfg['production_person']}: Prod. Voucher"
-                            action_badge = "bg-indigo-50 text-indigo-700 border-indigo-200"
-                        elif p.status == JobWorkPlanStatusEnum.Completed:
+                        if p.status == JobWorkPlanStatusEnum.Completed or (ge_count > 0 and is_po_closed):
                             action_label = "Completed ✓"
                             action_badge = "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        elif ge_count == 0:
+                            all_issued = (
+                                all(
+                                    (
+                                        getattr(item, "material_issue_status", None).value
+                                        if hasattr(
+                                            getattr(item, "material_issue_status", None),
+                                            "value",
+                                        )
+                                        else str(
+                                            getattr(item, "material_issue_status", "Pending")
+                                        )
+                                    )
+                                    in ["Final Issued", "Final_Issued"]
+                                    for item in p.items
+                                )
+                                if p.items
+                                else False
+                            )
+                            _loc_cfg = _get_location_config(getattr(p, 'location', None))
+                            if not all_issued:
+                                action_label = f"{_loc_cfg['materials_person']}: Issue Raw Materials"
+                                action_badge = "bg-blue-50 text-blue-700 border-blue-200"
+                            else:
+                                action_label = "Awaiting Gate Entry"
+                                action_badge = "bg-amber-50 text-amber-700 border-amber-200"
                         else:
-                            action_label = "Inward in Progress"
-                            action_badge = "bg-cyan-50 text-cyan-700 border-cyan-200"
+                            invoice_pending = any(
+                                not (g.is_physical_invoice_checked or g.physical_invoice_checked_at)
+                                for g in matching_ges
+                            )
+                            routing_pending = False
+                            qc_pending = False
+                            prod_voucher_pending = False
 
-                    plan_to_ge_stats[p.id] = {
-                        "gate_entries_count": ge_count,
-                        "inward_action_label": action_label,
-                        "inward_action_badge": action_badge,
-                    }
+                            for g in matching_ges:
+                                r_list = rcpts_by_ge.get(g.id, [])
+                                if not r_list:
+                                    routing_pending = True
+                                if not g.material_type or g.is_qc_required is None:
+                                    routing_pending = True
+                                elif g.is_qc_required and not g.qc_completed:
+                                    qc_pending = True
+                                for r in r_list:
+                                    if not r.production_voucher_no:
+                                        prod_voucher_pending = True
+
+                            _loc_cfg = _get_location_config(getattr(p, 'location', None))
+                            if invoice_pending:
+                                action_label = f"{_loc_cfg['invoice_person']}: Invoice Pending"
+                                action_badge = "bg-rose-50 text-rose-700 border-rose-200"
+                            elif routing_pending:
+                                action_label = f"{_loc_cfg['inward_person']}: Set FG/SFG & QC"
+                                action_badge = "bg-amber-50 text-amber-700 border-amber-200"
+                            elif qc_pending:
+                                action_label = "QC Team: Inspection Pending"
+                                action_badge = "bg-orange-50 text-orange-700 border-orange-200"
+                            elif not getattr(p, "is_returns_confirmed", False):
+                                action_label = f"{_loc_cfg['returns_person']}: Return Material"
+                                action_badge = "bg-purple-50 text-purple-700 border-purple-200"
+                            elif prod_voucher_pending:
+                                action_label = f"{_loc_cfg['production_person']}: Prod. Voucher"
+                                action_badge = "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            else:
+                                action_label = "Inward in Progress"
+                                action_badge = "bg-cyan-50 text-cyan-700 border-cyan-200"
+
+                        plan_to_ge_stats[p.id] = {
+                            "gate_entries_count": ge_count,
+                            "inward_action_label": action_label,
+                            "inward_action_badge": action_badge,
+                        }
+                    except Exception as single_ge_ex:
+                        print(f"Error computing gate entry stats for plan #{p.id}: {single_ge_ex}")
+                        plan_to_ge_stats[p.id] = {
+                            "gate_entries_count": 0,
+                            "inward_action_label": "No Gate Entry Yet",
+                            "inward_action_badge": "bg-slate-100 text-slate-600 border-slate-200",
+                        }
         except Exception as ge_ex:
             print(f"Error computing gate entry stats: {ge_ex}")
 
@@ -339,6 +402,15 @@ def _batch_serialize_plans(plans: list) -> list:
             "inward_action_badge": "bg-slate-100 text-slate-600 border-slate-200",
         })
 
+        po_stat = plan_to_po_status.get(plan.id, {})
+        is_po_closed = po_stat.get("is_po_closed", False)
+        ge_count = ge_stats["gate_entries_count"]
+        is_completed = (
+            (plan.status == JobWorkPlanStatusEnum.Completed or str(getattr(plan.status, "value", plan.status)) == "Completed")
+            or (ge_count > 0 and is_po_closed)
+            or bool(getattr(plan, "closed_at", None))
+        )
+
         results.append({
             "id": plan.id,
             "plan_name": plan.plan_name,
@@ -356,9 +428,11 @@ def _batch_serialize_plans(plans: list) -> list:
             "mr_id": mr_id,
             "po_number": po_number,
             "released_pos": released_pos,
-            "gate_entries_count": ge_stats["gate_entries_count"],
+            "gate_entries_count": ge_count,
             "inward_action_label": ge_stats["inward_action_label"],
             "inward_action_badge": ge_stats["inward_action_badge"],
+            "is_po_closed": is_po_closed,
+            "is_completed": is_completed,
             "is_returns_confirmed": bool(getattr(plan, "is_returns_confirmed", False)),
             "returns_confirmed_at": plan.returns_confirmed_at.isoformat() if getattr(plan, "returns_confirmed_at", None) else None,
             "returns_confirmed_by": getattr(plan, "returns_confirmed_by", None),
@@ -1905,6 +1979,26 @@ def get_inward_flow(user_id, user_role, plan_id):
                 "skus": ge.skus,
             }
 
+        # Check if PO is closed in OpenPurchaseOrder (/procurement/add-new-purchse-order)
+        is_po_closed = False
+        all_chk_pos = [p["po_number"].strip() for p in released_pos if p.get("po_number") and p["po_number"].strip()]
+        if po_number and po_number.strip() and po_number.strip() not in all_chk_pos:
+            all_chk_pos.append(po_number.strip())
+        if all_chk_pos:
+            try:
+                from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+                oprs = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number.in_(all_chk_pos)).all()
+                if oprs:
+                    is_po_closed = all(o.is_open is False for o in oprs)
+            except Exception:
+                pass
+
+        is_completed = (
+            (plan.status == JobWorkPlanStatusEnum.Completed or str(getattr(plan.status, "value", plan.status)) == "Completed")
+            or (len(gate_entries) > 0 and is_po_closed)
+            or bool(getattr(plan, "closed_at", None))
+        )
+
         return APIResponse.respond(
             {
                 "data": [_ser_ge(ge) for ge in gate_entries],
@@ -1914,6 +2008,8 @@ def get_inward_flow(user_id, user_role, plan_id):
                 "is_po_released": is_po_released,
                 "po_download_link": po_download_link,
                 "released_pos": released_pos,
+                "is_po_closed": is_po_closed,
+                "is_completed": is_completed,
                 "message": "Inward flow fetched successfully",
             },
             200,
@@ -2597,11 +2693,16 @@ def close_job_work_plan(user_id, user_role, plan_id):
             from core.libs.helpers import send_email
             _close_cfg = _get_location_config(getattr(plan, 'location', None))
             email_body = (
-                f"Job Work Plan #{plan.id} ({plan.plan_name}) [{_close_cfg['location_label']}] has been formally CLOSED.\n"
+                f"Job Work Plan #{plan.id} ({plan.plan_name}) [{_close_cfg['location_label']}] has been formally COMPLETED & CLOSED.\n\n"
+                f"Plan ID: #{plan.id}\n"
+                f"Plan Name: {plan.plan_name}\n"
                 f"PR #{plan.pr_id or '—'}\n"
-                f"Closed By User ID: {user_id}\n"
-                f"Closure Note: {plan.closure_notes}\n\n"
+                f"Location: {_close_cfg['location_label']}\n"
+                f"Completed By User ID: {user_id}\n"
+                f"Completion Note: {plan.closure_notes}\n"
+                f"Total Line Items: {len(plan.items)}\n\n"
                 f"All inward gate entries, quality checks, raw material returns, and Tally vouchers have been verified and settled.\n\n"
+                f"Direct Link: http://internal.hairdramacompany.com/worker-task-master/job-work-plan/{plan.id}\n\n"
                 f"Hair Drama Company - Production System"
             )
             closure_recipients = [
@@ -2613,7 +2714,7 @@ def close_job_work_plan(user_id, user_role, plan_id):
                 closure_recipients.append("utsav@hairdramacompany.com")
             closure_recipients = list(dict.fromkeys(closure_recipients))  # deduplicate
             send_email(
-                subject=f"Job Work Plan #{plan.id} [{_close_cfg['location_label']}] Formally CLOSED ✓",
+                subject=f"[COMPLETED] Job Work Plan #{plan.id} ({plan.plan_name}) [{_close_cfg['location_label']}] Formally COMPLETED ✓",
                 recipients=closure_recipients,
                 body=email_body,
             )

@@ -326,6 +326,8 @@ export class MRService {
       sku: string;
       name: string;
       qty: number;
+      rate?: number;
+      tax?: number;
       process_type?: string | null;
       image_url?: string | null;
       source?: string;

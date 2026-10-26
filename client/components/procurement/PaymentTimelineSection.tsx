@@ -442,27 +442,55 @@ export function PaymentTimelineSection({
                       </TableCell>
                     )}
 
-                    {/* Credit Days (0, 7, 15, 30, 60, 90) */}
+                    {/* Credit Days (0, 7, 15, 30, 60, 90 or custom) */}
                     {showLinkedDelivery && (
                       <TableCell>
                         {isPostpaid ? (
                           isEditable ? (
-                            <Select
-                              value={String(currentSetting.creditDays ?? 30)}
-                              onValueChange={(val) => handleCreditDaysChange(idx, Number(val))}
-                            >
-                              <SelectTrigger className="h-8 text-xs bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700 font-medium">
-                                <SelectValue placeholder="Credit days" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="0">0 Days (Immediate)</SelectItem>
-                                <SelectItem value="7">7 Days</SelectItem>
-                                <SelectItem value="15">15 Days</SelectItem>
-                                <SelectItem value="30">30 Days</SelectItem>
-                                <SelectItem value="60">60 Days</SelectItem>
-                                <SelectItem value="90">90 Days</SelectItem>
-                              </SelectContent>
-                            </Select>
+                            <div className="flex items-center gap-1">
+                              <Select
+                                value={
+                                  [0, 7, 15, 30, 60, 90].includes(Number(currentSetting.creditDays))
+                                    ? String(currentSetting.creditDays)
+                                    : "custom"
+                                }
+                                onValueChange={(val) => {
+                                  if (val !== "custom") {
+                                    handleCreditDaysChange(idx, Number(val));
+                                  }
+                                }}
+                              >
+                                <SelectTrigger className="h-8 text-xs bg-white dark:bg-slate-900 border-gray-300 dark:border-slate-700 font-medium">
+                                  <SelectValue placeholder="Credit days" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="0">0 Days (Immediate)</SelectItem>
+                                  <SelectItem value="7">7 Days</SelectItem>
+                                  <SelectItem value="15">15 Days</SelectItem>
+                                  <SelectItem value="30">30 Days</SelectItem>
+                                  <SelectItem value="60">60 Days</SelectItem>
+                                  <SelectItem value="90">90 Days</SelectItem>
+                                  <SelectItem value="custom">Custom Days</SelectItem>
+                                </SelectContent>
+                              </Select>
+                              {(![0, 7, 15, 30, 60, 90].includes(Number(currentSetting.creditDays)) ||
+                                currentSetting.creditDays === undefined) && (
+                                <Input
+                                  type="number"
+                                  min="0"
+                                  max="365"
+                                  placeholder="Days"
+                                  value={currentSetting.creditDays ?? ""}
+                                  onChange={(e) => {
+                                    const val = e.target.value === "" ? 0 : parseInt(e.target.value, 10);
+                                    if (!isNaN(val) && val >= 0) {
+                                      handleCreditDaysChange(idx, val);
+                                    }
+                                  }}
+                                  className="h-8 w-16 text-xs px-1.5 font-semibold border-rose-300 bg-rose-50 dark:bg-rose-950/30"
+                                />
+                              )}
+                            </div>
                           ) : (
                             <Badge variant="outline" className="text-xs">
                               {currentSetting.creditDays ?? 30} Days

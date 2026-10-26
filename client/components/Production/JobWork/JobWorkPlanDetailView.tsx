@@ -3829,23 +3829,23 @@ export default function JobWorkPlanDetailView({
                 </Button>
               ))}
 
-            {/* Close Job Work Plan Action */}
-            {plan.status === "Completed" ? (
+            {/* Complete / Close Job Work Plan Action */}
+            {plan.status === "Completed" || plan.is_completed ? (
               <Button
                 variant="outline"
                 onClick={() => setIsClosureDialogOpen(true)}
                 className="bg-emerald-500/20 text-emerald-300 border-emerald-500/40 font-bold text-xs h-12 px-4 rounded-2xl transition-all flex items-center gap-2"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Closed Plan Details</span>
+                <span>Completed Plan Details</span>
               </Button>
             ) : (
               <Button
                 onClick={() => setIsClosureDialogOpen(true)}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase text-[11px] tracking-wider px-5 h-12 rounded-2xl shadow-lg transition-all active:scale-95 flex items-center gap-2"
               >
-                <PackageCheck className="w-4 h-4" />
-                <span>Close Plan</span>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Complete Plan</span>
               </Button>
             )}
 
@@ -4260,7 +4260,7 @@ export default function JobWorkPlanDetailView({
               {/* Closure Note input */}
               <div className="space-y-1.5">
                 <Label className="text-xs font-bold text-slate-700">
-                  Closure Remarks / Settlement Reason
+                  Completion Remarks / Settlement Reason
                 </Label>
                 <Input
                   value={closureNote}
@@ -4268,6 +4268,16 @@ export default function JobWorkPlanDetailView({
                   placeholder="e.g. Work completed by vendor. Physical goods verified & inwarded."
                   className="h-10 rounded-xl text-xs"
                 />
+              </div>
+
+              {/* Email notice */}
+              <div className="p-3 bg-indigo-50/80 border border-indigo-200 rounded-xl text-[11px] text-indigo-950">
+                <p className="font-bold flex items-center gap-1.5 text-indigo-700 mb-1">
+                  ✉ Automated Email Notification:
+                </p>
+                <p className="leading-relaxed">
+                  Upon completion, an email notification will be sent automatically to the production and oversight teams stating that this Job Work Plan is completed.
+                </p>
               </div>
             </div>
           )}
@@ -4278,9 +4288,9 @@ export default function JobWorkPlanDetailView({
               onClick={() => setIsClosureDialogOpen(false)}
               className="rounded-xl text-xs font-bold"
             >
-              Close
+              Cancel
             </Button>
-            {plan.status !== "Completed" && (
+            {plan.status !== "Completed" && !plan.is_completed && (
               <Button
                 disabled={isClosingPlan}
                 onClick={handleConfirmClosePlan}
@@ -4289,9 +4299,9 @@ export default function JobWorkPlanDetailView({
                 {isClosingPlan ? (
                   <RefreshCcw className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <PackageCheck className="w-3.5 h-3.5" />
+                  <CheckCircle2 className="w-3.5 h-3.5" />
                 )}
-                <span>Confirm &amp; Close Plan</span>
+                <span>Confirm &amp; Complete Plan (Sends Email)</span>
               </Button>
             )}
           </div>
