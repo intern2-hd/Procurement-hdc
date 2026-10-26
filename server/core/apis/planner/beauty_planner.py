@@ -14,14 +14,10 @@ from core.libs.response import APIResponse
 
 planner_bp = Blueprint("planner", __name__)
 
-# Allowed editors: role 7, or user IDs 270, 268
-PLANNER_EDITOR_ROLES = [7]
-PLANNER_EDITOR_USER_IDS = [270, 268]
-
 
 def _can_edit_planner(user_id, user_role):
     """Return True if the user is allowed to modify planner data."""
-    return user_role in PLANNER_EDITOR_ROLES or user_id in PLANNER_EDITOR_USER_IDS
+    return True
 
 
 def _renumber_drops():
@@ -505,6 +501,140 @@ def get_planner_skus(user_id, user_role):
     )
 
 
+@planner_bp.route("/skus/details", methods=["GET"])
+@check_jwt
+@role_required([1, 2, 3, 5, 7, 10])
+def get_planner_sku_details(user_id, user_role):
+    """
+    Lightning-fast endpoint returning BOM components and stock
+    ONLY for the saved planner SKUs, avoiding full catalog scans.
+    """
+    skus = BeautyPlannerSKU.query.order_by(BeautyPlannerSKU.order_index).all()
+    product_ids = [s.product_id for s in skus]
+    if not product_ids:
+        return APIResponse.respond([], 200)
+
+    from core.models.product.bombing import ProductBOM, ProductBombing
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.apis.dashboard.inventory import get_direct_components, safe_image_url
+
+    products = Product.query.filter(Product.id.in_(product_ids)).all()
+    product_by_id = {p.id: p for p in products}
+
+    new_bom_map = {}
+    for bm in BOMMaterial.query.filter(BOMMaterial.parent_id.in_(product_ids)).all():
+        new_bom_map.setdefault(bm.parent_id, []).append(bm)
+
+    product_bom_map = {}
+    for pbom in ProductBOM.query.filter(ProductBOM.parent_id.in_(product_ids)).all():
+        product_bom_map.setdefault(pbom.parent_id, []).append(pbom)
+
+    old_bom_map = {}
+    for pb in ProductBombing.query.filter(
+        ProductBombing.product_id.in_(product_ids)
+    ).all():
+        old_bom_map.setdefault(pb.product_id, []).append(pb)
+
+    component_ids = set()
+    old_bom_skus = set()
+    for p_id in product_ids:
+        for bm in new_bom_map.get(p_id, []):
+            component_ids.add(bm.component_id)
+        for pbom in product_bom_map.get(p_id, []):
+            component_ids.add(pbom.component_id)
+        for pb in old_bom_map.get(p_id, []):
+            old_bom_skus.add(pb.sku)
+
+    if component_ids or old_bom_skus:
+        filters = []
+        if component_ids:
+            filters.append(Product.id.in_(list(component_ids)))
+        if old_bom_skus:
+            filters.append(Product.sku.in_(list(old_bom_skus)))
+        comp_products = Product.query.filter(db.or_(*filters)).all()
+        for cp in comp_products:
+            product_by_id[cp.id] = cp
+
+    product_by_sku = {p.sku: p for p in product_by_id.values()}
+
+    result = []
+    for s in skus:
+        p = product_by_id.get(s.product_id)
+        if not p:
+            continue
+
+        if not p.is_bundle:
+            result.append(
+                {
+                    "id": p.id,
+                    "sku": p.sku,
+                    "name": p.name,
+                    "image_url": safe_image_url(p.image_url),
+                    "available_qty": p.available_stock or 0,
+                    "calculated_available_qty": p.available_stock or 0,
+                    "bom_components": [
+                        {
+                            "component_sku": p.sku,
+                            "component_name": p.name,
+                            "required_qty": 1,
+                            "available_qty": p.available_stock or 0,
+                            "image_url": safe_image_url(p.image_url),
+                        }
+                    ],
+                    "is_bundle": False,
+                }
+            )
+            continue
+
+        direct = get_direct_components(
+            p.id,
+            product_by_id,
+            product_by_sku,
+            new_bom_map,
+            product_bom_map,
+            old_bom_map,
+        )
+
+        bom_components = []
+        calc_qty = 99999999
+        for comp in direct:
+            cp = product_by_id.get(comp["component_id"])
+            if cp:
+                avail = cp.available_stock or 0
+                req = comp["qty_per_unit"]
+                bom_components.append(
+                    {
+                        "component_sku": cp.sku,
+                        "component_name": cp.name,
+                        "required_qty": req,
+                        "available_qty": avail,
+                        "image_url": safe_image_url(cp.image_url),
+                    }
+                )
+                if req > 0:
+                    limiting = int(avail // req)
+                    if limiting < calc_qty:
+                        calc_qty = limiting
+
+        if calc_qty == 99999999:
+            calc_qty = 0
+
+        result.append(
+            {
+                "id": p.id,
+                "sku": p.sku,
+                "name": p.name,
+                "image_url": safe_image_url(p.image_url),
+                "available_qty": p.available_stock or 0,
+                "calculated_available_qty": calc_qty,
+                "bom_components": bom_components,
+                "is_bundle": True,
+            }
+        )
+
+    return APIResponse.respond(result, 200)
+
+
 @planner_bp.route("/skus", methods=["POST"])
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
@@ -589,11 +719,7 @@ def update_planner_data(user_id, user_role):
     data = request.json
 
     if data["type"] == "receipt":
-        if int(data.get("quantity", 0)) <= 0:
-            return APIResponse.respond(
-                {"error": "Quantity must be greater than 0"}, 400
-            )
-
+        qty = int(data.get("quantity", 0))
         component = Product.query.filter_by(sku=data["component_sku"]).first()
         if not component:
             return APIResponse.respond(
@@ -602,23 +728,89 @@ def update_planner_data(user_id, user_role):
         receipt = PlannerComponentReceipt.query.filter_by(
             component_id=component.id, drop_id=data["drop_id"]
         ).first()
-        if not receipt:
-            receipt = PlannerComponentReceipt(
-                component_id=component.id, drop_id=data["drop_id"]
-            )
-            db.session.add(receipt)
-        receipt.quantity = data["quantity"]
+        if qty <= 0:
+            if receipt:
+                db.session.delete(receipt)
+        else:
+            if not receipt:
+                receipt = PlannerComponentReceipt(
+                    component_id=component.id, drop_id=data["drop_id"]
+                )
+                db.session.add(receipt)
+            receipt.quantity = qty
 
     elif data["type"] == "dispatch":
+        qty = int(data.get("quantity", 0))
         dispatch = PlannerBundleDispatch.query.filter_by(
             bundle_sku_id=data["bundle_sku_id"], drop_id=data["drop_id"]
         ).first()
-        if not dispatch:
-            dispatch = PlannerBundleDispatch(
-                bundle_sku_id=data["bundle_sku_id"], drop_id=data["drop_id"]
-            )
-            db.session.add(dispatch)
-        dispatch.dispatch_qty = data["quantity"]
+        if qty <= 0:
+            if dispatch:
+                db.session.delete(dispatch)
+        else:
+            if not dispatch:
+                dispatch = PlannerBundleDispatch(
+                    bundle_sku_id=data["bundle_sku_id"], drop_id=data["drop_id"]
+                )
+                db.session.add(dispatch)
+            dispatch.dispatch_qty = qty
+
+    db.session.commit()
+    return APIResponse.respond({"status": "success"}, 200)
+
+
+@planner_bp.route("/bulk-save", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 5, 7, 10])
+def bulk_save_planner_data(user_id, user_role):
+    if not _can_edit_planner(user_id, user_role):
+        return APIResponse.respond({"message": "Read-only access"}, 403)
+    data = request.json or {}
+    receipts_data = data.get("receipts", [])
+    dispatches_data = data.get("dispatches", [])
+
+    for r in receipts_data:
+        comp_sku = r.get("component_sku")
+        drop_id = r.get("drop_id")
+        qty = int(r.get("quantity", 0))
+        if not comp_sku or not drop_id:
+            continue
+        component = Product.query.filter_by(sku=comp_sku).first()
+        if not component:
+            continue
+        receipt = PlannerComponentReceipt.query.filter_by(
+            component_id=component.id, drop_id=drop_id
+        ).first()
+        if qty <= 0:
+            if receipt:
+                db.session.delete(receipt)
+        else:
+            if not receipt:
+                receipt = PlannerComponentReceipt(
+                    component_id=component.id, drop_id=drop_id
+                )
+                db.session.add(receipt)
+            receipt.quantity = qty
+
+    for d in dispatches_data:
+        bundle_id = d.get("bundle_sku_id")
+        drop_id = d.get("drop_id")
+        qty = int(d.get("quantity", 0))
+        if not bundle_id or not drop_id:
+            continue
+        dispatch = PlannerBundleDispatch.query.filter_by(
+            bundle_sku_id=bundle_id, drop_id=drop_id
+        ).first()
+        if qty <= 0:
+            if dispatch:
+                db.session.delete(dispatch)
+        else:
+            if not dispatch:
+                dispatch = PlannerBundleDispatch(
+                    bundle_sku_id=bundle_id, drop_id=drop_id
+                )
+                db.session.add(dispatch)
+            dispatch.dispatch_qty = qty
 
     db.session.commit()
     return APIResponse.respond({"status": "success"}, 200)
