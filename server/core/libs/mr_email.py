@@ -787,6 +787,7 @@ def send_vendor_coordinator_assignment_email(
     po_type,
     total_amount,
     creator_email=None,
+    portal_url=None,
 ):
     """
     Sends an email to the assigned Vendor Coordinator immediately upon MR creation,
@@ -799,8 +800,19 @@ def send_vendor_coordinator_assignment_email(
 
         subject = f"Action Required: Add Terms & Timelines for MR #{mrid} ({vendor_name})"
 
-        portal_url = os.getenv("PORTAL_URL", "http://localhost:3000")
-        mr_url = f"{portal_url}/procurement/mrs/{mrid}"
+        base_url = (
+            portal_url
+            or os.getenv("PORTAL_URL")
+            or os.getenv("FRONTEND_URL")
+            or os.getenv("APP_BASE_URL")
+            or "https://procure.hairdrama.in"
+        ).rstrip("/")
+
+        # Ensure emails never contain localhost or 127.0.0.1
+        if not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
+            base_url = "https://procure.hairdrama.in"
+
+        mr_url = f"{base_url}/procurement/mrs/{mrid}"
 
         amt = float(total_amount or 0)
         body = f"""

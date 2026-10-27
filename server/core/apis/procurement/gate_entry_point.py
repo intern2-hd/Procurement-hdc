@@ -141,6 +141,10 @@ def sync_gate_entry_status(entry, user_id):
         elif not entry.is_physical_invoice_checked:
             entry.status = "pending_verification"
 
+        # Preserve active QC review or rejection statuses
+        elif entry.status in ["qc_review_pending", "qc_rejected"]:
+            pass
+
         # Check for GRN (Middle step - only after physical invoice is checked)
         elif entry.grn_number and entry.grn_number.strip():
             is_grn_skipped = "grn-skipped" in (entry.grn_number or "").lower()
@@ -152,9 +156,26 @@ def sync_gate_entry_status(entry, user_id):
                 entry.status = "pending_receipt_approval"
             elif entry.is_qc_required is False:
                 entry.status = "pending_pb"
-            elif entry.is_qc_required is True and not entry.qc_completed:
-                if entry.status != "qc_receipient_pending":
-                    entry.status = "grn_done"
+            elif entry.is_qc_required is True:
+                if not entry.qc_completed:
+                    if entry.status != "qc_receipient_pending":
+                        entry.status = "grn_done"
+                else:
+                    # QC is completed!
+                    completed_batches = [
+                        b for b in (entry.qc_batches or []) if b.status == "completed"
+                    ]
+                    all_received = (
+                        all(b.is_received_by_owner for b in completed_batches)
+                        if completed_batches
+                        else bool(entry.is_received_by_owner)
+                    )
+                    if not all_received:
+                        entry.status = "qc_receipient_pending"
+                    elif is_challan:
+                        entry.status = "invoice_pending"
+                    else:
+                        entry.status = "pending_pb"
             elif is_challan:
                 entry.status = "invoice_pending"
             elif entry.grn_number == "Not Required" or is_grn_skipped:
@@ -1292,12 +1313,14 @@ def gate_entry_detail(user_id, user_role, id):
                 job_work_plan_id = receipt.plan_id
             elif gate_entry.po_number:
                 po_clean = str(gate_entry.po_number).strip()
-                p = JobWorkPlan.query.filter(
-                    or_(
-                        func.lower(func.trim(JobWorkPlan.po_number)) == po_clean.lower(),
-                        JobWorkPlan.id == int(po_clean) if po_clean.isdigit() else False,
-                    )
-                ).first()
+                p = None
+                if po_clean.isdigit():
+                    p = JobWorkPlan.query.filter(
+                        or_(
+                            JobWorkPlan.id == int(po_clean),
+                            JobWorkPlan.pr_id == int(po_clean),
+                        )
+                    ).first()
                 if p:
                     has_job_work_plan = True
                     job_work_plan_id = p.id
@@ -1306,7 +1329,7 @@ def gate_entry_detail(user_id, user_role, id):
                     from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
                     mr_matches = MR.query.filter(
                         or_(
-                            func.trim(MR.po_number) == po_clean,
+                            func.lower(func.trim(MR.po_number)) == po_clean.lower(),
                             MR.id == int(po_clean) if po_clean.isdigit() else False,
                         )
                     ).all()
@@ -2006,7 +2029,11 @@ def update_gate_entry_extra(user_id, user_role, id):
         if is_qc_required is not None:
             entry.is_qc_required = is_qc_required
             # If QC is NOT required, mark it as completed immediately
-            entry.qc_completed = not is_qc_required
+            if not is_qc_required:
+                entry.qc_completed = True
+            elif not entry.qc_completed:
+                # Only set to False if it wasn't already marked as completed
+                entry.qc_completed = False
 
         # 🆕 Save material type
         if material_type is not None:
@@ -4566,6 +4593,19 @@ def qc_worker_start_session(user_id, user_role):
         return {"message": "Missing gate_entry_id or sku_id"}, 400
 
     try:
+        # Guard: Check if Gate Entry has already finished QC or is in owner approval / PB
+        entry = GateEntry.query.get(gate_entry_id)
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+        if entry.qc_completed or entry.status in [
+            "qc_receipient_pending",
+            "pending_pb",
+            "closed",
+        ]:
+            return {
+                "message": "QC is already finalized/completed for this Gate Entry. New inspection sessions cannot be started."
+            }, 400
+
         # Check and pause any other in-progress session for this worker (auto-pausing)
         active_sessions = QCWorkerSession.query.filter_by(
             worker_id=user_id, status=QCWorkerStatus.in_progress
@@ -4620,6 +4660,39 @@ def qc_worker_start_session(user_id, user_role):
             db.session.add(batch_item)
             db.session.commit()
 
+        # Check if an existing unfinished session exists for this worker and item; if so, resume it
+        existing_session = QCWorkerSession.query.filter_by(
+            gate_entry_id=gate_entry_id,
+            batch_item_id=batch_item.id,
+            worker_id=user_id,
+        ).filter(
+            QCWorkerSession.status.in_([QCWorkerStatus.in_progress, QCWorkerStatus.paused])
+        ).first()
+
+        if existing_session:
+            existing_session.status = QCWorkerStatus.in_progress
+            now_dt = helpers.get_ist_now()
+            if isinstance(now_dt, str):
+                now_dt = datetime.strptime(now_dt.split(".")[0], "%Y-%m-%d %H:%M:%S")
+            existing_session.current_session_start = now_dt
+            db.session.commit()
+
+            return APIResponse.respond(
+                {
+                    "session_id": existing_session.id,
+                    "status": existing_session.status.value,
+                    "start_time": (
+                        existing_session.current_session_start.isoformat()
+                        if existing_session.current_session_start
+                        else None
+                    ),
+                    "passed_qty": existing_session.session_passed_qty or 0,
+                    "failed_qty": existing_session.session_failed_qty or 0,
+                    "duration_seconds": existing_session.duration_seconds or 0,
+                },
+                200,
+            )
+
         # Create Worker Session
         new_session = QCWorkerSession(
             gate_entry_id=gate_entry_id,
@@ -4640,6 +4713,9 @@ def qc_worker_start_session(user_id, user_role):
                     if new_session.current_session_start
                     else None
                 ),
+                "passed_qty": 0,
+                "failed_qty": 0,
+                "duration_seconds": 0,
             },
             200,
         )
@@ -4663,6 +4739,21 @@ def qc_worker_pause_session(user_id, user_role, session_id):
         ).first()
         if not session:
             return {"message": "Session not found or unauthorized"}, 404
+
+        # Auto-sync quantities if passed in the pause payload
+        data = request.get_json(silent=True) or {}
+        if "passed_qty" in data or "failed_qty" in data:
+            new_passed = int(data.get("passed_qty", session.session_passed_qty or 0))
+            new_failed = int(data.get("failed_qty", session.session_failed_qty or 0))
+            batch_item = QCBatchItem.query.get(session.batch_item_id)
+            if batch_item:
+                delta_passed = new_passed - (session.session_passed_qty or 0)
+                delta_failed = new_failed - (session.session_failed_qty or 0)
+                batch_item.passed_qty += delta_passed
+                batch_item.failed_qty += delta_failed
+                batch_item.received_qty = batch_item.passed_qty + batch_item.failed_qty
+                session.session_passed_qty = new_passed
+                session.session_failed_qty = new_failed
 
         if (
             session.status == QCWorkerStatus.in_progress

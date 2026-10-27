@@ -2765,7 +2765,13 @@ def request_return_material_email(user_id, user_role, plan_id, gate_entry_id):
         rcpts = JobWorkGateReceipt.query.filter_by(gate_entry_id=gate_entry_id).all()
         rcpt_lines = []
         for r in rcpts:
-            rcpt_lines.append(f"• {r.sku_code or 'SKU'}: {r.received_qty} Units inwarded ({r.material_type or 'FG'})")
+            item_sku = (
+                r.plan_item.product.sku
+                if r.plan_item and getattr(r.plan_item, "product", None) and r.plan_item.product.sku
+                else sku_code or "SKU"
+            )
+            mat_type = ge.material_type or "Job Work FG"
+            rcpt_lines.append(f"• {item_sku}: {r.received_qty} Units inwarded ({mat_type})")
         rcpts_str = "\n".join(rcpt_lines) if rcpt_lines else f"• SKU: {sku_code or 'All items'}"
 
         _req_cfg = _get_location_config(getattr(plan, 'location', None))

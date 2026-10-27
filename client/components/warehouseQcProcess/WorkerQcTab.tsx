@@ -23,9 +23,16 @@ export default function WorkerQcTab() {
     queryFn: () => QCWorkerService.getCurrentSession(),
   });
 
-  // Extract the actual array data from OpenAPI response
+  // Extract the actual array data from OpenAPI response and filter out already completed / owner-pending entries
   const rawData = allGateEntriesRes?.data || allGateEntriesRes || {};
-  const pendingQC = Array.isArray(rawData) ? rawData : (rawData.entries || []);
+  const rawList = Array.isArray(rawData) ? rawData : (rawData.entries || []);
+  const pendingQC = rawList.filter(
+    (entry: any) =>
+      !entry.qc_completed &&
+      entry.status !== "qc_receipient_pending" &&
+      entry.status !== "pending_pb" &&
+      entry.status !== "closed"
+  );
 
   const currentSessionData = currentSessionRes?.data || currentSessionRes || {};
   const currentSession = currentSessionData?.session || null;

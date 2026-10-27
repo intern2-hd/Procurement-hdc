@@ -6621,8 +6621,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
           <td class="policy-val"><span class="badge-pill pill-blue">{{ mode_of_transportation or "Road" }}</span></td>
           <td class="policy-lbl">Transport Cost Responsibility</td>
           <td class="policy-val">
-            <strong>{{ transport_cost_responsibility or "Standard" }}</strong>
-            {% if vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none %}
+            <strong>{{ transport_cost_responsibility or "Vendor" }}</strong>
+            {% if transport_cost_responsibility == "SPLIT" or (vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none) %}
             <span style="font-size:10px;color:#64748b;">(Vendor: {{ vendor_transport_percentage_formatted }} / Company: {{ company_transport_percentage_formatted }})</span>
             {% endif %}
           </td>
@@ -6644,6 +6644,28 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     {% endif %}
   </div>
   {% else %}
+  <!-- Section: Logistic Details (when standard annexure with logistics configured) -->
+  {% if has_logistic_details %}
+  <div class="card">
+    <div class="card-hdr">Logistic Details</div>
+    <div style="padding:0;">
+      <table class="policy-tbl">
+        <tr>
+          <td class="policy-lbl" style="width:25%;">Mode of Transport</td>
+          <td class="policy-val" style="width:25%;"><span class="badge-pill pill-blue">{{ mode_of_transportation or "Road" }}</span></td>
+          <td class="policy-lbl" style="width:25%;">Transport Cost Bearer</td>
+          <td class="policy-val" style="width:25%;">
+            <strong>{{ transport_cost_responsibility or "Vendor" }}</strong>
+            {% if transport_cost_responsibility == "SPLIT" or (vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none) %}
+            <span style="font-size:10px;color:#64748b;">(Vendor: {{ vendor_transport_percentage_formatted }} / Company: {{ company_transport_percentage_formatted }})</span>
+            {% endif %}
+          </td>
+        </tr>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Notice Box for Standard Schedule Annexure -->
   <div class="accept-box" style="background:#f8fafc;border:1.5px solid #cbd5e1;">
     <div class="accept-title" style="color:#0f172a;">Official Purchase Order Delivery &amp; Payment Schedule</div>
@@ -6710,6 +6732,40 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
     if q_terms and getattr(q_terms, "transport_cost_responsibility", None):
         raw = q_terms.transport_cost_responsibility
         transport_responsibility = raw.value if hasattr(raw, "value") else str(raw)
+    elif getattr(mr, "logistic_cost_bearer", None):
+        transport_responsibility = mr.logistic_cost_bearer
+    elif extra_context.get("logistic_cost_bearer"):
+        transport_responsibility = extra_context.get("logistic_cost_bearer")
+
+    mode_of_transport = (
+        (getattr(q_terms, "mode_of_transportation", None) if q_terms else None)
+        or getattr(mr, "logistic_mode_of_transport", None)
+        or extra_context.get("logistic_mode_of_transport")
+    )
+
+    v_pct = (
+        q_terms.vendor_transport_percentage
+        if q_terms and getattr(q_terms, "vendor_transport_percentage", None) is not None
+        else getattr(mr, "logistic_vendor_percentage", None)
+        if getattr(mr, "logistic_vendor_percentage", None) is not None
+        else extra_context.get("logistic_vendor_percentage")
+    )
+    c_pct = (
+        q_terms.company_transport_percentage
+        if q_terms and getattr(q_terms, "company_transport_percentage", None) is not None
+        else getattr(mr, "logistic_company_percentage", None)
+        if getattr(mr, "logistic_company_percentage", None) is not None
+        else extra_context.get("logistic_company_percentage")
+    )
+
+    if transport_responsibility == "VENDOR" and v_pct is None:
+        v_pct = 100
+        c_pct = 0
+    elif transport_responsibility == "COMPANY" and c_pct is None:
+        v_pct = 0
+        c_pct = 100
+
+    has_logistic_details = bool(mode_of_transport or transport_responsibility)
 
     # Process and format SKUs
     raw_skus = skus_data or []
@@ -6838,6 +6894,7 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
         "payment_terms": extra_context.get("payment_terms") or getattr(mr, "payment_terms", "Standard"),
         "advances": formatted_advances,
         "has_terms": q_terms is not None,
+        "has_logistic_details": has_logistic_details,
         "return_allowed": getattr(q_terms, "return_allowed", True) if q_terms else None,
         "replacement_allowed": getattr(q_terms, "replacement_allowed", True) if q_terms else None,
         "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None) if q_terms else None,
@@ -6847,14 +6904,12 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
         ),
         "transport_cost_responsibility": transport_responsibility,
         "vendor_transport_percentage_formatted": (
-            _fmt_pct(q_terms.vendor_transport_percentage)
-            if q_terms and getattr(q_terms, "vendor_transport_percentage", None) is not None else None
+            _fmt_pct(v_pct) if v_pct is not None else None
         ),
         "company_transport_percentage_formatted": (
-            _fmt_pct(q_terms.company_transport_percentage)
-            if q_terms and getattr(q_terms, "company_transport_percentage", None) is not None else None
+            _fmt_pct(c_pct) if c_pct is not None else None
         ),
-        "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None) if q_terms else None,
+        "mode_of_transportation": mode_of_transport,
         "vendor_remarks": getattr(q_terms, "vendor_remarks", None) if q_terms else None,
     }
     return Template(VENDOR_TERMS_HTML_TEMPLATE).render(**context)
@@ -8940,13 +8995,17 @@ def append_schedule_annexure_to_po_pdf(po_filepath: str, mr, vendor_name: str) -
         if q_terms:
             return po_filepath
 
-        # Safeguard 2: Fetch timelines; if both empty (legacy PO), do nothing
+        # Safeguard 2: Fetch timelines & logistics; if empty (legacy PO), do nothing
         timelines = MRDeliveryTimeline.get_by_mrid(mr.id) or []
         payment_timelines = MRPaymentTimeline.get_by_mrid(mr.id) or []
+        has_logistics = bool(
+            getattr(mr, "logistic_mode_of_transport", None)
+            or getattr(mr, "logistic_cost_bearer", None)
+        )
 
-        if not timelines and not payment_timelines:
+        if not timelines and not payment_timelines and not has_logistics:
             logging.info(
-                f"[POScheduleAnnex] MR #{mr.id} has no delivery/payment timelines (legacy PO) — skipping annexure."
+                f"[POScheduleAnnex] MR #{mr.id} has no delivery/payment timelines or logistic details — skipping annexure."
             )
             return po_filepath
 
@@ -9076,6 +9135,10 @@ def append_schedule_annexure_to_po_pdf(po_filepath: str, mr, vendor_name: str) -
             "advances": advances_data,
             "payment_terms": mr.payment_terms or "Standard",
             "total_amount": float(mr.total_amount) if mr.total_amount is not None else 0.0,
+            "logistic_mode_of_transport": getattr(mr, "logistic_mode_of_transport", None),
+            "logistic_cost_bearer": getattr(mr, "logistic_cost_bearer", None),
+            "logistic_vendor_percentage": getattr(mr, "logistic_vendor_percentage", None),
+            "logistic_company_percentage": getattr(mr, "logistic_company_percentage", None),
         }
 
         # Generate schedule images (PNGs)
