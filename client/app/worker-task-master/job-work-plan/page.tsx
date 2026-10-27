@@ -114,6 +114,14 @@ export default function JobWorkPlanPage() {
     setIsSubmitting(false);
   };
 
+  const isPlanCompleted = (p: JobWorkPlanResponse) =>
+    p.status === "Completed" ||
+    Boolean(p.is_completed) ||
+    Boolean(p.closed_at) ||
+    Boolean((p.gate_entries_count ?? 0) > 0 && p.is_po_closed);
+
+  const activePlansCount = plans.filter((p) => !isPlanCompleted(p)).length;
+  const completedPlansCount = plans.filter((p) => isPlanCompleted(p)).length;
   const totalSKUsCount = plans.reduce((acc, p) => acc + p.items.length, 0);
 
   return (
@@ -184,7 +192,7 @@ export default function JobWorkPlanPage() {
           <div className="flex items-center gap-3">
             <ClipboardList className="w-5 h-5 text-indigo-600" />
             <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
-              Active Job Work Plans ({plans.length})
+              Job Work Plans ({plans.length} Total • {activePlansCount} Active • {completedPlansCount} Completed)
             </h2>
           </div>
 

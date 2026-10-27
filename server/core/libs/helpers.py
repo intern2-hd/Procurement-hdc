@@ -2801,7 +2801,9 @@ def extract_hamleys_po_data(pdf_source):
             print("page1 extracted data", page1_text)
 
             # Extract PO, GST, and Net Amount
-            po_match = re.search(r"PO NO\.:\s*(\d+)", page1_text)
+            po_match = re.search(r"PO\s*NO\.?\s*[:.]?\s*(\d+)", page1_text, re.IGNORECASE)
+            if not po_match:
+                po_match = re.search(r"PO\s*(?:Number|No)?\s*[:.]?\s*(\d+)", page1_text, re.IGNORECASE)
             extracted_data["header"]["external_no"] = (
                 po_match.group(1) if po_match else None
             )
@@ -2815,9 +2817,18 @@ def extract_hamleys_po_data(pdf_source):
                 (g for g in all_gst_found if g != OUR_GST), None
             )
 
-            store_match = re.search(r"(RBL Hamleys [^\n]+)", page1_text)
+            store_match = re.search(
+                r"((?:RBL|RLHL|Reliance\s*Brands\s*Limited)[^\n]+)",
+                page1_text,
+                re.IGNORECASE,
+            )
             extracted_data["header"]["store_name"] = (
                 store_match.group(1).strip() if store_match else None
+            )
+
+            site_match = re.search(r"Site\s*:\s*([A-Za-z0-9]+)", page1_text, re.IGNORECASE)
+            extracted_data["header"]["site_code"] = (
+                site_match.group(1).strip() if site_match else None
             )
 
             val_match = re.search(
@@ -2870,23 +2881,32 @@ def extract_hamleys_po_data(pdf_source):
 
                 try:
                     lookahead_block = " ".join(lines[i : i + 4])
-
                     ean_match = re.search(r"\b(\d{13})\b", lookahead_block)
 
-                    tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
-
-                    # FIXED numeric regex (see issue 2)
-                    nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
-
                     if ean_match:
+                        # Pattern: <qty> <UOM> <mrp> <base_cost> <tax_rate> <tax_amt> <total_base>
+                        tm = re.search(r"([\d,.]+)\s+[A-Za-z]{2,4}\s+([\d,.]+)\s+([\d,.]+)\s+(\d{1,2}(?:\.\d{1,2})?)\s+([\d,.]+)\s+([\d,.]+)", lookahead_block)
+                        if tm:
+                            qty = to_float(tm.group(1))
+                            mrp = to_float(tm.group(2))
+                            base_cost = to_float(tm.group(3))
+                            tax_rate = to_float(tm.group(4))
+                        else:
+                            nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
+                            tax_match = re.search(r"(\d{1,2}(?:\.\d{1,2})?)\s*%", lookahead_block)
+                            tax_rate = to_float(tax_match.group(1)) if tax_match else 18.0
+                            qty = to_float(nums[0]) if len(nums) > 0 else 0.0
+                            mrp = to_float(nums[1]) if len(nums) > 1 else 0.0
+                            base_cost = to_float(nums[2]) if len(nums) > 2 else 0.0
 
                         item = {
                             "article_no": article_match.group(1),
                             "ean_code": ean_match.group(1),
-                            "igst_percent": tax_match.group(1) if tax_match else "0.00",
-                            "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
-                            "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
-                            "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
+                            "tax_rate": tax_rate,
+                            "igst_percent": f"{tax_rate:.2f}",
+                            "qty": qty,
+                            "mrp": mrp,
+                            "base_cost": base_cost,
                         }
                         extracted_data["items"].append(item)
 

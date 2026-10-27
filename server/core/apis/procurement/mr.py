@@ -1748,12 +1748,17 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                                 img_url = get_sas_url(prod.image_url, is_image=True)
                             except Exception:
                                 img_url = prod.image_url
+                        bif = SkuBifurcation.get_by_mrid_skuid(mrid, prod.id)
+                        rate = float(bif.rate if bif and bif.rate is not None else (jw.Vendor_rate or 0))
+                        tax = float(bif.tax if bif and bif.tax is not None else 0)
                         skus.append(
                             {
                                 "skuid": prod.id,
                                 "sku": prod.sku,
                                 "name": prod.name,
                                 "qty": float(jw.qty or 0),
+                                "rate": rate,
+                                "tax": tax,
                                 "process_type": jw.process_type,
                                 "image_url": img_url,
                                 "source": "job_work",
@@ -1774,12 +1779,17 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                                     img_url = get_sas_url(prod.image_url, is_image=True)
                                 except Exception:
                                     img_url = prod.image_url
+                            bif = SkuBifurcation.get_by_mrid_skuid(mrid, prod.id)
+                            rate = float(bif.rate if bif and bif.rate is not None else (item.vendor_rate or 0))
+                            tax = float(bif.tax if bif and bif.tax is not None else 0)
                             skus.append(
                                 {
                                     "skuid": prod.id,
                                     "sku": prod.sku,
                                     "name": prod.name,
                                     "qty": float(item.qty or 0),
+                                    "rate": rate,
+                                    "tax": tax,
                                     "process_type": item.process_type,
                                     "image_url": img_url,
                                     "source": "jobwork_plan_items",
@@ -1805,6 +1815,8 @@ def get_mr_timeline_skus(user_id, user_role, mrid):
                             "sku": prod.sku,
                             "name": prod.name,
                             "qty": float(bif.qty or 0),
+                            "rate": float(bif.rate or 0),
+                            "tax": float(bif.tax or 0),
                             "process_type": None,
                             "image_url": img_url,
                             "source": "sku_bifurcation",

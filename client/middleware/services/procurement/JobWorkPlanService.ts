@@ -85,6 +85,8 @@ export interface JobWorkPlanResponse {
   closed_at?: string | null;
   closed_by?: number | null;
   closure_notes?: string | null;
+  is_po_closed?: boolean;
+  is_completed?: boolean;
 }
 
 export interface MaterialAllocationItem {
