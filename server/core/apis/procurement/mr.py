@@ -1849,25 +1849,80 @@ def vendor_coordinator_review(user_id, user_role, mrid):
 
         data = request.get_json() or {}
 
-        # 1. Quality Terms
+        # 1. Logistic Details (stored on MR, optional)
+        logistic_data = data.get("logistic_details") or {}
+        has_log_key = "logistic_details" in data
+
+        mode_val = (
+            logistic_data.get("logistic_mode_of_transport")
+            if has_log_key and "logistic_mode_of_transport" in logistic_data
+            else data.get("logistic_mode_of_transport")
+        )
+        bearer_val = (
+            logistic_data.get("logistic_cost_bearer")
+            if has_log_key and "logistic_cost_bearer" in logistic_data
+            else data.get("logistic_cost_bearer")
+        )
+        vendor_pct_val = (
+            logistic_data.get("logistic_vendor_percentage")
+            if has_log_key and "logistic_vendor_percentage" in logistic_data
+            else data.get("logistic_vendor_percentage")
+        )
+        company_pct_val = (
+            logistic_data.get("logistic_company_percentage")
+            if has_log_key and "logistic_company_percentage" in logistic_data
+            else data.get("logistic_company_percentage")
+        )
+
+        if mode_val is not None:
+            mr.logistic_mode_of_transport = str(mode_val).strip() if mode_val else None
+        if bearer_val is not None:
+            raw_b = str(bearer_val).strip().upper() if bearer_val else None
+            mr.logistic_cost_bearer = raw_b if raw_b in ["VENDOR", "COMPANY", "SPLIT"] else None
+        if vendor_pct_val is not None:
+            mr.logistic_vendor_percentage = (
+                float(vendor_pct_val)
+                if vendor_pct_val != "" and vendor_pct_val is not None
+                else None
+            )
+        if company_pct_val is not None:
+            mr.logistic_company_percentage = (
+                float(company_pct_val)
+                if company_pct_val != "" and company_pct_val is not None
+                else None
+            )
+
+        # 2. Quality Terms
         apply_quality_terms = data.get("apply_quality_return_terms", False)
         mr.apply_quality_return_terms = bool(apply_quality_terms)
 
         if apply_quality_terms:
             terms_data = data.get("quality_return_terms") or {}
-            raw_resp = (terms_data.get("transport_cost_responsibility") or "").upper()
+            raw_resp = (
+                terms_data.get("transport_cost_responsibility")
+                or mr.logistic_cost_bearer
+                or ""
+            ).upper()
             resp_enum = None
             if raw_resp in ["VENDOR", "COMPANY", "SPLIT"]:
                 resp_enum = TransportCostResponsibilityEnum[raw_resp]
                 mr.logistic_cost_bearer = raw_resp
-                mr.logistic_vendor_percentage = terms_data.get(
-                    "vendor_transport_percentage"
+                mr.logistic_vendor_percentage = (
+                    terms_data.get("vendor_transport_percentage")
+                    if terms_data.get("vendor_transport_percentage") is not None
+                    else mr.logistic_vendor_percentage
                 )
-                mr.logistic_company_percentage = terms_data.get(
-                    "company_transport_percentage"
+                mr.logistic_company_percentage = (
+                    terms_data.get("company_transport_percentage")
+                    if terms_data.get("company_transport_percentage") is not None
+                    else mr.logistic_company_percentage
                 )
-            if terms_data.get("mode_of_transportation"):
-                mr.logistic_mode_of_transport = terms_data.get("mode_of_transportation")
+            mode_of_trans = (
+                terms_data.get("mode_of_transportation")
+                or mr.logistic_mode_of_transport
+            )
+            if mode_of_trans:
+                mr.logistic_mode_of_transport = mode_of_trans
 
             existing_terms = QualityReturnTerms.get_by_mrid(mrid)
             if existing_terms:
@@ -1882,15 +1937,13 @@ def vendor_coordinator_review(user_id, user_role, mrid):
                     "fault_tolerance_percentage"
                 )
                 existing_terms.transport_cost_responsibility = resp_enum
-                existing_terms.vendor_transport_percentage = terms_data.get(
-                    "vendor_transport_percentage"
+                existing_terms.vendor_transport_percentage = (
+                    mr.logistic_vendor_percentage
                 )
-                existing_terms.company_transport_percentage = terms_data.get(
-                    "company_transport_percentage"
+                existing_terms.company_transport_percentage = (
+                    mr.logistic_company_percentage
                 )
-                existing_terms.mode_of_transportation = terms_data.get(
-                    "mode_of_transportation"
-                )
+                existing_terms.mode_of_transportation = mr.logistic_mode_of_transport
             else:
                 token = secrets.token_urlsafe(32)
                 expires_at = get_ist_now_datetime() + timedelta(days=7)
@@ -4208,6 +4261,18 @@ def respond_vendor_terms_by_token(token):
                                 float(mr_bg.total_amount)
                                 if mr_bg.total_amount is not None
                                 else 0.0
+                            ),
+                            "logistic_mode_of_transport": getattr(
+                                mr_bg, "logistic_mode_of_transport", None
+                            ),
+                            "logistic_cost_bearer": getattr(
+                                mr_bg, "logistic_cost_bearer", None
+                            ),
+                            "logistic_vendor_percentage": getattr(
+                                mr_bg, "logistic_vendor_percentage", None
+                            ),
+                            "logistic_company_percentage": getattr(
+                                mr_bg, "logistic_company_percentage", None
                             ),
                         }
 

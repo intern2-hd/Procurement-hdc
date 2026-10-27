@@ -544,29 +544,32 @@ export default function CreateJobWorkForm({
     return map;
   }, [vendors]);
 
-  // Filter products to ONLY those with an approved BOM (is_bom_approved === true)
-  const bomProducts = useMemo(() => {
-    return products.filter((p) => Boolean(p.is_bom_approved));
+  // All available products for Job Work (BOM products, Raw Materials, SFG, etc.)
+  const availableProducts = useMemo(() => {
+    return products || [];
   }, [products]);
 
-  // Pre-index BOM products for O(1) lookup
+  // Pre-index all available products for O(1) lookup
   const productMap = useMemo(() => {
     const map = new Map<string, any>();
-    bomProducts.forEach((p) => {
+    availableProducts.forEach((p) => {
       map.set(String(p.id), p);
       if (p.sku) map.set(p.sku.toUpperCase(), p);
     });
     return map;
-  }, [bomProducts]);
+  }, [availableProducts]);
 
-  // Product select options for FastSearchableSelect (Only BOM SKUs)
+  // Product select options for FastSearchableSelect (Includes Raw Materials & BOM SKUs)
   const productOptions = useMemo<SelectOption[]>(() => {
-    return bomProducts.map((p) => ({
-      value: String(p.id),
-      label: p.sku || `Product #${p.id}`,
-      subLabel: p.name && p.name !== p.sku ? p.name : undefined,
-    }));
-  }, [bomProducts]);
+    return availableProducts.map((p) => {
+      const typeBadge = p.type ? ` [${p.type}]` : "";
+      return {
+        value: String(p.id),
+        label: p.sku || `Product #${p.id}`,
+        subLabel: (p.name && p.name !== p.sku ? `${p.name}${typeBadge}` : typeBadge) || undefined,
+      };
+    });
+  }, [availableProducts]);
 
   // Vendor select options for FastSearchableSelect
   const vendorOptions = useMemo<SelectOption[]>(() => {
@@ -822,14 +825,7 @@ export default function CreateJobWorkForm({
                   addedCount++;
                 }
               } else {
-                const rawProduct = products.find(
-                  (p) => p.sku?.toUpperCase() === skuCode
-                );
-                if (rawProduct && !rawProduct.is_bom_approved) {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have an approved BOM`);
-                } else {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" not found`);
-                }
+                errors.push(`Row ${index + 1}: SKU "${skuCode}" not found in products list`);
               }
             });
 

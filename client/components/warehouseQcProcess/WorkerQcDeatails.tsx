@@ -123,8 +123,52 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
+  // Auto-sync debounced quantities to backend so typed numbers are never lost
+  useEffect(() => {
+    if (!sessionId || view !== "ACTIVE_SESSION") return;
+    const timer = setTimeout(() => {
+      QCWorkerService.updateQty(sessionId, {
+        passed_qty: passedQty,
+        failed_qty: failedQty,
+      }).catch((err) => console.error("Debounced sync error:", err));
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [passedQty, failedQty, sessionId, view]);
+
+  const handleBackToSkuList = async () => {
+    if (sessionId) {
+      try {
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        await QCWorkerService.pauseSession(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        setIsPaused(true);
+        refetchCurrentSession();
+      } catch (e) {
+        console.error("Auto-sync error on back:", e);
+      }
+    }
+    setView("SKU_LIST");
+  };
+
   const handleSelectSku = async (skuItem: any) => {
     const skuId = skuItem.skuid || skuItem.id || skuItem.sku_id;
+
+    // If there is currently an active session, auto-sync its quantities before switching
+    if (sessionId) {
+      try {
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+      } catch (err) {
+        console.error("Auto-sync error before switching SKU:", err);
+      }
+    }
 
     // If this SKU is already the active/paused session for this gate entry, load it directly
     if (currentSession && currentSession.sku_id === skuId && currentSession.gate_entry_id === gateEntryId) {
@@ -132,9 +176,9 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
       setSelectedSku(skuItem);
       setView("ACTIVE_SESSION");
       setIsPaused(currentSession.status === "paused");
-      setPassedQty(currentSession.session_passed_qty);
-      setFailedQty(currentSession.session_failed_qty);
-      setTimerSeconds(currentSession.duration_seconds);
+      setPassedQty(currentSession.session_passed_qty || 0);
+      setFailedQty(currentSession.session_failed_qty || 0);
+      setTimerSeconds(currentSession.duration_seconds || 0);
       return;
     }
 
@@ -145,16 +189,17 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
         sku_id: skuId
       });
 
-      const sid = res.data?.session_id || res.session_id;
+      const resData = res.data || res;
+      const sid = resData?.session_id;
       if (!sid) throw new Error("Could not start session");
 
       setSessionId(sid);
       setSelectedSku(skuItem);
       setView("ACTIVE_SESSION");
-      setIsPaused(false);
-      setPassedQty(0);
-      setFailedQty(0);
-      setTimerSeconds(0);
+      setIsPaused(resData?.status === "paused");
+      setPassedQty(resData?.passed_qty ?? 0);
+      setFailedQty(resData?.failed_qty ?? 0);
+      setTimerSeconds(resData?.duration_seconds ?? 0);
       toast.success("QC Session Started");
       refetchCurrentSession();
     } catch (err) {
@@ -174,9 +219,17 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
         setIsPaused(false);
         toast.success("Resumed");
       } else {
-        await QCWorkerService.pauseSession(sessionId);
+        // Auto-save quantities before pausing so worker never loses entered numbers
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        await QCWorkerService.pauseSession(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
         setIsPaused(true);
-        toast.success("Paused");
+        toast.success("Paused & Progress Saved");
       }
       refetchCurrentSession();
     } catch (err) {
@@ -226,14 +279,59 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
   };
 
   const renderSkuList = () => {
+    const isQcCompleted =
+      Boolean(entryObject?.qc_completed) ||
+      ["qc_receipient_pending", "pending_pb", "closed"].includes(
+        entryObject?.status
+      );
+    const isWaitingOwner = entryObject?.status === "qc_receipient_pending";
+
     return (
       <div className="space-y-4 max-w-2xl mx-auto pb-24 px-2 sm:px-4">
         <div className="flex items-center gap-3 px-2 mb-6 pt-4">
           <Button variant="ghost" size="icon" className="w-10 h-10 rounded-full shrink-0" onClick={() => router.push("/WarehouseQcPart")}>
             <ArrowLeft className="w-5 h-5" />
           </Button>
-          <h2 className="text-xl font-black text-gray-800 dark:text-gray-100 uppercase tracking-tight">Select SKU to Inspect</h2>
+          <div className="min-w-0">
+            <h2 className="text-xl font-black text-gray-800 dark:text-gray-100 uppercase tracking-tight truncate">
+              {entryObject?.gate_entry_no || `Gate Entry #${gateEntryId}`}
+            </h2>
+            <p className="text-xs text-gray-500 font-medium">
+              {isQcCompleted ? "Inspection status and items overview" : "Select SKU to inspect"}
+            </p>
+          </div>
         </div>
+
+        {/* Completion / Waiting Owner Status Banner */}
+        {isQcCompleted && (
+          <div
+            className={`p-4 mx-2 rounded-2xl border flex items-start gap-3 shadow-sm ${
+              isWaitingOwner
+                ? "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200"
+                : "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
+            }`}
+          >
+            <CheckCircle2
+              className={`w-5 h-5 shrink-0 mt-0.5 ${
+                isWaitingOwner
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-emerald-600 dark:text-emerald-400"
+              }`}
+            />
+            <div>
+              <p className="font-black text-sm">
+                {isWaitingOwner
+                  ? "QC Finished — Awaiting Warehouse Owner Approval"
+                  : "QC Finalized & Completed"}
+              </p>
+              <p className="text-xs mt-1 leading-relaxed opacity-90">
+                {isWaitingOwner
+                  ? "All inspection batches are submitted. The gate entry is waiting for the owner to confirm receipt via email before moving forward."
+                  : `This gate entry is already finalized (status: ${entryObject?.status || "completed"}). No further inspection is required.`}
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Global/Local Active Task Banner */}
         {currentSession && (
@@ -321,14 +419,26 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
             return (
               <div 
                 key={idx}
-                onClick={() => !isLoading && handleSelectSku(item)}
-                className={`bg-white dark:bg-gray-800 p-4 mx-2 rounded-2xl shadow-sm border transition-all cursor-pointer flex gap-4 items-center ${
-                  isActive 
-                    ? isSessionPaused
-                      ? "border-amber-400 dark:border-amber-500 shadow-md ring-2 ring-amber-100 dark:ring-amber-950" 
-                      : "border-blue-500 dark:border-blue-400 shadow-md ring-2 ring-blue-100 dark:ring-blue-950"
-                    : "border-gray-100 dark:border-gray-700 hover:border-gray-200"
-                } active:scale-[0.98]`}
+                onClick={() => {
+                  if (isQcCompleted) {
+                    toast.info(
+                      isWaitingOwner
+                        ? "QC inspection is already completed; waiting for owner receipt approval."
+                        : "QC is already finalized for this Gate Entry."
+                    );
+                    return;
+                  }
+                  if (!isLoading) handleSelectSku(item);
+                }}
+                className={`bg-white dark:bg-gray-800 p-4 mx-2 rounded-2xl shadow-sm border transition-all flex gap-4 items-center ${
+                  isQcCompleted
+                    ? "border-gray-100 dark:border-gray-700 cursor-default opacity-85"
+                    : isActive 
+                      ? isSessionPaused
+                        ? "border-amber-400 dark:border-amber-500 shadow-md ring-2 ring-amber-100 dark:ring-amber-950 cursor-pointer active:scale-[0.98]" 
+                        : "border-blue-500 dark:border-blue-400 shadow-md ring-2 ring-blue-100 dark:ring-blue-950 cursor-pointer active:scale-[0.98]"
+                      : "border-gray-100 dark:border-gray-700 hover:border-gray-200 cursor-pointer active:scale-[0.98]"
+                }`}
               >
                 {item.image_url ? (
                   <img 
@@ -371,6 +481,8 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
                 <div className="shrink-0">
                   {isLoading ? (
                     <Loader2 className="w-5 h-5 text-indigo-600 animate-spin" />
+                  ) : isQcCompleted ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-500" />
                   ) : (
                     <ChevronRight className="text-gray-400" />
                   )}
@@ -388,7 +500,7 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
       <div className="max-w-md mx-auto flex flex-col min-h-screen bg-gray-50 dark:bg-gray-900">
         {/* Sticky Header with Back Option */}
         <div className="bg-white dark:bg-gray-800 p-4 shadow-sm flex items-center gap-4 sticky top-0 z-10 border-b">
-          <Button variant="ghost" size="icon" onClick={() => setView("SKU_LIST")} className="h-10 w-10 rounded-full shrink-0">
+          <Button variant="ghost" size="icon" onClick={handleBackToSkuList} className="h-10 w-10 rounded-full shrink-0">
             <ArrowLeft className="w-5 h-5" />
           </Button>
           {selectedSku?.image_url ? (

@@ -17,6 +17,8 @@ import {
   Split,
   Truck,
   UserCheck,
+  Edit3,
+  CheckCircle,
   Users,
   Eye,
   AlertTriangle,
@@ -90,6 +92,8 @@ interface ScheduleRow {
   delivery_group_key?: string;
   promised_qty: number;
   original_promised_dispatch_date: string;
+  revised_delivery_date?: string;
+  split_from_label?: string;
   planned_qty: number;
   dispatched_qty: number;
   received_qty: number;
@@ -99,6 +103,8 @@ interface ScheduleRow {
   delay_days: number;
   awb: string;
   status: string;
+  dispatched_by?: string;
+  dispatched_at?: string;
   delay_reason: string;
   confirmed_by_vendor: string;
   remarks: string;
@@ -115,8 +121,14 @@ export interface DeliveryMilestoneGroup {
   po_type: string;
   vendor: string;
   delivery_label: string;
+  original_promised_dispatch_date?: string;
   planned_dispatch_date: string;
+  revised_delivery_date?: string;
+  split_from_label?: string;
+  actual_dispatch_date?: string;
   awb: string;
+  dispatched_by?: string;
+  dispatched_at?: string;
   items: ScheduleRow[];
   total_planned_qty: number;
   total_dispatched_qty: number;
@@ -296,8 +308,16 @@ export default function POTimelineMonitoringDashboard() {
   const [deliveryDispatchTarget, setDeliveryDispatchTarget] = useState<DeliveryMilestoneGroup | null>(null);
   const [deliveryDispatchAwb, setDeliveryDispatchAwb] = useState("");
   const [deliveryDispatchDate, setDeliveryDispatchDate] = useState("");
+  const [deliveryDispatchRevisedDate, setDeliveryDispatchRevisedDate] = useState("");
   const [deliveryDispatchItems, setDeliveryDispatchItems] = useState<Record<number, number>>({});
   const [deliveryDispatchSaving, setDeliveryDispatchSaving] = useState(false);
+
+  // Delivery Milestone Reschedule Date Modal State
+  const [rescheduleModalOpen, setRescheduleModalOpen] = useState(false);
+  const [rescheduleTarget, setRescheduleTarget] = useState<DeliveryMilestoneGroup | null>(null);
+  const [rescheduleNewDate, setRescheduleNewDate] = useState("");
+  const [rescheduleReason, setRescheduleReason] = useState("Rescheduled with vendor");
+  const [rescheduleSaving, setRescheduleSaving] = useState(false);
 
   // Delivery Milestone Level Split Modal State
   const [deliverySplitModalOpen, setDeliverySplitModalOpen] = useState(false);
@@ -335,8 +355,14 @@ export default function POTimelineMonitoringDashboard() {
           po_type: row.po_type,
           vendor: row.vendor,
           delivery_label: label,
+          original_promised_dispatch_date: row.original_promised_dispatch_date || row.planned_dispatch_date,
           planned_dispatch_date: row.planned_dispatch_date,
+          revised_delivery_date: row.revised_delivery_date || "",
+          split_from_label: row.split_from_label || "",
+          actual_dispatch_date: row.actual_dispatch_date || "",
           awb: row.awb || "",
+          dispatched_by: row.dispatched_by || "",
+          dispatched_at: row.dispatched_at || "",
           items: [],
           total_planned_qty: 0,
           total_dispatched_qty: 0,
@@ -353,11 +379,29 @@ export default function POTimelineMonitoringDashboard() {
       g.total_dispatched_qty += Number(row.dispatched_qty) || 0;
       g.total_received_qty += Number(row.received_qty) || 0;
       g.total_pending_qty += Number(row.pending_qty) || 0;
+      if (row.revised_delivery_date && !g.revised_delivery_date) {
+        g.revised_delivery_date = row.revised_delivery_date;
+      }
+      if (row.split_from_label && !g.split_from_label) {
+        g.split_from_label = row.split_from_label;
+      }
+      if (row.original_promised_dispatch_date && !g.original_promised_dispatch_date) {
+        g.original_promised_dispatch_date = row.original_promised_dispatch_date;
+      }
       if (row.delay_days > g.delay_days) {
         g.delay_days = row.delay_days;
       }
       if (row.awb && !g.awb) {
         g.awb = row.awb;
+      }
+      if (row.actual_dispatch_date && !g.actual_dispatch_date) {
+        g.actual_dispatch_date = row.actual_dispatch_date;
+      }
+      if (row.dispatched_by && !g.dispatched_by) {
+        g.dispatched_by = row.dispatched_by;
+      }
+      if (row.dispatched_at && !g.dispatched_at) {
+        g.dispatched_at = row.dispatched_at;
       }
     });
 
@@ -623,6 +667,7 @@ export default function POTimelineMonitoringDashboard() {
     setDeliveryDispatchAwb(group.awb || "");
     const todayStr = fromInputDate(new Date().toISOString().split("T")[0]);
     setDeliveryDispatchDate(todayStr);
+    setDeliveryDispatchRevisedDate(group.revised_delivery_date || group.planned_dispatch_date || "");
 
     const initialQuantities: Record<number, number> = {};
     group.items.forEach((it) => {
@@ -658,6 +703,7 @@ export default function POTimelineMonitoringDashboard() {
           delivery_label: deliveryDispatchTarget.delivery_label,
           awb: deliveryDispatchAwb,
           actual_dispatch_date: deliveryDispatchDate,
+          revised_delivery_date: deliveryDispatchRevisedDate,
           items: itemsToDispatch,
         }),
       });
@@ -675,6 +721,50 @@ export default function POTimelineMonitoringDashboard() {
       toast.error("Network error while recording dispatch");
     } finally {
       setDeliveryDispatchSaving(false);
+    }
+  };
+
+  // Open Reschedule Modal (Change Delivery Date)
+  const handleOpenReschedule = (group: DeliveryMilestoneGroup) => {
+    setRescheduleTarget(group);
+    setRescheduleNewDate(group.revised_delivery_date || group.planned_dispatch_date || "");
+    setRescheduleReason("Rescheduled with vendor");
+    setRescheduleModalOpen(true);
+  };
+
+  // Save Rescheduled Date
+  const handleSaveReschedule = async () => {
+    if (!rescheduleTarget) return;
+    if (!rescheduleNewDate.trim()) {
+      toast.error("Please pick a new delivery date");
+      return;
+    }
+    setRescheduleSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/procurement/monitoring/update-delivery-date`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mrid: rescheduleTarget.mrid_raw,
+          delivery_label: rescheduleTarget.delivery_label,
+          new_delivery_date: rescheduleNewDate,
+          reason: rescheduleReason,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        toast.success(json.data?.message || "Delivery date updated successfully!");
+        setRescheduleModalOpen(false);
+        setRefreshKey((k) => k + 1);
+        fetchSchedules();
+        fetchDashboardData();
+      } else {
+        toast.error(json.data?.message || json.message || "Failed to update delivery date");
+      }
+    } catch (err) {
+      toast.error("Network error while updating delivery date");
+    } finally {
+      setRescheduleSaving(false);
     }
   };
 
@@ -1568,6 +1658,18 @@ export default function POTimelineMonitoringDashboard() {
                             {group.delivery_label}
                           </Badge>
 
+                          {/* Split From Badge if split from another milestone */}
+                          {group.split_from_label && (
+                            <Badge
+                              variant="outline"
+                              className="text-[10px] font-semibold border-amber-300 text-amber-800 bg-amber-50 dark:bg-amber-950/40 dark:text-amber-300 gap-1 shadow-xs"
+                              title={`Split from ${group.split_from_label}`}
+                            >
+                              <Split className="w-3 h-3 text-amber-600" />
+                              Split from: {group.split_from_label}
+                            </Badge>
+                          )}
+
                           {/* PO Number & MR */}
                           <div className="flex items-center gap-1.5">
                             <button
@@ -1591,18 +1693,80 @@ export default function POTimelineMonitoringDashboard() {
                         </div>
 
                         {/* Right Side: Status, Date, Total Quantities & Primary Actions */}
-                        <div className="flex flex-wrap items-center gap-3">
-                          {/* Delivery Planned Date */}
-                          <div className="flex items-center gap-1 text-xs text-zinc-600 dark:text-zinc-300">
-                            <Calendar className="w-3.5 h-3.5 text-zinc-400" />
-                            <span className="font-medium">{group.planned_dispatch_date || "No date"}</span>
-                          </div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {/* Delivery Planned Date with Change Option (Original vs Revised) */}
+                          {group.revised_delivery_date ? (
+                            <div
+                              className="flex items-center gap-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800/60 px-2.5 py-1 rounded-md font-medium text-amber-900 dark:text-amber-200"
+                              title="Delivery date was revised / rescheduled"
+                            >
+                              <Calendar className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                              <span className="line-through text-zinc-400 dark:text-zinc-500 font-normal text-[11px] mr-0.5" title="Original delivery date">
+                                Orig: {group.original_promised_dispatch_date || group.planned_dispatch_date}
+                              </span>
+                              <span className="font-bold text-amber-800 dark:text-amber-300">
+                                Rev: {group.revised_delivery_date}
+                              </span>
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-400 text-amber-700 dark:text-amber-300 bg-amber-100/60 dark:bg-amber-900/40">
+                                Revised
+                              </Badge>
+                              {userRole === "executive" && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenReschedule(group);
+                                  }}
+                                  className="ml-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-pink-700 hover:text-pink-900 bg-pink-100/70 hover:bg-pink-100 px-1.5 py-0.5 rounded transition-colors"
+                                  title="Change / Reschedule Delivery Date"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>Edit</span>
+                                </button>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-xs text-zinc-700 dark:text-zinc-200 bg-zinc-100 dark:bg-zinc-800/80 px-2.5 py-1 rounded-md border border-zinc-200 dark:border-zinc-700 font-medium">
+                              <Calendar className="w-3.5 h-3.5 text-pink-600" />
+                              <span>{group.planned_dispatch_date || "No date"}</span>
+                              {userRole === "executive" && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenReschedule(group);
+                                  }}
+                                  className="ml-1 inline-flex items-center gap-0.5 text-[11px] font-semibold text-pink-700 hover:text-pink-900 bg-pink-100/70 hover:bg-pink-100 px-1.5 py-0.5 rounded transition-colors"
+                                  title="Change / Reschedule Delivery Date"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>Edit Date</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
 
                           {/* AWB info */}
                           {group.awb && (
-                            <Badge variant="outline" className="font-mono text-[10px] text-blue-700 border-blue-300 bg-blue-50/50 gap-1">
+                            <Badge variant="outline" className="font-mono text-[10px] text-blue-700 border-blue-300 bg-blue-50/70 dark:bg-blue-950/30 dark:text-blue-300 gap-1 font-semibold">
                               <Truck className="w-3 h-3" />
                               AWB: {group.awb}
+                            </Badge>
+                          )}
+
+                          {/* Actual Dispatch Date if dispatched */}
+                          {group.actual_dispatch_date && (
+                            <Badge variant="outline" className="text-[10px] text-emerald-700 border-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/30 dark:text-emerald-300 gap-1 font-semibold">
+                              <CheckCircle className="w-3 h-3" />
+                              Dispatched: {group.actual_dispatch_date}
+                            </Badge>
+                          )}
+
+                          {/* Who's done & when */}
+                          {group.dispatched_by && (
+                            <Badge variant="outline" className="text-[10px] text-violet-700 border-violet-300 bg-violet-50/70 dark:bg-violet-950/30 dark:text-violet-300 gap-1 font-semibold">
+                              <UserCheck className="w-3 h-3" />
+                              By: {group.dispatched_by} {group.dispatched_at ? `(${group.dispatched_at.slice(0, 16).replace("T", " ")})` : ""}
                             </Badge>
                           )}
 
@@ -1670,7 +1834,9 @@ export default function POTimelineMonitoringDashboard() {
                                 <th className="py-2.5 px-3 text-right">Received</th>
                                 <th className="py-2.5 px-3 text-right">Pending</th>
                                 <th className="py-2.5 px-3">Status</th>
+                                <th className="py-2.5 px-3">Dispatch Date</th>
                                 <th className="py-2.5 px-3">AWB</th>
+                                <th className="py-2.5 px-3">Done By & When</th>
                                 <th className="py-2.5 px-3 text-right pr-6">Actions</th>
                               </tr>
                             </thead>
@@ -1678,7 +1844,12 @@ export default function POTimelineMonitoringDashboard() {
                               {group.items.map((skuRow) => (
                                 <tr key={skuRow.id} className="hover:bg-rose-50/20 dark:hover:bg-zinc-800/30">
                                   <td className="py-2 px-3 pl-6 font-mono font-bold text-zinc-900 dark:text-zinc-100">
-                                    {skuRow.sku}
+                                    <div>{skuRow.sku}</div>
+                                    {skuRow.split_from_label && (
+                                      <span className="block text-[10px] font-normal text-amber-600 dark:text-amber-400">
+                                        ↳ split from {skuRow.split_from_label}
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400 max-w-[200px] truncate">
                                     {skuRow.product_name || "—"}
@@ -1694,7 +1865,24 @@ export default function POTimelineMonitoringDashboard() {
                                     {skuRow.pending_qty}
                                   </td>
                                   <td className="py-2 px-3">{renderStatusBadge(skuRow.status, skuRow.delay_days)}</td>
-                                  <td className="py-2 px-3 font-mono text-[11px] text-zinc-500">{skuRow.awb || "—"}</td>
+                                  <td className="py-2 px-3 text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                                    {skuRow.actual_dispatch_date || "—"}
+                                  </td>
+                                  <td className="py-2 px-3 font-mono text-[11px] text-zinc-500 whitespace-nowrap">
+                                    {skuRow.awb || "—"}
+                                  </td>
+                                  <td className="py-2 px-3 text-[11px] text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
+                                    {skuRow.dispatched_by ? (
+                                      <div className="flex flex-col">
+                                        <span className="font-medium text-zinc-800 dark:text-zinc-200">{skuRow.dispatched_by}</span>
+                                        <span className="text-[10px] text-zinc-400">
+                                          {skuRow.dispatched_at ? skuRow.dispatched_at.slice(0, 16).replace("T", " ") : ""}
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      "—"
+                                    )}
+                                  </td>
                                   <td className="py-2 px-3 text-right pr-6 whitespace-nowrap">
                                     {userRole === "executive" && (
                                       <div className="flex items-center justify-end gap-1">
@@ -1825,7 +2013,12 @@ export default function POTimelineMonitoringDashboard() {
 
                               {/* Delivery Label / Part No */}
                               <td className="py-2.5 px-3 font-semibold text-zinc-700 dark:text-zinc-300">
-                                {row.delivery_label || row.part_no}
+                                <div>{row.delivery_label || row.part_no}</div>
+                                {row.split_from_label && (
+                                  <Badge variant="outline" className="text-[9px] px-1 py-0 font-medium border-amber-300 text-amber-700 bg-amber-50">
+                                    Split from: {row.split_from_label}
+                                  </Badge>
+                                )}
                               </td>
 
                               {/* Quantities */}
@@ -1842,13 +2035,27 @@ export default function POTimelineMonitoringDashboard() {
 
                               {/* Planned Date */}
                               <td className="py-2.5 px-3 whitespace-nowrap">
-                                <span className="font-medium">{row.planned_dispatch_date}</span>
-                                {row.original_promised_dispatch_date &&
-                                  row.original_promised_dispatch_date !== row.planned_dispatch_date && (
+                                {row.revised_delivery_date ? (
+                                  <div>
+                                    <span className="font-bold text-amber-700 dark:text-amber-400">{row.revised_delivery_date}</span>
+                                    <Badge variant="outline" className="ml-1 text-[9px] px-1 py-0 border-amber-300 text-amber-600 bg-amber-50">
+                                      Revised
+                                    </Badge>
                                     <span className="block text-[10px] text-zinc-400 line-through">
                                       Orig: {row.original_promised_dispatch_date}
                                     </span>
-                                  )}
+                                  </div>
+                                ) : (
+                                  <div>
+                                    <span className="font-medium">{row.planned_dispatch_date}</span>
+                                    {row.original_promised_dispatch_date &&
+                                      row.original_promised_dispatch_date !== row.planned_dispatch_date && (
+                                        <span className="block text-[10px] text-zinc-400 line-through">
+                                          Orig: {row.original_promised_dispatch_date}
+                                        </span>
+                                      )}
+                                  </div>
+                                )}
                               </td>
 
                               {/* AWB */}
@@ -2686,7 +2893,19 @@ export default function POTimelineMonitoringDashboard() {
                             <Badge variant={s.revised ? "outline" : "secondary"} className="text-[10px]">
                               {s.part_no}
                             </Badge>
-                            <span>Planned: <strong>{s.planned_qty} pcs</strong> on <strong>{s.planned_dispatch_date}</strong></span>
+                            {s.split_from_label && (
+                              <Badge variant="outline" className="text-[9px] px-1 py-0 border-amber-300 text-amber-700 bg-amber-50">
+                                Split from: {s.split_from_label}
+                              </Badge>
+                            )}
+                            <span>
+                              Planned: <strong>{s.planned_qty} pcs</strong> on <strong>{s.planned_dispatch_date}</strong>
+                              {s.revised_delivery_date && (
+                                <span className="text-amber-700 dark:text-amber-400 font-semibold ml-1">
+                                  (Revised: {s.revised_delivery_date}, Orig: {s.original_delivery_date || s.original_promised_dispatch_date})
+                                </span>
+                              )}
+                            </span>
                             {s.revised && <Badge variant="outline" className="text-zinc-400 text-[10px]">Superseded by Split</Badge>}
                           </div>
                           <div className="flex items-center gap-3">
@@ -2932,6 +3151,36 @@ export default function POTimelineMonitoringDashboard() {
               </div>
             </div>
 
+            {/* Change / Update Delivery Date (Optional) */}
+            <div className="bg-pink-50/50 dark:bg-pink-950/20 p-3 rounded-lg border border-pink-200 dark:border-pink-900/40">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-semibold text-zinc-800 dark:text-zinc-200 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-pink-600" />
+                    Delivery / Expected Arrival Date
+                  </label>
+                  <span className="text-[10px] text-zinc-400">Update if vendor rescheduled or delayed</span>
+                </div>
+                {deliveryDispatchTarget && (
+                  <div className="text-[11px] text-zinc-500 flex flex-wrap items-center gap-1.5 bg-white/70 dark:bg-zinc-900/70 p-1.5 rounded border border-pink-100 dark:border-pink-900/30">
+                    <span>Original Delivery Date:</span>
+                    <strong className="text-zinc-800 dark:text-zinc-200">
+                      {deliveryDispatchTarget.original_promised_dispatch_date || deliveryDispatchTarget.planned_dispatch_date}
+                    </strong>
+                    <span className="text-[10px] text-zinc-400">
+                      (preserved permanently; edits here update the <strong>Revised Date</strong>)
+                    </span>
+                  </div>
+                )}
+                <Input
+                  type="date"
+                  value={toInputDate(deliveryDispatchRevisedDate)}
+                  onChange={(e) => setDeliveryDispatchRevisedDate(fromInputDate(e.target.value))}
+                  className="h-9 text-xs cursor-pointer font-medium bg-white dark:bg-zinc-900"
+                />
+              </div>
+            </div>
+
             {/* SKUs in this delivery */}
             <div className="space-y-2">
               <div className="flex items-center justify-between">
@@ -3029,6 +3278,14 @@ export default function POTimelineMonitoringDashboard() {
           </DialogHeader>
 
           <div className="space-y-4 py-2 text-xs">
+            {/* Split Lineage Notice */}
+            <div className="flex items-center gap-2 p-2.5 rounded-lg bg-pink-50/70 dark:bg-pink-950/30 border border-pink-200 text-pink-900 dark:text-pink-200 text-xs">
+              <Split className="w-4 h-4 text-pink-600 flex-shrink-0" />
+              <span>
+                The new milestone will inherit <strong>{deliverySplitTarget?.delivery_label}</strong>&apos;s original promised date (<strong>{deliverySplitTarget?.original_promised_dispatch_date || deliverySplitTarget?.planned_dispatch_date}</strong>) as its baseline, and track the new date as its <strong>revised delivery date</strong>.
+              </span>
+            </div>
+
             {/* Header info */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-zinc-50 dark:bg-zinc-800/50 p-3 rounded-lg border border-zinc-200 dark:border-zinc-800">
               <div className="space-y-1">
@@ -3363,6 +3620,94 @@ export default function POTimelineMonitoringDashboard() {
               className="bg-pink-600 hover:bg-pink-700 text-white font-medium"
             >
               {setupSaving ? "Saving..." : "Save Delivery Timeline to MR"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* =========================================================================
+          MODAL 11: RESCHEDULE / CHANGE DELIVERY DATE
+      ========================================================================= */}
+      <Dialog open={rescheduleModalOpen} onOpenChange={setRescheduleModalOpen}>
+        <DialogContent className="max-w-md bg-white dark:bg-zinc-900 border-rose-200">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-zinc-900 dark:text-zinc-100">
+              <Calendar className="w-4 h-4 text-pink-600" />
+              Change Delivery Date: {rescheduleTarget?.delivery_label}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Reschedule delivery date for PO {rescheduleTarget?.po_number} ({rescheduleTarget?.vendor}). All {rescheduleTarget?.items.length || 0} SKUs in this milestone will be updated.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2 text-xs">
+            <div className="p-3 bg-zinc-50 dark:bg-zinc-800/50 rounded-lg border border-zinc-200 dark:border-zinc-800 space-y-1.5">
+              <div className="flex justify-between items-center text-zinc-600 dark:text-zinc-400">
+                <span>Original Delivery Date:</span>
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {rescheduleTarget?.original_promised_dispatch_date || rescheduleTarget?.planned_dispatch_date || "Not set"}
+                </span>
+              </div>
+              {rescheduleTarget?.revised_delivery_date && (
+                <div className="flex justify-between items-center text-zinc-600 dark:text-zinc-400">
+                  <span>Current Revised Date:</span>
+                  <span className="font-bold text-amber-600 dark:text-amber-400">
+                    {rescheduleTarget.revised_delivery_date}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between items-center text-zinc-600 dark:text-zinc-400">
+                <span>Total Items / Quantity:</span>
+                <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {rescheduleTarget?.total_planned_qty} pcs ({rescheduleTarget?.total_pending_qty} pending)
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-zinc-700 dark:text-zinc-300">
+                New Revised Delivery Date <span className="text-red-500">*</span>
+              </label>
+              <Input
+                type="date"
+                value={toInputDate(rescheduleNewDate)}
+                onChange={(e) => setRescheduleNewDate(fromInputDate(e.target.value))}
+                className="h-9 text-xs cursor-pointer font-medium"
+              />
+              <span className="text-[10px] text-zinc-400 block">
+                The original delivery date will remain preserved permanently.
+              </span>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-semibold text-zinc-700 dark:text-zinc-300">Reason for Rescheduling</label>
+              <Select value={rescheduleReason} onValueChange={setRescheduleReason}>
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select reason" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="Vendor rescheduled / promised new date">Vendor rescheduled / promised new date</SelectItem>
+                  <SelectItem value="Production delay at vendor factory">Production delay at vendor factory</SelectItem>
+                  <SelectItem value="Raw material delay">Raw material delay</SelectItem>
+                  <SelectItem value="Transportation / Courier delay">Transportation / Courier delay</SelectItem>
+                  <SelectItem value="Internal warehouse request">Internal warehouse request</SelectItem>
+                  <SelectItem value="Other follow-up update">Other follow-up update</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setRescheduleModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleSaveReschedule}
+              disabled={rescheduleSaving}
+              className="bg-pink-600 hover:bg-pink-700 text-white font-medium"
+            >
+              {rescheduleSaving ? "Updating..." : "Update Delivery Date"}
             </Button>
           </DialogFooter>
         </DialogContent>
