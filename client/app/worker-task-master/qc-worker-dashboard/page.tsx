@@ -70,24 +70,68 @@ export default function QcWorkerDashboard() {
     setView("SKU_LIST");
   };
 
+  // Auto-sync debounced quantities to backend so typed numbers are never lost
+  useEffect(() => {
+    if (!sessionId || view !== "ACTIVE_SESSION") return;
+    const timer = setTimeout(() => {
+      QCWorkerService.updateQty(sessionId, {
+        passed_qty: passedQty,
+        failed_qty: failedQty,
+      }).catch((err) => console.error("Debounced sync error:", err));
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [passedQty, failedQty, sessionId, view]);
+
+  const handleBackToSkuList = async () => {
+    if (sessionId) {
+      try {
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        await QCWorkerService.pauseSession(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        setIsPaused(true);
+      } catch (e) {
+        console.error("Auto-sync error on back:", e);
+      }
+    }
+    setView("SKU_LIST");
+  };
+
   const handleSelectSku = async (skuItem: any) => {
+    // If there is currently an active session, auto-sync before switching
+    if (sessionId) {
+      try {
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+      } catch (err) {
+        console.error("Auto-sync error before switching SKU:", err);
+      }
+    }
+
     try {
-      // Create session on backend
+      // Create session or resume on backend
       const res = await QCWorkerService.startSession({
         gate_entry_id: selectedGateEntry.id,
         sku_id: skuItem.skuid || skuItem.id // Depends on API structure
       });
 
-      const sid = res.data?.session_id || res.session_id;
+      const resData = res.data || res;
+      const sid = resData?.session_id;
       if (!sid) throw new Error("Could not start session");
 
       setSessionId(sid);
       setSelectedSku(skuItem);
       setView("ACTIVE_SESSION");
-      setIsPaused(false);
-      setPassedQty(0);
-      setFailedQty(0);
-      setTimerSeconds(0);
+      setIsPaused(resData?.status === "paused");
+      setPassedQty(resData?.passed_qty ?? 0);
+      setFailedQty(resData?.failed_qty ?? 0);
+      setTimerSeconds(resData?.duration_seconds ?? 0);
       toast.success("QC Session Started");
     } catch (err) {
       console.error(err);
@@ -103,9 +147,17 @@ export default function QcWorkerDashboard() {
         setIsPaused(false);
         toast.success("Resumed");
       } else {
-        await QCWorkerService.pauseSession(sessionId);
+        // Auto-save quantities before pausing
+        await QCWorkerService.updateQty(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
+        await QCWorkerService.pauseSession(sessionId, {
+          passed_qty: passedQty,
+          failed_qty: failedQty,
+        });
         setIsPaused(true);
-        toast.success("Paused");
+        toast.success("Paused & Progress Saved");
       }
     } catch (err) {
       toast.error("Failed to toggle pause state");
@@ -241,7 +293,10 @@ export default function QcWorkerDashboard() {
     return (
       <div className="max-w-md mx-auto flex flex-col min-h-screen bg-gray-50 dark:bg-gray-900">
         {/* Sticky Header */}
-        <div className="bg-white dark:bg-gray-800 p-4 shadow-sm flex items-center gap-4 sticky top-0 z-10">
+        <div className="bg-white dark:bg-gray-800 p-4 shadow-sm flex items-center gap-4 sticky top-0 z-10 border-b">
+          <Button variant="ghost" size="icon" onClick={handleBackToSkuList} className="h-10 w-10 rounded-full shrink-0">
+            <ArrowLeft className="w-5 h-5" />
+          </Button>
           {selectedSku?.image_url ? (
              <img src={selectedSku.image_url} alt="sku" className="w-12 h-12 rounded-lg object-cover" />
           ) : (

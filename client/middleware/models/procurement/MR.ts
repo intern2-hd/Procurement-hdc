@@ -48,7 +48,14 @@ export type MR = {
     vendor_response_at?: string;
     vendor_rejection_reason?: string;
     vendor_remarks?: string;
+    mode_of_transportation?: string;
   };
+
+  // Logistic Details (First Delivery Transportation)
+  logistic_cost_bearer?: "VENDOR" | "COMPANY" | "SPLIT" | string;
+  logistic_vendor_percentage?: number;
+  logistic_company_percentage?: number;
+  logistic_mode_of_transport?: string;
 
   mr_review_date: string;
   mr_review_by: number;

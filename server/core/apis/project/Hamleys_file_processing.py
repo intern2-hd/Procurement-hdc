@@ -576,6 +576,39 @@ def auto_create_po_ticket(user_id, user_role):
         matched_store = None
         matched_state = None
         matched_city = None
+        is_new_store = False
+        needs_customer_code = False  # True when state has no existing customer code
+
+        # State-level Reliance Vinculum Customer Code map based on 2-digit GST prefix
+        STATE_GST_CUSTOMER_CODE_MAP = {
+            "33": "1000078",  # Tamil Nadu (Chennai)
+            "27": "1000082",  # Maharashtra (Mumbai/Pune)
+            "07": "1000055",  # Delhi
+            "06": "1000085",  # Haryana (Gurgaon)
+            "09": "1000059",  # Uttar Pradesh (Noida)
+            "36": "1000065",  # Telangana (Hyderabad)
+            "19": "1000071",  # West Bengal (Kolkata)
+            "04": "1000057",  # Chandigarh
+            "29": "1000080",  # Karnataka (Bangalore)
+            "24": "1000096",  # Gujarat (Ahmedabad)
+        }
+
+        GST_STATE_NAME_MAP = {
+            "01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab",
+            "04": "Chandigarh", "05": "Uttarakhand", "06": "Haryana",
+            "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh",
+            "10": "Bihar", "11": "Sikkim", "12": "Arunachal Pradesh",
+            "13": "Nagaland", "14": "Manipur", "15": "Mizoram",
+            "16": "Tripura", "17": "Meghalaya", "18": "Assam",
+            "19": "West Bengal", "20": "Jharkhand", "21": "Odisha",
+            "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+            "27": "Maharashtra", "29": "Karnataka", "30": "Goa",
+            "32": "Kerala", "33": "Tamil Nadu", "36": "Telangana",
+            "37": "Andhra Pradesh",
+        }
+
+        # Keep original PO store name for ticket project_name (even if manual store is picked)
+        original_po_store_name = header_info.get("store_name") or ""
 
         if manual_store_id:
             matched_store = HamleysStore.query.get(manual_store_id)
@@ -588,14 +621,10 @@ def auto_create_po_ticket(user_id, user_role):
         if not matched_store:
             extracted_store_title = header_info.get("store_name")
             if extracted_store_title:
-                existing = None
-                if header_info.get("gst_no"):
-                    existing = HamleysStore.query.filter(
-                        (HamleysStore.store_name.ilike(f"%{extracted_store_title}%")) |
-                        (HamleysStore.gst_no == header_info.get("gst_no"))
-                    ).first()
-                else:
-                    existing = HamleysStore.query.filter(HamleysStore.store_name.ilike(f"%{extracted_store_title}%")).first()
+                # Check if this specific store title already exists
+                existing = HamleysStore.query.filter(
+                    HamleysStore.store_name.ilike(f"%{extracted_store_title}%")
+                ).first()
 
                 if existing:
                     matched_store = existing
@@ -606,20 +635,47 @@ def auto_create_po_ticket(user_id, user_role):
                         if sm:
                             site_code = sm.group(1)
 
-                    # Inherit store_code from existing store with the same Reliance GSTIN if available
+                    # Resolve customer code in priority order:
+                    # 1. From existing store with same exact GSTIN
+                    # 2. From any store in same state (GST prefix)
+                    # 3. From STATE_GST_CUSTOMER_CODE_MAP
+                    # 4. Flag as needs_customer_code if unknown state
                     inherited_code = None
-                    if header_info.get("gst_no"):
-                        same_gst_store = HamleysStore.query.filter_by(gst_no=header_info.get("gst_no")).filter(HamleysStore.store_code != None).first()
-                        if same_gst_store:
+                    gst_no_clean = (header_info.get("gst_no") or "").strip().upper()
+
+                    if gst_no_clean:
+                        # Priority 1: Same GSTIN store
+                        same_gst_store = HamleysStore.query.filter_by(gst_no=gst_no_clean).filter(
+                            HamleysStore.store_code != None, HamleysStore.store_code != ""
+                        ).first()
+                        if same_gst_store and same_gst_store.store_code:
                             inherited_code = same_gst_store.store_code
+                        else:
+                            gst_prefix = gst_no_clean[:2]
+                            # Priority 2: Any store in same state (2-digit GST prefix)
+                            same_state_stores = HamleysStore.query.filter(
+                                HamleysStore.gst_no.ilike(f"{gst_prefix}%"),
+                                HamleysStore.store_code != None,
+                                HamleysStore.store_code != ""
+                            ).all()
+                            if same_state_stores:
+                                inherited_code = same_state_stores[0].store_code
+                            else:
+                                # Priority 3: Hardcoded state-level customer code map
+                                inherited_code = STATE_GST_CUSTOMER_CODE_MAP.get(gst_prefix)
+
+                            if not inherited_code:
+                                # Unknown state (Odisha, Assam, etc.) - flag for Nagji
+                                needs_customer_code = True
 
                     matched_store = HamleysStore(
                         store_name=extracted_store_title,
-                        store_code=inherited_code or site_code,
+                        store_code=inherited_code or site_code or "",
                         gst_no=header_info.get("gst_no")
                     )
                     db.session.add(matched_store)
                     db.session.flush()
+                    is_new_store = True
 
         if not matched_store:
             if os.path.exists(temp_path):
@@ -639,16 +695,42 @@ def auto_create_po_ticket(user_id, user_role):
                 }
             }), 400
 
+        # If existing store has empty customer code, try to resolve it
+        if matched_store and (not matched_store.store_code or matched_store.store_code.strip() == ""):
+            gst_for_code = (matched_store.gst_no or header_info.get("gst_no") or "").strip().upper()
+            if gst_for_code:
+                gst_prefix = gst_for_code[:2]
+                same_state_stores = HamleysStore.query.filter(
+                    HamleysStore.gst_no.ilike(f"{gst_prefix}%"),
+                    HamleysStore.store_code != None,
+                    HamleysStore.store_code != "",
+                    HamleysStore.id != matched_store.id
+                ).all()
+                if same_state_stores:
+                    matched_store.store_code = same_state_stores[0].store_code
+                else:
+                    inherited = STATE_GST_CUSTOMER_CODE_MAP.get(gst_prefix)
+                    if inherited:
+                        matched_store.store_code = inherited
+                    else:
+                        needs_customer_code = True
+
         if not matched_state and matched_store:
             _, matched_state, matched_city = resolve_hamleys_store_and_location(
                 {"store_name": matched_store.store_name, "ship_address": header_info.get("ship_address")},
                 original_filename=file.filename
             )
 
-        store_name_for_ticket = matched_store.store_name or "Store"
+        # Use ORIGINAL PO store name for ticket project_name, even when manual store was selected
+        store_name_for_ticket = original_po_store_name or matched_store.store_name or "Store"
         state_id = matched_state.id if matched_state else None
         state_name = matched_state.state_name if matched_state else None
         city_name = matched_city or "Mumbai"
+
+        # Resolve state name from GSTIN if state matching failed
+        gst_no_val = (matched_store.gst_no or header_info.get("gst_no") or "").strip().upper()
+        if not state_name and gst_no_val and len(gst_no_val) >= 2:
+            state_name = GST_STATE_NAME_MAP.get(gst_no_val[:2])
 
         total_qty = sum(r["qty"] for r in processed_rows)
         total_amount = header_info.get("net_amount") or sum(r["qty"] * r["final_unit_price"] for r in processed_rows)
@@ -768,9 +850,25 @@ def auto_create_po_ticket(user_id, user_role):
             "po_number": str(po_number),
             "store_name": store_name_for_ticket,
             "store_id": matched_store.id,
+            "store_code": matched_store.store_code or "",
+            "is_new_store": is_new_store,
+            "needs_customer_code": needs_customer_code,
+            "store_details": {
+                "id": matched_store.id,
+                "store_name": matched_store.store_name,
+                "store_code": matched_store.store_code or "",
+                "site_code": header_info.get("site_code") or "",
+                "gst_no": matched_store.gst_no or "",
+                "city": city_name,
+                "state": state_name or "",
+                "ticket_id": ticket.project_id,
+                "po_number": str(po_number),
+                "is_new": is_new_store,
+                "needs_customer_code": needs_customer_code,
+            },
             "city": city_name,
             "state_id": state_id,
-            "state_name": state_name,
+            "state_name": state_name or "",
             "items_count": len(processed_rows),
             "skus_count": len(sku_qty_agg),
             "total_qty": int(total_qty),
@@ -1060,7 +1158,7 @@ def generate_hamleys_excel(user_id, user_role, file_id):
                     "",
                     "",
                     "",
-                    "Gujarat-Bulk",  # 35. Warehouse Location
+                    "",  # 35. Warehouse Location
                     "",
                     "",
                     "",

@@ -362,7 +362,19 @@ export class MRService {
         payment_label: string;
         payment_date: string;
         amount: number;
+        credit_days?: number;
+        linked_delivery_label?: string;
       }>;
+      logistic_details?: {
+        logistic_mode_of_transport?: string | null;
+        logistic_cost_bearer?: string | null;
+        logistic_vendor_percentage?: number | null;
+        logistic_company_percentage?: number | null;
+      };
+      logistic_mode_of_transport?: string | null;
+      logistic_cost_bearer?: string | null;
+      logistic_vendor_percentage?: number | null;
+      logistic_company_percentage?: number | null;
     },
   ): CancelablePromise<MR> {
     return __request(OpenAPI, {

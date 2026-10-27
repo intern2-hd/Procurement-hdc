@@ -7,6 +7,7 @@ from sqlalchemy import or_, and_, desc, asc, cast, String
 from core import db
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
+from core.libs import helpers
 from core.models.procurement.mr import MR
 from core.models.procurement.mr_type import MRType
 from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
@@ -97,7 +98,7 @@ def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, receiv
 
 
 def get_timeline_audit_aggregates():
-    """Returns mapping of timeline_id -> {received_qty, dispatched_qty, awb, actual_dispatch_date, status}."""
+    """Returns mapping of timeline_id -> {received_qty, dispatched_qty, awb, actual_dispatch_date, status, dispatched_by, dispatched_at}."""
     agg = {}
     logs = (
         AuditLog.query.filter(
@@ -116,6 +117,8 @@ def get_timeline_audit_aggregates():
                 "awb": "",
                 "actual_dispatch_date": "",
                 "status": "Pending",
+                "dispatched_by": "",
+                "dispatched_at": "",
             }
         val = log.new_value or {}
         if log.action == "RECEIVE":
@@ -129,6 +132,12 @@ def get_timeline_audit_aggregates():
                 agg[tid]["actual_dispatch_date"] = val.get("actual_dispatch_date")
             if val.get("status"):
                 agg[tid]["status"] = val.get("status")
+            disp_by = val.get("dispatched_by") or log.user_id
+            if disp_by:
+                agg[tid]["dispatched_by"] = disp_by
+            disp_at = val.get("dispatched_at") or (log.timestamp.strftime("%d-%b-%Y %I:%M %p") if log.timestamp else "")
+            if disp_at:
+                agg[tid]["dispatched_at"] = disp_at
     return agg
 
 
@@ -185,8 +194,9 @@ def get_control_tower_metrics():
             planned_qty = int(dt.quantity or 0)
             info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
 
+            effective_date = getattr(dt, "revised_delivery_date", None) or dt.delivery_date
             status_info = compute_timeline_status(
-                dt.delivery_date,
+                effective_date,
                 planned_qty,
                 dispatched_qty=info["dispatched_qty"],
                 received_qty=info["received_qty"],
@@ -209,7 +219,7 @@ def get_control_tower_metrics():
             elif st == "Due Today":
                 due_today_count += 1
 
-            if dt.delivery_date and today <= dt.delivery_date <= seven_days_later and pending > 0:
+            if effective_date and today <= effective_date <= seven_days_later and pending > 0:
                 due_next_7_days_count += 1
 
             # Needs action today (Delayed or Due Today)
@@ -224,12 +234,15 @@ def get_control_tower_metrics():
                     "part_no": dt.delivery_label or "Part 1",
                     "planned_qty": planned_qty,
                     "pending_qty": pending,
-                    "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                    "original_promised_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                    "revised_delivery_date": dt.revised_delivery_date.strftime("%d-%m-%Y") if getattr(dt, "revised_delivery_date", None) else "",
+                    "planned_dispatch_date": effective_date.strftime("%d-%m-%Y") if effective_date else "",
+                    "split_from_label": getattr(dt, "split_from_label", "") or "",
                     "delay_days": del_days,
                     "status": st,
                     "awb": info["awb"],
                     "last_follow_up": "Pending Follow-up",
-                    "next_follow_up": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "-",
+                    "next_follow_up": effective_date.strftime("%d-%m-%Y") if effective_date else "-",
                 })
 
         # Sort needs action today by delay days desc
@@ -421,16 +434,32 @@ def list_delivery_schedules():
             po_number = mr.po_number or f"MR-{mr.id}"
             po_type = mr_type.name if mr_type else "Standard PO"
             planned_qty = int(dt.quantity or 0)
-            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": "", "status": "Pending", "dispatched_by": "", "dispatched_at": ""})
 
+            # Check direct columns on dt, fallback to audit agg
+            dt_act_disp = dt.actual_dispatch_date.strftime("%d-%m-%Y") if getattr(dt, "actual_dispatch_date", None) else ""
+            dt_awb = getattr(dt, "awb", "") or ""
+            dt_disp_qty = float(getattr(dt, "dispatched_qty", 0) or 0)
+            dt_status = getattr(dt, "status", "") or ""
+            dt_disp_by = getattr(dt, "dispatched_by", "") or ""
+            dt_disp_at = dt.dispatched_at.strftime("%d-%b-%Y %I:%M %p") if getattr(dt, "dispatched_at", None) else ""
+
+            final_awb = dt_awb or info.get("awb", "")
+            final_disp_date = dt_act_disp or info.get("actual_dispatch_date", "")
+            final_disp_qty = dt_disp_qty if dt_disp_qty > 0 else info.get("dispatched_qty", 0.0)
+            final_status_override = dt_status if dt_status and dt_status != "Pending" else info.get("status", "")
+            final_disp_by = dt_disp_by or info.get("dispatched_by", "")
+            final_disp_at = dt_disp_at or info.get("dispatched_at", "")
+
+            effective_date = getattr(dt, "revised_delivery_date", None) or dt.delivery_date
             calc = compute_timeline_status(
-                dt.delivery_date,
+                effective_date,
                 planned_qty,
-                dispatched_qty=info["dispatched_qty"],
+                dispatched_qty=final_disp_qty,
                 received_qty=info["received_qty"],
-                awb=info["awb"],
-                actual_dispatch_date=info.get("actual_dispatch_date", ""),
-                status_override=info.get("status", ""),
+                awb=final_awb,
+                actual_dispatch_date=final_disp_date,
+                status_override=final_status_override,
                 today=today,
             )
             st = calc["status"]
@@ -458,20 +487,24 @@ def list_delivery_schedules():
                 "delivery_group_key": f"{mr.id}::{delivery_label}",
                 "promised_qty": planned_qty,
                 "original_promised_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                "revised_delivery_date": dt.revised_delivery_date.strftime("%d-%m-%Y") if getattr(dt, "revised_delivery_date", None) else "",
                 "planned_qty": planned_qty,
-                "dispatched_qty": info["dispatched_qty"],
+                "dispatched_qty": final_disp_qty,
                 "received_qty": info["received_qty"],
                 "pending_qty": calc["pending_qty"],
-                "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                "actual_dispatch_date": info["actual_dispatch_date"],
+                "planned_dispatch_date": effective_date.strftime("%d-%m-%Y") if effective_date else "",
+                "actual_dispatch_date": final_disp_date,
+                "split_from_label": getattr(dt, "split_from_label", "") or "",
                 "delay_days": delay,
-                "awb": info["awb"],
+                "awb": final_awb,
                 "status": st,
+                "dispatched_by": final_disp_by,
+                "dispatched_at": final_disp_at,
                 "delay_reason": "",
                 "confirmed_by_vendor": "",
                 "remarks": f"Connected to MR {mr.id}",
                 "last_follow_up": "Initial schedule",
-                "next_follow_up": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "-",
+                "next_follow_up": effective_date.strftime("%d-%m-%Y") if effective_date else "-",
                 "last_vendor_response": "",
             })
 
@@ -557,8 +590,9 @@ def get_po_detail(po_number=None):
                     "follow_ups": [],
                 }
             lines_dict[sku_name]["promised_qty"] += int(dt.quantity or 0)
+            effective_date = getattr(dt, "revised_delivery_date", None) or dt.delivery_date
             calc = compute_timeline_status(
-                dt.delivery_date,
+                effective_date,
                 int(dt.quantity or 0),
                 dispatched_qty=info["dispatched_qty"],
                 received_qty=info["received_qty"],
@@ -569,14 +603,17 @@ def get_po_detail(po_number=None):
                 "id": dt.id,
                 "part_no": dt.delivery_label or "Part 1",
                 "planned_qty": int(dt.quantity or 0),
-                "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                "original_delivery_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                "revised_delivery_date": dt.revised_delivery_date.strftime("%d-%m-%Y") if getattr(dt, "revised_delivery_date", None) else "",
+                "planned_dispatch_date": effective_date.strftime("%d-%m-%Y") if effective_date else "",
+                "split_from_label": getattr(dt, "split_from_label", "") or "",
                 "status": calc["status"],
                 "delay_days": calc["delay_days"],
                 "dispatch_qty": info["dispatched_qty"],
                 "received_qty": info["received_qty"],
                 "awb": info["awb"],
                 "actual_dispatch_date": info["actual_dispatch_date"],
-                "revised": False,
+                "revised": bool(getattr(dt, "revised_delivery_date", None)),
             })
 
         # Payment timeline for this MR
@@ -693,6 +730,8 @@ def split_delivery():
             }, 400)
 
         # 1. Update the original timeline row as Part 1
+        orig_delivery_date = dt.delivery_date
+        orig_label = dt.delivery_label
         old_val = {
             "id": dt.id,
             "label": dt.delivery_label,
@@ -700,7 +739,8 @@ def split_delivery():
             "date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
         }
         dt.quantity = parsed_parts[0]["qty"]
-        dt.delivery_date = parsed_parts[0]["date"]
+        if parsed_parts[0]["date"] != dt.delivery_date:
+            dt.revised_delivery_date = parsed_parts[0]["date"]
         dt.delivery_label = f"Part 1 ({parsed_parts[0]['remarks']})" if parsed_parts[0]['remarks'] else "Part 1"
 
         # 2. Insert the subsequent parts into mr_delivery_timeline
@@ -710,7 +750,9 @@ def split_delivery():
                 mrid=dt.mrid,
                 skuid=dt.skuid,
                 delivery_label=f"Part {idx} ({p['remarks']})" if p['remarks'] else f"Part {idx}",
-                delivery_date=p["date"],
+                delivery_date=orig_delivery_date,
+                revised_delivery_date=p["date"],
+                split_from_label=orig_label or "Part 1",
                 quantity=float(p["qty"]),
             )
             db.session.add(new_dt)
@@ -933,12 +975,13 @@ def export_csv():
 
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["MR ID", "PO Number", "PO Type", "Vendor", "SKU", "Part Label", "Planned Qty", "Delivery Date", "Delay Days", "Status"])
+        writer.writerow(["MR ID", "PO Number", "PO Type", "Vendor", "SKU", "Part Label", "Planned Qty", "Original Delivery Date", "Revised Delivery Date", "Split From", "Delay Days", "Status"])
 
         for dt, mr, prod, vendor_user, mr_type in timelines_query:
             info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            effective_date = getattr(dt, "revised_delivery_date", None) or dt.delivery_date
             calc = compute_timeline_status(
-                dt.delivery_date,
+                effective_date,
                 int(dt.quantity or 0),
                 dispatched_qty=info["dispatched_qty"],
                 received_qty=info["received_qty"],
@@ -954,6 +997,8 @@ def export_csv():
                 dt.delivery_label or "",
                 dt.quantity,
                 dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                dt.revised_delivery_date.strftime("%d-%m-%Y") if getattr(dt, "revised_delivery_date", None) else "",
+                getattr(dt, "split_from_label", "") or "",
                 calc["delay_days"],
                 calc["status"],
             ])
@@ -1273,6 +1318,7 @@ def dispatch_delivery_milestone():
         mrid = data.get("mrid")
         awb = (data.get("awb") or "").strip()
         dispatch_date_str = data.get("actual_dispatch_date")
+        revised_delivery_date_str = data.get("revised_delivery_date") or data.get("delivery_date")
         items = data.get("items", [])
         user_name, _ = get_current_user_info()
 
@@ -1280,6 +1326,10 @@ def dispatch_delivery_milestone():
             return APIResponse.respond({"message": "No SKU items provided for dispatch"}, 400)
 
         dispatch_date = parse_strict_dmy(dispatch_date_str) or get_ist_today()
+        revised_date = parse_strict_dmy(revised_delivery_date_str) if revised_delivery_date_str else None
+
+        now_dt = helpers.get_ist_now_datetime()
+        now_time_str = now_dt.strftime("%d-%b-%Y %I:%M %p")
 
         dispatched_items = []
         for it in items:
@@ -1298,6 +1348,17 @@ def dispatch_delivery_milestone():
 
             status = "Completed" if d_qty >= float(dt.quantity or 0) else "Partially Dispatched"
 
+            # Directly update model columns on dt
+            dt.actual_dispatch_date = dispatch_date
+            dt.awb = awb
+            dt.dispatched_qty = d_qty
+            dt.status = status
+            dt.dispatched_by = user_name
+            dt.dispatched_at = now_dt
+
+            if revised_date:
+                dt.revised_delivery_date = revised_date if revised_date != dt.delivery_date else None
+
             audit = AuditLog(
                 entity_name="mr_delivery_timeline",
                 entity_id=str(dt.id),
@@ -1309,7 +1370,11 @@ def dispatch_delivery_milestone():
                     "dispatch_qty": d_qty,
                     "awb": awb,
                     "actual_dispatch_date": dispatch_date.strftime("%d-%m-%Y"),
+                    "original_delivery_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                    "revised_delivery_date": dt.revised_delivery_date.strftime("%d-%m-%Y") if getattr(dt, "revised_delivery_date", None) else None,
                     "status": status,
+                    "dispatched_by": user_name,
+                    "dispatched_at": now_time_str,
                 },
                 user_id=user_name,
             )
@@ -1322,12 +1387,83 @@ def dispatch_delivery_milestone():
         db.session.commit()
         return APIResponse.respond(
             {
-                "message": f"Successfully marked dispatch for {len(dispatched_items)} items under {delivery_label or 'delivery'} (AWB: {awb or 'N/A'})!",
+                "message": f"Successfully marked dispatch for {len(dispatched_items)} items under {delivery_label or 'delivery'} (AWB: {awb or 'N/A'}) by {user_name}!",
                 "delivery_label": delivery_label,
+                "dispatched_by": user_name,
+                "dispatched_at": now_time_str,
                 "dispatched_items": dispatched_items,
             },
             200,
         )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@po_monitoring_bp.route("/update-delivery-date", methods=["POST", "OPTIONS"], strict_slashes=False)
+def update_delivery_milestone_date():
+    """Allows rescheduling/updating delivery date for all SKUs under a delivery milestone."""
+    if request.method == "OPTIONS":
+        return make_response("", 200)
+
+    try:
+        data = request.get_json() or {}
+        mrid = data.get("mrid")
+        delivery_label = (data.get("delivery_label") or "").strip()
+        new_delivery_date_str = data.get("new_delivery_date")
+        reason = (data.get("reason") or "Rescheduled by procurement").strip()
+        user_name, _ = get_current_user_info()
+
+        if not mrid:
+            return APIResponse.respond({"message": "MR ID is required"}, 400)
+        if not delivery_label:
+            return APIResponse.respond({"message": "Delivery label is required"}, 400)
+        if not new_delivery_date_str:
+            return APIResponse.respond({"message": "New delivery date is required"}, 400)
+
+        new_date = parse_strict_dmy(new_delivery_date_str)
+        if not new_date:
+            return APIResponse.respond({"message": "Valid date format required (DD-MM-YYYY)"}, 400)
+
+        timelines = MRDeliveryTimeline.query.filter(
+            MRDeliveryTimeline.mrid == mrid,
+            MRDeliveryTimeline.delivery_label == delivery_label,
+        ).all()
+        if not timelines:
+            return APIResponse.respond({"message": f"No milestones found for {delivery_label}"}, 404)
+
+        now_dt = helpers.get_ist_now_datetime()
+        now_time_str = now_dt.strftime("%d-%b-%Y %I:%M %p")
+
+        for t in timelines:
+            t.revised_delivery_date = new_date if new_date != t.delivery_date else None
+
+        audit = AuditLog(
+            entity_name="mr_delivery_timeline",
+            entity_id=str(timelines[0].id),
+            action="RESCHEDULE",
+            new_value={
+                "mrid": mrid,
+                "delivery_label": delivery_label,
+                "original_delivery_date": timelines[0].delivery_date.strftime("%d-%m-%Y") if timelines[0].delivery_date else "",
+                "new_delivery_date": new_date.strftime("%d-%m-%Y"),
+                "revised_delivery_date": new_date.strftime("%d-%m-%Y"),
+                "reason": reason,
+                "rescheduled_by": user_name,
+                "rescheduled_at": now_time_str,
+            },
+            user_id=user_name,
+        )
+        db.session.add(audit)
+        db.session.commit()
+
+        return APIResponse.respond({
+            "message": f"Successfully updated delivery date to {new_date.strftime('%d-%m-%Y')} for {delivery_label}!",
+            "delivery_label": delivery_label,
+            "new_delivery_date": new_date.strftime("%d-%m-%Y"),
+            "rescheduled_by": user_name,
+            "rescheduled_at": now_time_str,
+        }, 200)
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -1399,8 +1535,12 @@ def split_delivery_milestone():
                 mrid=dt.mrid,
                 skuid=dt.skuid,
                 delivery_label=final_new_label,
-                delivery_date=new_date,
+                delivery_date=dt.delivery_date,
+                revised_delivery_date=new_date,
+                split_from_label=dt.delivery_label or current_delivery_label,
                 quantity=move_qty,
+                status="Pending",
+                dispatched_qty=0.0,
             )
             db.session.add(new_dt)
             db.session.flush()
@@ -1418,7 +1558,10 @@ def split_delivery_milestone():
                     "kept_qty": keep_qty,
                     "moved_qty": move_qty,
                     "new_delivery_label": final_new_label,
+                    "original_delivery_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
                     "new_delivery_date": new_date.strftime("%d-%m-%Y"),
+                    "revised_delivery_date": new_date.strftime("%d-%m-%Y"),
+                    "split_from_label": dt.delivery_label or current_delivery_label,
                     "new_timeline_id": new_dt.id,
                 },
                 user_id=user_name,
