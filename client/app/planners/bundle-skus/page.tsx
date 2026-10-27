@@ -211,6 +211,113 @@ function DispatchInput({
   );
 }
 
+const EMPTY_RECEIPTS_MAP: Record<number, number> = {};
+
+interface ReceiptInputProps {
+  value: number;
+  busy: boolean;
+  canEdit: boolean;
+  onChange: (qty: number) => void;
+}
+
+const ReceiptInput = React.memo(function ReceiptInput({
+  value,
+  busy,
+  canEdit,
+  onChange,
+}: ReceiptInputProps) {
+  const [localValue, setLocalValue] = useState<string>(
+    value > 0 ? String(value) : "",
+  );
+
+  useEffect(() => {
+    setLocalValue(value > 0 ? String(value) : "");
+  }, [value]);
+
+  const commitValue = () => {
+    let qty = parseInt(localValue, 10) || 0;
+    if (qty < 0) qty = 0;
+    setLocalValue(qty > 0 ? String(qty) : "");
+    if (qty !== value) {
+      onChange(qty);
+    }
+  };
+
+  return (
+    <Input
+      type="number"
+      className="h-8 text-center w-[90px] mx-auto bg-background transition-colors"
+      value={localValue}
+      disabled={busy || !canEdit}
+      onChange={(e) => setLocalValue(e.target.value)}
+      onBlur={commitValue}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commitValue();
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+});
+
+interface ComponentRowProps {
+  comp: BomComponent;
+  sortedDrops: PlannerDrop[];
+  receiptsForComp: Record<number, number>;
+  busy: boolean;
+  canEdit: boolean;
+  onReceiptChange: (compSku: string, dropId: number, qty: number) => void;
+}
+
+const ComponentRow = React.memo(
+  function ComponentRow({
+    comp,
+    sortedDrops,
+    receiptsForComp,
+    busy,
+    canEdit,
+    onReceiptChange,
+  }: ComponentRowProps) {
+    return (
+      <TableRow className="hover:bg-muted/20">
+        <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
+          <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
+        </TableCell>
+        <TableCell className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b">
+          {comp.component_name}
+        </TableCell>
+        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+          {comp.available_qty}
+        </TableCell>
+        {sortedDrops.map((drop) => (
+          <TableCell key={drop.id} className="p-1 text-center">
+            <ReceiptInput
+              value={receiptsForComp[drop.id] || 0}
+              busy={busy}
+              canEdit={canEdit}
+              onChange={(qty) => onReceiptChange(comp.component_sku, drop.id, qty)}
+            />
+          </TableCell>
+        ))}
+      </TableRow>
+    );
+  },
+  (prev, next) => {
+    if (
+      prev.comp !== next.comp ||
+      prev.sortedDrops !== next.sortedDrops ||
+      prev.busy !== next.busy ||
+      prev.canEdit !== next.canEdit ||
+      prev.receiptsForComp !== next.receiptsForComp ||
+      prev.onReceiptChange !== next.onReceiptChange
+    ) {
+      return false;
+    }
+    return true;
+  },
+);
+
 interface BundlePlanCardProps {
   s: PlannerSavedSku;
   bundle: BundleProduct;
@@ -573,11 +680,19 @@ const BundlePlanCard = React.memo(
       prev.sortedDrops !== next.sortedDrops ||
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
-      prev.receipts !== next.receipts ||
       prev.sharedBundleIds !== next.sharedBundleIds
     ) {
       return false;
     }
+
+    // Only re-render if receipts for this bundle's components have changed
+    const prevComps = prev.bundle.bom_components || [];
+    for (const c of prevComps) {
+      if (prev.receipts[c.component_sku] !== next.receipts[c.component_sku]) {
+        return false;
+      }
+    }
+
     const prevDispatch = prev.dispatches[String(prev.bundle.id)];
     const nextDispatch = next.dispatches[String(next.bundle.id)];
     if (prevDispatch !== nextDispatch) return false;
@@ -876,28 +991,17 @@ const BeautySkuPlanner = () => {
       // 3. Process each bundle independently
       savedSkus.forEach((s) => {
         const bundle = bundleDetails[s.sku];
-        if (!bundle?.bom_components) return;
+        if (!bundle?.bom_components || bundle.bom_components.length === 0) return;
 
         const currentCompSOH: Record<string, number> = {};
         const currentCompETA: Record<string, number> = {};
-
         const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
 
         let maxProd = Infinity;
-        bundle.bom_components.forEach((comp) => {
-          const otherDispatched =
-            (totalDispatchedInDrop[comp.component_sku] || 0) -
-            dispQty * comp.required_qty;
-          const etaAvail = (pool[comp.component_sku] ?? 0) - otherDispatched;
-          const compMax = Math.floor(Math.max(0, etaAvail) / comp.required_qty);
-          if (compMax < maxProd) {
-            maxProd = compMax;
-          }
-        });
-        if (maxProd === Infinity) maxProd = 0;
+        const compAvailList: Array<{ sku: string; req: number; etaAvail: number }> =
+          [];
 
-        const limitingComponents: string[] = [];
-        bundle.bom_components.forEach((comp) => {
+        for (const comp of bundle.bom_components) {
           const otherDispatched =
             (totalDispatchedInDrop[comp.component_sku] || 0) -
             dispQty * comp.required_qty;
@@ -908,10 +1012,24 @@ const BeautySkuPlanner = () => {
           currentCompETA[comp.component_sku] = etaAvail;
 
           const compMax = Math.floor(Math.max(0, etaAvail) / comp.required_qty);
-          if (compMax === maxProd) {
-            limitingComponents.push(comp.component_sku);
+          if (compMax < maxProd) {
+            maxProd = compMax;
           }
-        });
+          compAvailList.push({
+            sku: comp.component_sku,
+            req: comp.required_qty,
+            etaAvail,
+          });
+        }
+        if (maxProd === Infinity) maxProd = 0;
+
+        const limitingComponents: string[] = [];
+        for (const item of compAvailList) {
+          const compMax = Math.floor(Math.max(0, item.etaAvail) / item.req);
+          if (compMax === maxProd) {
+            limitingComponents.push(item.sku);
+          }
+        }
 
         const newEntry: BundleDropCalc = {
           compSOH: currentCompSOH,
@@ -1155,6 +1273,23 @@ const BeautySkuPlanner = () => {
     receipts,
     executeSave,
   ]);
+
+  const handleReceiptChange = useCallback(
+    (compSku: string, dropId: number, qty: number) => {
+      setReceipts((prev) => {
+        const curVal = prev[compSku]?.[dropId] || 0;
+        if (curVal === qty) return prev;
+        return {
+          ...prev,
+          [compSku]: {
+            ...(prev[compSku] || {}),
+            [dropId]: qty,
+          },
+        };
+      });
+    },
+    [],
+  );
 
   // Keyboard shortcut Ctrl+S / Cmd+S
   useEffect(() => {
@@ -1870,48 +2005,17 @@ const BeautySkuPlanner = () => {
                   </TableRow>
                 ) : (
                   filteredUniqueComponents.map((comp) => (
-                    <TableRow
+                    <ComponentRow
                       key={comp.component_sku}
-                      className="hover:bg-muted/20"
-                    >
-                      <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
-                        <SkuHoverImage
-                          sku={comp.component_sku}
-                          imageUrl={comp.image_url}
-                        />
-                      </TableCell>
-                      <TableCell className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b">
-                        {comp.component_name}
-                      </TableCell>
-                      <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
-                        {comp.available_qty}
-                      </TableCell>
-                      {sortedDrops.map((drop) => (
-                        <TableCell key={drop.id} className="p-1 text-center">
-                          <Input
-                            type="number"
-                            className="h-8 text-center w-[90px] mx-auto bg-background"
-                            value={receipts[comp.component_sku]?.[drop.id] || ""}
-                            disabled={busy || !canEdit}
-                            onChange={(e) => {
-                              const qty = parseInt(e.target.value) || 0;
-                              setReceipts((prev) => ({
-                                ...prev,
-                                [comp.component_sku]: {
-                                  ...(prev[comp.component_sku] || {}),
-                                  [drop.id]: qty,
-                                },
-                              }));
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.currentTarget.blur();
-                              }
-                            }}
-                          />
-                        </TableCell>
-                      ))}
-                    </TableRow>
+                      comp={comp}
+                      sortedDrops={sortedDrops}
+                      receiptsForComp={
+                        receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
+                      }
+                      busy={busy}
+                      canEdit={canEdit}
+                      onReceiptChange={handleReceiptChange}
+                    />
                   ))
                 )}
               </TableBody>

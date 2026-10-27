@@ -835,12 +835,34 @@ const FastInput = React.memo(function FastInput({
 }: FastInputProps) {
   const [localVal, setLocalVal] = useState(value);
   const isFocused = useRef(false);
+  const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     if (!isFocused.current) {
       setLocalVal(value);
     }
   }, [value]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const commit = useCallback(
+    (valToCommit: string) => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (valToCommit !== value) {
+        onCommit(valToCommit);
+      }
+    },
+    [value, onCommit],
+  );
 
   return (
     <Input
@@ -851,12 +873,26 @@ const FastInput = React.memo(function FastInput({
         props.onFocus?.(e);
       }}
       onChange={(e) => {
-        setLocalVal(e.target.value);
-        onCommit(e.target.value);
+        const nextVal = e.target.value;
+        setLocalVal(nextVal);
+        if (debounceTimerRef.current) {
+          clearTimeout(debounceTimerRef.current);
+        }
+        debounceTimerRef.current = setTimeout(() => {
+          commit(nextVal);
+        }, 400);
       }}
       onBlur={(e) => {
         isFocused.current = false;
+        commit(localVal);
         props.onBlur?.(e);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          commit(localVal);
+          (e.target as HTMLInputElement).blur();
+        }
+        props.onKeyDown?.(e);
       }}
     />
   );
@@ -1415,7 +1451,28 @@ const MemoizedRow = React.memo(
       return false;
     if (prev.bundleDetails[prev.row.sku] !== next.bundleDetails[next.row.sku])
       return false;
-    if (prev.validationErrors !== next.validationErrors) return false;
+    if (prev.validationErrors !== next.validationErrors) {
+      const prevSkuHasErr = Object.keys(prev.validationErrors || {}).some((k) =>
+        k.startsWith(`${prev.row.sku}:`),
+      );
+      const nextSkuHasErr = Object.keys(next.validationErrors || {}).some((k) =>
+        k.startsWith(`${next.row.sku}:`),
+      );
+      if (prevSkuHasErr || nextSkuHasErr) {
+        for (const ch of HERO_CHANNELS) {
+          if (
+            prev.validationErrors?.[`${prev.row.sku}:${ch}:ready_date`] !==
+            next.validationErrors?.[`${next.row.sku}:${ch}:ready_date`]
+          )
+            return false;
+          if (
+            prev.validationErrors?.[`${prev.row.sku}:${ch}:asp`] !==
+            next.validationErrors?.[`${next.row.sku}:${ch}:asp`]
+          )
+            return false;
+        }
+      }
+    }
     return true;
   },
 );
@@ -1923,20 +1980,23 @@ export default function HeroTargetsTab() {
       delete next[key];
       return next;
     });
-    setEdits((prev) => ({
-      ...prev,
-      [sku]: {
-        ...(prev[sku] || {}),
-        [channel]: {
-          ...(prev[sku]?.[channel] || {
-            sales: "",
-            inventory: "",
-            priority: "NORMAL",
-          }),
-          asp: val,
+    setEdits((prev) => {
+      if (prev[sku]?.[channel]?.asp === val) return prev;
+      return {
+        ...prev,
+        [sku]: {
+          ...(prev[sku] || {}),
+          [channel]: {
+            ...(prev[sku]?.[channel] || {
+              sales: "",
+              inventory: "",
+              priority: "NORMAL",
+            }),
+            asp: val,
+          },
         },
-      },
-    }));
+      };
+    });
     setIsDirty(true);
   }, []);
 
@@ -1950,20 +2010,23 @@ export default function HeroTargetsTab() {
         delete next[key];
         return next;
       });
-      setEdits((prev) => ({
-        ...prev,
-        [sku]: {
-          ...(prev[sku] || {}),
-          [channel]: {
-            ...(prev[sku]?.[channel] || {
-              sales: "",
-              inventory: "",
-              priority: "NORMAL",
-            }),
-            sales: val,
+      setEdits((prev) => {
+        if (prev[sku]?.[channel]?.sales === val) return prev;
+        return {
+          ...prev,
+          [sku]: {
+            ...(prev[sku] || {}),
+            [channel]: {
+              ...(prev[sku]?.[channel] || {
+                sales: "",
+                inventory: "",
+                priority: "NORMAL",
+              }),
+              sales: val,
+            },
           },
-        },
-      }));
+        };
+      });
       setIsDirty(true);
     },
     [],
@@ -1979,20 +2042,23 @@ export default function HeroTargetsTab() {
         delete next[key];
         return next;
       });
-      setEdits((prev) => ({
-        ...prev,
-        [sku]: {
-          ...(prev[sku] || {}),
-          [channel]: {
-            ...(prev[sku]?.[channel] || {
-              sales: "",
-              inventory: "",
-              priority: "NORMAL",
-            }),
-            inventory: val,
+      setEdits((prev) => {
+        if (prev[sku]?.[channel]?.inventory === val) return prev;
+        return {
+          ...prev,
+          [sku]: {
+            ...(prev[sku] || {}),
+            [channel]: {
+              ...(prev[sku]?.[channel] || {
+                sales: "",
+                inventory: "",
+                priority: "NORMAL",
+              }),
+              inventory: val,
+            },
           },
-        },
-      }));
+        };
+      });
       setIsDirty(true);
     },
     [],
@@ -2000,20 +2066,23 @@ export default function HeroTargetsTab() {
 
   const handleEditPriority = useCallback(
     (sku: string, channel: string, val: string) => {
-      setEdits((prev) => ({
-        ...prev,
-        [sku]: {
-          ...(prev[sku] || {}),
-          [channel]: {
-            ...(prev[sku]?.[channel] || {
-              sales: "",
-              inventory: "",
-              priority: "NORMAL",
-            }),
-            priority: val,
+      setEdits((prev) => {
+        if (prev[sku]?.[channel]?.priority === val) return prev;
+        return {
+          ...prev,
+          [sku]: {
+            ...(prev[sku] || {}),
+            [channel]: {
+              ...(prev[sku]?.[channel] || {
+                sales: "",
+                inventory: "",
+                priority: "NORMAL",
+              }),
+              priority: val,
+            },
           },
-        },
-      }));
+        };
+      });
       setIsDirty(true);
     },
     [],
@@ -2043,20 +2112,23 @@ export default function HeroTargetsTab() {
         delete next[key];
         return next;
       });
-      setEdits((prev) => ({
-        ...prev,
-        [sku]: {
-          ...(prev[sku] || {}),
-          [channel]: {
-            ...(prev[sku]?.[channel] || {
-              sales: "",
-              inventory: "",
-              priority: "NORMAL",
-            }),
-            ready_by_date: val,
+      setEdits((prev) => {
+        if (prev[sku]?.[channel]?.ready_by_date === val) return prev;
+        return {
+          ...prev,
+          [sku]: {
+            ...(prev[sku] || {}),
+            [channel]: {
+              ...(prev[sku]?.[channel] || {
+                sales: "",
+                inventory: "",
+                priority: "NORMAL",
+              }),
+              ready_by_date: val,
+            },
           },
-        },
-      }));
+        };
+      });
       setIsDirty(true);
     },
     [],
@@ -2133,49 +2205,85 @@ export default function HeroTargetsTab() {
   const handleSave = async () => {
     if (isSaving) return;
 
+    // Filter only dirty SKUs (added or modified) to avoid validating or uploading hundreds of untouched SKUs
+    const initial = initialEditsRef.current;
+    const dirtyRows = rows.filter((row) => {
+      const isNewSku = !(row.sku in initial);
+      if (isNewSku) {
+        return HERO_CHANNELS.some((ch) => {
+          const s = Number(edits[row.sku]?.[ch]?.sales || 0);
+          const i = Number(edits[row.sku]?.[ch]?.inventory || 0);
+          return s > 0 || i > 0;
+        });
+      }
+      return HERO_CHANNELS.some((ch) => {
+        const cur = edits[row.sku]?.[ch];
+        const ini = initial[row.sku]?.[ch];
+        if (!cur) return false;
+        if (!ini) {
+          const s = Number(cur.sales || 0);
+          const i = Number(cur.inventory || 0);
+          return s > 0 || i > 0;
+        }
+        return (
+          cur.sales !== ini.sales ||
+          cur.inventory !== ini.inventory ||
+          cur.asp !== ini.asp ||
+          cur.priority !== ini.priority ||
+          cur.ready_by_date !== ini.ready_by_date
+        );
+      });
+    });
+
+    if (dirtyRows.length === 0) {
+      toast.info("No changes to save");
+      return;
+    }
+
     // Client-side validations before saving
     const errors: Record<string, string> = {};
     const targets: HeroTargetPayloadItem[] = [];
     const todayIst = new Date().toISOString().split("T")[0];
 
-    rows.forEach((row) => {
-      const isNewSku = !(row.sku in initialEditsRef.current);
-      const hasAnyQty = HERO_CHANNELS.some((ch) => {
-        const s = Number(edits[row.sku]?.[ch]?.sales || 0);
-        const i = Number(edits[row.sku]?.[ch]?.inventory || 0);
-        return s > 0 || i > 0;
-      });
-
-      // Ignore manually added SKUs if all channels have 0/empty quantity (same as upload)
-      if (isNewSku && !hasAnyQty) {
-        return;
-      }
+    dirtyRows.forEach((row) => {
+      const isNewSku = !(row.sku in initial);
 
       HERO_CHANNELS.forEach((ch) => {
-        const rawS = edits[row.sku]?.[ch]?.sales;
-        const rawI = edits[row.sku]?.[ch]?.inventory;
-        const p = edits[row.sku]?.[ch]?.priority || "NORMAL";
-        const rDate = edits[row.sku]?.[ch]?.ready_by_date || undefined;
+        const cur = edits[row.sku]?.[ch];
+        const ini = initial[row.sku]?.[ch];
+        const isReadyDateDirty =
+          isNewSku || !ini || cur?.ready_by_date !== ini?.ready_by_date;
+
+        const rawS = cur?.sales;
+        const rawI = cur?.inventory;
+        const p = cur?.priority || "NORMAL";
+        const rDate = cur?.ready_by_date || undefined;
         const sqty = rawS === "" || rawS === undefined ? 0 : Number(rawS);
         const iqty = rawI === "" || rawI === undefined ? 0 : Number(rawI);
-        const rawAsp = edits[row.sku]?.[ch]?.asp;
+        const oldI = ini?.inventory;
+        const iniIqty = oldI === "" || oldI === undefined ? 0 : Number(oldI);
+        const isInvChanged = isNewSku ? iqty > 0 : iqty !== iniIqty;
+        const rawAsp = cur?.asp;
         const chAsp =
           rawAsp === "" || rawAsp === undefined
-            ? row.channels[ch]?.asp ?? 0
+            ? row.channels[ch]?.asp ?? row.asp ?? 0
             : Number(rawAsp);
 
-        // Validation 1: If targets are set, ASP must be > 0
-        if ((sqty > 0 || iqty > 0) && chAsp <= 0) {
+        // Validation 1: If sales target is set, ASP must be > 0
+        if (sqty > 0 && chAsp <= 0) {
           errors[`${row.sku}:${ch}:asp`] =
-            `${row.sku} (${ch}): ASP must be > 0 when target qty is set`;
+            `${row.sku} (${ch}): ASP must be > 0 when sales target is set`;
         }
 
         // Validation 2: Ready date format & not in past
+        // Ready dates represent inventory fulfillment readiness. We only validate against past dates
+        // if the inventory quantity changed, or if the ready date itself was newly added or modified.
+        // Changing only sales quantity will NOT trigger past-date validation for existing ready dates.
         if (rDate && rDate.trim() !== "") {
           if (!isValidReadyDateString(rDate)) {
             errors[`${row.sku}:${ch}:ready_date`] =
               `${row.sku} (${ch}): Invalid ready date format (use DD-MM-YYYY)`;
-          } else {
+          } else if (isReadyDateDirty || isInvChanged) {
             const parts = rDate.split("-");
             if (parts.length === 3) {
               const dStr = `${parts[2]}-${parts[1].padStart(
@@ -2183,8 +2291,13 @@ export default function HeroTargetsTab() {
                 "0",
               )}-${parts[0].padStart(2, "0")}`;
               if (dStr < todayIst) {
-                errors[`${row.sku}:${ch}:ready_date`] =
-                  `${row.sku} (${ch}): Ready date cannot be in the past`;
+                if (isReadyDateDirty) {
+                  errors[`${row.sku}:${ch}:ready_date`] =
+                    `${row.sku} (${ch}): Ready date cannot be in the past`;
+                } else if (isInvChanged) {
+                  errors[`${row.sku}:${ch}:ready_date`] =
+                    `${row.sku} (${ch}): Cannot change inventory quantity with past ready date (${rDate}). Please update the ready date.`;
+                }
               }
             }
           }
