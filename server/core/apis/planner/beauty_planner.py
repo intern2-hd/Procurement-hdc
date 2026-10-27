@@ -769,48 +769,93 @@ def bulk_save_planner_data(user_id, user_role):
     receipts_data = data.get("receipts", [])
     dispatches_data = data.get("dispatches", [])
 
-    for r in receipts_data:
-        comp_sku = r.get("component_sku")
-        drop_id = r.get("drop_id")
-        qty = int(r.get("quantity", 0))
-        if not comp_sku or not drop_id:
-            continue
-        component = Product.query.filter_by(sku=comp_sku).first()
-        if not component:
-            continue
-        receipt = PlannerComponentReceipt.query.filter_by(
-            component_id=component.id, drop_id=drop_id
-        ).first()
-        if qty <= 0:
-            if receipt:
-                db.session.delete(receipt)
-        else:
-            if not receipt:
-                receipt = PlannerComponentReceipt(
-                    component_id=component.id, drop_id=drop_id
-                )
-                db.session.add(receipt)
-            receipt.quantity = qty
+    # Optimize receipts updates with batch prefetching
+    if receipts_data:
+        comp_skus = list(
+            {r.get("component_sku") for r in receipts_data if r.get("component_sku")}
+        )
+        drop_ids = list({r.get("drop_id") for r in receipts_data if r.get("drop_id")})
+        products_map = (
+            {p.sku: p for p in Product.query.filter(Product.sku.in_(comp_skus)).all()}
+            if comp_skus
+            else {}
+        )
 
-    for d in dispatches_data:
-        bundle_id = d.get("bundle_sku_id")
-        drop_id = d.get("drop_id")
-        qty = int(d.get("quantity", 0))
-        if not bundle_id or not drop_id:
-            continue
-        dispatch = PlannerBundleDispatch.query.filter_by(
-            bundle_sku_id=bundle_id, drop_id=drop_id
-        ).first()
-        if qty <= 0:
-            if dispatch:
-                db.session.delete(dispatch)
-        else:
-            if not dispatch:
-                dispatch = PlannerBundleDispatch(
-                    bundle_sku_id=bundle_id, drop_id=drop_id
-                )
-                db.session.add(dispatch)
-            dispatch.dispatch_qty = qty
+        comp_ids = [p.id for p in products_map.values()]
+        existing_receipts = (
+            {
+                (rec.component_id, rec.drop_id): rec
+                for rec in PlannerComponentReceipt.query.filter(
+                    PlannerComponentReceipt.component_id.in_(comp_ids),
+                    PlannerComponentReceipt.drop_id.in_(drop_ids),
+                ).all()
+            }
+            if comp_ids and drop_ids
+            else {}
+        )
+
+        for r in receipts_data:
+            comp_sku = r.get("component_sku")
+            drop_id = r.get("drop_id")
+            qty = int(r.get("quantity", 0))
+            if not comp_sku or not drop_id:
+                continue
+            component = products_map.get(comp_sku)
+            if not component:
+                continue
+            receipt = existing_receipts.get((component.id, drop_id))
+            if qty <= 0:
+                if receipt:
+                    db.session.delete(receipt)
+                    existing_receipts.pop((component.id, drop_id), None)
+            else:
+                if not receipt:
+                    receipt = PlannerComponentReceipt(
+                        component_id=component.id, drop_id=drop_id
+                    )
+                    db.session.add(receipt)
+                    existing_receipts[(component.id, drop_id)] = receipt
+                receipt.quantity = qty
+
+    # Optimize dispatches updates with batch prefetching
+    if dispatches_data:
+        bundle_ids = list(
+            {d.get("bundle_sku_id") for d in dispatches_data if d.get("bundle_sku_id")}
+        )
+        disp_drop_ids = list(
+            {d.get("drop_id") for d in dispatches_data if d.get("drop_id")}
+        )
+        existing_dispatches = (
+            {
+                (disp.bundle_sku_id, disp.drop_id): disp
+                for disp in PlannerBundleDispatch.query.filter(
+                    PlannerBundleDispatch.bundle_sku_id.in_(bundle_ids),
+                    PlannerBundleDispatch.drop_id.in_(disp_drop_ids),
+                ).all()
+            }
+            if bundle_ids and disp_drop_ids
+            else {}
+        )
+
+        for d in dispatches_data:
+            bundle_id = d.get("bundle_sku_id")
+            drop_id = d.get("drop_id")
+            qty = int(d.get("quantity", 0))
+            if not bundle_id or not drop_id:
+                continue
+            dispatch = existing_dispatches.get((bundle_id, drop_id))
+            if qty <= 0:
+                if dispatch:
+                    db.session.delete(dispatch)
+                    existing_dispatches.pop((bundle_id, drop_id), None)
+            else:
+                if not dispatch:
+                    dispatch = PlannerBundleDispatch(
+                        bundle_sku_id=bundle_id, drop_id=drop_id
+                    )
+                    db.session.add(dispatch)
+                    existing_dispatches[(bundle_id, drop_id)] = dispatch
+                dispatch.dispatch_qty = qty
 
     db.session.commit()
     return APIResponse.respond({"status": "success"}, 200)
