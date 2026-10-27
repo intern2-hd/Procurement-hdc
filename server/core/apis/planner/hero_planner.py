@@ -860,28 +860,6 @@ def save_hero_targets(user_id, user_role):
             400,
         )
 
-    # Guard: validate ready_by_date is not in the past and valid format
-    today_ist = datetime.now(pytz.timezone("Asia/Kolkata")).date()
-    for t in targets:
-        r_date_val = t.get("ready_by_date")
-        if r_date_val:
-            parsed_dates = _parse_all_ready_dates(r_date_val)
-            if not parsed_dates and str(r_date_val).strip() != "":
-                return APIResponse.respond(
-                    {
-                        "error": f"Invalid ready date format '{r_date_val}' for SKU {t.get('sku')}. Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)."
-                    },
-                    400,
-                )
-            for d in parsed_dates:
-                if d < today_ist:
-                    return APIResponse.respond(
-                        {
-                            "error": f"Ready date {d.strftime('%d-%m-%Y')} for SKU {t.get('sku')} is in the past. Ready dates must be today or in the future."
-                        },
-                        400,
-                    )
-
     # Fetch ASP and status for all SKUs in one query
     skus = list({t["sku"] for t in targets})
     products_info = (
@@ -914,23 +892,7 @@ def save_hero_targets(user_id, user_role):
             400,
         )
 
-    from core.models.user.user import User
-
-    user_obj = db.session.get(User, user_id)
-    user_name = (user_obj.name or user_obj.email) if user_obj else f"User #{user_id}"
-
-    # Load existing targets & ready dates to compute diffs
-    existing_targets = (
-        db.session.query(HeroSKUTarget)
-        .filter(
-            HeroSKUTarget.month == month,
-            HeroSKUTarget.revision == revision,
-            HeroSKUTarget.sku.in_(skus),
-        )
-        .all()
-    )
-    existing_target_map = {(t.sku, t.channel_name): t for t in existing_targets}
-
+    # Load existing ready dates to check against unmodified ready dates
     existing_rds = (
         db.session.query(HeroSKUReadyDate)
         .filter(
@@ -941,10 +903,11 @@ def save_hero_targets(user_id, user_role):
         .all()
     )
     existing_rd_map = {(r.sku, r.channel_name): r.ready_by_date for r in existing_rds}
+    existing_rd_set = {(r.sku, r.channel_name, r.ready_by_date) for r in existing_rds}
 
-    # If revision > 0, also load prior revision targets as baseline for any target not yet in this revision
     prev_target_map = {}
     prev_rd_map = {}
+    prev_rd_set = set()
     if revision > 0:
         prev_rev = revision - 1
         prev_targets = (
@@ -967,6 +930,99 @@ def save_hero_targets(user_id, user_role):
             .all()
         )
         prev_rd_map = {(r.sku, r.channel_name): r.ready_by_date for r in prev_rds}
+        prev_rd_set = {(r.sku, r.channel_name, r.ready_by_date) for r in prev_rds}
+
+    # Load existing targets to check inventory diffs and compute change logs
+    existing_targets = (
+        db.session.query(HeroSKUTarget)
+        .filter(
+            HeroSKUTarget.month == month,
+            HeroSKUTarget.revision == revision,
+            HeroSKUTarget.sku.in_(skus),
+        )
+        .all()
+    )
+    existing_target_map = {(t.sku, t.channel_name): t for t in existing_targets}
+
+    # Guard: validate ready_by_date is not in the past and valid format, and ASP > 0 when sales_qty > 0.
+    # Ready dates represent inventory fulfillment readiness. We only validate against past dates
+    # if inventory quantity changed or if the ready date itself was newly added or modified.
+    # Changing only sales quantity will NOT trigger past-date errors for existing ready dates.
+    today_ist = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+    for t in targets:
+        r_date_val = t.get("ready_by_date")
+        sku_val = t.get("sku")
+        ch_val = t.get("channel")
+        sqty = float(t.get("sales_qty", 0))
+        iqty = float(t.get("inventory_qty", 0))
+
+        asp_raw = t.get("asp")
+        try:
+            asp_val = (
+                float(asp_raw)
+                if asp_raw is not None and str(asp_raw).strip() != ""
+                else 0.0
+            )
+        except ValueError:
+            asp_val = 0.0
+
+        if asp_val <= 0:
+            asp_val = float(asp_map.get(sku_val, 0.0))
+            t["asp"] = asp_val
+
+        # Guard: ASP must be > 0 when sales target is set (> 0)
+        if sqty > 0 and asp_val <= 0:
+            return APIResponse.respond(
+                {
+                    "error": f"ASP must be > 0 when sales target is set for SKU {sku_val} ({ch_val})."
+                },
+                400,
+            )
+
+        old_target = existing_target_map.get((sku_val, ch_val))
+        if not old_target and revision > 0:
+            old_target = prev_target_map.get((sku_val, ch_val))
+        old_iqty = float(old_target.inventory_qty or 0) if old_target else 0.0
+        inv_changed = (old_target is None and iqty > 0) or (
+            round(old_iqty, 2) != round(iqty, 2)
+        )
+
+        if r_date_val:
+            parsed_dates = _parse_all_ready_dates(r_date_val)
+            if not parsed_dates and str(r_date_val).strip() != "":
+                return APIResponse.respond(
+                    {
+                        "error": f"Invalid ready date format '{r_date_val}' for SKU {sku_val}. Ready date must be in DD-MM-YYYY format (e.g. 26-09-2026)."
+                    },
+                    400,
+                )
+            for d in parsed_dates:
+                # If date was already in DB for this SKU and channel, it's not a newly added past date!
+                is_existing_date = (sku_val, ch_val, d) in existing_rd_set or (
+                    sku_val,
+                    ch_val,
+                    d,
+                ) in prev_rd_set
+                if d < today_ist:
+                    if not is_existing_date:
+                        return APIResponse.respond(
+                            {
+                                "error": f"Ready date {d.strftime('%d-%m-%Y')} for SKU {sku_val} ({ch_val}) is in the past. Ready dates must be today or in the future."
+                            },
+                            400,
+                        )
+                    elif inv_changed:
+                        return APIResponse.respond(
+                            {
+                                "error": f"Cannot update inventory quantity with past ready date {d.strftime('%d-%m-%Y')} for SKU {sku_val} ({ch_val}). Ready dates must be today or in the future."
+                            },
+                            400,
+                        )
+
+    from core.models.user.user import User
+
+    user_obj = db.session.get(User, user_id)
+    user_name = (user_obj.name or user_obj.email) if user_obj else f"User #{user_id}"
 
     change_logs = []
     hero_payload = []
@@ -1950,6 +2006,38 @@ def bulk_upload_hero_targets(user_id, user_role):
     cur_m = _current_month()
     validation_errors = []
 
+    # Pre-fetch existing ready dates and targets to allow unmodified existing dates without false past-date errors
+    months_in_file = list(
+        {
+            str(r.get("month") or "").strip()
+            for _, r in df.iterrows()
+            if str(r.get("month") or "").strip()
+        }
+    )
+    existing_rds = (
+        db.session.query(HeroSKUReadyDate)
+        .filter(
+            HeroSKUReadyDate.month.in_(months_in_file),
+            HeroSKUReadyDate.sku.in_(skus_in_file),
+        )
+        .all()
+    )
+    existing_rd_set = {
+        (r.month, r.revision, r.sku, r.channel_name, r.ready_by_date)
+        for r in existing_rds
+    }
+    existing_targets = (
+        db.session.query(HeroSKUTarget)
+        .filter(
+            HeroSKUTarget.month.in_(months_in_file),
+            HeroSKUTarget.sku.in_(skus_in_file),
+        )
+        .all()
+    )
+    existing_target_map = {
+        (t.month, t.revision, t.sku, t.channel_name): t for t in existing_targets
+    }
+
     # ── Phase 1: All-or-Nothing Pre-validation (Zero DB writes) ───────────────
     for idx, row in df.iterrows():
         sku = str(row.get("sku") or "").strip().upper()
@@ -2028,15 +2116,43 @@ def bulk_upload_hero_targets(user_id, user_role):
                 row.get(f"{ch_lower}_sales") or row.get(ch_lower) or ""
             ).strip()
             raw_asp = str(row.get(f"{ch_lower}_asp") or "").strip()
+            sqty = 0.0
             if raw_sales and raw_sales.lower() != "nan":
                 try:
                     sqty = float(raw_sales)
                 except ValueError:
                     sqty = 0.0
-                if sqty > 0 and (not raw_asp or raw_asp.lower() == "nan"):
+
+            # Guard: validate ASP > 0 when sales target is set (> 0)
+            if sqty > 0:
+                asp_val = 0.0
+                if raw_asp and raw_asp.lower() != "nan":
+                    try:
+                        asp_val = float(raw_asp)
+                    except ValueError:
+                        asp_val = 0.0
+                if asp_val <= 0:
+                    asp_val = float(asp_map.get(sku, 0))
+
+                if asp_val <= 0:
                     validation_errors.append(
-                        f"Row {idx + 2}, channel '{ch}': ASP is required when sales target is > 0."
+                        f"Row {idx + 2}, channel '{ch}': ASP must be > 0 when sales target is > 0."
                     )
+
+            raw_inv = str(row.get(f"{ch_lower}_inventory") or "").strip()
+            new_iqty = 0.0
+            if raw_inv and raw_inv.lower() != "nan":
+                try:
+                    new_iqty = float(raw_inv)
+                except ValueError:
+                    new_iqty = 0.0
+            old_target = existing_target_map.get((month, rev_val, sku, ch))
+            if not old_target and rev_val > 0:
+                old_target = existing_target_map.get((month, rev_val - 1, sku, ch))
+            old_iqty = float(old_target.inventory_qty or 0) if old_target else 0.0
+            inv_changed = (old_target is None and new_iqty > 0) or (
+                round(old_iqty, 2) != round(new_iqty, 2)
+            )
 
             raw_rd = str(
                 row.get(f"{ch_lower}_ready_date")
@@ -2055,10 +2171,28 @@ def bulk_upload_hero_targets(user_id, user_role):
                 else:
                     target_year, target_month = map(int, month.split("-"))
                     for d in parsed_dates:
+                        is_existing_date = (
+                            month,
+                            rev_val,
+                            sku,
+                            ch,
+                            d,
+                        ) in existing_rd_set or (
+                            month,
+                            rev_val - 1,
+                            sku,
+                            ch,
+                            d,
+                        ) in existing_rd_set
                         if d < today_ist:
-                            validation_errors.append(
-                                f"Row {idx + 2}, channel '{ch}': ready date {d.strftime('%d-%m-%Y')} is in the past. Ready dates must be current or future dates."
-                            )
+                            if not is_existing_date:
+                                validation_errors.append(
+                                    f"Row {idx + 2}, channel '{ch}': ready date {d.strftime('%d-%m-%Y')} is in the past. Ready dates must be current or future dates."
+                                )
+                            elif inv_changed:
+                                validation_errors.append(
+                                    f"Row {idx + 2}, channel '{ch}': Cannot update inventory quantity with past ready date {d.strftime('%d-%m-%Y')}."
+                                )
                         elif d.year > target_year or (
                             d.year == target_year and d.month > target_month
                         ):
@@ -2165,7 +2299,12 @@ def bulk_upload_hero_targets(user_id, user_role):
             if raw_inv and raw_inv.lower() != "nan":
                 iqty = float(raw_inv)
             if raw_asp and raw_asp.lower() != "nan":
-                ch_asp = float(raw_asp)
+                try:
+                    ch_asp = float(raw_asp)
+                except ValueError:
+                    ch_asp = 0.0
+            if ch_asp <= 0:
+                ch_asp = float(asp_map.get(sku, 0))
 
             row_had_value = True
 
