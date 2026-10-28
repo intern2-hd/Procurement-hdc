@@ -23,7 +23,10 @@ import {
   ExternalLink,
   AlertTriangle,
   FileCheck,
+  ShieldCheck,
 } from "lucide-react";
+import useStore from "@/stores/authStore";
+import { ApproveTermsOnBehalfDialog } from "./ApproveTermsOnBehalfDialog";
 
 interface PoReceivedDialogProps {
   mr: MR;
@@ -59,6 +62,11 @@ export const PoReceivedDialog: React.FC<PoReceivedDialogProps> = ({
   const [remarks, setRemarks] = useState("");
   const [actionableDate, setActionableDate] = useState<Date | undefined>();
   const [isLoading, setIsLoading] = useState(false);
+  const [isBehalfOpen, setIsBehalfOpen] = useState(false);
+
+  const currentUser = useStore((state) => state.user);
+  const isAuthorized =
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
 
   // Extract Quality & Return Terms from the MR
   const qTerms = Array.isArray(mr.quality_return_terms)
@@ -250,32 +258,48 @@ export const PoReceivedDialog: React.FC<PoReceivedDialogProps> = ({
             </div>
           )}
 
-          {/* Details for Pending (Warning & Block message) */}
-          {isPending && (
-            <div className="space-y-2 pt-0.5">
-              <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded p-2.5 text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                <div className="text-xs space-y-0.5">
-                  <p className="font-semibold">Terms Must Be Accepted or Rejected</p>
-                  <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
-                    The vendor has not yet accepted or rejected the Quality & Return Terms for this PO. You cannot fill this dialog or confirm vendor informed until the terms status is <strong>Accepted</strong> or <strong>Rejected</strong>.
-                  </p>
-                </div>
-              </div>
-              {qTerms?.approval_token && (
-                <div>
-                  <a
-                    href={`/vendor-terms/${qTerms.approval_token}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[11px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-1 font-medium"
-                  >
-                    Open Vendor Terms Page <ExternalLink className="h-3 w-3" />
-                  </a>
+              {/* Details for Pending (Warning & Block message) */}
+              {isPending && (
+                <div className="space-y-2 pt-0.5">
+                  <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded p-2.5 text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div className="text-xs space-y-1 w-full">
+                      <p className="font-semibold">Terms Must Be Accepted or Rejected</p>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                        The vendor has not yet accepted the Quality & Return Terms for this PO. You cannot confirm vendor informed until the terms are <strong>Accepted</strong>.
+                      </p>
+                      {isAuthorized && (
+                        <div className="pt-2 flex items-center justify-between border-t border-amber-200/60 dark:border-amber-800/60 mt-1.5">
+                          <span className="text-[10.5px] font-medium text-amber-900 dark:text-amber-200">
+                            If vendor cannot approve:
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={() => setIsBehalfOpen(true)}
+                            className="h-6 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium gap-1 shadow-xs"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            Approve on Behalf
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  {qTerms?.approval_token && (
+                    <div>
+                      <a
+                        href={`/vendor-terms/${qTerms.approval_token}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-1 font-medium"
+                      >
+                        Open Vendor Terms Page <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
         </div>
 
         <div className="flex flex-col gap-4 py-2">
@@ -341,6 +365,17 @@ export const PoReceivedDialog: React.FC<PoReceivedDialogProps> = ({
           </Button>
         </DialogFooter>
       </DialogContent>
+      {isBehalfOpen && (
+        <ApproveTermsOnBehalfDialog
+          mr={mr}
+          open={isBehalfOpen}
+          onOpenChange={setIsBehalfOpen}
+          onSuccess={() => {
+            setIsBehalfOpen(false);
+            onSuccess();
+          }}
+        />
+      )}
     </Dialog>
   );
 };
