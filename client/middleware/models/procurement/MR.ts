@@ -57,6 +57,9 @@ export type MR = {
   logistic_company_percentage?: number;
   logistic_mode_of_transport?: string;
 
+  vendor_name?: string;
+  vendor_phone?: string;
+
   mr_review_date: string;
   mr_review_by: number;
 

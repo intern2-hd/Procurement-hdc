@@ -541,7 +541,11 @@ export default function AddPRForm({
       const res = await ProductBomingService.getNewBomingByProductId(skuId);
       if (res && res.length > 0) {
         console.log(`BOM data for row ${rowIndex}`, res);
-        setBomDataMap((prev) => ({ ...prev, [rowIndex]: res }));
+        const mapped = res.map((b: any) => ({
+          ...b,
+          is_selected: b.is_selected !== false,
+        }));
+        setBomDataMap((prev) => ({ ...prev, [rowIndex]: mapped }));
       } else {
         setBomDataMap((prev) => ({ ...prev, [rowIndex]: [] }));
       }

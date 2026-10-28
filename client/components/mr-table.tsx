@@ -2,11 +2,13 @@ import { ColumnDef, HeaderContext } from "@tanstack/react-table";
 import { DataTable } from "./data-table";
 import { Button } from "./ui/button";
 import { MR as BaseMR } from "@/middleware/models/procurement/MR";
-import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2, Clock, XCircle, ExternalLink } from "lucide-react";
+import { Eye, ArrowUpDown, MessageSquarePlus, CheckCircle2, Clock, XCircle, ExternalLink, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { PoReceivedDialog } from "./PoReceivedDialog";
 import { VendorCoordinatorReviewDialog } from "./VendorCoordinatorReviewDialog";
+import { ApproveTermsOnBehalfDialog } from "./ApproveTermsOnBehalfDialog";
+import useStore from "@/stores/authStore";
 import { cn, getSLA } from "@/lib/utils";
 
 export type MR = BaseMR & {
@@ -265,9 +267,15 @@ const renderVendorInformedCell = (
   );
 };
 
-const renderTermsStatusCell = (row: { original: MR }) => {
+const renderTermsStatusCell = (
+  row: { original: MR },
+  onOpenBehalfApproval?: (mr: MR) => void,
+  currentUser?: any,
+) => {
   const mr = row.original;
-  const qTerms = mr.quality_return_terms;
+  const qTerms = Array.isArray(mr.quality_return_terms)
+    ? mr.quality_return_terms[0]
+    : mr.quality_return_terms;
   const hasTerms = !!mr.apply_quality_return_terms || !!qTerms;
 
   if (!hasTerms) {
@@ -279,21 +287,39 @@ const renderTermsStatusCell = (row: { original: MR }) => {
   }
 
   const status = qTerms?.status || "Pending";
+  const isAuthorized =
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
 
   if (status === "Vendor Accepted") {
+    const remarks = qTerms?.vendor_remarks || "";
+    const isBhavin = remarks.toLowerCase().includes("bhavin");
+    const isAbhishek = remarks.toLowerCase().includes("abhishek");
+    const isBehalf = isBhavin || isAbhishek || remarks.toLowerCase().includes("behalf");
+
     return (
-      <div className="flex flex-col items-center justify-center gap-0.5">
+      <div className="flex flex-col items-center justify-center gap-0.5 min-w-[125px]">
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30">
           <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-          Accepted
+          {isBehalf ? "Accepted (On Behalf)" : "Accepted"}
         </span>
+        {isBehalf && (
+          <span
+            className="text-[9px] font-medium text-emerald-900 dark:text-emerald-200 bg-emerald-50/90 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-900/40 max-w-[130px] text-center leading-tight mt-0.5"
+            title={remarks}
+          >
+            Approved by <strong>{isBhavin ? "Bhavin Sir" : isAbhishek ? "Abhishek Chawda" : "Coordinator"}</strong>
+            <span className="block text-[7.5px] text-muted-foreground font-normal">
+              in behalf of vendor
+            </span>
+          </span>
+        )}
         {qTerms?.approval_token && (
           <a
             href={`/vendor-terms/${qTerms.approval_token}`}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+            className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5 mt-0.5"
             title="View Terms"
           >
             View
@@ -338,18 +364,40 @@ const renderTermsStatusCell = (row: { original: MR }) => {
 
   // Pending State
   return (
-    <div className="flex flex-col items-center justify-center gap-0.5">
-      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+    <div className="flex flex-col items-center justify-center gap-1 min-w-[125px]">
+      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
         <Clock className="h-3 w-3 text-amber-600 dark:text-amber-400" />
         Pending
       </span>
+
+      {isAuthorized && onOpenBehalfApproval && (
+        <div className="flex flex-col items-center gap-0.5 mt-0.5">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenBehalfApproval(mr);
+            }}
+            className="h-6 px-2 text-[10px] font-semibold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-400 dark:border-emerald-800 shadow-xs flex items-center gap-1"
+            title="If vendor is unable to approve, you can approve in the behalf of vendor"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+            Approve on Behalf
+          </Button>
+          <span className="text-[8px] text-muted-foreground whitespace-nowrap">
+            (if vendor cannot approve)
+          </span>
+        </div>
+      )}
+
       {qTerms?.approval_token ? (
         <a
           href={`/vendor-terms/${qTerms.approval_token}`}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => e.stopPropagation()}
-          className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5"
+          className="text-[9px] text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center gap-0.5 mt-0.5"
           title="Open Vendor Approval Page"
         >
           View
@@ -479,6 +527,8 @@ const getColumns = (
   setIsDialogOpen: (state: boolean) => void,
   setSelectedMR: (mr: MR) => void,
   onOpenCoordinatorReview: (mr: MR) => void,
+  onOpenBehalfApproval?: (mr: MR) => void,
+  currentUser?: any,
 ): ColumnDef<MR>[] => [
   {
     id: "view",
@@ -646,7 +696,8 @@ const getColumns = (
   {
     accessorKey: "terms_status",
     header: "Terms Status",
-    cell: ({ row }) => renderTermsStatusCell(row),
+    cell: ({ row }) =>
+      renderTermsStatusCell(row, onOpenBehalfApproval, currentUser),
   },
   {
     accessorKey: "vendor_informed",
@@ -682,6 +733,7 @@ const getColumns = (
 
 export function MRTable({ data, onVendorInformed, initialState, showPagination, serverPagination }: MRTableProps) {
   const router = useRouter();
+  const currentUser = useStore((state) => state.user);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [selectedMR, setSelectedMR] = useState<MR | null>(null);
 
@@ -689,16 +741,27 @@ export function MRTable({ data, onVendorInformed, initialState, showPagination, 
   const [isCoordinatorReviewOpen, setIsCoordinatorReviewOpen] = useState(false);
   const [coordinatorReviewMR, setCoordinatorReviewMR] = useState<MR | null>(null);
 
+  // Approve Terms on Behalf Dialog State
+  const [isBehalfDialogOpen, setIsBehalfDialogOpen] = useState(false);
+  const [behalfDialogMR, setBehalfDialogMR] = useState<MR | null>(null);
+
   const handleOpenCoordinatorReview = (mr: MR) => {
     setCoordinatorReviewMR(mr);
     setIsCoordinatorReviewOpen(true);
+  };
+
+  const handleOpenBehalfApproval = (mr: MR) => {
+    setBehalfDialogMR(mr);
+    setIsBehalfDialogOpen(true);
   };
 
   const columns = getColumns(
     router,
     setIsDialogOpen,
     setSelectedMR,
-    handleOpenCoordinatorReview
+    handleOpenCoordinatorReview,
+    handleOpenBehalfApproval,
+    currentUser
   );
 
   return (
@@ -724,6 +787,18 @@ export function MRTable({ data, onVendorInformed, initialState, showPagination, 
           onSuccess={() => {
             setIsCoordinatorReviewOpen(false);
             setCoordinatorReviewMR(null);
+            onVendorInformed();
+          }}
+        />
+      )}
+      {behalfDialogMR && (
+        <ApproveTermsOnBehalfDialog
+          mr={behalfDialogMR}
+          open={isBehalfDialogOpen}
+          onOpenChange={setIsBehalfDialogOpen}
+          onSuccess={() => {
+            setIsBehalfDialogOpen(false);
+            setBehalfDialogMR(null);
             onVendorInformed();
           }}
         />
