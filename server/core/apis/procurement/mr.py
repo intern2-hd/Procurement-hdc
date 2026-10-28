@@ -3907,6 +3907,423 @@ def get_vendor_terms_by_token(token):
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
+def _run_accepted_terms_pipeline(mrid_bg):
+    """
+    Background: generate terms PNG(s) → merge with PO PDF →
+    upload to Azure → save path → send via WhatsApp & email.
+    """
+    temp_files = []
+    try:
+        with app.app_context():
+            from core.models.procurement.mr import MR
+            from core.models.procurement.quality_return_terms import (
+                QualityReturnTerms,
+            )
+            from core.models.procurement.sku_bifurcation import (
+                SkuBifurcation,
+            )
+            from core.models.product.product import Product
+            from core.models.user.user import User
+            from core.libs.azure_blob import (
+                upload_file,
+                get_sas_url as az_sas,
+            )
+            from sqlalchemy import update as sa_update
+
+            mr_bg = MR.get_by_id(mrid_bg)
+            if not mr_bg:
+                logging.error(
+                    f"[TermsAccept] MR {mrid_bg} not found in background."
+                )
+                return
+
+            if not mr_bg.po_drive_id:
+                logging.error(
+                    f"[TermsAccept] MR {mrid_bg} has no po_drive_id — cannot build merged PDF."
+                )
+                return
+
+            q_terms_bg = QualityReturnTerms.get_by_mrid(mrid_bg)
+            if not q_terms_bg:
+                logging.error(
+                    f"[TermsAccept] No q_terms found for MR {mrid_bg}."
+                )
+                return
+
+            vendor_bg = User.get_by_id(mr_bg.vendor_code)
+            vendor_name_bg = vendor_bg.name if vendor_bg else "Vendor"
+            vendor_phone_bg = (
+                str(vendor_bg.phone_number).strip()
+                if vendor_bg and vendor_bg.phone_number
+                else None
+            )
+            vendor_email_bg = vendor_bg.email if vendor_bg else None
+            owner_email_bg = (
+                User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
+            )
+
+            # Build comprehensive context for the terms page
+            from core.models.procurement.sku_bifurcation import (
+                SkuBifurcation,
+            )
+            from core.models.procurement.mr_delivery_timeline import (
+                MRDeliveryTimeline,
+            )
+            from core.models.procurement.mr_payment_timeline import (
+                MRPaymentTimeline,
+            )
+            from core.models.procurement.extra_charges_bifurcation import (
+                ExtraChargesBifurcation,
+            )
+            from core.models.procurement.payment import POAdvance
+            from core.models.product.product import Product
+
+            skus_data_bg = []
+            prod_map = {}
+            try:
+                sku_bifs = SkuBifurcation.get_by_mrid(mrid_bg)
+                if sku_bifs:
+                    sku_ids = [s.skuid for s in sku_bifs]
+                    products = Product.query.filter(
+                        Product.id.in_(sku_ids)
+                    ).all()
+                    prod_map = {p.id: p for p in products}
+                    for sb in sku_bifs:
+                        prod = prod_map.get(sb.skuid)
+                        rate_val = (
+                            float(sb.rate) if sb.rate is not None else 0.0
+                        )
+                        qty_val = (
+                            float(sb.qty) if sb.qty is not None else 0.0
+                        )
+                        tax_val = (
+                            float(sb.tax) if sb.tax is not None else 0.0
+                        )
+                        amt_before = round(rate_val * qty_val, 2)
+                        amt_after = round(
+                            amt_before * (1 + (tax_val / 100.0)), 2
+                        )
+                        uom_val = (
+                            (
+                                getattr(prod, "unit_of_measure", None)
+                                or getattr(prod, "uom", None)
+                                or "Units"
+                            )
+                            if prod
+                            else "Units"
+                        )
+                        skus_data_bg.append(
+                            {
+                                "skuid": sb.skuid,
+                                "sku": (
+                                    prod.sku if prod else f"SKU-{sb.skuid}"
+                                ),
+                                "name": getattr(prod, "name", None)
+                                or (
+                                    prod.sku
+                                    if prod
+                                    else f"Product {sb.skuid}"
+                                ),
+                                "qty": qty_val,
+                                "rate": rate_val,
+                                "tax": tax_val,
+                                "uom": uom_val,
+                                "amount_before_tax": amt_before,
+                                "amount_after_tax": amt_after,
+                            }
+                        )
+            except Exception as sku_err:
+                logging.warning(
+                    f"[TermsAccept] SKU fetch failed for MR {mrid_bg}: {sku_err}"
+                )
+
+            # Delivery timelines & date
+            delivery_timelines_data = []
+            delivery_date_display = None
+            try:
+                timelines = MRDeliveryTimeline.get_by_mrid(mrid_bg) or []
+                for tl in timelines:
+                    tl_prod = (
+                        prod_map.get(tl.skuid)
+                        if tl.skuid in prod_map
+                        else None
+                    )
+                    delivery_timelines_data.append(
+                        {
+                            "id": tl.id,
+                            "delivery_label": tl.delivery_label
+                            or "Delivery",
+                            "delivery_date": (
+                                tl.delivery_date.strftime("%b %d, %Y")
+                                if tl.delivery_date
+                                else None
+                            ),
+                            "quantity": (
+                                float(tl.quantity)
+                                if tl.quantity is not None
+                                else 0.0
+                            ),
+                            "skuid": tl.skuid,
+                            "sku": (
+                                tl_prod.sku
+                                if tl_prod
+                                else f"SKU-{tl.skuid}"
+                            ),
+                        }
+                    )
+                valid_dates = [
+                    t.delivery_date for t in timelines if t.delivery_date
+                ]
+                if valid_dates:
+                    min_date = min(valid_dates)
+                    max_date = max(valid_dates)
+                    if min_date == max_date:
+                        delivery_date_display = min_date.strftime(
+                            "%b %d, %Y"
+                        )
+                    else:
+                        delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
+            except Exception as dt_err:
+                logging.warning(
+                    f"[TermsAccept] Delivery timelines fetch failed for MR {mrid_bg}: {dt_err}"
+                )
+
+            if not delivery_date_display:
+                if getattr(mr_bg, "po_due_date", None):
+                    delivery_date_display = mr_bg.po_due_date.strftime(
+                        "%b %d, %Y"
+                    )
+                elif getattr(mr_bg, "revised_po_due_date", None):
+                    delivery_date_display = (
+                        mr_bg.revised_po_due_date.strftime("%b %d, %Y")
+                    )
+                else:
+                    delivery_date_display = "To be scheduled"
+
+            # Payment timelines & Extra charges & Advances
+            payment_timelines_data = []
+            try:
+                pts = MRPaymentTimeline.get_by_mrid(mrid_bg) or []
+                payment_timelines_data = [
+                    {
+                        "id": pt.id,
+                        "payment_label": pt.payment_label or "Payment",
+                        "payment_date": (
+                            pt.payment_date.strftime("%b %d, %Y")
+                            if pt.payment_date
+                            else None
+                        ),
+                        "amount": (
+                            float(pt.amount)
+                            if pt.amount is not None
+                            else 0.0
+                        ),
+                        "credit_days": pt.credit_days,
+                        "linked_delivery_label": pt.linked_delivery_label,
+                    }
+                    for pt in pts
+                ]
+            except Exception as pt_err:
+                logging.warning(
+                    f"[TermsAccept] Payment timelines fetch failed for MR {mrid_bg}: {pt_err}"
+                )
+
+            extra_charges_data = []
+            try:
+                ecs = ExtraChargesBifurcation.get_by_mrid(mrid_bg) or []
+                extra_charges_data = [
+                    {
+                        "id": ec.id,
+                        "remarks": ec.remarks or "Extra Charge",
+                        "amount": (
+                            float(ec.amount)
+                            if ec.amount is not None
+                            else 0.0
+                        ),
+                        "tax": float(ec.tax) if ec.tax is not None else 0.0,
+                        "amount_after_tax": round(
+                            float(ec.amount)
+                            * (1 + (float(ec.tax) / 100.0)),
+                            2,
+                        ),
+                    }
+                    for ec in ecs
+                ]
+            except Exception as ec_err:
+                logging.warning(
+                    f"[TermsAccept] Extra charges fetch failed for MR {mrid_bg}: {ec_err}"
+                )
+
+            advances_data = []
+            try:
+                advs = (
+                    POAdvance.query.filter_by(mr_id=mrid_bg).all()
+                    if hasattr(POAdvance, "mr_id")
+                    else []
+                )
+                advances_data = [
+                    {
+                        "id": adv.id,
+                        "unit_type": (
+                            str(adv.unit_type)
+                            if adv.unit_type
+                            else "Amount"
+                        ),
+                        "value": (
+                            float(adv.value)
+                            if adv.value is not None
+                            else 0.0
+                        ),
+                        "due_date": (
+                            adv.due_date.strftime("%b %d, %Y")
+                            if adv.due_date
+                            else None
+                        ),
+                        "calculated_amount": (
+                            float(adv.calculated_amount)
+                            if adv.calculated_amount is not None
+                            else 0.0
+                        ),
+                    }
+                    for adv in advs
+                ]
+            except Exception as adv_err:
+                logging.warning(
+                    f"[TermsAccept] Advances fetch failed for MR {mrid_bg}: {adv_err}"
+                )
+
+            date_issued = (
+                mr_bg.date.strftime("%b %d, %Y")
+                if getattr(mr_bg, "date", None)
+                else None
+            )
+
+            extra_context_bg = {
+                "vendor_code": mr_bg.vendor_code,
+                "date_issued": date_issued,
+                "delivery_date": delivery_date_display,
+                "delivery_timelines": delivery_timelines_data,
+                "payment_timelines": payment_timelines_data,
+                "extra_charges": extra_charges_data,
+                "advances": advances_data,
+                "payment_terms": mr_bg.payment_terms or "Standard",
+                "total_amount": (
+                    float(mr_bg.total_amount)
+                    if mr_bg.total_amount is not None
+                    else 0.0
+                ),
+                "logistic_mode_of_transport": getattr(
+                    mr_bg, "logistic_mode_of_transport", None
+                ),
+                "logistic_cost_bearer": getattr(
+                    mr_bg, "logistic_cost_bearer", None
+                ),
+                "logistic_vendor_percentage": getattr(
+                    mr_bg, "logistic_vendor_percentage", None
+                ),
+                "logistic_company_percentage": getattr(
+                    mr_bg, "logistic_company_percentage", None
+                ),
+            }
+
+            # 1. Generate terms PNG(s)
+            logging.info(
+                f"[TermsAccept] Generating terms images for MR {mrid_bg}..."
+            )
+            image_paths = generate_terms_images(
+                q_terms_bg,
+                mr_bg,
+                vendor_name_bg,
+                skus_data_bg,
+                **extra_context_bg,
+            )
+            temp_files.extend(image_paths)
+
+            # 2. Merge with original PO PDF
+            logging.info(
+                f"[TermsAccept] Building merged PDF for MR {mrid_bg}..."
+            )
+            merged_pdf_path = build_accepted_terms_pdf(
+                mr_bg.po_drive_id,
+                image_paths,
+                mr_bg.po_number,
+            )
+            temp_files.append(merged_pdf_path)
+
+            # 3. Upload merged PDF to Azure
+            safe_po = (
+                (mr_bg.po_number or str(mrid_bg))
+                .replace("/", "_")
+                .replace("\\", "_")
+            )
+            blob_name = f"mr/po_files/{safe_po}_accepted_terms.pdf"
+            upload_file(blob_name, merged_pdf_path)
+            logging.info(
+                f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}"
+            )
+
+            # 4. Save blob path to mr.accepted_terms_drive_id
+            db.session.execute(
+                sa_update(MR)
+                .where(MR.id == mrid_bg)
+                .values(accepted_terms_drive_id=blob_name)
+            )
+            db.session.commit()
+            cache.delete(f"mr_{mrid_bg}")
+            logging.info(
+                f"[TermsAccept] Saved accepted_terms_drive_id for MR {mrid_bg}"
+            )
+
+            # 5. Generate public SAS URL for WhatsApp
+            public_sas = az_sas(
+                blob_name, expiry_hours=24 * 365
+            )  # 1-year URL
+
+            # 6. Send merged PDF via WhatsApp
+            if vendor_phone_bg:
+                send_accepted_terms_pdf(
+                    name=vendor_name_bg,
+                    phone_number=vendor_phone_bg,
+                    public_url=public_sas,
+                    mrid=mrid_bg,
+                    filename=f"{safe_po}_accepted_terms.pdf",
+                )
+            else:
+                logging.warning(
+                    f"[TermsAccept] No phone for MR {mrid_bg} vendor — skipping WhatsApp."
+                )
+
+            # 7. Send merged PDF via Email
+            send_accepted_terms_email(
+                mrid=mrid_bg,
+                po_number=mr_bg.po_number,
+                vendor_name=vendor_name_bg,
+                vendor_email=vendor_email_bg,
+                mremail=owner_email_bg,
+                merged_pdf_path=merged_pdf_path,
+            )
+
+    except Exception as bg_err:
+        logging.error(
+            f"[TermsAccept] Background pipeline failed for MR {mrid_bg}: {bg_err}",
+            exc_info=True,
+        )
+        try:
+            db.session.rollback()
+        except Exception:
+            pass
+    finally:
+        # Clean up all temp PNG/PDF files
+        for fpath in temp_files:
+            try:
+                if fpath and os.path.exists(fpath):
+                    os.remove(fpath)
+            except OSError:
+                pass
+
+
+
+
 @mr_resources.route(
     "/vendor-terms-approval/<string:token>", methods=["POST"], strict_slashes=False
 )
@@ -3957,423 +4374,9 @@ def respond_vendor_terms_by_token(token):
         if action == "ACCEPT":
             mrid_for_bg = q_terms.mrid
 
-            def _accepted_terms_pipeline(mrid_bg):
-                """
-                Background: generate terms PNG(s) → merge with PO PDF →
-                upload to Azure → save path → send via WhatsApp & email.
-                """
-                temp_files = []
-                try:
-                    with app.app_context():
-                        from core.models.procurement.mr import MR
-                        from core.models.procurement.quality_return_terms import (
-                            QualityReturnTerms,
-                        )
-                        from core.models.procurement.sku_bifurcation import (
-                            SkuBifurcation,
-                        )
-                        from core.models.product.product import Product
-                        from core.models.user.user import User
-                        from core.libs.azure_blob import (
-                            upload_file,
-                            get_sas_url as az_sas,
-                        )
-                        from sqlalchemy import update as sa_update
-
-                        mr_bg = MR.get_by_id(mrid_bg)
-                        if not mr_bg:
-                            logging.error(
-                                f"[TermsAccept] MR {mrid_bg} not found in background."
-                            )
-                            return
-
-                        if not mr_bg.po_drive_id:
-                            logging.error(
-                                f"[TermsAccept] MR {mrid_bg} has no po_drive_id — cannot build merged PDF."
-                            )
-                            return
-
-                        q_terms_bg = QualityReturnTerms.get_by_mrid(mrid_bg)
-                        if not q_terms_bg:
-                            logging.error(
-                                f"[TermsAccept] No q_terms found for MR {mrid_bg}."
-                            )
-                            return
-
-                        vendor_bg = User.get_by_id(mr_bg.vendor_code)
-                        vendor_name_bg = vendor_bg.name if vendor_bg else "Vendor"
-                        vendor_phone_bg = (
-                            str(vendor_bg.phone_number).strip()
-                            if vendor_bg and vendor_bg.phone_number
-                            else None
-                        )
-                        vendor_email_bg = vendor_bg.email if vendor_bg else None
-                        owner_email_bg = (
-                            User.get_by_id(mr_bg.owner).email if mr_bg.owner else None
-                        )
-
-                        # Build comprehensive context for the terms page
-                        from core.models.procurement.sku_bifurcation import (
-                            SkuBifurcation,
-                        )
-                        from core.models.procurement.mr_delivery_timeline import (
-                            MRDeliveryTimeline,
-                        )
-                        from core.models.procurement.mr_payment_timeline import (
-                            MRPaymentTimeline,
-                        )
-                        from core.models.procurement.extra_charges_bifurcation import (
-                            ExtraChargesBifurcation,
-                        )
-                        from core.models.procurement.payment import POAdvance
-                        from core.models.product.product import Product
-
-                        skus_data_bg = []
-                        prod_map = {}
-                        try:
-                            sku_bifs = SkuBifurcation.get_by_mrid(mrid_bg)
-                            if sku_bifs:
-                                sku_ids = [s.skuid for s in sku_bifs]
-                                products = Product.query.filter(
-                                    Product.id.in_(sku_ids)
-                                ).all()
-                                prod_map = {p.id: p for p in products}
-                                for sb in sku_bifs:
-                                    prod = prod_map.get(sb.skuid)
-                                    rate_val = (
-                                        float(sb.rate) if sb.rate is not None else 0.0
-                                    )
-                                    qty_val = (
-                                        float(sb.qty) if sb.qty is not None else 0.0
-                                    )
-                                    tax_val = (
-                                        float(sb.tax) if sb.tax is not None else 0.0
-                                    )
-                                    amt_before = round(rate_val * qty_val, 2)
-                                    amt_after = round(
-                                        amt_before * (1 + (tax_val / 100.0)), 2
-                                    )
-                                    uom_val = (
-                                        (
-                                            getattr(prod, "unit_of_measure", None)
-                                            or getattr(prod, "uom", None)
-                                            or "Units"
-                                        )
-                                        if prod
-                                        else "Units"
-                                    )
-                                    skus_data_bg.append(
-                                        {
-                                            "skuid": sb.skuid,
-                                            "sku": (
-                                                prod.sku if prod else f"SKU-{sb.skuid}"
-                                            ),
-                                            "name": getattr(prod, "name", None)
-                                            or (
-                                                prod.sku
-                                                if prod
-                                                else f"Product {sb.skuid}"
-                                            ),
-                                            "qty": qty_val,
-                                            "rate": rate_val,
-                                            "tax": tax_val,
-                                            "uom": uom_val,
-                                            "amount_before_tax": amt_before,
-                                            "amount_after_tax": amt_after,
-                                        }
-                                    )
-                        except Exception as sku_err:
-                            logging.warning(
-                                f"[TermsAccept] SKU fetch failed for MR {mrid_bg}: {sku_err}"
-                            )
-
-                        # Delivery timelines & date
-                        delivery_timelines_data = []
-                        delivery_date_display = None
-                        try:
-                            timelines = MRDeliveryTimeline.get_by_mrid(mrid_bg) or []
-                            for tl in timelines:
-                                tl_prod = (
-                                    prod_map.get(tl.skuid)
-                                    if tl.skuid in prod_map
-                                    else None
-                                )
-                                delivery_timelines_data.append(
-                                    {
-                                        "id": tl.id,
-                                        "delivery_label": tl.delivery_label
-                                        or "Delivery",
-                                        "delivery_date": (
-                                            tl.delivery_date.strftime("%b %d, %Y")
-                                            if tl.delivery_date
-                                            else None
-                                        ),
-                                        "quantity": (
-                                            float(tl.quantity)
-                                            if tl.quantity is not None
-                                            else 0.0
-                                        ),
-                                        "skuid": tl.skuid,
-                                        "sku": (
-                                            tl_prod.sku
-                                            if tl_prod
-                                            else f"SKU-{tl.skuid}"
-                                        ),
-                                    }
-                                )
-                            valid_dates = [
-                                t.delivery_date for t in timelines if t.delivery_date
-                            ]
-                            if valid_dates:
-                                min_date = min(valid_dates)
-                                max_date = max(valid_dates)
-                                if min_date == max_date:
-                                    delivery_date_display = min_date.strftime(
-                                        "%b %d, %Y"
-                                    )
-                                else:
-                                    delivery_date_display = f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
-                        except Exception as dt_err:
-                            logging.warning(
-                                f"[TermsAccept] Delivery timelines fetch failed for MR {mrid_bg}: {dt_err}"
-                            )
-
-                        if not delivery_date_display:
-                            if getattr(mr_bg, "po_due_date", None):
-                                delivery_date_display = mr_bg.po_due_date.strftime(
-                                    "%b %d, %Y"
-                                )
-                            elif getattr(mr_bg, "revised_po_due_date", None):
-                                delivery_date_display = (
-                                    mr_bg.revised_po_due_date.strftime("%b %d, %Y")
-                                )
-                            else:
-                                delivery_date_display = "To be scheduled"
-
-                        # Payment timelines & Extra charges & Advances
-                        payment_timelines_data = []
-                        try:
-                            pts = MRPaymentTimeline.get_by_mrid(mrid_bg) or []
-                            payment_timelines_data = [
-                                {
-                                    "id": pt.id,
-                                    "payment_label": pt.payment_label or "Payment",
-                                    "payment_date": (
-                                        pt.payment_date.strftime("%b %d, %Y")
-                                        if pt.payment_date
-                                        else None
-                                    ),
-                                    "amount": (
-                                        float(pt.amount)
-                                        if pt.amount is not None
-                                        else 0.0
-                                    ),
-                                    "credit_days": pt.credit_days,
-                                    "linked_delivery_label": pt.linked_delivery_label,
-                                }
-                                for pt in pts
-                            ]
-                        except Exception as pt_err:
-                            logging.warning(
-                                f"[TermsAccept] Payment timelines fetch failed for MR {mrid_bg}: {pt_err}"
-                            )
-
-                        extra_charges_data = []
-                        try:
-                            ecs = ExtraChargesBifurcation.get_by_mrid(mrid_bg) or []
-                            extra_charges_data = [
-                                {
-                                    "id": ec.id,
-                                    "remarks": ec.remarks or "Extra Charge",
-                                    "amount": (
-                                        float(ec.amount)
-                                        if ec.amount is not None
-                                        else 0.0
-                                    ),
-                                    "tax": float(ec.tax) if ec.tax is not None else 0.0,
-                                    "amount_after_tax": round(
-                                        float(ec.amount)
-                                        * (1 + (float(ec.tax) / 100.0)),
-                                        2,
-                                    ),
-                                }
-                                for ec in ecs
-                            ]
-                        except Exception as ec_err:
-                            logging.warning(
-                                f"[TermsAccept] Extra charges fetch failed for MR {mrid_bg}: {ec_err}"
-                            )
-
-                        advances_data = []
-                        try:
-                            advs = (
-                                POAdvance.query.filter_by(mr_id=mrid_bg).all()
-                                if hasattr(POAdvance, "mr_id")
-                                else []
-                            )
-                            advances_data = [
-                                {
-                                    "id": adv.id,
-                                    "unit_type": (
-                                        str(adv.unit_type)
-                                        if adv.unit_type
-                                        else "Amount"
-                                    ),
-                                    "value": (
-                                        float(adv.value)
-                                        if adv.value is not None
-                                        else 0.0
-                                    ),
-                                    "due_date": (
-                                        adv.due_date.strftime("%b %d, %Y")
-                                        if adv.due_date
-                                        else None
-                                    ),
-                                    "calculated_amount": (
-                                        float(adv.calculated_amount)
-                                        if adv.calculated_amount is not None
-                                        else 0.0
-                                    ),
-                                }
-                                for adv in advs
-                            ]
-                        except Exception as adv_err:
-                            logging.warning(
-                                f"[TermsAccept] Advances fetch failed for MR {mrid_bg}: {adv_err}"
-                            )
-
-                        date_issued = (
-                            mr_bg.date.strftime("%b %d, %Y")
-                            if getattr(mr_bg, "date", None)
-                            else None
-                        )
-
-                        extra_context_bg = {
-                            "vendor_code": mr_bg.vendor_code,
-                            "date_issued": date_issued,
-                            "delivery_date": delivery_date_display,
-                            "delivery_timelines": delivery_timelines_data,
-                            "payment_timelines": payment_timelines_data,
-                            "extra_charges": extra_charges_data,
-                            "advances": advances_data,
-                            "payment_terms": mr_bg.payment_terms or "Standard",
-                            "total_amount": (
-                                float(mr_bg.total_amount)
-                                if mr_bg.total_amount is not None
-                                else 0.0
-                            ),
-                            "logistic_mode_of_transport": getattr(
-                                mr_bg, "logistic_mode_of_transport", None
-                            ),
-                            "logistic_cost_bearer": getattr(
-                                mr_bg, "logistic_cost_bearer", None
-                            ),
-                            "logistic_vendor_percentage": getattr(
-                                mr_bg, "logistic_vendor_percentage", None
-                            ),
-                            "logistic_company_percentage": getattr(
-                                mr_bg, "logistic_company_percentage", None
-                            ),
-                        }
-
-                        # 1. Generate terms PNG(s)
-                        logging.info(
-                            f"[TermsAccept] Generating terms images for MR {mrid_bg}..."
-                        )
-                        image_paths = generate_terms_images(
-                            q_terms_bg,
-                            mr_bg,
-                            vendor_name_bg,
-                            skus_data_bg,
-                            **extra_context_bg,
-                        )
-                        temp_files.extend(image_paths)
-
-                        # 2. Merge with original PO PDF
-                        logging.info(
-                            f"[TermsAccept] Building merged PDF for MR {mrid_bg}..."
-                        )
-                        merged_pdf_path = build_accepted_terms_pdf(
-                            mr_bg.po_drive_id,
-                            image_paths,
-                            mr_bg.po_number,
-                        )
-                        temp_files.append(merged_pdf_path)
-
-                        # 3. Upload merged PDF to Azure
-                        safe_po = (
-                            (mr_bg.po_number or str(mrid_bg))
-                            .replace("/", "_")
-                            .replace("\\", "_")
-                        )
-                        blob_name = f"mr/po_files/{safe_po}_accepted_terms.pdf"
-                        upload_file(blob_name, merged_pdf_path)
-                        logging.info(
-                            f"[TermsAccept] Merged PDF uploaded to Azure: {blob_name}"
-                        )
-
-                        # 4. Save blob path to mr.accepted_terms_drive_id
-                        db.session.execute(
-                            sa_update(MR)
-                            .where(MR.id == mrid_bg)
-                            .values(accepted_terms_drive_id=blob_name)
-                        )
-                        db.session.commit()
-                        cache.delete(f"mr_{mrid_bg}")
-                        logging.info(
-                            f"[TermsAccept] Saved accepted_terms_drive_id for MR {mrid_bg}"
-                        )
-
-                        # 5. Generate public SAS URL for WhatsApp
-                        public_sas = az_sas(
-                            blob_name, expiry_hours=24 * 365
-                        )  # 1-year URL
-
-                        # 6. Send merged PDF via WhatsApp
-                        if vendor_phone_bg:
-                            send_accepted_terms_pdf(
-                                name=vendor_name_bg,
-                                phone_number=vendor_phone_bg,
-                                public_url=public_sas,
-                                mrid=mrid_bg,
-                                filename=f"{safe_po}_accepted_terms.pdf",
-                            )
-                        else:
-                            logging.warning(
-                                f"[TermsAccept] No phone for MR {mrid_bg} vendor — skipping WhatsApp."
-                            )
-
-                        # 7. Send merged PDF via Email
-                        send_accepted_terms_email(
-                            mrid=mrid_bg,
-                            po_number=mr_bg.po_number,
-                            vendor_name=vendor_name_bg,
-                            vendor_email=vendor_email_bg,
-                            mremail=owner_email_bg,
-                            merged_pdf_path=merged_pdf_path,
-                        )
-
-                except Exception as bg_err:
-                    logging.error(
-                        f"[TermsAccept] Background pipeline failed for MR {mrid_for_bg}: {bg_err}",
-                        exc_info=True,
-                    )
-                    try:
-                        db.session.rollback()
-                    except Exception:
-                        pass
-                finally:
-                    # Clean up all temp PNG/PDF files
-                    for fpath in temp_files:
-                        try:
-                            if fpath and os.path.exists(fpath):
-                                os.remove(fpath)
-                        except OSError:
-                            pass
-
             threading.Thread(
-                target=_accepted_terms_pipeline,
-                args=(mrid_for_bg,),
+                target=_run_accepted_terms_pipeline,
+                args=(q_terms.mrid,),
                 daemon=True,
             ).start()
 
@@ -4382,6 +4385,94 @@ def respond_vendor_terms_by_token(token):
                 "message": f"Quality terms {q_terms.status.lower()} successfully.",
                 "status": q_terms.status,
                 "vendor_response_at": now.strftime("%b %d, %Y %I:%M %p"),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@mr_resources.route(
+    "/approve-terms-on-behalf/<int:mrid>", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10])
+def approve_terms_on_behalf(user_id, user_role, mrid):
+    """
+    Approve Quality & Return terms on behalf of the vendor.
+    Allowed only for Bhavin Solanki (user_id=270), Abhishek Chawda (user_id=294),
+    or Dev (user_role=7).
+    """
+    if user_id not in [270, 294] and user_role != 7:
+        return APIResponse.respond(
+            {
+                "message": "Only Bhavin Solanki (ID 270), Abhishek Chawda (ID 294), or Dev (Role 7) can approve terms on behalf of the vendor."
+            },
+            403,
+        )
+
+    try:
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found."}, 404)
+
+        q_terms = QualityReturnTerms.query.filter_by(mrid=mrid).first()
+        if not q_terms:
+            q_terms = QualityReturnTerms(
+                mrid=mrid,
+                return_allowed=True,
+                replacement_allowed=True,
+                mode_of_transportation=getattr(mr, "logistic_mode_of_transport", None),
+            )
+            db.session.add(q_terms)
+
+        if not q_terms.approval_token:
+            q_terms.approval_token = secrets.token_urlsafe(32)
+            q_terms.token_expires_at = get_ist_now_datetime() + timedelta(days=7)
+
+        now = get_ist_now_datetime()
+        q_terms.status = "Vendor Accepted"
+        q_terms.vendor_rejection_reason = None
+        q_terms.vendor_response_at = now
+
+        approver_name = (
+            "Bhavin Solanki"
+            if user_id == 270
+            else "Abhishek Chawda"
+            if user_id == 294
+            else f"Dev/Admin (User #{user_id})"
+        )
+
+        req_data = request.get_json() or {}
+        custom_remarks = (req_data.get("remarks") or req_data.get("vendor_remarks") or "").strip()
+        q_terms.vendor_remarks = custom_remarks or f"Approved on behalf of vendor by {approver_name}"
+
+        db.session.commit()
+
+        # Invalidate cache
+        cache.delete("all_mrs")
+        cache.delete("new_mrs")
+        cache.delete(f"mr_{mrid}")
+
+        # Kick off background pipeline if PO PDF is already available
+        if mr.po_drive_id:
+            threading.Thread(
+                target=_run_accepted_terms_pipeline,
+                args=(mrid,),
+                daemon=True,
+            ).start()
+
+        return APIResponse.respond(
+            {
+                "message": f"Terms approved on behalf of vendor by {approver_name}.",
+                "data": {
+                    "mrid": mrid,
+                    "status": q_terms.status,
+                    "vendor_remarks": q_terms.vendor_remarks,
+                    "vendor_response_at": get_view_timestamp(now),
+                    "approved_by": approver_name,
+                },
             },
             200,
         )

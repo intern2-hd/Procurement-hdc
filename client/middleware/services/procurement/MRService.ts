@@ -388,4 +388,22 @@ export class MRService {
       },
     });
   }
+
+  // Approve Terms on Behalf of Vendor (Bhavin Solanki / Abhishek Chawda / Dev)
+  public static approveTermsOnBehalf(
+    mrid: number,
+    remarks?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/approve-terms-on-behalf/${mrid}`,
+      body: { remarks },
+      errors: {
+        403: "Permission denied. Only Bhavin Solanki, Abhishek Chawda, or Dev can approve terms on behalf of vendor.",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
+

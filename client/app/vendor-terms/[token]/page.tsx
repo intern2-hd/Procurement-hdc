@@ -28,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import useStore from "@/stores/authStore";
 
 interface SkuItem {
   skuid?: number;
@@ -128,6 +129,16 @@ export default function VendorTermsPage() {
   const [error, setError] = useState<string | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const currentUser = useStore((state) => state.user);
+  const isAuthorizedApprover =
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
+  const approverName =
+    currentUser?.id === 270
+      ? "Bhavin Solanki"
+      : currentUser?.id === 294
+      ? "Abhishek Chawda"
+      : "Authorized Dev / Admin";
 
   useEffect(() => {
     fetchTermsData();
@@ -297,6 +308,9 @@ export default function VendorTermsPage() {
           },
           body: JSON.stringify({
             action: "ACCEPT",
+            vendor_remarks: isAuthorizedApprover
+              ? `Approved on behalf of vendor by ${approverName}`
+              : undefined,
           }),
         }
       );
@@ -1193,6 +1207,15 @@ export default function VendorTermsPage() {
         {/* ========================================================= */}
         {data.status === "Pending" && (
           <div className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm space-y-4">
+            {isAuthorizedApprover && (
+              <div className="flex items-center gap-2 p-2.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+                <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>
+                  Logged in as <strong>{approverName}</strong> — You are authorized to accept these terms on behalf of the vendor.
+                </span>
+              </div>
+            )}
+
             {/* Checkbox */}
             <div className="flex items-start space-x-3 p-3.5 rounded-md bg-gray-50 border border-gray-200">
               <Checkbox
