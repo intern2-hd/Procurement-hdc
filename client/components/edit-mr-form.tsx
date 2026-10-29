@@ -377,7 +377,7 @@ export default function EditMRForm({
   const currentRole = Number(userRole ?? user?.role);
   const currentUserId = Number(userId ?? user?.id);
   const canUserEdit =
-    currentRole === 7 || currentUserId === 270 || currentUserId === 294;
+    currentRole === 7 || currentUserId === 270 || currentUserId === 294 || currentUserId === 16;
 
   const getPendingApproverId = () => {
     const totalAmount = Number(

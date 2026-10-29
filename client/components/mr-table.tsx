@@ -288,13 +288,14 @@ const renderTermsStatusCell = (
 
   const status = qTerms?.status || "Pending";
   const isAuthorized =
-    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.id === 16 || currentUser?.role === 7;
 
   if (status === "Vendor Accepted") {
     const remarks = qTerms?.vendor_remarks || "";
     const isBhavin = remarks.toLowerCase().includes("bhavin");
     const isAbhishek = remarks.toLowerCase().includes("abhishek");
-    const isBehalf = isBhavin || isAbhishek || remarks.toLowerCase().includes("behalf");
+    const isVeerendra = remarks.toLowerCase().includes("veerendra");
+    const isBehalf = isBhavin || isAbhishek || isVeerendra || remarks.toLowerCase().includes("behalf");
 
     return (
       <div className="flex flex-col items-center justify-center gap-0.5 min-w-[125px]">
@@ -307,7 +308,7 @@ const renderTermsStatusCell = (
             className="text-[9px] font-medium text-emerald-900 dark:text-emerald-200 bg-emerald-50/90 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200/80 dark:border-emerald-900/40 max-w-[130px] text-center leading-tight mt-0.5"
             title={remarks}
           >
-            Approved by <strong>{isBhavin ? "Bhavin Sir" : isAbhishek ? "Abhishek Chawda" : "Coordinator"}</strong>
+            Approved by <strong>{isBhavin ? "Bhavin Sir" : isAbhishek ? "Abhishek Chawda" : isVeerendra ? "Veerendra Kumar" : "Coordinator"}</strong>
             <span className="block text-[7.5px] text-muted-foreground font-normal">
               in behalf of vendor
             </span>

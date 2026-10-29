@@ -54,6 +54,9 @@ class PoInvoice(db.Model):
     debit_note_number = db.Column(db.String(100), nullable=True)
     debit_note_date = db.Column(db.DateTime(timezone=True), default=helpers.get_ist_now, nullable=True)
 
+    extra_charges = db.Column(db.Numeric(12, 2), nullable=True)
+    extra_charges_remarks = db.Column(db.Text, nullable=True)
+
 
     # new  back Refernce to the Users table
 

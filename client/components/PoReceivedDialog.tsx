@@ -66,7 +66,7 @@ export const PoReceivedDialog: React.FC<PoReceivedDialogProps> = ({
 
   const currentUser = useStore((state) => state.user);
   const isAuthorized =
-    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.id === 16 || currentUser?.role === 7;
 
   // Extract Quality & Return Terms from the MR
   const qTerms = Array.isArray(mr.quality_return_terms)
