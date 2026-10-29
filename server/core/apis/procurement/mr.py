@@ -4402,12 +4402,12 @@ def approve_terms_on_behalf(user_id, user_role, mrid):
     """
     Approve Quality & Return terms on behalf of the vendor.
     Allowed only for Bhavin Solanki (user_id=270), Abhishek Chawda (user_id=294),
-    or Dev (user_role=7).
+    Veerendra Kumar (user_id=16), or Dev (user_role=7).
     """
-    if user_id not in [270, 294] and user_role != 7:
+    if user_id not in [270, 294, 16] and user_role != 7:
         return APIResponse.respond(
             {
-                "message": "Only Bhavin Solanki (ID 270), Abhishek Chawda (ID 294), or Dev (Role 7) can approve terms on behalf of the vendor."
+                "message": "Only Bhavin Solanki (ID 270), Abhishek Chawda (ID 294), Veerendra Kumar (ID 16), or Dev (Role 7) can approve terms on behalf of the vendor."
             },
             403,
         )
@@ -4441,6 +4441,8 @@ def approve_terms_on_behalf(user_id, user_role, mrid):
             if user_id == 270
             else "Abhishek Chawda"
             if user_id == 294
+            else "Veerendra Kumar"
+            if user_id == 16
             else f"Dev/Admin (User #{user_id})"
         )
 

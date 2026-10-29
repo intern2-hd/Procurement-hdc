@@ -1,11 +1,21 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ProductionTaskServices } from "@/middleware/services/worker-tasks/productionTaskServices";
 import WorkerTaskCard from "@/components/Production/WorkerTaskCard";
-import { Loader2, PackageOpen, LayoutGrid, Clock, AlertCircle } from "lucide-react";
+import { Loader2, PackageOpen, LayoutGrid, Clock, AlertCircle, AlertTriangle, PackageX } from "lucide-react";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 /**
  * 🦴 Professional Skeleton Loading State
@@ -38,6 +48,20 @@ const WorkerDashboardSkeleton = () => (
 export default function WorkerTaskPage() {
   const queryClient = useQueryClient();
 
+  // State for raw material issue / error popup dialog
+  const [errorModal, setErrorModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    isRmIssue: boolean;
+    skuCode?: string;
+  }>({
+    isOpen: false,
+    title: "",
+    message: "",
+    isRmIssue: false,
+  });
+
   // 1. Fetching tasks assigned to the worker (e.g., ID 246)
   const { data: tasksRes, isLoading, isError } = useQuery({
     queryKey: ["my-tasks"],
@@ -45,16 +69,58 @@ export default function WorkerTaskPage() {
     staleTime: 1000 * 60 * 2, // 2 minutes
   });
 
+  const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
+
   // 2. Mutation for status updates (Start/Pause/Complete)
   const updateStatusMutation = useMutation({
     mutationFn: ({ taskId, status, remarks }: { taskId: number; status: string; remarks?: string }) =>
-      ProductionTaskServices.updateTaskStatus(taskId, status as any),
+      ProductionTaskServices.updateTaskStatus(taskId, status as any, remarks),
     onSuccess: (_, variables) => {
       toast.success(`Task status: ${variables.status.replace("_", " ")}`);
       queryClient.invalidateQueries({ queryKey: ["my-tasks"] });
     },
-    onError: (error: any) => {
-      toast.error(error?.body?.error || "Failed to update task status");
+    onError: (error: any, variables) => {
+      const data = error?.body?.data;
+      const rawMsg =
+        data?.error ||
+        data?.message ||
+        error?.body?.error ||
+        error?.body?.message ||
+        error?.message ||
+        "Failed to update task status";
+
+      const isRmIssue =
+        data?.error_type === "RAW_MATERIAL_NOT_ISSUED" ||
+        data?.material_pending ||
+        (typeof rawMsg === "string" && (
+          rawMsg.toLowerCase().includes("raw material") ||
+          rawMsg.toLowerCase().includes("prahlad")
+        ));
+
+      const matchedTask = tasks.find((t: any) => t.task_id === variables.taskId);
+
+      if (isRmIssue) {
+        setErrorModal({
+          isOpen: true,
+          title: "Raw Material Not Issued",
+          message:
+            typeof rawMsg === "string" && rawMsg.length > 0 && !rawMsg.includes("Internal server error")
+              ? rawMsg
+              : "Raw material has not been issued yet. Please tell Prahlad to issue material before starting or resuming this task.",
+          isRmIssue: true,
+          skuCode: matchedTask?.sku_code,
+        });
+        toast.error("Raw material not issued. Please tell Prahlad to issue material.");
+      } else {
+        setErrorModal({
+          isOpen: true,
+          title: "Cannot Update Task",
+          message: typeof rawMsg === "string" ? rawMsg : "An unexpected issue occurred while updating the task status.",
+          isRmIssue: false,
+          skuCode: matchedTask?.sku_code,
+        });
+        toast.error(typeof rawMsg === "string" ? rawMsg : "Failed to update task status");
+      }
     }
   });
 
@@ -68,8 +134,7 @@ export default function WorkerTaskPage() {
     </div>
   );
 
-  // Mapping data safely based on API response
-  const tasks = Array.isArray(tasksRes) ? tasksRes : tasksRes?.data || [];
+  // Logging tasks safely
   console.log("Worker Tasks:", tasks);
 
   return (
@@ -129,6 +194,115 @@ export default function WorkerTaskPage() {
           ))
         )}
       </div>
+
+      {/* 🛑 POPUP MODAL: Raw Material Not Issued & Task Issues */}
+      <AlertDialog
+        open={errorModal.isOpen}
+        onOpenChange={(open) => !open && setErrorModal((prev) => ({ ...prev, isOpen: false }))}
+      >
+        <AlertDialogContent className="max-w-md p-0 overflow-hidden rounded-[2.5rem] border-0 shadow-2xl bg-white">
+          {errorModal.isRmIssue ? (
+            <div>
+              {/* Header Banner */}
+              <div className="bg-gradient-to-br from-amber-500 via-amber-600 to-orange-600 p-8 text-white flex flex-col items-center text-center relative overflow-hidden">
+                <div className="h-20 w-20 rounded-3xl bg-white/20 backdrop-blur-md flex items-center justify-center mb-4 shadow-xl ring-4 ring-white/30 animate-bounce">
+                  <PackageX className="h-11 w-11 text-white" strokeWidth={2.2} />
+                </div>
+                <AlertDialogTitle className="text-2xl font-black tracking-tight uppercase text-white">
+                  Raw Material Not Issued
+                </AlertDialogTitle>
+                <p className="text-amber-100 text-xs font-black uppercase tracking-widest mt-1">
+                  कच्चा माल अभी जारी नहीं हुआ है
+                </p>
+                {errorModal.skuCode && (
+                  <span className="mt-3 px-3 py-1 bg-black/25 rounded-full text-xs font-mono font-bold tracking-wider text-amber-100">
+                    SKU: {errorModal.skuCode}
+                  </span>
+                )}
+                {/* Visual accent */}
+                <div className="absolute -right-8 -bottom-8 h-32 w-32 bg-white/10 rounded-full blur-2xl" />
+              </div>
+
+              {/* Body */}
+              <div className="p-6 md:p-8 space-y-5">
+                <div className="bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-200/80 rounded-2xl p-5 flex items-start gap-3.5 shadow-sm">
+                  <div className="h-10 w-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shrink-0 font-black text-xl shadow-lg shadow-amber-500/30">
+                    !
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-black text-amber-950 uppercase tracking-tight">
+                      Please tell Prahlad to issue material
+                    </p>
+                    <p className="text-xs font-bold text-amber-800 leading-relaxed">
+                      कृपया स्टोर में <strong>प्रह्लाद</strong> से संपर्क करें और इस टास्क के लिए कच्चा माल जारी करवाएं।
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 text-xs font-medium text-slate-600 space-y-1">
+                  <p className="text-[10px] font-black uppercase tracking-wider text-slate-400">System Message</p>
+                  <AlertDialogDescription className="text-xs font-bold text-slate-700">
+                    {errorModal.message}
+                  </AlertDialogDescription>
+                </div>
+
+                <AlertDialogFooter className="sm:justify-center pt-2">
+                  <AlertDialogAction
+                    onClick={() => setErrorModal((prev) => ({ ...prev, isOpen: false }))}
+                    className="w-full h-14 rounded-2xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-700 hover:to-orange-700 text-white font-black text-base shadow-xl shadow-amber-600/30 active:scale-95 transition-all border-none"
+                  >
+                    Understood / समझ गया
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </div>
+            </div>
+          ) : (
+            <div>
+              {/* General Issue Header */}
+              <div className="bg-gradient-to-br from-rose-600 via-rose-700 to-red-800 p-8 text-white flex flex-col items-center text-center relative overflow-hidden">
+                <div className="h-20 w-20 rounded-3xl bg-white/20 backdrop-blur-md flex items-center justify-center mb-4 shadow-xl ring-4 ring-white/30">
+                  <AlertCircle className="h-11 w-11 text-white" strokeWidth={2.2} />
+                </div>
+                <AlertDialogTitle className="text-2xl font-black tracking-tight uppercase text-white">
+                  {errorModal.title || "Task Issue"}
+                </AlertDialogTitle>
+                <p className="text-rose-100 text-xs font-black uppercase tracking-widest mt-1">
+                  टास्क अपडेट करने में समस्या आई है
+                </p>
+                {errorModal.skuCode && (
+                  <span className="mt-3 px-3 py-1 bg-black/25 rounded-full text-xs font-mono font-bold tracking-wider text-rose-100">
+                    SKU: {errorModal.skuCode}
+                  </span>
+                )}
+              </div>
+
+              {/* Body */}
+              <div className="p-6 md:p-8 space-y-5">
+                <div className="bg-rose-50 border-2 border-rose-200/80 rounded-2xl p-4 flex items-start gap-3 shadow-sm">
+                  <AlertCircle className="h-6 w-6 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-sm font-black text-rose-950 uppercase tracking-tight">
+                      Problem Details
+                    </p>
+                    <AlertDialogDescription className="text-xs font-bold text-rose-800 leading-relaxed">
+                      {errorModal.message}
+                    </AlertDialogDescription>
+                  </div>
+                </div>
+
+                <AlertDialogFooter className="sm:justify-center pt-2">
+                  <AlertDialogAction
+                    onClick={() => setErrorModal((prev) => ({ ...prev, isOpen: false }))}
+                    className="w-full h-14 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-base shadow-xl active:scale-95 transition-all border-none"
+                  >
+                    Dismiss / बंद करें
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </div>
+            </div>
+          )}
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

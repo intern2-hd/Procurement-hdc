@@ -1625,6 +1625,231 @@ def check_duplicate_bill(user_id, user_role):
 
 
 @gate_entry_resource.route(
+    "/check-duplicate-po", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def check_duplicate_po(user_id, user_role):
+    try:
+        po_number = (request.args.get("po_number") or "").strip()
+        exclude_id = request.args.get("exclude_id")
+
+        if not po_number:
+            return {"is_duplicate": False}, 200
+
+        query = GateEntry.query.filter(
+            func.lower(func.trim(GateEntry.po_number)) == func.lower(po_number)
+        )
+        if exclude_id:
+            try:
+                query = query.filter(GateEntry.id != int(exclude_id))
+            except (ValueError, TypeError):
+                pass
+
+        duplicates = query.all()
+        if duplicates:
+            duplicate = duplicates[0]
+            return {
+                "is_duplicate": True,
+                "message": (
+                    f"PO '{po_number}' is already linked to Gate Entry #{duplicate.gate_entry_no} "
+                    f"({duplicate.vendor_name or 'N/A'}, Status: {duplicate.status})."
+                ),
+                "duplicate_count": len(duplicates),
+                "duplicate_gate_entry": {
+                    "id": duplicate.id,
+                    "gate_entry_no": duplicate.gate_entry_no,
+                    "bill_no": duplicate.bill_no,
+                    "vendor_name": duplicate.vendor_name,
+                    "status": duplicate.status,
+                    "po_number": duplicate.po_number,
+                },
+                "all_duplicates": [
+                    {
+                        "id": d.id,
+                        "gate_entry_no": d.gate_entry_no,
+                        "bill_no": d.bill_no,
+                        "vendor_name": d.vendor_name,
+                        "status": d.status,
+                        "po_number": d.po_number,
+                    }
+                    for d in duplicates
+                ],
+            }, 200
+
+        return {"is_duplicate": False}, 200
+    except Exception as e:
+        print(f"Error checking duplicate PO: {e}")
+        return {"is_duplicate": False, "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
+    "/update-po/<int:id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_po(user_id, user_role, id):
+    """
+    Allow editing the PO number on a gate entry.
+    Restricted to Bhavin Solanki (270), Abhishek Chawda (294),
+    Veerendra Kumar (16), or Dev (Role 7).
+    """
+    if user_id not in [16, 270, 294] and user_role != 7:
+        return APIResponse.respond(
+            {
+                "message": "Only Abhishek Chawda (ID 294), Veerendra Kumar (ID 16), Bhavin Solanki (ID 270), or Dev (Role 7) can edit the PO number."
+            },
+            403,
+        )
+
+    try:
+        from core.models.procurement.mr import MR
+
+        data = request.get_json() or {}
+        new_po_number = (data.get("po_number") or "").strip()
+        vendor_name = data.get("vendor_name")
+
+        entry = GateEntry.query.get(id)
+        if not entry:
+            return APIResponse.respond({"message": "Gate entry not found."}, 404)
+
+        if not new_po_number:
+            return APIResponse.respond({"message": "PO number cannot be empty."}, 400)
+
+        entry.po_number = new_po_number
+        if not entry.po_number_added_at:
+            entry.po_number_added_at = helpers.get_ist_now()
+
+        if vendor_name:
+            entry.vendor_name = vendor_name
+
+        # Look up matching MR to automatically sync owner if available
+        mr_record = MR.query.filter_by(po_number=new_po_number).first()
+        if mr_record and mr_record.owner and not entry.owner:
+            entry.owner = mr_record.owner
+
+        entry.updated_by = user_id
+        db.session.commit()
+
+        # Check if duplicate exists for reporting
+        duplicate = GateEntry.query.filter(
+            GateEntry.id != entry.id,
+            func.lower(func.trim(GateEntry.po_number)) == func.lower(new_po_number),
+        ).first()
+
+        approver_name = (
+            "Bhavin Solanki"
+            if user_id == 270
+            else "Abhishek Chawda"
+            if user_id == 294
+            else "Veerendra Kumar"
+            if user_id == 16
+            else f"Dev/Admin (User #{user_id})"
+        )
+
+        return APIResponse.respond(
+            {
+                "message": f"PO number updated to '{new_po_number}' successfully by {approver_name}.",
+                "po_number": entry.po_number,
+                "is_duplicate_po": bool(duplicate),
+                "duplicate_gate_entry": (
+                    {
+                        "id": duplicate.id,
+                        "gate_entry_no": duplicate.gate_entry_no,
+                        "vendor_name": duplicate.vendor_name,
+                        "status": duplicate.status,
+                        "po_number": duplicate.po_number,
+                    }
+                    if duplicate
+                    else None
+                ),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@gate_entry_resource.route(
+    "/update-bill-no/<int:id>", methods=["PUT"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def update_gate_entry_bill_no(user_id, user_role, id):
+    """
+    Allow editing the bill number on a gate entry when duplicate bill number occurs.
+    Restricted to Bhavin Solanki (270), Abhishek Chawda (294),
+    Veerendra Kumar (16), or Dev (Role 7).
+    """
+    if user_id not in [16, 270, 294] and user_role != 7:
+        return APIResponse.respond(
+            {
+                "message": "Only Abhishek Chawda (ID 294), Veerendra Kumar (ID 16), Bhavin Solanki (ID 270), or Dev (Role 7) can edit the bill number."
+            },
+            403,
+        )
+
+    try:
+        data = request.get_json() or {}
+        new_bill_no = (data.get("bill_no") or "").strip()
+
+        entry = GateEntry.query.get(id)
+        if not entry:
+            return APIResponse.respond({"message": "Gate entry not found."}, 404)
+
+        if not new_bill_no:
+            return APIResponse.respond({"message": "Bill number cannot be empty."}, 400)
+
+        entry.bill_no = new_bill_no
+        entry.updated_by = user_id
+        db.session.commit()
+
+        # Check if the new bill_no is duplicate for this vendor
+        duplicate = None
+        if entry.vendor_name and new_bill_no:
+            duplicate = GateEntry.query.filter(
+                GateEntry.id != entry.id,
+                func.lower(func.trim(GateEntry.vendor_name)) == func.lower(entry.vendor_name.strip()),
+                func.lower(func.trim(GateEntry.bill_no)) == func.lower(new_bill_no),
+            ).first()
+
+        approver_name = (
+            "Bhavin Solanki"
+            if user_id == 270
+            else "Abhishek Chawda"
+            if user_id == 294
+            else "Veerendra Kumar"
+            if user_id == 16
+            else f"Dev/Admin (User #{user_id})"
+        )
+
+        return APIResponse.respond(
+            {
+                "message": f"Bill number updated to '{new_bill_no}' successfully by {approver_name}.",
+                "bill_no": entry.bill_no,
+                "is_duplicate_bill": bool(duplicate),
+                "duplicate_gate_entry": (
+                    {
+                        "id": duplicate.id,
+                        "gate_entry_no": duplicate.gate_entry_no,
+                        "bill_no": duplicate.bill_no,
+                        "vendor_name": duplicate.vendor_name,
+                        "status": duplicate.status,
+                        "po_number": duplicate.po_number,
+                    }
+                    if duplicate
+                    else None
+                ),
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@gate_entry_resource.route(
     "/update-status/<int:id>", methods=["PUT"], strict_slashes=False
 )
 @check_jwt
@@ -4200,6 +4425,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             db.session.commit()
             return APIResponse.respond(
                 {
+                    "message": "Cannot finalize: Waiting for owner to approve batch receipt.",
                     "error": "Cannot finalize: Waiting for owner to approve batch receipt."
                 },
                 400,

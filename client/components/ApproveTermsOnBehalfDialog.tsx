@@ -46,6 +46,8 @@ export const ApproveTermsOnBehalfDialog: React.FC<
       ? "Bhavin Solanki"
       : currentUser?.id === 294
       ? "Abhishek Chawda"
+      : currentUser?.id === 16
+      ? "Veerendra Kumar"
       : "Authorized Admin / Dev";
 
   const defaultRemark = `Approved on behalf of vendor by ${approverName} (Coordinator)`;

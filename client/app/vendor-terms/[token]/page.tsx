@@ -132,12 +132,14 @@ export default function VendorTermsPage() {
 
   const currentUser = useStore((state) => state.user);
   const isAuthorizedApprover =
-    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.role === 7;
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.id === 16 || currentUser?.role === 7;
   const approverName =
     currentUser?.id === 270
       ? "Bhavin Solanki"
       : currentUser?.id === 294
       ? "Abhishek Chawda"
+      : currentUser?.id === 16
+      ? "Veerendra Kumar"
       : "Authorized Dev / Admin";
 
   useEffect(() => {

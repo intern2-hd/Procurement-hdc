@@ -34,19 +34,21 @@ export class ProductionTaskServices {
       },
     });
   }
-  public static updateTaskStatus(taskId: number, status: "in_progress" | "completed"): CancelablePromise<any> {
+  public static updateTaskStatus(
+    taskId: number,
+    status: "in_progress" | "paused" | "completed",
+    remarks?: string
+  ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PATCH",
-        url: `/worker/productionTask/update-status/${taskId}`,
-        body: { status},
-        errors: {
-            400: `Bad Request`,
-
-
-            403: `Forbidden`,
-            404: `Task not found`,
-            500: `Internal Server Error`,
-        },
+      url: `/worker/productionTask/update-status/${taskId}`,
+      body: { status, remarks },
+      errors: {
+        400: `Bad Request`,
+        403: `Forbidden`,
+        404: `Task not found`,
+        500: `Internal Server Error`,
+      },
     });
   }
   public static getAdminProductionTasks(location?: string): CancelablePromise<ProductionTask[]> {
