@@ -253,15 +253,21 @@ def resolve_hamleys_store_and_location(header_info, original_filename="", page1_
 
     matched_store = None
 
-    # 1. Match by keyword fingerprints
+    # 1. Match by keyword fingerprints (with state awareness)
+    gst_prefix = gst_no[:2] if len(gst_no) >= 2 else ""
+
     for key, kws in STORE_KEYWORDS:
         if any(kw in combined_text for kw in kws):
             if key == "1000082_JWD":
                 matched_store = next((s for s in all_stores if "jwd" in (s.store_name or "").lower()), None)
             elif key == "1000082_PAL":
-                matched_store = next((s for s in all_stores if "palladium" in (s.store_name or "").lower() and "play" not in (s.store_name or "").lower()), None)
+                # Only match Mumbai Palladium if it's NOT Ahmedabad / Gujarat (GST 24)
+                if gst_prefix == "24" or "ahmedabad" in combined_text or "gujarat" in combined_text:
+                    matched_store = next((s for s in all_stores if "play" in (s.store_name or "").lower() or ("palladium" in (s.store_name or "").lower() and ("gj" in (s.store_name or "").lower() or s.id == 3))), None)
+                else:
+                    matched_store = next((s for s in all_stores if "palladium" in (s.store_name or "").lower() and "play" not in (s.store_name or "").lower()), None)
             elif key == "1000053":
-                matched_store = next((s for s in all_stores if "play" in (s.store_name or "").lower()), None)
+                matched_store = next((s for s in all_stores if "play" in (s.store_name or "").lower() or s.id == 3 or s.store_code == "1000053"), None)
             elif key == "1000078_EXP":
                 matched_store = next((s for s in all_stores if "express" in (s.store_name or "").lower()), None)
             elif key == "1000078_PMC":
@@ -291,8 +297,10 @@ def resolve_hamleys_store_and_location(header_info, original_filename="", page1_
     GST_STATE_MAP = {
         "01": "Jammu & Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh",
         "05": "Uttarakhand", "06": "Haryana", "07": "Delhi", "08": "Rajasthan",
-        "09": "Uttar Pradesh", "10": "Bihar", "19": "West Bengal", "24": "Gujarat",
-        "27": "Maharashtra", "29": "Karnataka", "33": "Tamil Nadu", "36": "Telangana"
+        "09": "Uttar Pradesh", "10": "Bihar", "18": "Assam", "19": "West Bengal",
+        "21": "Odisha", "22": "Chhattisgarh", "23": "Madhya Pradesh", "24": "Gujarat",
+        "27": "Maharashtra", "29": "Karnataka", "30": "Goa", "32": "Kerala",
+        "33": "Tamil Nadu", "36": "Telangana", "37": "Andhra Pradesh"
     }
 
     matched_state = None
@@ -590,7 +598,9 @@ def auto_create_po_ticket(user_id, user_role):
             "19": "1000071",  # West Bengal (Kolkata)
             "04": "1000057",  # Chandigarh
             "29": "1000080",  # Karnataka (Bangalore)
-            "24": "1000096",  # Gujarat (Ahmedabad)
+            "24": "1000053",  # Gujarat (Ahmedabad / Rajkot)
+            "21": "1000135",  # Odisha (Bhubaneswar)
+            "18": "1000139",  # Assam (Guwahati)
         }
 
         GST_STATE_NAME_MAP = {
@@ -1113,14 +1123,44 @@ def generate_hamleys_excel(user_id, user_role, file_id):
             raw_address = item.ship_address or ""
             final_address = clean_hamleys_address(raw_address)
 
-            # Customer code fallback
-            cust_code = item.store_code or ""
-            if not cust_code and item.file and item.file.ticket and item.file.ticket.hamleys_store:
-                cust_code = item.file.ticket.hamleys_store.store_code or ""
-            if not cust_code and item.gst_no:
-                same_gst = HamleysStore.query.filter_by(gst_no=item.gst_no).filter(HamleysStore.store_code != None).first()
-                if same_gst:
-                    cust_code = same_gst.store_code or ""
+            # Customer code resolution with full fallback
+            cust_code = None
+            ticket_store = item.file.ticket.hamleys_store if (item.file and item.file.ticket) else None
+
+            # 1. Prefer store's latest configured Vinculum customer code if available
+            if ticket_store and ticket_store.store_code and ticket_store.store_code.strip():
+                cust_code = ticket_store.store_code.strip()
+
+            # 2. Use item.store_code if it looks like a valid customer code (e.g. numeric 1000xxx)
+            if not cust_code and item.store_code and item.store_code.strip():
+                cust_code = item.store_code.strip()
+
+            # 3. Fallback: match by same GSTIN
+            gst_clean = (item.gst_no or "").strip().upper()
+            if not cust_code and gst_clean:
+                same_gst = HamleysStore.query.filter_by(gst_no=gst_clean).filter(
+                    HamleysStore.store_code != None, HamleysStore.store_code != ""
+                ).first()
+                if same_gst and same_gst.store_code:
+                    cust_code = same_gst.store_code
+
+            # 4. Fallback: match by state GST prefix
+            if not cust_code and gst_clean and len(gst_clean) >= 2:
+                gst_pfx = gst_clean[:2]
+                same_state_store = HamleysStore.query.filter(
+                    HamleysStore.gst_no.ilike(f"{gst_pfx}%"),
+                    HamleysStore.store_code != None,
+                    HamleysStore.store_code != ""
+                ).first()
+                if same_state_store and same_state_store.store_code:
+                    cust_code = same_state_store.store_code
+                else:
+                    EXCEL_STATE_CUSTOMER_MAP = {
+                        "33": "1000078", "27": "1000082", "07": "1000055", "06": "1000085",
+                        "09": "1000059", "36": "1000065", "19": "1000071", "04": "1000057",
+                        "29": "1000080", "24": "1000053", "21": "1000135", "18": "1000139"
+                    }
+                    cust_code = EXCEL_STATE_CUSTOMER_MAP.get(gst_pfx, "")
 
             ws.append(
                 [

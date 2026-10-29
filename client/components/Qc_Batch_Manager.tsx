@@ -149,9 +149,20 @@ export default function QCBatchManager({
 
       if (onComplete) onComplete();
     } catch (err: any) {
-      const errorMsg = err.response?.data?.message || "Finalization failed";
+      const errorMsg =
+        err.body?.message ||
+        err.body?.error ||
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.message ||
+        "Finalization failed";
+      const isWaitingOwner =
+        errorMsg.toLowerCase().includes("waiting for owner") ||
+        errorMsg.toLowerCase().includes("approve batch receipt");
       toast.error(errorMsg, {
-        description: "Check if all items from GRN were added to batches.",
+        description: isWaitingOwner
+          ? "Warehouse owner must click 'Approve QC Batch' in the email notification."
+          : "Check if all items from GRN were added to batches.",
       });
     } finally {
       setIsFinalizing(false);

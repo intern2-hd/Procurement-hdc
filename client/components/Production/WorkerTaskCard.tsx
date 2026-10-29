@@ -42,7 +42,7 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
 
   /**
    * ⏱️ TOTAL EFFORT LIVE TIMER LOGIC
-   * Calculates historical effort (from API) + live session delta.
+   * Calculates historical effort (from past sessions) + live session delta.
    */
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -52,13 +52,21 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
 
     if (isInProgress && task.current_session_start) {
       const updateTimer = () => {
-        const sessionStartTime = new Date(task.current_session_start).getTime();
+        // Ensure string is parsed as UTC if no timezone offset is specified
+        let startStr = String(task.current_session_start);
+        if (!startStr.endsWith("Z") && !startStr.includes("+") && !startStr.includes("-", 10)) {
+          startStr += "Z";
+        }
+        const sessionStartTime = new Date(startStr).getTime();
         const now = new Date().getTime();
-        const sessionDiff = Math.floor((now - sessionStartTime) / 1000);
+        const sessionDiff = Math.max(Math.floor((now - sessionStartTime) / 1000), 0);
         
-        // Total Time = Base effort (historical) + current session live duration
-        const historicalEffort = task.total_effort_seconds || 0;
-        setTotalElapsedTime(historicalEffort + (sessionDiff > 0 ? sessionDiff : 0));
+        // Base effort from past finished sessions
+        const pastEffort = typeof task.accumulated_effort_seconds === "number"
+          ? task.accumulated_effort_seconds
+          : Math.max((task.total_effort_seconds || 0) - sessionDiff, 0);
+
+        setTotalElapsedTime(pastEffort + sessionDiff);
       };
 
       updateTimer(); 
@@ -66,7 +74,7 @@ export default function WorkerTaskCard({ task, onUpdateStatus, isUpdating }: any
     }
     
     return () => clearInterval(interval);
-  }, [isInProgress, task.current_session_start, task.total_effort_seconds]);
+  }, [isInProgress, task.current_session_start, task.total_effort_seconds, task.accumulated_effort_seconds]);
 
   /**
    * Formats raw seconds into a readable HHh MMm SSs string.

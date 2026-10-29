@@ -8,16 +8,26 @@ export class ProcurementPoProcessingInvoiceService {
     order_number: string,
     file: File,
     isChallan: boolean,
-    gateEntryId:number
+    gateEntryId: number,
+    extraCharges?: number | null,
+    extraChargesRemarks?: string | null
   ): CancelablePromise<ProcurementPoProcessingInvoice> {
+    const formData: any = {
+      files: file,
+      is_challan: isChallan ? "true" : "false",
+      gateEntryId: gateEntryId,
+    };
+    if (extraCharges !== undefined && extraCharges !== null) {
+      formData.extra_charges = String(extraCharges);
+    }
+    if (extraChargesRemarks) {
+      formData.extra_charges_remarks = extraChargesRemarks;
+    }
+
     return __request(OpenAPI, {
       method: "POST",
       url: `/procurement/po_processing_invoice/upload/${order_number}`,
-      formData: {
-        files: file, 
-        is_challan: isChallan?"true":"false",
-        gateEntryId: gateEntryId
-      },
+      formData: formData,
       errors: {
         500: "Internal Server Error",
         404: "Details not found for this order number",
