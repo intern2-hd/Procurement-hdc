@@ -20,6 +20,7 @@ CREATE OR REPLACE TABLE RAW_ERP_GATE_ENTRY_PURCHASE_CLOSED (
     -- 3. PO Details
     po_no                       VARCHAR(100),
     po_date                     DATE,
+    po_type                     VARCHAR(100),
     po_status                   VARCHAR(50),
     po_payment_terms            VARCHAR(200),
     po_line_no                  NUMBER(38, 0),
@@ -48,7 +49,9 @@ CREATE OR REPLACE TABLE RAW_ERP_GATE_ENTRY_PURCHASE_CLOSED (
     grn_line_total_amt_inr      NUMBER(18, 2),
     grn_header_total_amt_inr    NUMBER(18, 2),
 
-    -- 5. Additional Charges
+    -- 5. Extra & Additional Charges
+    extra_charges_inr           NUMBER(18, 2),
+    extra_charges_remarks       VARCHAR(500),
     additional_charges_inr      NUMBER(18, 2),
     additional_charges_remarks  VARCHAR(500),
 
@@ -77,8 +80,3 @@ CREATE OR REPLACE TABLE RAW_ERP_GATE_ENTRY_PURCHASE_CLOSED (
     -- Metadata
     _loaded_at                  TIMESTAMP_NTZ       DEFAULT CURRENT_TIMESTAMP()
 );
-
--- Copy command for Snowflake staging
--- COPY INTO RAW_ERP_GATE_ENTRY_PURCHASE_CLOSED
--- FROM @YOUR_S3_OR_AZURE_STAGE/gate_entry_purchase_closed_20261012.csv
--- FILE_FORMAT = (TYPE = CSV FIELD_OPTIONALLY_ENCLOSED_BY = '"' SKIP_HEADER = 1);

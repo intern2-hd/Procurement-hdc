@@ -40,6 +40,7 @@ import {
   X,
   Check,
   Clock,
+  Mail,
 } from "lucide-react";
 import { convertDBDateFormat } from "@/middleware/functions/dataUpdate";
 import { MRType } from "@/middleware/models/procurement/MRType";
@@ -58,6 +59,7 @@ import { InventoryInfo } from "./ui/inventory-info";
 import { Inventory } from "@/middleware/models/procurement/Inventory";
 import { useEffect, useMemo, useState } from "react";
 import { POUploadDialog } from "./ui/po-upload";
+import { JobWorkMaterialEmailDialog } from "./JobWorkMaterialEmailDialog";
 import { User } from "@/middleware/models/User";
 import { differenceInDays, format, isValid, parseISO } from "date-fns";
 import { SkuPRBifurcationService } from "@/middleware/services/procurement/SkuPRBifurcationService";
@@ -362,6 +364,7 @@ export default function EditMRForm({
   const [isEditable, setIsEditable] = useState(initialIsEditable || false);
   const [openDialogIndex, setOpenDialogIndex] = useState<number | null>(null);
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
+  const [isJobWorkEmailOpen, setIsJobWorkEmailOpen] = useState(false);
   const [isRemoving, setIsRemoving] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -3313,17 +3316,36 @@ dark:bg-yellow-300/10 dark:text-yellow-300 shadow-sm"
                 </Button>
                 {isJobWorkType &&
                   mrData.is_jobwork_material_final_issued === false && (
-                    <p className="text-xs text-amber-600 font-semibold bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 text-center max-w-md">
-                      ⚠️ PO Upload disabled: Materials must be marked as{" "}
-                      <b>Final Issued</b> in the Job Work Plan before uploading the
-                      PO.
-                    </p>
+                    <div className="flex flex-col items-center gap-2 max-w-md w-full">
+                      <p className="text-xs text-amber-700 dark:text-amber-300 font-semibold bg-amber-50 dark:bg-amber-950/40 px-3.5 py-2 rounded-lg border border-amber-300 dark:border-amber-800 text-center w-full shadow-2xs">
+                        ⚠️ PO Upload disabled: Materials must be marked as{" "}
+                        <b>Final Issued</b> in the Job Work Plan before uploading the
+                        PO.
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setIsJobWorkEmailOpen(true)}
+                        className="border-amber-500 text-amber-900 bg-amber-100 hover:bg-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:border-amber-700 font-semibold text-xs gap-1.5 h-8 shadow-2xs"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-amber-600" />
+                        Send Reminder to Prahlad, Inventory & Bhuvi
+                      </Button>
+                    </div>
                   )}
                 <POUploadDialog
                   onUpload={onPOUpload}
                   open={uploadDialogOpen}
                   setOpen={setUploadDialogOpen}
                   isJobWork={isJobWorkType}
+                />
+                <JobWorkMaterialEmailDialog
+                  mrid={mrData.id}
+                  poNumber={mrData.po_number}
+                  vendorName={mrData.vendor_code}
+                  open={isJobWorkEmailOpen}
+                  onOpenChange={setIsJobWorkEmailOpen}
                 />
               </div>
             )}

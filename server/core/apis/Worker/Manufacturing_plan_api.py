@@ -333,12 +333,79 @@ def create_mfg_plan(user_id, user_role):
         return APIResponse.respond({"error": str(e)}, 500)
 
 
+def _attach_skus_to_plans(plans):
+    plan_ids = [p.id for p in plans]
+    sku_map = {}
+    if plan_ids:
+        items_and_links = (
+            db.session.query(ManufacturingPlanItem.plan_id.label("plan_id"), Product.sku.label("sku"))
+            .join(Product, ManufacturingPlanItem.sku_id == Product.id)
+            .filter(ManufacturingPlanItem.plan_id.in_(plan_ids))
+        ).union(
+            db.session.query(ManufacturingTicketLink.plan_id.label("plan_id"), Product.sku.label("sku"))
+            .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+            .filter(ManufacturingTicketLink.plan_id.in_(plan_ids))
+        ).all()
+
+        for pid, sku in items_and_links:
+            if pid not in sku_map:
+                sku_map[pid] = set()
+            if sku:
+                clean_sku = sku.strip()
+                if clean_sku:
+                    sku_map[pid].add(clean_sku)
+
+    return [
+        {
+            "id": p.id,
+            "name": p.plan_name,
+            "month": p.plan_month,
+            "year": p.plan_year,
+            "status": p.status,
+            "is_priority": bool(p.is_priority),
+            "created_at": p.created_at.strftime("%Y-%m-%d") if p.created_at else None,
+            "skus": sorted(list(sku_map.get(p.id, set()))),
+        }
+        for p in plans
+    ]
+
+
+def _apply_plan_sku_filter(query, sku_filter):
+    if not sku_filter:
+        return query
+    sku_clean = sku_filter.strip()
+    if not sku_clean:
+        return query
+    sku_pattern = f"%{sku_clean}%"
+    matching_plan_ids = (
+        db.session.query(ManufacturingPlanItem.plan_id.label("plan_id"))
+        .join(Product, ManufacturingPlanItem.sku_id == Product.id)
+        .filter(Product.sku.ilike(sku_pattern))
+    ).union(
+        db.session.query(ManufacturingTicketLink.plan_id.label("plan_id"))
+        .join(Product, ManufacturingTicketLink.sku_id == Product.id)
+        .filter(Product.sku.ilike(sku_pattern))
+    ).subquery()
+
+    clean_id = sku_clean.lstrip("#")
+    id_conds = [ManufacturingPlan.id == int(clean_id)] if clean_id.isdigit() else []
+
+    return query.filter(
+        db.or_(
+            ManufacturingPlan.id.in_(db.session.query(matching_plan_ids.c.plan_id)),
+            ManufacturingPlan.plan_name.ilike(sku_pattern),
+            *id_conds
+        )
+    )
+
+
 @Manufacturing_Plan_Routes.route("/list-plans", methods=["GET"], strict_slashes=False)
 @check_jwt
 def list_plans(user_id, user_role):
     """List all plans for the dashboard."""
     req_user = User.get_by_id(user_id)
     location = request.args.get("location")
+    sku_filter = request.args.get("sku") or request.args.get("search")
     if user_role not in [1, 7] or not location:
         location = getattr(req_user, "location", "Ahmedabad")
 
@@ -346,25 +413,13 @@ def list_plans(user_id, user_role):
     if location:
         query = query.filter(ManufacturingPlan.location == location)
 
+    query = _apply_plan_sku_filter(query, sku_filter)
+
     plans = query.order_by(
         ManufacturingPlan.is_priority.desc().nullslast(),
         ManufacturingPlan.created_at.desc()
     ).all()
-    return APIResponse.respond(
-        [
-            {
-                "id": p.id,
-                "name": p.plan_name,
-                "month": p.plan_month,
-                "year": p.plan_year,
-                "status": p.status,
-                "is_priority": bool(p.is_priority),
-                "created_at": p.created_at.strftime("%Y-%m-%d"),
-            }
-            for p in plans
-        ],
-        200,
-    )
+    return APIResponse.respond(_attach_skus_to_plans(plans), 200)
 
 
 @Manufacturing_Plan_Routes.route("/list-active-plans", methods=["GET"], strict_slashes=False)
@@ -373,32 +428,21 @@ def list_active_plans(user_id, user_role):
     """List active plans (status is not Closed)."""
     req_user = User.get_by_id(user_id)
     location = request.args.get("location")
+    sku_filter = request.args.get("sku") or request.args.get("search")
     if user_role not in [1, 7] or not location:
         location = getattr(req_user, "location", "Ahmedabad")
 
-    query = ManufacturingPlan.query.filter(ManufacturingPlan.status != "closed",ManufacturingPlan.status != "Closed")
+    query = ManufacturingPlan.query.filter(ManufacturingPlan.status != "closed", ManufacturingPlan.status != "Closed")
     if location:
         query = query.filter(ManufacturingPlan.location == location)
+
+    query = _apply_plan_sku_filter(query, sku_filter)
 
     plans = query.order_by(
         ManufacturingPlan.is_priority.desc().nullslast(),
         ManufacturingPlan.created_at.desc()
     ).all()
-    return APIResponse.respond(
-        [
-            {
-                "id": p.id,
-                "name": p.plan_name,
-                "month": p.plan_month,
-                "year": p.plan_year,
-                "status": p.status,
-                "is_priority": bool(p.is_priority),
-                "created_at": p.created_at.strftime("%Y-%m-%d"),
-            }
-            for p in plans
-        ],
-        200,
-    )
+    return APIResponse.respond(_attach_skus_to_plans(plans), 200)
 
 
 @Manufacturing_Plan_Routes.route("/list-closed-plans", methods=["GET"], strict_slashes=False)
@@ -407,6 +451,7 @@ def list_closed_plans(user_id, user_role):
     """List closed plans."""
     req_user = User.get_by_id(user_id)
     location = request.args.get("location")
+    sku_filter = request.args.get("sku") or request.args.get("search")
     if user_role not in [1, 7] or not location:
         location = getattr(req_user, "location", "Ahmedabad")
 
@@ -414,25 +459,13 @@ def list_closed_plans(user_id, user_role):
     if location:
         query = query.filter(ManufacturingPlan.location == location)
 
+    query = _apply_plan_sku_filter(query, sku_filter)
+
     plans = query.order_by(
         ManufacturingPlan.is_priority.desc().nullslast(),
         ManufacturingPlan.created_at.desc()
     ).all()
-    return APIResponse.respond(
-        [
-            {
-                "id": p.id,
-                "name": p.plan_name,
-                "month": p.plan_month,
-                "year": p.plan_year,
-                "status": p.status,
-                "is_priority": bool(p.is_priority),
-                "created_at": p.created_at.strftime("%Y-%m-%d"),
-            }
-            for p in plans
-        ],
-        200,
-    )
+    return APIResponse.respond(_attach_skus_to_plans(plans), 200)
 
 
 @Manufacturing_Plan_Routes.route(

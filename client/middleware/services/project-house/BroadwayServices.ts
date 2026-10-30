@@ -163,6 +163,28 @@ export class BroadwayServices {
         });
     }
 
+    public static reprocessBroadwayFile(file_id: number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/broadway/reprocess-broadway/${file_id}`,
+            errors: {
+                404: "File not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static reprocessBroadwayTicket(ticket_id: string | number): CancelablePromise<any> {
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/broadway/reprocess-broadway-ticket/${ticket_id}`,
+            errors: {
+                404: "Ticket not found",
+                500: "Internal Server Error",
+            },
+        });
+    }
+
     public static verifySecurityOtp(
         file_id: number,
         otp: string
@@ -179,3 +201,4 @@ export class BroadwayServices {
         });
     }
 }
+

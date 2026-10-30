@@ -253,6 +253,67 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
         except Exception:
             return True
 
+    jobwork_plans = fields.Method("get_jobwork_plans")
+
+    def get_jobwork_plans(self, obj):
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return []
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                return []
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            res = []
+            for plan in plans:
+                items_data = []
+                all_final = True
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_str = (
+                        status.value if hasattr(status, "value") else str(status or "Pending")
+                    )
+                    if status_str not in ["Final Issued", "Final_Issued"]:
+                        all_final = False
+                    items_data.append({
+                        "id": item.id,
+                        "sku_id": item.sku_id,
+                        "sku": item.product.sku if item.product else None,
+                        "product_name": item.product.name if item.product else None,
+                        "qty": item.qty,
+                        "material_issue_status": status_str,
+                    })
+                if not plan.items:
+                    all_final = False
+
+                res.append({
+                    "id": plan.id,
+                    "plan_name": plan.plan_name,
+                    "pr_id": plan.pr_id,
+                    "location": plan.location,
+                    "status": (
+                        plan.status.value if hasattr(plan.status, "value") else str(plan.status)
+                    ),
+                    "all_material_final_issued": all_final,
+                    "items": items_data,
+                })
+            return res
+        except Exception:
+            return []
+
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
 

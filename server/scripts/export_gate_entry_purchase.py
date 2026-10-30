@@ -1,3 +1,16 @@
+#!/usr/bin/env python3
+"""
+Export Script for HDC Accounts Team:
+Includes PO Type from MR (mr_types), Extra Charges from po_invoice & gate_entries,
+and all enhanced GRN/PO/QC columns.
+
+Generates:
+  1. Excel Spreadsheet (.xlsx) with styled sections, color codes, and clickable invoice hyperlinks
+  2. Flat CSV (.csv) for Snowflake
+  3. Hierarchical JSON (.json)
+  4. Validation Report (.md)
+"""
+
 import os
 import sys
 import json
@@ -13,7 +26,7 @@ from azure.storage.blob import generate_blob_sas, BlobSasPermissions
 
 EXPORT_DIR = r"c:\Users\Utsav\HairDrama_internal\exports"
 os.makedirs(EXPORT_DIR, exist_ok=True)
-DATE_STR = "20261021"
+DATE_STR = "20261029"
 LIMIT = 150
 
 live_user = "postgres.uyfrpqqmvqrszfwugbcs"
@@ -75,6 +88,7 @@ CSV_COLS = [
     # 3. PO Details
     "po_no",
     "po_date",
+    "po_type",
     "po_status",
     "po_payment_terms",
     "po_line_no",
@@ -103,7 +117,9 @@ CSV_COLS = [
     "grn_line_total_amt_inr",
     "grn_header_total_amt_inr",
 
-    # 5. Additional Charges
+    # 5. Extra & Additional Charges
+    "extra_charges_inr",
+    "extra_charges_remarks",
     "additional_charges_inr",
     "additional_charges_remarks",
 
@@ -145,6 +161,7 @@ WITH recent_gate_entries AS (
         ge.grn_done_at,
         ge.po_number,
         ge.vendor_name AS ge_vendor_name,
+        ge.material_type AS ge_material_type,
         ge.total_grn_qty,
         ge.identified_items,
         ge.created_at AS ge_created_at
@@ -199,6 +216,7 @@ SELECT
     -- 3. PO Details
     rge.po_number AS po_no,
     to_char(COALESCE(m.po_created_date, m.date::timestamp), 'YYYY-MM-DD') AS po_date,
+    COALESCE(mt.name, rge.ge_material_type, 'N/A') AS po_type,
     COALESCE(m.purchase_state, 'CLOSED') AS po_status,
     COALESCE(m.payment_terms, 'N/A') AS po_payment_terms,
     COALESCE(sb.id, row_number() OVER (PARTITION BY rge.ge_id ORDER BY ei.item_sku)) AS po_line_no,
@@ -227,9 +245,11 @@ SELECT
     ROUND((ei.received_qty * ei.invoice_rate_inr * (1 + COALESCE(sb.tax, h.tax, 0)::numeric / 100.0))::numeric, 2) AS grn_line_total_amt_inr,
     ROUND(SUM((ei.received_qty * ei.invoice_rate_inr * (1 + COALESCE(sb.tax, h.tax, 0)::numeric / 100.0))::numeric) OVER(PARTITION BY rge.ge_id), 2) AS grn_header_total_amt_inr,
 
-    -- 5. Additional Charges
-    COALESCE(ocs.total_other_charges, 0) AS additional_charges_inr,
-    ocs.other_charges_details AS additional_charges_remarks,
+    -- 5. Extra & Additional Charges
+    COALESCE(pi.extra_charges, ocs.total_other_charges, 0) AS extra_charges_inr,
+    COALESCE(pi.extra_charges_remarks, ocs.other_charges_details) AS extra_charges_remarks,
+    COALESCE(pi.extra_charges, ocs.total_other_charges, 0) AS additional_charges_inr,
+    COALESCE(pi.extra_charges_remarks, ocs.other_charges_details) AS additional_charges_remarks,
 
     -- 6. Invoice Details
     rge.invoice_no,
@@ -264,11 +284,9 @@ LEFT JOIN products p ON (
 )
 LEFT JOIN hsn_code h ON h.id = p.hsn
 LEFT JOIN mr m ON m.po_number = rge.po_number
+LEFT JOIN mr_types mt ON mt.id = m.type
 LEFT JOIN users u ON u.id = m.vendor_code
-LEFT JOIN sku_bifurcation sb ON sb.mrid = m.id AND (
-    sb.skuid = COALESCE(ei.item_skuid, p.id)
-    OR (sb.skuid IN (SELECT id FROM products WHERE REPLACE(UPPER(sku), '-', '') = REPLACE(UPPER(ei.item_sku), '-', '')))
-)
+LEFT JOIN sku_bifurcation sb ON sb.mrid = m.id AND sb.skuid = COALESCE(ei.item_skuid, p.id)
 LEFT JOIN (
     SELECT DISTINCT ON (gate_entry_id) *
     FROM po_invoice
@@ -277,7 +295,7 @@ LEFT JOIN (
     ORDER BY gate_entry_id, id DESC
 ) pi ON pi.gate_entry_id = rge.ge_id
 LEFT JOIN qc_batches qb ON qb.gate_entry_id = rge.ge_id
-LEFT JOIN qc_batch_items qbi ON qbi.batch_id = qb.id AND (qbi.sku_id = COALESCE(ei.item_skuid, p.id) OR qbi.sku_id = sb.skuid)
+LEFT JOIN qc_batch_items qbi ON qbi.batch_id = qb.id AND qbi.sku_id = COALESCE(ei.item_skuid, p.id)
 LEFT JOIN users inspector ON inspector.id = qb.created_by
 ORDER BY rge.closed_at DESC, rge.gate_entry_no, ei.item_sku, qb.batch_no;
 """
@@ -344,13 +362,12 @@ def run_export():
         os.path.join(EXPORT_DIR, f"gate_entry_purchase_closed_{DATE_STR}.xlsx")
     ]
 
-    print("[*] Formatting and writing Excel (.xlsx) with styled sections and hyperlinks...")
+    print("[*] Formatting and writing Excel (.xlsx) with styled sections, PO Type, Extra Charges, and hyperlinks...")
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Closed Gate Entries (150)"
     ws.views.sheetView[0].showGridLines = True
 
-    # Section fills
     fill_ge = PatternFill(start_color="1F4E79", end_color="1F4E79", fill_type="solid")      # Navy
     fill_vendor = PatternFill(start_color="2E5B82", end_color="2E5B82", fill_type="solid")  # Steel Blue
     fill_po = PatternFill(start_color="3B4F6B", end_color="3B4F6B", fill_type="solid")      # Slate Blue
@@ -467,9 +484,9 @@ def run_export():
                 "invoice_file_name": r["invoice_file_name"],
                 "invoice_file_url": r["invoice_file_url"],
                 "invoice_download_url": r["invoice_download_url"],
-                "additional_charges": {
-                    "amount_inr": clean_val(r["additional_charges_inr"]),
-                    "remarks": r["additional_charges_remarks"]
+                "extra_charges": {
+                    "amount_inr": clean_val(r["extra_charges_inr"]),
+                    "remarks": r["extra_charges_remarks"]
                 },
                 "grn": {
                     "grn_no": r["grn_no"],
@@ -479,6 +496,7 @@ def run_export():
                 "purchase_order": {
                     "po_no": r["po_no"],
                     "po_date": r["po_date"],
+                    "po_type": r["po_type"],
                     "po_status": r["po_status"],
                     "po_payment_terms": r["po_payment_terms"],
                     "po_header_total_amt_inr": clean_val(r["po_header_total_amt_inr"])
@@ -561,7 +579,7 @@ def run_export():
     lines.append("## Summary Statistics\n")
     lines.append(f"- **Total Purchase Order Value:** ₹{sum(float(inv.get('purchase_order', {}).get('po_header_total_amt_inr', 0) or 0) for ge in nested_list for inv in ge.get('invoices', [])):,.2f}")
     lines.append(f"- **Total Invoice Value Recorded:** ₹{sum(float(inv.get('invoice_amount_inr', 0) or 0) for ge in nested_list for inv in ge.get('invoices', [])):,.2f}")
-    lines.append(f"- **Total Additional Charges:** ₹{sum(float(inv.get('additional_charges', {}).get('amount_inr', 0) or 0) for ge in nested_list for inv in ge.get('invoices', [])):,.2f}")
+    lines.append(f"- **Total Extra Charges Recorded:** ₹{sum(float(inv.get('extra_charges', {}).get('amount_inr', 0) or 0) for ge in nested_list for inv in ge.get('invoices', [])):,.2f}")
     
     # Financial reconciliation summary
     from collections import defaultdict
@@ -569,27 +587,29 @@ def run_export():
     ge_inv_amt = {}
     ge_inv_no = {}
     ge_terms = {}
+    ge_types = {}
     for r in rows:
         ge_no = r["gate_entry_no"]
         ge_totals[ge_no] += float(r["grn_line_taxable_amt_inr"] or 0)
         ge_inv_amt[ge_no] = float(r["invoice_amount_inr"] or 0)
         ge_inv_no[ge_no] = r["invoice_no"]
         ge_terms[ge_no] = r["po_payment_terms"]
+        ge_types[ge_no] = r["po_type"]
 
     passed_count = sum(1 for ge_no, sum_tot in ge_totals.items() if abs(sum_tot - ge_inv_amt[ge_no]) <= 1.0)
     lines.append(f"- **Financial Reconciliation Pass Rate:** {passed_count} / {len(ge_totals)} ({passed_count / len(ge_totals) * 100:.1f}%)")
     lines.append("\n---\n")
 
     lines.append("## Financial Reconciliation Samples (First 25 of 150)\n")
-    lines.append("| Gate Entry No | Invoice No | Sum Line Taxable (INR) | Invoice Amount (INR) | Discrepancy (INR) | Payment Terms | Audit Status |")
-    lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+    lines.append("| Gate Entry No | Invoice No | PO Type | Sum Line Taxable (INR) | Invoice Amount (INR) | Discrepancy (INR) | Payment Terms | Audit Status |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
     for idx, (ge_no, sum_total) in enumerate(ge_totals.items()):
         if idx >= 25:
             break
         inv_amt = ge_inv_amt[ge_no]
         diff = abs(sum_total - inv_amt)
         status = "✅ PASS" if diff <= 1.0 else "⚠️ VARIANCE"
-        lines.append(f"| {ge_no} | {ge_inv_no[ge_no]} | {sum_total:,.2f} | {inv_amt:,.2f} | {diff:.2f} | {ge_terms[ge_no]} | {status} |")
+        lines.append(f"| {ge_no} | {ge_inv_no[ge_no]} | {ge_types[ge_no]} | {sum_total:,.2f} | {inv_amt:,.2f} | {diff:.2f} | {ge_terms[ge_no]} | {status} |")
 
     with open(val_report_path, mode="w", encoding="utf-8") as f:
         f.write("\n".join(lines))
