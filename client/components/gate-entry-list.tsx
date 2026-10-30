@@ -53,12 +53,17 @@ type GateEntry = {
   remarks?: string;
   document_remarks?: string;
   process_type?: string;
+  has_job_work_plan?: boolean;
+  job_work_plan_id?: number | null;
+  job_work_plan_name?: string | null;
+  is_legacy_job_work?: boolean;
   purchase_booking_number?: string | null;
   timing?: {
     identification: string;
     grn: string;
     qc: string;
     booking: string;
+    owner_receipt?: string;
   };
   is_qc_required?: boolean;
   qc_completed?: boolean;
@@ -619,7 +624,32 @@ export default function GateEntryList({
                           )}
                       </div>
                     </TableCell>
-                    <TableCell>{e.process_type}</TableCell>
+                    <TableCell>
+                      <div className="flex flex-col items-start gap-1">
+                        <span className="capitalize">{e.process_type?.replace(/_/g, " ")}</span>
+                        {e.has_job_work_plan && (
+                          <span
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              if (e.job_work_plan_id) router.push(`/worker-task-master/job-work-plan/${e.job_work_plan_id}`);
+                            }}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200 hover:bg-indigo-100 cursor-pointer transition-colors"
+                            title={`Job Work Plan #${e.job_work_plan_id}${e.job_work_plan_name ? `: ${e.job_work_plan_name}` : ""}`}
+                          >
+                            <span>Plan #{e.job_work_plan_id}</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </span>
+                        )}
+                        {(e.is_legacy_job_work || (e.process_type === "job_work" && !e.has_job_work_plan)) && (
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200"
+                            title="Not assigned to any Job Work Plan (Legacy Data)"
+                          >
+                            Legacy (No Plan)
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{e.vendor_name || "—"}</TableCell>
                     <TableCell>{e.parcel_name || "—"}</TableCell>
                     <TableCell>{e.no_of_packets ?? "—"}</TableCell>
@@ -928,6 +958,35 @@ export default function GateEntryList({
                   </div>
                 </div>
 
+                {/* Job Work Plan Identification in QC Review */}
+                {reviewDetail.has_job_work_plan && (
+                  <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-indigo-600 animate-pulse" />
+                      <span className="text-xs font-black text-indigo-950 uppercase">
+                        Job Work Plan #{reviewDetail.job_work_plan_id}{reviewDetail.job_work_plan_name ? `: ${reviewDetail.job_work_plan_name}` : ""}
+                      </span>
+                    </div>
+                    {reviewDetail.job_work_plan_id && (
+                      <span
+                        onClick={() => router.push(`/worker-task-master/job-work-plan/${reviewDetail.job_work_plan_id}`)}
+                        className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 underline cursor-pointer flex items-center gap-1"
+                      >
+                        View Plan
+                        <ExternalLink className="w-3 h-3" />
+                      </span>
+                    )}
+                  </div>
+                )}
+                {(reviewDetail.is_legacy_job_work || (reviewDetail.process_type === "job_work" && !reviewDetail.has_job_work_plan)) && (
+                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span className="text-xs font-bold text-amber-900">
+                      Legacy Job Work Gate Entry &bull; Not linked to any Job Work Plan
+                    </span>
+                  </div>
+                )}
+
                 {/* Reasons and Remarks */}
                 <div className="space-y-2 border-t border-slate-100 pt-4">
                   <div>
@@ -1185,7 +1244,30 @@ export default function GateEntryList({
                 </div>
                 <div className="mt-2">
                   <div className="text-sm text-muted-foreground">Inward-Type</div>
-                  <div className="font-semibold text-base">{e.process_type}</div>
+                  <div className="flex items-center gap-2 flex-wrap mt-0.5">
+                    <span className="font-semibold text-base capitalize">{e.process_type?.replace(/_/g, " ")}</span>
+                    {e.has_job_work_plan && (
+                      <span
+                        onClick={(ev) => {
+                          ev.stopPropagation();
+                          if (e.job_work_plan_id) router.push(`/worker-task-master/job-work-plan/${e.job_work_plan_id}`);
+                        }}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 cursor-pointer"
+                        title={`Job Work Plan #${e.job_work_plan_id}${e.job_work_plan_name ? `: ${e.job_work_plan_name}` : ""}`}
+                      >
+                        Plan #{e.job_work_plan_id}
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </span>
+                    )}
+                    {(e.is_legacy_job_work || (e.process_type === "job_work" && !e.has_job_work_plan)) && (
+                      <span
+                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200"
+                        title="Not assigned to any Job Work Plan (Legacy Data)"
+                      >
+                        Legacy (No Plan)
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-3 text-sm text-gray-700 dark:text-gray-300 space-y-1">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProductsService } from "@/middleware";
@@ -25,6 +25,7 @@ export default function ManufacturingPlanPage() {
   const [activeTab, setActiveTab] = useState("active");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const selectedLocation = useStore((state) => state.selectedLocation);
 
   // 🗓️ 1. Fetch Existing Active Plans
@@ -66,6 +67,25 @@ export default function ManufacturingPlanPage() {
     refetchClosedPlans();
   };
   const totalPlansCount = activePlans.length + closedPlans.length;
+
+  const filterPlans = (list: any[], term: string) => {
+    if (!term.trim()) return list;
+    const t = term.trim().toLowerCase();
+    const tNoHash = t.replace(/^#/, "");
+    return list.filter((plan) => {
+      if (String(plan.id).toLowerCase().includes(tNoHash)) return true;
+      if (plan.name && plan.name.toLowerCase().includes(t)) return true;
+      if (Array.isArray(plan.skus)) {
+        return plan.skus.some(
+          (sku: string) => typeof sku === "string" && sku.toLowerCase().includes(t)
+        );
+      }
+      return false;
+    });
+  };
+
+  const filteredActive = useMemo(() => filterPlans(activePlans, searchQuery), [activePlans, searchQuery]);
+  const filteredClosed = useMemo(() => filterPlans(closedPlans, searchQuery), [closedPlans, searchQuery]);
 
   return (
     <div className="p-6 space-y-6 bg-white min-h-screen animate-in fade-in duration-500">
@@ -132,7 +152,9 @@ export default function ManufacturingPlanPage() {
             >
               <ClipboardList className="w-4 h-4" />
               Active Operations
-              <Badge className="ml-2 bg-indigo-100 text-indigo-600 border-none font-black text-[10px] px-2">{activePlans.length}</Badge>
+              <Badge className="ml-2 bg-indigo-100 text-indigo-600 border-none font-black text-[10px] px-2">
+                {searchQuery.trim() ? `${filteredActive.length}/${activePlans.length}` : activePlans.length}
+              </Badge>
             </TabsTrigger>
             
             <TabsTrigger
@@ -141,14 +163,18 @@ export default function ManufacturingPlanPage() {
             >
               <Archive className="w-4 h-4" />
               Closed History
-              <Badge className="ml-2 bg-slate-100 text-slate-500 border-none font-black text-[10px] px-2">{closedPlans.length}</Badge>
+              <Badge className="ml-2 bg-slate-100 text-slate-500 border-none font-black text-[10px] px-2">
+                {searchQuery.trim() && closedPlans.length > 0 ? `${filteredClosed.length}/${closedPlans.length}` : closedPlans.length}
+              </Badge>
             </TabsTrigger>
           </TabsList>
 
           <div className="flex items-center gap-3 px-5 py-2.5 bg-slate-50 border border-slate-100 rounded-2xl shadow-inner">
-            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">Global Log Count:</span>
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">
+              {searchQuery.trim() ? "Matching Plans:" : "Global Log Count:"}
+            </span>
             <span className="text-sm font-black text-slate-800 font-mono">
-              {totalPlansCount}
+              {searchQuery.trim() ? (activeTab === "active" ? filteredActive.length : filteredClosed.length) : totalPlansCount}
             </span>
           </div>
         </div>
@@ -165,6 +191,10 @@ export default function ManufacturingPlanPage() {
             <ManufacturingPlanList
               plans={activePlans}
               onRefresh={() => refetchPlans()}
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              activeTab={activeTab}
+              onSwitchTab={setActiveTab}
             />
           )}
         </TabsContent>
@@ -185,6 +215,10 @@ export default function ManufacturingPlanPage() {
               <ManufacturingPlanList
                 plans={closedPlans}
                 onRefresh={() => refetchPlans()}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                activeTab={activeTab}
+                onSwitchTab={setActiveTab}
               />
             </div>
           )}

@@ -27,6 +27,7 @@ import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/pro
 import { PurchaseListService } from "@/middleware/services/procurement/PurchaseListService";
 import { MRService } from "@/middleware/services/procurement/MRService";
 import { Combobox } from "./ui/combobox";
+import Link from "next/link";
 import {
   Loader2,
   Search,
@@ -43,6 +44,7 @@ import {
   CheckCircle2,
   Edit,
   AlertTriangle,
+  ExternalLink,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import {
@@ -1403,7 +1405,15 @@ export default function GateEntryBifurcation({
       await GateEntryPointService.updateGateEntry(entry.id, payload);
       console.log("Process submitted/updated successfully", payload);
 
-      toast.success(isLocked ? "Process updated" : "Process submitted");
+      if (processType === "job_work" && isPhysicalVerified) {
+        toast.success(
+          isLocked
+            ? "Process updated & notification sent to Preksha, Bhuvi & Utsav"
+            : "Parcel identified & notification sent to Preksha, Bhuvi & Utsav"
+        );
+      } else {
+        toast.success(isLocked ? "Process updated" : "Process submitted");
+      }
 
       setIsLocked(true);
 
@@ -2541,16 +2551,52 @@ export default function GateEntryBifurcation({
                       <Boxes className="w-4 h-4" />
                     </div>
                     <div>
-                      <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
-                        Job Work Inward Verification
-                      </h4>
-                      <p className="text-[11px] text-slate-500 font-medium">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
+                          Job Work Plan #{entry?.job_work_plan_id || ""}
+                        </h4>
+                        {entry?.job_work_plan_name && (
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            • {entry.job_work_plan_name}
+                          </span>
+                        )}
+                        {entry?.job_work_plan_id && (
+                          <Link
+                            href={`/worker-task-master/job-work-plan/${entry.job_work_plan_id}`}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline ml-1"
+                          >
+                            Open Plan
+                            <ExternalLink className="w-3 h-3" />
+                          </Link>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
                         GRN upload is automatically bypassed. QC routing and Tally Production Entry will be completed in the Job Work Plan details view.
                       </p>
                     </div>
                   </div>
                   <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-xs px-2.5 py-1 shrink-0">
                     Total Inward Qty: {totalJobWorkQty} Units
+                  </Badge>
+                </div>
+              )}
+              {processType === "job_work" && !hasJobWorkPlan && (
+                <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-amber-500 text-white rounded-xl shadow-xs shrink-0">
+                      <AlertTriangle className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-xs uppercase text-amber-950 dark:text-amber-200">
+                        Legacy Job Work Gate Entry
+                      </h4>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium mt-0.5">
+                        This gate entry is not assigned to any Job Work Plan (Legacy Data). It functions as a standalone inward with standard QC and GRN processing.
+                      </p>
+                    </div>
+                  </div>
+                  <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold text-xs px-2.5 py-1 shrink-0">
+                    Legacy / Standalone QC
                   </Badge>
                 </div>
               )}
@@ -3115,11 +3161,22 @@ export default function GateEntryBifurcation({
 
                     {/* --- PURCHASE BOOKING BLOCK --- */}
                     <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
-                      <div className="flex items-center gap-2 mb-4">
-                        <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                        <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
-                          Step 3: Purchase Booking Required
-                        </h4>
+                      <div className="flex justify-between items-center mb-4">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+                          <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                            Step 3: Purchase Booking Required
+                          </h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowPbUI(false)}
+                          className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-100/70 hover:bg-blue-200/80 dark:bg-blue-900/40 dark:text-blue-300 dark:hover:bg-blue-900/70 rounded-full transition-colors border border-blue-300 dark:border-blue-700 shadow-xs"
+                          title="Close Purchase Booking section"
+                        >
+                          <X className="w-4 h-4" />
+                          <span>Close Section</span>
+                        </button>
                       </div>
 
                       <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100">
@@ -3134,6 +3191,7 @@ export default function GateEntryBifurcation({
                       <PurchaseBookingComponent
                         invoiceData={targetInvoiceForPB}
                         onPBSubmitSuccess={handlePbSucess}
+                        onClose={() => setShowPbUI(false)}
                       />
                     </div>
                   </div>
@@ -3152,6 +3210,7 @@ export default function GateEntryBifurcation({
                       <button
                         onClick={() => setShowGrnUI(false)}
                         className="p-1 hover:bg-yellow-100 dark:hover:bg-yellow-900 rounded-full transition-colors"
+                        title="Close GRN section"
                       >
                         <X className="w-5 h-5 text-yellow-600" />
                       </button>
@@ -3174,6 +3233,56 @@ export default function GateEntryBifurcation({
                   </div>
                 )}
               </div>
+
+              {/* 📘 Re-open Banner if Purchase Booking was closed */}
+              {!showPbUI && targetInvoiceForPB && isQcValidForBooking && !isLocked && (
+                <div className="mb-4 p-3.5 bg-blue-50/90 dark:bg-blue-950/40 border-2 border-blue-200 dark:border-blue-800 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-2.5 w-2.5 rounded-full bg-blue-500 animate-pulse shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                        Step 3: Purchase Booking Required (Section Closed)
+                      </p>
+                      <p className="text-[11px] text-blue-700 dark:text-blue-300 truncate">
+                        Target Invoice: <span className="font-semibold">{targetInvoiceForPB?.file_name}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowPbUI(true)}
+                    className="shrink-0 h-8 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-xs"
+                  >
+                    Open Purchase Booking
+                  </Button>
+                </div>
+              )}
+
+              {/* 🟡 Re-open Banner if GRN Entry was closed */}
+              {!showGrnUI && targetInvoiceForGrn && !isLocked && (
+                <div className="mb-4 p-3.5 bg-yellow-50/90 dark:bg-yellow-950/40 border-2 border-yellow-200 dark:border-yellow-800 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-2.5 w-2.5 rounded-full bg-yellow-500 animate-pulse shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-yellow-900 dark:text-yellow-200 uppercase tracking-tight">
+                        Step 2: GRN Entry Required (Section Closed)
+                      </p>
+                      <p className="text-[11px] text-yellow-700 dark:text-yellow-300 truncate">
+                        Target Invoice: <span className="font-semibold">{targetInvoiceForGrn?.file_name}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowGrnUI(true)}
+                    className="shrink-0 h-8 px-3 text-xs bg-yellow-600 hover:bg-yellow-700 text-white font-semibold rounded-lg shadow-xs"
+                  >
+                    Open GRN Entry
+                  </Button>
+                </div>
+              )}
 
               {/* --- INVOICE LIST SECTION --- */}
               {/* We show this only if we aren't "forced" into an upload UI,
@@ -3524,7 +3633,7 @@ export default function GateEntryBifurcation({
                   <Info className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
                   <div>
                     <span className="text-sm font-bold text-blue-900 dark:text-blue-200 uppercase">
-                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id})` : ""}
+                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id}${entry?.job_work_plan_name ? `: ${entry.job_work_plan_name}` : ""})` : ""}
                     </span>
                     <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 leading-relaxed">
                       GRN is managed via Job Work Plan production flow. Routing (QC Required &amp; Material Type) will be configured in the Job Work Plan dashboard by the production team.

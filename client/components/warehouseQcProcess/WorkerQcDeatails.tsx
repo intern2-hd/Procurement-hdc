@@ -16,7 +16,10 @@ import {
   Minus,
   Plus,
   Loader2,
-  Clock
+  Clock,
+  Boxes,
+  ExternalLink,
+  AlertTriangle
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,7 +61,7 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
     queryFn: () => QCWorkerService.getCurrentSession(),
   });
 
-  const detailsData = gateEntryDetailsRes?.data || gateEntryDetailsRes || {};
+  const detailsData: any = (gateEntryDetailsRes as any)?.data || gateEntryDetailsRes || {};
   const entryObject = detailsData?.gate_entry || detailsData;
   let rawItems = entryObject?.identified_items || entryObject?.items || entryObject?.skus || [];
 
@@ -301,6 +304,60 @@ export default function WorkerQcDeatails({ gateEntryId }: { gateEntryId: number 
             </p>
           </div>
         </div>
+
+        {/* Job Work Plan Linked Banner */}
+        {entryObject?.has_job_work_plan && (
+          <div className="p-4 mx-2 rounded-2xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-indigo-950 dark:text-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                <Boxes className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
+                    Job Work Plan #{entryObject.job_work_plan_id}
+                  </span>
+                  {entryObject.job_work_plan_name && (
+                    <span className="text-xs font-bold text-gray-800 dark:text-gray-200 truncate">
+                      • {entryObject.job_work_plan_name}
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium mt-0.5">
+                  Part of Job Work production. Inspection results automatically link to this Job Work Plan.
+                </p>
+              </div>
+            </div>
+            {entryObject.job_work_plan_id && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => router.push(`/worker-task-master/job-work-plan/${entryObject.job_work_plan_id}`)}
+                className="shrink-0 h-8 text-xs font-bold border-indigo-300 text-indigo-700 hover:bg-indigo-100 rounded-xl flex items-center gap-1.5"
+              >
+                <span>View Job Work Plan</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </Button>
+            )}
+          </div>
+        )}
+
+        {/* Legacy Job Work (No Plan Assigned) Banner */}
+        {(entryObject?.is_legacy_job_work || (entryObject?.process_type === "job_work" && !entryObject?.has_job_work_plan)) && (
+          <div className="p-4 mx-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-200 flex items-start gap-3 shadow-xs">
+            <div className="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0 shadow-xs mt-0.5">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <span className="text-xs font-black uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                Legacy Job Work (No Plan Assigned)
+              </span>
+              <p className="text-xs text-amber-700 dark:text-amber-300 font-medium mt-1 leading-relaxed">
+                This gate entry is not part of any Job Work Plan. It is unlinked legacy data and proceeds via standalone QC inspection.
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* Completion / Waiting Owner Status Banner */}
         {isQcCompleted && (

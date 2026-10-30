@@ -4481,3 +4481,321 @@ def approve_terms_on_behalf(user_id, user_role, mrid):
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+# ─────────────────────────────────────────────────────────────
+#  Job Work Raw Material Issue Status & Reminder Email
+# ─────────────────────────────────────────────────────────────
+@mr_resources.route(
+    "/<int:mrid>/jobwork-material-status", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10], allowed_users=[270, 294])
+def get_jobwork_material_status(user_id, user_role, mrid):
+    """
+    Returns the Job Work plan details and raw material issue status for an MR.
+    """
+    try:
+        from core.models.Worker.JobWorkPlan import JobWorkPlan
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.mr_type import MRType
+        from core.models.procurement.mr_location import MRLocation
+
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
+
+        job_work_type = MRType.get_by_name("Job Work")
+        is_job_work = bool(job_work_type and mr.type == job_work_type.id)
+
+        pr_links = (
+            db.session.query(SkuPRBifurcation.prid)
+            .filter(SkuPRBifurcation.mrid == mrid)
+            .distinct()
+            .all()
+        )
+        pr_ids = [row.prid for row in pr_links if row.prid]
+
+        plans = (
+            JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if pr_ids
+            else []
+        )
+
+        loc_name = "Ahmedabad"
+        if mr.location:
+            loc_obj = MRLocation.get_by_id(mr.location)
+            if loc_obj and loc_obj.name:
+                loc_name = loc_obj.name
+        elif plans and plans[0].location:
+            loc_name = plans[0].location
+
+        is_delhi = "delhi" in loc_name.lower()
+        if is_delhi:
+            default_recipients = [
+                "pankaj@hairdramacompany.com",
+                "veerendra.kumar@hairdramacompany.com",
+                "bhaskar@hairdramacompany.com",
+            ]
+        else:
+            default_recipients = [
+                "prahlad@hairdramacompany.com",
+                "inv.ahmd@hairdramacompany.com",
+                "bhuvi@hairdramacompany.com",
+            ]
+
+        sender = User.get_by_id(user_id)
+        owner = User.get_by_id(mr.owner) if mr.owner else None
+        default_cc = ["utsav@hairdramacompany.com"]
+        if sender and sender.email:
+            default_cc.append(sender.email)
+        if owner and owner.email:
+            default_cc.append(owner.email)
+        default_cc = list(
+            dict.fromkeys(
+                [
+                    c
+                    for c in default_cc
+                    if c and "@" in c and c not in default_recipients
+                ]
+            )
+        )
+
+        plans_data = []
+        all_materials_final_issued = True if plans else None
+
+        for p in plans:
+            p_items = []
+            p_all_final = True
+            for item in p.items:
+                st = getattr(item, "material_issue_status", None)
+                st_str = st.value if hasattr(st, "value") else str(st or "Pending")
+                if st_str not in ["Final Issued", "Final_Issued"]:
+                    p_all_final = False
+                    all_materials_final_issued = False
+
+                p_items.append(
+                    {
+                        "id": item.id,
+                        "sku_id": item.sku_id,
+                        "sku": item.product.sku if item.product else None,
+                        "product_name": item.product.name if item.product else None,
+                        "qty": item.qty,
+                        "material_issue_status": st_str,
+                    }
+                )
+            if not p.items:
+                p_all_final = False
+                all_materials_final_issued = False
+
+            plans_data.append(
+                {
+                    "id": p.id,
+                    "plan_name": p.plan_name,
+                    "pr_id": p.pr_id,
+                    "status": (
+                        p.status.value
+                        if hasattr(p.status, "value")
+                        else str(p.status)
+                    ),
+                    "location": p.location,
+                    "all_material_final_issued": p_all_final,
+                    "items": p_items,
+                }
+            )
+
+        # Also get MR line items for fallback if no plan exists
+        mr_items = []
+        if not plans:
+            sku_bifs = SkuBifurcation.get_by_mrid(mrid)
+            for b in sku_bifs:
+                p = Product.query.get(b.skuid)
+                mr_items.append(
+                    {
+                        "sku_id": b.skuid,
+                        "sku": p.sku if p else f"SKU-{b.skuid}",
+                        "product_name": p.name if p else "",
+                        "qty": b.qty,
+                        "material_issue_status": "Pending",
+                    }
+                )
+
+        return APIResponse.respond(
+            {
+                "mrid": mrid,
+                "po_number": mr.po_number,
+                "is_job_work": is_job_work,
+                "is_po_released": bool(mr.po_drive_id),
+                "is_jobwork_material_final_issued": all_materials_final_issued,
+                "pr_ids": pr_ids,
+                "location": loc_name,
+                "plans": plans_data,
+                "mr_items": mr_items,
+                "default_recipients": default_recipients,
+                "default_cc": default_cc,
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@mr_resources.route(
+    "/<int:mrid>/request-jobwork-material-email",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 4, 7, 10], allowed_users=[270, 294])
+def request_jobwork_material_email(user_id, user_role, mrid):
+    """
+    Sends an action-required email to Prahlad, Inventory, and Bhuvi (or location config)
+    requesting them to issue raw materials for the Job Work Plan linked to this MR,
+    so that the PO can be released.
+    """
+    try:
+        from core.models.Worker.JobWorkPlan import JobWorkPlan
+        from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.mr_location import MRLocation
+        from core.libs.mr_email import send_jobwork_material_issue_reminder_email
+
+        mr = MR.get_by_id(mrid)
+        if not mr:
+            return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
+
+        data = request.get_json(silent=True) or {}
+        custom_note = data.get("note") or data.get("custom_note")
+        custom_recipients = data.get("recipients")
+        custom_cc = data.get("cc")
+
+        pr_links = (
+            db.session.query(SkuPRBifurcation.prid)
+            .filter(SkuPRBifurcation.mrid == mrid)
+            .distinct()
+            .all()
+        )
+        pr_ids = [row.prid for row in pr_links if row.prid]
+
+        plans = (
+            JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            if pr_ids
+            else []
+        )
+
+        loc_name = "Ahmedabad"
+        if mr.location:
+            loc_obj = MRLocation.get_by_id(mr.location)
+            if loc_obj and loc_obj.name:
+                loc_name = loc_obj.name
+        elif plans and plans[0].location:
+            loc_name = plans[0].location
+
+        vendor = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
+        vendor_name = (
+            vendor.name
+            if vendor and vendor.name
+            else (f"Vendor #{mr.vendor_code}" if mr.vendor_code else "Assigned Vendor")
+        )
+
+        sender = User.get_by_id(user_id)
+        sender_name = (
+            "Abhishek Chawda"
+            if user_id == 294
+            else "Bhavin Solanki"
+            if user_id == 270
+            else (sender.name if sender and sender.name else f"User #{user_id}")
+        )
+        sender_email = sender.email if sender and sender.email else None
+
+        owner = User.get_by_id(mr.owner) if mr.owner else None
+        owner_email = owner.email if owner and owner.email else None
+
+        plans_data = []
+        for p in plans:
+            p_items = []
+            for item in p.items:
+                st = getattr(item, "material_issue_status", None)
+                st_str = st.value if hasattr(st, "value") else str(st or "Pending")
+                p_items.append(
+                    {
+                        "id": item.id,
+                        "sku_id": item.sku_id,
+                        "sku": item.product.sku if item.product else None,
+                        "product_name": item.product.name if item.product else None,
+                        "qty": item.qty,
+                        "material_issue_status": st_str,
+                    }
+                )
+            plans_data.append(
+                {
+                    "id": p.id,
+                    "plan_name": p.plan_name,
+                    "pr_id": p.pr_id,
+                    "status": (
+                        p.status.value
+                        if hasattr(p.status, "value")
+                        else str(p.status)
+                    ),
+                    "location": p.location,
+                    "items": p_items,
+                }
+            )
+
+        # If no plans exist yet, pull items from MR SkuBifurcation
+        if not plans_data:
+            sku_bifs = SkuBifurcation.get_by_mrid(mrid)
+            fallback_items = []
+            for b in sku_bifs:
+                prod = Product.query.get(b.skuid)
+                fallback_items.append(
+                    {
+                        "sku": prod.sku if prod else f"SKU-{b.skuid}",
+                        "product_name": prod.name if prod else "",
+                        "qty": b.qty,
+                        "material_issue_status": "Pending",
+                    }
+                )
+            if fallback_items:
+                plans_data.append(
+                    {
+                        "id": 0,
+                        "plan_name": "Job Work Plan (Pending Creation)",
+                        "pr_id": pr_ids[0] if pr_ids else None,
+                        "status": "Pending",
+                        "items": fallback_items,
+                    }
+                )
+
+        res = send_jobwork_material_issue_reminder_email(
+            mrid=mr.id,
+            po_number=mr.po_number,
+            vendor_name=vendor_name,
+            plans_data=plans_data,
+            pr_ids=pr_ids,
+            location_name=loc_name,
+            sender_name=sender_name,
+            sender_email=sender_email,
+            owner_email=owner_email,
+            custom_note=custom_note,
+            custom_recipients=custom_recipients,
+            custom_cc=custom_cc,
+        )
+
+        plan_names = [p.get("plan_name") for p in plans_data if p.get("plan_name")]
+        plans_str = (
+            ", ".join(plan_names)
+            if plan_names
+            else f"PR #{', #'.join(map(str, pr_ids))}"
+        )
+
+        return APIResponse.respond(
+            {
+                "message": f"Material issue reminder email sent successfully to Prahlad, Inventory, and Bhuvi for Job Work Plan '{plans_str}'.",
+                "recipients": res.get("recipients"),
+                "cc": res.get("cc"),
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+

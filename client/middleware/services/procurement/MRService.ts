@@ -405,5 +405,40 @@ export class MRService {
       },
     });
   }
+
+  // Get Job Work Material Issue Status for MR
+  public static getJobWorkMaterialStatus(mrid: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${mrid}/jobwork-material-status`,
+      errors: {
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Send Job Work Material Issue Reminder Email (Abhishek -> Prahlad, inv.ahmd, Bhuvi)
+  public static sendJobWorkMaterialReminderEmail(
+    mrid: number,
+    body?: {
+      note?: string;
+      custom_note?: string;
+      recipients?: string[];
+      cc?: string[];
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/${mrid}/request-jobwork-material-email`,
+      body: body || {},
+      errors: {
+        400: "Failed to send reminder email",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
+
 
