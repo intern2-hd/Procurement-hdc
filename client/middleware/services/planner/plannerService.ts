@@ -10,12 +10,31 @@ export interface PlannerDrop {
   dispatch_date: string | null;
 }
 
+export interface ReadyDateItem {
+  month: string;
+  channel_name: string;
+  ready_by_date: string | null;
+  qty: number;
+}
+
+export interface ChannelTargetItem {
+  month: string;
+  channel_name: string;
+  inventory_qty: number;
+  sales_qty: number;
+  priority: "DIAMOND" | "HERO" | "NORMAL";
+}
+
 export interface PlannerSavedSku {
   id: number;
   product_id: number;
   sku: string;
   name: string;
-  order_index: number;
+  is_bundle: boolean;
+  priority?: "DIAMOND" | "HERO" | "NORMAL";
+  target_inventory_qty?: number;
+  ready_dates?: ReadyDateItem[];
+  channel_targets?: ChannelTargetItem[];
 }
 
 export interface PlannerReceipt {
@@ -102,25 +121,6 @@ export class PlannerService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/planner/skus/details",
-    });
-  }
-
-  public static addSkuToPlanner(
-    sku: string,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/planner/skus",
-      body: { sku },
-    });
-  }
-
-  public static removeSkuFromPlanner(
-    id: number,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: `/planner/skus/${id}`,
     });
   }
 

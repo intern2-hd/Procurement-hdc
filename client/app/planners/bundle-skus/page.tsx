@@ -39,6 +39,12 @@ import {
   Save,
   Sparkles,
   AlertCircle,
+  Gem,
+  Star,
+  Target,
+  CalendarDays,
+  Layers,
+  Info,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -58,6 +64,13 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -318,6 +331,45 @@ const ComponentRow = React.memo(
   },
 );
 
+const SkuPriorityBadge = ({
+  priority,
+  showNormal = false,
+}: {
+  priority?: string;
+  showNormal?: boolean;
+}) => {
+  if (priority === "DIAMOND") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 shadow-sm shrink-0"
+        title="Diamond Priority"
+      >
+        <Gem className="h-3 w-3 text-blue-500 fill-blue-500 shrink-0" />
+        Diamond
+      </span>
+    );
+  }
+  if (priority === "HERO") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 shadow-sm shrink-0"
+        title="Hero Priority"
+      >
+        <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />
+        Hero
+      </span>
+    );
+  }
+  if (showNormal) {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted/60 text-muted-foreground border shrink-0">
+        Normal
+      </span>
+    );
+  }
+  return null;
+};
+
 interface BundlePlanCardProps {
   s: PlannerSavedSku;
   bundle: BundleProduct;
@@ -331,7 +383,7 @@ interface BundlePlanCardProps {
   setDispatches: React.Dispatch<
     React.SetStateAction<Record<string, Record<number, number>>>
   >;
-  onRemove: (id: number, sku: string) => void;
+  onOpenTargetDetails: (sku: PlannerSavedSku) => void;
 }
 
 const BundlePlanCard = React.memo(
@@ -346,7 +398,7 @@ const BundlePlanCard = React.memo(
     busy,
     canEdit,
     setDispatches,
-    onRemove,
+    onOpenTargetDetails,
   }: BundlePlanCardProps) {
     const [smartFilterActive, setSmartFilterActive] = useState<boolean>(true);
 
@@ -431,6 +483,7 @@ const BundlePlanCard = React.memo(
             </HoverCard>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-primary text-base">{s.sku}</span>
+              <SkuPriorityBadge priority={s.priority} />
               {bundle.is_bundle ? (
                 <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
                   Bundle
@@ -446,7 +499,7 @@ const BundlePlanCard = React.memo(
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 flex-wrap">
             {/* Smart Filter Toggle */}
             <Button
               variant="outline"
@@ -472,20 +525,132 @@ const BundlePlanCard = React.memo(
               </span>
             </Button>
 
-            <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20">
-              Assembled Stock: {bundle.available_qty ?? 0}
+            {/* Dynamic Stock Pill (Assembled Stock if bundle, Available Stock if individual SKU) */}
+            <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20 shadow-sm">
+              {bundle.is_bundle ? "Assembled Stock" : "Available Stock"}:{" "}
+              {bundle.available_qty ?? 0}
             </span>
-            {canEdit && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                onClick={() => onRemove(s.id, s.sku)}
-                disabled={busy}
+
+            {/* Total Targeted Inventory Qty Badge + HoverCard + Click to open detailed Dialog */}
+            <HoverCard openDelay={150} closeDelay={150}>
+              <HoverCardTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => onOpenTargetDetails(s)}
+                  className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                  title="Hover for ready schedule, click to view full target and date breakdown"
+                >
+                  <Target className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    Target Inventory:{" "}
+                    {(s.target_inventory_qty ?? 0).toLocaleString()}
+                  </span>
+                  {s.ready_dates && s.ready_dates.length > 0 && (
+                    <span className="flex items-center gap-0.5 text-[10px] bg-indigo-200/80 dark:bg-indigo-800 text-indigo-900 dark:text-indigo-200 px-1.5 py-0.5 rounded font-bold ml-0.5">
+                      <CalendarDays className="h-2.5 w-2.5" />
+                      {s.ready_dates.length}
+                    </span>
+                  )}
+                </button>
+              </HoverCardTrigger>
+              <HoverCardContent
+                className="w-80 p-3 shadow-xl border border-indigo-200 dark:border-indigo-800 bg-popover z-[100]"
+                align="end"
               >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            )}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <div className="flex items-center gap-1.5">
+                      <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      <span className="text-xs font-bold text-foreground">
+                        Target Inventory &amp; Schedule
+                      </span>
+                    </div>
+                    <SkuPriorityBadge priority={s.priority} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="bg-muted/40 p-2 rounded border">
+                      <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                        Targeted Inventory
+                      </div>
+                      <div className="text-sm font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                        {(s.target_inventory_qty ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="bg-muted/40 p-2 rounded border">
+                      <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                        Ready Date Drops
+                      </div>
+                      <div className="text-sm font-bold text-foreground mt-0.5">
+                        {s.ready_dates?.length ?? 0} scheduled
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
+                      <span>Ready By Dates</span>
+                      <button
+                        type="button"
+                        className="text-[10px] text-primary hover:underline cursor-pointer"
+                        onClick={() => onOpenTargetDetails(s)}
+                      >
+                        View all &rarr;
+                      </button>
+                    </div>
+                    {s.ready_dates && s.ready_dates.length > 0 ? (
+                      <div className="max-h-36 overflow-y-auto space-y-1 border rounded p-1.5 bg-background text-xs">
+                        {s.ready_dates.slice(0, 4).map((rd, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between py-0.5 border-b last:border-b-0 text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 truncate">
+                              <span className="font-semibold text-primary">
+                                {rd.channel_name}
+                              </span>
+                              <span className="text-muted-foreground text-[10px]">
+                                ({rd.month})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-muted-foreground text-[10px]">
+                                {rd.ready_by_date
+                                  ? format(parseISO(rd.ready_by_date), "dd-MMM-yy")
+                                  : "—"}
+                              </span>
+                              <span className="font-bold text-foreground">
+                                {rd.qty.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                        {s.ready_dates.length > 4 && (
+                          <div className="text-center text-[10px] text-muted-foreground pt-1">
+                            +{s.ready_dates.length - 4} more dates (click to view
+                            all)
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-muted-foreground italic py-1 px-2 border rounded bg-muted/20">
+                        No specific ready-by dates set in hero planner yet.
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full h-7 text-xs font-semibold gap-1.5 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
+                    onClick={() => onOpenTargetDetails(s)}
+                  >
+                    <CalendarDays className="h-3 w-3" />
+                    Open Full Target &amp; Schedule Dialog
+                  </Button>
+                </div>
+              </HoverCardContent>
+            </HoverCard>
           </div>
         </div>
 
@@ -720,8 +885,11 @@ const BeautySkuPlanner = () => {
   const [bundleDetails, setBundleDetails] = useState<Record<string, BundleProduct>>(
     {},
   );
-  const [allBundles, setAllBundles] = useState<BundleProduct[]>([]);
-  const [isLoadingBundles, setIsLoadingBundles] = useState(false);
+  const [selectedSkuTargets, setSelectedSkuTargets] =
+    useState<PlannerSavedSku | null>(null);
+  const [skuTypeFilter, setSkuTypeFilter] = useState<
+    "all" | "bundles" | "non-bundles"
+  >("all");
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
@@ -732,8 +900,6 @@ const BeautySkuPlanner = () => {
   const [busy, setBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveVersion, setSaveVersion] = useState(0); // State counter to immediately refresh dirty state
-  const [addSkuOpen, setAddSkuOpen] = useState(false);
-  const [skuSearch, setSkuSearch] = useState("");
   const [addDropOpen, setAddDropOpen] = useState(false);
   const [deleteDropTarget, setDeleteDropTarget] = useState<PlannerDrop | null>(
     null,
@@ -820,25 +986,6 @@ const BeautySkuPlanner = () => {
     loadData();
   }, [loadData]);
 
-  // Lazy-load all bundles catalog ONLY when user opens "Add SKU"
-  const handleOpenAddSku = async (open: boolean) => {
-    setAddSkuOpen(open);
-    if (open && allBundles.length === 0 && !isLoadingBundles) {
-      setIsLoadingBundles(true);
-      try {
-        const [bundleInvData, individualSkusData] = await Promise.all([
-          DashboardService.getBundleInventory(),
-          DashboardService.getIndividualSkus(),
-        ]);
-        setAllBundles([...bundleInvData, ...individualSkusData]);
-      } catch (err) {
-        console.error("Failed to load full bundles catalog:", err);
-      } finally {
-        setIsLoadingBundles(false);
-      }
-    }
-  };
-
   // --- Sorted drops (ascending by expected_date) ---
   const sortedDrops = useMemo(() => {
     return [...drops].sort((a, b) => {
@@ -880,7 +1027,48 @@ const BeautySkuPlanner = () => {
     return map;
   }, [savedSkus, bundleDetails]);
 
-  // --- Unique components from all saved bundle SKUs ---
+  // --- Filtered Saved SKUs (By skuTypeFilter + searchTerm + Priority: Diamond > Hero > Normal) ---
+  const filteredSavedSkus = useMemo(() => {
+    let skus = savedSkus;
+    if (skuTypeFilter === "bundles") {
+      skus = skus.filter((s) => s.is_bundle);
+    } else if (skuTypeFilter === "non-bundles") {
+      skus = skus.filter((s) => !s.is_bundle);
+    }
+
+    const q = (searchTerm ?? "").toLowerCase().trim();
+    if (q) {
+      skus = skus.filter((s) => {
+        const bundle = bundleDetails[s.sku];
+        const matchesBundle =
+          s.sku.toLowerCase().includes(q) ||
+          (s.name ?? "").toLowerCase().includes(q) ||
+          (bundle?.name ?? "").toLowerCase().includes(q);
+        if (matchesBundle) return true;
+        return bundle?.bom_components?.some(
+          (c) =>
+            c.component_sku.toLowerCase().includes(q) ||
+            (c.component_name ?? "").toLowerCase().includes(q),
+        );
+      });
+    }
+
+    const priorityRank: Record<string, number> = {
+      DIAMOND: 0,
+      HERO: 1,
+      NORMAL: 2,
+    };
+
+    return [...skus].sort((a, b) => {
+      const pDiff =
+        (priorityRank[a.priority ?? "NORMAL"] ?? 2) -
+        (priorityRank[b.priority ?? "NORMAL"] ?? 2);
+      if (pDiff !== 0) return pDiff;
+      return a.sku.localeCompare(b.sku);
+    });
+  }, [savedSkus, skuTypeFilter, searchTerm, bundleDetails]);
+
+  // --- Unique components from all saved bundle SKUs (Used for full engine stock pool calculation) ---
   const uniqueComponents = useMemo(() => {
     const compMap: Record<string, BomComponent> = {};
     savedSkus.forEach((s) => {
@@ -894,9 +1082,23 @@ const BeautySkuPlanner = () => {
     return Object.values(compMap);
   }, [savedSkus, bundleDetails]);
 
-  // --- Sorted view of unique components ---
+  // --- Dynamic visible unique components: ONLY components for currently filtered SKUs ---
+  const visibleUniqueComponents = useMemo(() => {
+    const compMap: Record<string, BomComponent> = {};
+    filteredSavedSkus.forEach((s) => {
+      const bundle = bundleDetails[s.sku];
+      if (bundle?.bom_components) {
+        bundle.bom_components.forEach((c) => {
+          compMap[c.component_sku] = c;
+        });
+      }
+    });
+    return Object.values(compMap);
+  }, [filteredSavedSkus, bundleDetails]);
+
+  // --- Sorted view of visible unique components ---
   const sortedUniqueComponents = useMemo(() => {
-    return [...uniqueComponents].sort((a, b) => {
+    return [...visibleUniqueComponents].sort((a, b) => {
       let cmp = 0;
       if (compSortKey === "sku") {
         cmp = a.component_sku.localeCompare(b.component_sku);
@@ -905,7 +1107,7 @@ const BeautySkuPlanner = () => {
       }
       return compSortDir === "asc" ? cmp : -cmp;
     });
-  }, [uniqueComponents, compSortKey, compSortDir]);
+  }, [visibleUniqueComponents, compSortKey, compSortDir]);
 
   // --- Search filtered components (Matches component SKU/name OR belongs to matching bundle) ---
   const filteredUniqueComponents = useMemo(() => {
@@ -913,7 +1115,7 @@ const BeautySkuPlanner = () => {
     if (!q) return sortedUniqueComponents;
 
     const matchingBundleCompSkus = new Set<string>();
-    savedSkus.forEach((s) => {
+    filteredSavedSkus.forEach((s) => {
       const b = bundleDetails[s.sku];
       const matchesBundle =
         s.sku.toLowerCase().includes(q) ||
@@ -935,7 +1137,7 @@ const BeautySkuPlanner = () => {
         matchingBundleCompSkus.has(skuLower)
       );
     });
-  }, [sortedUniqueComponents, searchTerm, savedSkus, bundleDetails]);
+  }, [sortedUniqueComponents, searchTerm, filteredSavedSkus, bundleDetails]);
 
   const handleCompSort = (key: "sku" | "live_stock") => {
     if (compSortKey === key) {
@@ -1466,78 +1668,6 @@ const BeautySkuPlanner = () => {
     }
   };
 
-  const handleAddSku = async (sku: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.addSkuToPlanner(sku);
-      await loadData();
-      setAddSkuOpen(false);
-      setSkuSearch("");
-      toast.success(`Bundle ${sku} added`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to add SKU",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRemoveSku = async (id: number, sku: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.removeSkuFromPlanner(id);
-      setSavedSkus((prev) => prev.filter((s) => s.id !== id));
-      toast.success(`${sku} removed`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to remove SKU",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const availableBundles = useMemo(() => {
-    const saved = new Set(savedSkus.map((s) => s.sku));
-    return allBundles
-      .filter((b) => !saved.has(b.sku))
-      .filter((b) => {
-        if (!skuSearch) return true;
-        const q = skuSearch.toLowerCase();
-        return (
-          (b.sku || "").toLowerCase().includes(q) ||
-          (b.name || "").toLowerCase().includes(q)
-        );
-      });
-  }, [allBundles, savedSkus, skuSearch]);
-
-  const filteredSavedSkus = useMemo(() => {
-    const q = (searchTerm ?? "").toLowerCase().trim();
-    if (!q) return savedSkus;
-    return savedSkus.filter((s) => {
-      const bundle = bundleDetails[s.sku];
-      const matchesBundle =
-        s.sku.toLowerCase().includes(q) ||
-        (s.name ?? "").toLowerCase().includes(q) ||
-        (bundle?.name ?? "").toLowerCase().includes(q);
-      if (matchesBundle) return true;
-      return bundle?.bom_components?.some(
-        (c) =>
-          c.component_sku.toLowerCase().includes(q) ||
-          (c.component_name ?? "").toLowerCase().includes(q),
-      );
-    });
-  }, [savedSkus, bundleDetails, searchTerm]);
-
   if (isLoading) {
     return (
       <div className="p-6 space-y-6 bg-background min-h-screen">
@@ -1665,61 +1795,42 @@ const BeautySkuPlanner = () => {
             </Popover>
           )}
 
-          {/* Add Bundle */}
-          {canEdit && (
-            <Popover open={addSkuOpen} onOpenChange={handleOpenAddSku}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={busy}
-                >
-                  <Plus className="h-4 w-4" /> Add SKU
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[350px] p-0" align="end">
-                <div className="p-3 border-b">
-                  <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
-                    <Search className="h-4 w-4 text-muted-foreground" />
-                    <input
-                      className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                      placeholder="Search SKU or name..."
-                      value={skuSearch}
-                      onChange={(e) => setSkuSearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <ScrollArea className="max-h-[250px]">
-                  {isLoadingBundles ? (
-                    <div className="p-6 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                      <span>Loading products catalog...</span>
-                    </div>
-                  ) : availableBundles.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-muted-foreground">
-                      No bundles available
-                    </div>
-                  ) : (
-                    availableBundles.map((b) => (
-                      <button
-                        key={b.id}
-                        className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
-                        onClick={() => handleAddSku(b.sku)}
-                      >
-                        <span className="font-mono text-xs text-primary font-semibold">
-                          {b.sku}
-                        </span>
-                        <span className="block text-xs text-muted-foreground truncate">
-                          {b.name}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </ScrollArea>
-              </PopoverContent>
-            </Popover>
-          )}
+          {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
+            <button
+              onClick={() => setSkuTypeFilter("all")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "all"
+                  ? "bg-background text-foreground shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              All ({savedSkus.length})
+            </button>
+            <button
+              onClick={() => setSkuTypeFilter("bundles")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "bundles"
+                  ? "bg-background text-primary shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Bundles ({savedSkus.filter((s) => s.is_bundle).length})
+            </button>
+            <button
+              onClick={() => setSkuTypeFilter("non-bundles")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "non-bundles"
+                  ? "bg-background text-primary shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Non-Bundles ({savedSkus.filter((s) => !s.is_bundle).length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2024,15 +2135,17 @@ const BeautySkuPlanner = () => {
         </div>
       )}
 
-      {/* ====== SECTION 2: Per-Bundle SKU Planning Tables ====== */}
-      {searchTerm && filteredSavedSkus.length === 0 && (
+      {/* ====== SECTION 2: Per-SKU Planning Tables ====== */}
+      {filteredSavedSkus.length === 0 && savedSkus.length > 0 && (
         <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
           <p className="text-muted-foreground text-lg mb-1">
-            No results for &ldquo;{searchTerm}&rdquo;
+            No {skuTypeFilter !== "all" ? skuTypeFilter : "SKUs"} found
+            {searchTerm ? ` matching "${searchTerm}"` : ""}
           </p>
           <p className="text-sm text-muted-foreground">
-            Try searching by bundle SKU, bundle name, component SKU, or component
-            name.
+            {searchTerm
+              ? "Try searching by SKU, name, or component details."
+              : `No SKUs match the "${skuTypeFilter}" filter.`}
           </p>
         </div>
       )}
@@ -2054,19 +2167,20 @@ const BeautySkuPlanner = () => {
             busy={busy}
             canEdit={canEdit}
             setDispatches={setDispatches}
-            onRemove={handleRemoveSku}
+            onOpenTargetDetails={setSelectedSkuTargets}
           />
         );
       })}
 
-      {/* Empty state */}
+      {/* Global empty state when hero_sku_targets has no SKUs */}
       {savedSkus.length === 0 && (
         <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
           <p className="text-muted-foreground text-lg mb-2">
-            No bundle SKUs added yet
+            No SKUs found in Hero SKU Targets
           </p>
           <p className="text-sm text-muted-foreground">
-            Click &quot;Add SKU&quot; to start planning
+            SKUs planned in Hero SKU Targets for current and future months will
+            automatically appear here.
           </p>
         </div>
       )}
@@ -2170,6 +2284,204 @@ const BeautySkuPlanner = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* ── Target Inventory & Ready Dates Detail Dialog ── */}
+      <Dialog
+        open={!!selectedSkuTargets}
+        onOpenChange={(open) => {
+          if (!open) setSelectedSkuTargets(null);
+        }}
+      >
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-hidden flex flex-col p-0 gap-0 border-2 shadow-2xl">
+          {/* Header */}
+          <DialogHeader className="p-5 border-b bg-muted/20">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <DialogTitle className="text-xl font-bold text-foreground">
+                    {selectedSkuTargets?.sku}
+                  </DialogTitle>
+                  <SkuPriorityBadge priority={selectedSkuTargets?.priority} />
+                  {selectedSkuTargets?.is_bundle ? (
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                      Bundle SKU
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                      Individual SKU
+                    </span>
+                  )}
+                </div>
+                <DialogDescription className="text-xs text-muted-foreground font-medium">
+                  {selectedSkuTargets?.name}
+                </DialogDescription>
+              </div>
+
+              {/* Quick Summary Badges */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    Target Inventory
+                  </div>
+                  <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400">
+                    {(
+                      selectedSkuTargets?.target_inventory_qty ?? 0
+                    ).toLocaleString()}
+                  </div>
+                </div>
+                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    {selectedSkuTargets?.is_bundle
+                      ? "Assembled Stock"
+                      : "Available Stock"}
+                  </div>
+                  <div className="text-base font-extrabold text-foreground">
+                    {(selectedSkuTargets?.sku
+                      ? bundleDetails[selectedSkuTargets.sku]?.available_qty ?? 0
+                      : 0
+                    ).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Modal Body with Scrollable Breakdown */}
+          <ScrollArea className="flex-1 overflow-y-auto p-5">
+            <div className="space-y-6">
+              {/* Ready By Dates Section */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CalendarDays className="h-4 w-4 text-primary" />
+                    <h3 className="text-sm font-bold text-foreground">
+                      Ready By Dates &amp; Scheduled Drops
+                    </h3>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {selectedSkuTargets?.ready_dates?.length ?? 0} scheduled drop(s)
+                  </span>
+                </div>
+
+                {selectedSkuTargets?.ready_dates &&
+                selectedSkuTargets.ready_dates.length > 0 ? (
+                  <div className="rounded-lg border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-muted/50 text-[11px] font-bold">
+                          <TableHead className="py-2">Month</TableHead>
+                          <TableHead className="py-2">Channel</TableHead>
+                          <TableHead className="py-2">Ready By Date</TableHead>
+                          <TableHead className="py-2 text-right">
+                            Scheduled Quantity
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedSkuTargets.ready_dates.map((rd, i) => (
+                          <TableRow key={i} className="text-xs hover:bg-muted/30">
+                            <TableCell className="font-semibold py-2">
+                              {rd.month}
+                            </TableCell>
+                            <TableCell className="font-medium py-2">
+                              <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold text-[11px]">
+                                {rd.channel_name}
+                              </span>
+                            </TableCell>
+                            <TableCell className="py-2 text-foreground">
+                              {rd.ready_by_date ? (
+                                <span className="font-mono text-xs">
+                                  {format(
+                                    parseISO(rd.ready_by_date),
+                                    "dd-MMM-yyyy",
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground italic">
+                                  No date
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                              {rd.qty.toLocaleString()}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                    No specific ready-by dates configured for this SKU in Hero
+                    Targets.
+                  </div>
+                )}
+              </div>
+
+              {/* Monthly Channel Targets Section */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <h3 className="text-sm font-bold text-foreground">
+                      Monthly Channel Targets &amp; Priorities
+                    </h3>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    Current &amp; future months (latest revision)
+                  </span>
+                </div>
+
+                {selectedSkuTargets?.channel_targets &&
+                selectedSkuTargets.channel_targets.length > 0 ? (
+                  <div className="rounded-lg border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-muted/50 text-[11px] font-bold">
+                          <TableHead className="py-2">Month</TableHead>
+                          <TableHead className="py-2">Channel</TableHead>
+                          <TableHead className="py-2">Channel Priority</TableHead>
+                          <TableHead className="py-2 text-right">
+                            Target Inventory Qty
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Target Sales Qty
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedSkuTargets.channel_targets.map((ct, i) => (
+                          <TableRow key={i} className="text-xs hover:bg-muted/30">
+                            <TableCell className="font-semibold py-2">
+                              {ct.month}
+                            </TableCell>
+                            <TableCell className="font-medium py-2">
+                              {ct.channel_name}
+                            </TableCell>
+                            <TableCell className="py-2">
+                              <SkuPriorityBadge priority={ct.priority} showNormal />
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                              {ct.inventory_qty.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-semibold text-muted-foreground">
+                              {ct.sales_qty.toLocaleString()}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                    No channel target breakdown found for this SKU.
+                  </div>
+                )}
+              </div>
+            </div>
+          </ScrollArea>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Floating Save Bar ── visible when edits are pending in edit mode */}
       {canEdit && dirtyChanges.isDirty && (

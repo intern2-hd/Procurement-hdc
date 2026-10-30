@@ -2,7 +2,6 @@ from flask import Blueprint, request
 from sqlalchemy.orm import joinedload, load_only
 from core import db
 from core.models.planner.beauty_planner import (
-    BeautyPlannerSKU,
     PlannerDrop,
     PlannerComponentReceipt,
     PlannerBundleDispatch,
@@ -40,6 +39,126 @@ def _serialize_drop(d):
         "expected_date": d.expected_date.isoformat() if d.expected_date else None,
         "dispatch_date": d.dispatch_date.isoformat() if d.dispatch_date else None,
     }
+
+
+def _get_hero_targets_data():
+    """
+    Get unique SKUs, overall priority (DIAMOND > HERO > NORMAL), total targeted inventory qty,
+    channel-wise targets, and ready-by dates from hero_sku_targets and hero_sku_ready_dates
+    for current and future months (using latest revision per month).
+    Returns (sorted_products, meta_by_sku).
+    Sorted by priority (Diamond > Hero > Normal) then sku ascending.
+    """
+    from core.models.planner.hero_sku_targets import HeroSKUTarget, HeroSKUReadyDate
+    from datetime import datetime, timezone
+    from sqlalchemy import func
+
+    current_month = datetime.now(timezone.utc).strftime("%Y-%m")
+
+    # Subquery for latest revision per month for current and future months
+    latest_rev_subq = (
+        db.session.query(
+            HeroSKUTarget.month.label("sub_month"),
+            func.max(HeroSKUTarget.revision).label("max_rev"),
+        )
+        .filter(HeroSKUTarget.month >= current_month)
+        .group_by(HeroSKUTarget.month)
+        .subquery()
+    )
+
+    targets = (
+        db.session.query(HeroSKUTarget)
+        .join(
+            latest_rev_subq,
+            (HeroSKUTarget.month == latest_rev_subq.c.sub_month)
+            & (HeroSKUTarget.revision == latest_rev_subq.c.max_rev),
+        )
+        .all()
+    )
+
+    ready_dates = (
+        db.session.query(HeroSKUReadyDate)
+        .join(
+            latest_rev_subq,
+            (HeroSKUReadyDate.month == latest_rev_subq.c.sub_month)
+            & (HeroSKUReadyDate.revision == latest_rev_subq.c.max_rev),
+        )
+        .all()
+    )
+
+    meta_by_sku = {}
+    for t in targets:
+        s = t.sku.strip() if t.sku else ""
+        if not s:
+            continue
+        if s not in meta_by_sku:
+            meta_by_sku[s] = {
+                "target_inventory_qty": 0.0,
+                "priority": "NORMAL",
+                "ready_dates": [],
+                "channel_targets": [],
+            }
+        meta_by_sku[s]["target_inventory_qty"] += float(t.inventory_qty or 0.0)
+        p_name = (
+            t.priority.name if hasattr(t.priority, "name") else str(t.priority)
+        ).upper()
+        if "DIAMOND" in p_name:
+            meta_by_sku[s]["priority"] = "DIAMOND"
+        elif "HERO" in p_name and meta_by_sku[s]["priority"] != "DIAMOND":
+            meta_by_sku[s]["priority"] = "HERO"
+
+        if (t.inventory_qty or 0.0) > 0 or (t.sales_qty or 0.0) > 0:
+            meta_by_sku[s]["channel_targets"].append(
+                {
+                    "month": t.month,
+                    "channel_name": t.channel_name,
+                    "inventory_qty": float(t.inventory_qty or 0.0),
+                    "sales_qty": float(t.sales_qty or 0.0),
+                    "priority": (
+                        "DIAMOND"
+                        if "DIAMOND" in p_name
+                        else ("HERO" if "HERO" in p_name else "NORMAL")
+                    ),
+                }
+            )
+
+    for rd in ready_dates:
+        s = rd.sku.strip() if rd.sku else ""
+        if s in meta_by_sku:
+            meta_by_sku[s]["ready_dates"].append(
+                {
+                    "month": rd.month,
+                    "channel_name": rd.channel_name,
+                    "ready_by_date": (
+                        rd.ready_by_date.isoformat() if rd.ready_by_date else None
+                    ),
+                    "qty": float(rd.qty or 0.0),
+                }
+            )
+
+    sku_list = list(meta_by_sku.keys())
+    if not sku_list:
+        return [], {}
+
+    products = Product.query.filter(Product.sku.in_(sku_list)).all()
+    priority_rank = {"DIAMOND": 0, "HERO": 1, "NORMAL": 2}
+    sorted_products = sorted(
+        products,
+        key=lambda p: (
+            priority_rank.get(
+                meta_by_sku.get(p.sku.strip(), {}).get("priority", "NORMAL"), 2
+            ),
+            p.sku,
+        ),
+    )
+
+    return sorted_products, meta_by_sku
+
+
+def _get_hero_target_skus():
+    """Returns products sorted by priority from _get_hero_targets_data."""
+    prods, _ = _get_hero_targets_data()
+    return prods
 
 
 # ======================== DROPS ========================
@@ -199,9 +318,9 @@ def export_template(user_id, user_role):
     import csv, io
     from flask import Response
 
-    # 1. Get all active components from saved SKUs
-    skus = BeautyPlannerSKU.query.all()
-    bundle_ids = [s.product_id for s in skus]
+    # 1. Get all active components from hero target SKUs
+    products = _get_hero_target_skus()
+    bundle_ids = [p.id for p in products]
 
     # We need to find all components for these bundles.
     # Since we can't easily fetch BOMs cleanly here without duplicating logic,
@@ -365,8 +484,8 @@ def upload_template(user_id, user_role):
         )
 
     # Get allowed components
-    skus = BeautyPlannerSKU.query.all()
-    bundle_ids = [s.product_id for s in skus]
+    products = _get_hero_target_skus()
+    bundle_ids = [p.id for p in products]
 
     from core.models.product.bombing import ProductBOM, ProductBombing
     from core.models.product.BOMMaterial import BOMMaterial
@@ -479,23 +598,29 @@ def upload_template(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_planner_skus(user_id, user_role):
-    skus = (
-        BeautyPlannerSKU.query.options(
-            joinedload(BeautyPlannerSKU.product).load_only(Product.sku, Product.name)
-        )
-        .order_by(BeautyPlannerSKU.order_index)
-        .all()
-    )
+    products, meta_map = _get_hero_targets_data()
     return APIResponse.respond(
         [
             {
-                "id": s.id,
-                "product_id": s.product_id,
-                "sku": s.product.sku,
-                "name": s.product.name,
-                "order_index": s.order_index,
+                "id": p.id,
+                "product_id": p.id,
+                "sku": p.sku,
+                "name": p.name,
+                "is_bundle": bool(p.is_bundle),
+                "priority": meta_map.get((p.sku or "").strip(), {}).get(
+                    "priority", "NORMAL"
+                ),
+                "target_inventory_qty": meta_map.get((p.sku or "").strip(), {}).get(
+                    "target_inventory_qty", 0.0
+                ),
+                "ready_dates": meta_map.get((p.sku or "").strip(), {}).get(
+                    "ready_dates", []
+                ),
+                "channel_targets": meta_map.get((p.sku or "").strip(), {}).get(
+                    "channel_targets", []
+                ),
             }
-            for s in skus
+            for p in products
         ],
         200,
     )
@@ -507,18 +632,18 @@ def get_planner_skus(user_id, user_role):
 def get_planner_sku_details(user_id, user_role):
     """
     Lightning-fast endpoint returning BOM components and stock
-    ONLY for the saved planner SKUs, avoiding full catalog scans.
+    ONLY for the hero target SKUs, avoiding full catalog scans.
     """
-    skus = BeautyPlannerSKU.query.order_by(BeautyPlannerSKU.order_index).all()
-    product_ids = [s.product_id for s in skus]
-    if not product_ids:
+    products = _get_hero_target_skus()
+    if not products:
         return APIResponse.respond([], 200)
+
+    product_ids = [p.id for p in products]
 
     from core.models.product.bombing import ProductBOM, ProductBombing
     from core.models.product.BOMMaterial import BOMMaterial
     from core.apis.dashboard.inventory import get_direct_components, safe_image_url
 
-    products = Product.query.filter(Product.id.in_(product_ids)).all()
     product_by_id = {p.id: p for p in products}
 
     new_bom_map = {}
@@ -558,11 +683,7 @@ def get_planner_sku_details(user_id, user_role):
     product_by_sku = {p.sku: p for p in product_by_id.values()}
 
     result = []
-    for s in skus:
-        p = product_by_id.get(s.product_id)
-        if not p:
-            continue
-
+    for p in products:
         if not p.is_bundle:
             result.append(
                 {
@@ -639,32 +760,18 @@ def get_planner_sku_details(user_id, user_role):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def add_planner_sku(user_id, user_role):
-    if not _can_edit_planner(user_id, user_role):
-        return APIResponse.respond({"message": "Read-only access"}, 403)
-    data = request.json
-    product = Product.query.filter_by(sku=data.get("sku")).first()
-    if not product:
-        return APIResponse.respond({"error": "Product not found"}, 404)
-    if BeautyPlannerSKU.query.filter_by(product_id=product.id).first():
-        return APIResponse.respond({"message": "SKU already in planner"}, 200)
-
-    db.session.add(BeautyPlannerSKU(product_id=product.id, order_index=999))
-    db.session.commit()
-    return APIResponse.respond({"message": "SKU added"}, 201)
+    return APIResponse.respond(
+        {"message": "SKUs are managed dynamically from Hero SKU Targets planner."}, 400
+    )
 
 
 @planner_bp.route("/skus/<int:sku_id>", methods=["DELETE"])
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def remove_planner_sku(user_id, user_role, sku_id):
-    if not _can_edit_planner(user_id, user_role):
-        return APIResponse.respond({"message": "Read-only access"}, 403)
-    sku = BeautyPlannerSKU.query.get(sku_id)
-    if sku:
-        PlannerBundleDispatch.query.filter_by(bundle_sku_id=sku.product_id).delete()
-        db.session.delete(sku)
-        db.session.commit()
-    return APIResponse.respond({"message": "SKU removed"}, 200)
+    return APIResponse.respond(
+        {"message": "SKUs are managed dynamically from Hero SKU Targets planner."}, 400
+    )
 
 
 # ======================== DATA ========================
