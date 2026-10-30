@@ -11,7 +11,6 @@ class PlannerDrop(db.Model):
     vendor_dispatch_date = db.Column(
         db.Date, nullable=True
     )  # When components are shipped by vendor
-    dispatch_date = db.Column(db.Date, nullable=True)  # When bundles ship out
 
 
 class PlannerComponentReceipt(db.Model):

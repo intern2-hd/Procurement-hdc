@@ -37,7 +37,6 @@ def _serialize_drop(d):
             d.vendor_dispatch_date.isoformat() if d.vendor_dispatch_date else None
         ),
         "expected_date": d.expected_date.isoformat() if d.expected_date else None,
-        "dispatch_date": d.dispatch_date.isoformat() if d.dispatch_date else None,
     }
 
 
@@ -194,7 +193,6 @@ def create_drop(user_id, user_role):
         drop_number=0,  # will be set by renumber
         vendor_dispatch_date=data.get("vendor_dispatch_date"),
         expected_date=data["expected_date"],
-        dispatch_date=data.get("dispatch_date"),
     )
     db.session.add(new_drop)
     db.session.flush()
@@ -226,10 +224,9 @@ def delete_drop(user_id, user_role, drop_id):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def update_drop(user_id, user_role, drop_id):
-    """Update a drop's expected_date and/or dispatch_date. Renumbers after date change."""
+    """Update a drop's expected_date and/or vendor_dispatch_date. Renumbers after date change."""
     if not _can_edit_planner(user_id, user_role):
         return APIResponse.respond({"message": "Read-only access"}, 403)
-    from datetime import date as date_type
 
     data = request.json
     drop = PlannerDrop.query.get(drop_id)
@@ -240,8 +237,6 @@ def update_drop(user_id, user_role, drop_id):
         drop.expected_date = data["expected_date"]
     if "vendor_dispatch_date" in data:
         drop.vendor_dispatch_date = data["vendor_dispatch_date"]
-    if "dispatch_date" in data:
-        drop.dispatch_date = data["dispatch_date"]
 
     # Validate dates
     v_date = drop.vendor_dispatch_date
@@ -252,12 +247,11 @@ def update_drop(user_id, user_role, drop_id):
             400,
         )
 
-    # Check for merges if expected and vendor_dispatch dates match another drop
-    if drop.expected_date or drop.vendor_dispatch_date:
+    # Check for merges if expected_date matches another drop
+    if drop.expected_date:
         matching_drop = PlannerDrop.query.filter(
             PlannerDrop.id != drop.id,
             PlannerDrop.expected_date == drop.expected_date,
-            PlannerDrop.vendor_dispatch_date == drop.vendor_dispatch_date,
         ).first()
 
         if matching_drop:
@@ -287,308 +281,10 @@ def update_drop(user_id, user_role, drop_id):
             _renumber_drops()
             return APIResponse.respond(_serialize_drop(matching_drop), 200)
 
-    # Validate: dispatch_date must not be before expected_date
-    if drop.expected_date and drop.dispatch_date:
-        exp = (
-            drop.expected_date
-            if isinstance(drop.expected_date, date_type)
-            else date_type.fromisoformat(str(drop.expected_date))
-        )
-        disp = (
-            drop.dispatch_date
-            if isinstance(drop.dispatch_date, date_type)
-            else date_type.fromisoformat(str(drop.dispatch_date))
-        )
-        if disp < exp:
-            db.session.rollback()
-            return APIResponse.respond(
-                {"error": "Dispatch date cannot be before the receive date"}, 400
-            )
-
     db.session.flush()
     _renumber_drops()
 
     return APIResponse.respond(_serialize_drop(drop), 200)
-
-
-@planner_bp.route("/export-template", methods=["GET"])
-@check_jwt
-@role_required([1, 2, 3, 5, 7, 10])
-def export_template(user_id, user_role):
-    import csv, io
-    from flask import Response
-
-    # 1. Get all active components from hero target SKUs
-    products = _get_hero_target_skus()
-    bundle_ids = [p.id for p in products]
-
-    # We need to find all components for these bundles.
-    # Since we can't easily fetch BOMs cleanly here without duplicating logic,
-    # let's just get the components from the current PlannerComponentReceipts + BOMs.
-    # Actually, getting BOMs is best. Let's do a quick query.
-    from core.models.product.bombing import ProductBOM, ProductBombing
-    from core.models.product.BOMMaterial import BOMMaterial
-
-    component_ids = set()
-    for b_id in bundle_ids:
-        p = Product.query.get(b_id)
-        if not p:
-            continue
-        if not p.is_bundle:
-            component_ids.add(b_id)
-            continue
-
-        for pbom in ProductBOM.query.filter_by(parent_id=b_id).all():
-            component_ids.add(pbom.component_id)
-        for bm in BOMMaterial.query.filter_by(parent_id=b_id).all():
-            component_ids.add(bm.component_id)
-        for pb in ProductBombing.query.filter_by(product_id=b_id).all():
-            p_comp = Product.query.filter_by(sku=pb.sku).first()
-            if p_comp:
-                component_ids.add(p_comp.id)
-
-    components = (
-        Product.query.filter(Product.id.in_(list(component_ids))).all()
-        if component_ids
-        else []
-    )
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(
-        [
-            "Component SKU",
-            "Component Name",
-            "Vendor Dispatch Date (YYYY-MM-DD)",
-            "Expected Receive Date (YYYY-MM-DD)",
-            "Quantity",
-        ]
-    )
-
-    for comp in components:
-        # Prepopulate with existing receipts if any
-        receipts = PlannerComponentReceipt.query.filter_by(component_id=comp.id).all()
-        if receipts:
-            for r in receipts:
-                drop = PlannerDrop.query.get(r.drop_id)
-                writer.writerow(
-                    [
-                        comp.sku,
-                        comp.name,
-                        (
-                            drop.vendor_dispatch_date.isoformat()
-                            if drop and drop.vendor_dispatch_date
-                            else ""
-                        ),
-                        (
-                            drop.expected_date.isoformat()
-                            if drop and drop.expected_date
-                            else ""
-                        ),
-                        r.quantity,
-                    ]
-                )
-        else:
-            # Empty row for them to fill
-            writer.writerow([comp.sku, comp.name, "", "", 0])
-
-    output.seek(0)
-    return Response(
-        output.getvalue(),
-        mimetype="text/csv",
-        headers={
-            "Content-Disposition": "attachment;filename=planner_receipts_template.csv"
-        },
-    )
-
-
-@planner_bp.route("/upload-template", methods=["POST"])
-@check_jwt
-@role_required([1, 2, 3, 5, 7, 10])
-def upload_template(user_id, user_role):
-    if not _can_edit_planner(user_id, user_role):
-        return APIResponse.respond({"message": "Read-only access"}, 403)
-
-    import pandas as pd
-    from psycopg2.extras import execute_values
-    from sqlalchemy import text
-
-    if "file" not in request.files:
-        return APIResponse.respond({"error": "No file uploaded"}, 400)
-
-    file = request.files["file"]
-
-    try:
-        df = pd.read_csv(file)
-    except Exception as e:
-        return APIResponse.respond({"error": f"Failed to parse CSV: {str(e)}"}, 400)
-
-    # Map headers to standard names based on matching keywords
-    col_mapping = {}
-    for col in df.columns:
-        c = str(col).lower()
-        if "sku" in c:
-            col_mapping[col] = "sku"
-        elif "expected" in c or "receive" in c:
-            col_mapping[col] = "e_date"
-        elif "vendor" in c or "dispatch" in c:
-            col_mapping[col] = "v_date"
-        elif "qty" in c or "quantity" in c:
-            col_mapping[col] = "qty"
-
-    df = df.rename(columns=col_mapping)
-
-    if "sku" not in df.columns or "e_date" not in df.columns or "qty" not in df.columns:
-        return APIResponse.respond(
-            {"error": "CSV must contain SKU, Expected Date, and Quantity columns."}, 400
-        )
-
-    if "v_date" not in df.columns:
-        df["v_date"] = None
-
-    # Drop rows with no SKU or no expected date
-    df = df.dropna(subset=["sku", "e_date"])
-    df["sku"] = df["sku"].astype(str).str.strip()
-    df = df[df["sku"] != ""]
-
-    if df.empty:
-        return APIResponse.respond({"error": "No valid rows found in CSV"}, 400)
-
-    # Standardize dates
-    df["v_date"] = pd.to_datetime(df["v_date"], errors="coerce").dt.date
-    df["e_date"] = pd.to_datetime(df["e_date"], errors="coerce").dt.date
-
-    # Check for invalid expected dates
-    if df["e_date"].isna().any():
-        return APIResponse.respond(
-            {
-                "error": "Some rows have invalid or missing Expected Receive Date (YYYY-MM-DD)"
-            },
-            400,
-        )
-
-    invalid_dates = df[pd.notna(df["v_date"]) & (df["e_date"] < df["v_date"])]
-    if not invalid_dates.empty:
-        return APIResponse.respond(
-            {"error": "Expected Receive Date cannot be before Vendor Dispatch Date."},
-            400,
-        )
-
-    # Convert qty to int
-    df["qty"] = pd.to_numeric(df["qty"], errors="coerce").fillna(0).astype(int)
-
-    if (df["qty"] <= 0).any():
-        return APIResponse.respond(
-            {"error": "Rows with expected dates must have a quantity greater than 0."},
-            400,
-        )
-
-    # Get allowed components
-    products = _get_hero_target_skus()
-    bundle_ids = [p.id for p in products]
-
-    from core.models.product.bombing import ProductBOM, ProductBombing
-    from core.models.product.BOMMaterial import BOMMaterial
-
-    component_ids = set()
-    for b_id in bundle_ids:
-        p = Product.query.get(b_id)
-        if not p:
-            continue
-        if not p.is_bundle:
-            component_ids.add(b_id)
-            continue
-
-        for pbom in ProductBOM.query.filter_by(parent_id=b_id).all():
-            component_ids.add(pbom.component_id)
-        for bm in BOMMaterial.query.filter_by(parent_id=b_id).all():
-            component_ids.add(bm.component_id)
-        for pb in ProductBombing.query.filter_by(product_id=b_id).all():
-            p_comp = Product.query.filter_by(sku=pb.sku).first()
-            if p_comp:
-                component_ids.add(p_comp.id)
-
-    valid_products = (
-        Product.query.filter(Product.id.in_(list(component_ids))).all()
-        if component_ids
-        else []
-    )
-    allowed_skus = {p.sku: p.id for p in valid_products}
-
-    # Validate all SKUs in dataframe
-    invalid_skus = set(df["sku"]) - set(allowed_skus.keys())
-    if invalid_skus:
-        return APIResponse.respond(
-            {
-                "error": f"Upload rejected. The following SKUs are not part of currently planned bundles: {', '.join(invalid_skus)}"
-            },
-            400,
-        )
-
-    # Map product_id
-    df["component_id"] = df["sku"].map(allowed_skus)
-
-    # Keep last duplicate (Vendor Date + Expected Date + Component)
-    df["v_date_str"] = df["v_date"].astype(str).replace("NaT", "")
-    df["e_date_str"] = df["e_date"].astype(str)
-    df = df.drop_duplicates(
-        subset=["component_id", "v_date_str", "e_date_str"], keep="last"
-    )
-
-    # 1. Fetch/Create Planner Drops
-    unique_drops = df[["v_date", "e_date"]].drop_duplicates()
-
-    # Find existing drops
-    existing_drops = PlannerDrop.query.all()
-    drop_map = {}  # (v_date, e_date) -> drop_id
-    for d in existing_drops:
-        drop_map[(d.vendor_dispatch_date, d.expected_date)] = d.id
-
-    new_drops = []
-    for _, row in unique_drops.iterrows():
-        v = row["v_date"] if pd.notna(row["v_date"]) else None
-        e = row["e_date"]
-        if (v, e) not in drop_map:
-            drop = PlannerDrop(drop_number=0, vendor_dispatch_date=v, expected_date=e)
-            db.session.add(drop)
-            new_drops.append((v, e, drop))
-
-    if new_drops:
-        db.session.flush()  # get IDs for new drops
-        for v, e, drop in new_drops:
-            drop_map[(v, e)] = drop.id
-
-    # 2. Upsert receipts safely using standard SQLAlchemy (no unique constraints needed)
-    df["drop_id"] = df.apply(
-        lambda r: drop_map[
-            (r["v_date"] if pd.notna(r["v_date"]) else None, r["e_date"])
-        ],
-        axis=1,
-    )
-
-    drop_ids = df["drop_id"].unique().tolist()
-    existing_receipts = PlannerComponentReceipt.query.filter(
-        PlannerComponentReceipt.drop_id.in_(drop_ids)
-    ).all()
-    receipt_map = {(r.component_id, r.drop_id): r for r in existing_receipts}
-
-    for _, row in df.iterrows():
-        comp_id = row["component_id"]
-        d_id = row["drop_id"]
-        qty = row["qty"]
-
-        if (comp_id, d_id) in receipt_map:
-            receipt_map[(comp_id, d_id)].quantity = qty
-        else:
-            new_r = PlannerComponentReceipt(
-                component_id=comp_id, drop_id=d_id, quantity=qty
-            )
-            db.session.add(new_r)
-            receipt_map[(comp_id, d_id)] = new_r
-
-    db.session.commit()
-    _renumber_drops()
-    return APIResponse.respond({"message": "Template uploaded successfully"}, 200)
 
 
 # ======================== SKUs ========================
@@ -787,8 +483,10 @@ def get_planner_data(user_id, user_role):
             PlannerComponentReceipt.drop_id,
             PlannerComponentReceipt.quantity,
             Product.sku.label("component_sku"),
+            PlannerDrop.vendor_dispatch_date.label("vendor_dispatch_date"),
         )
         .join(Product, Product.id == PlannerComponentReceipt.component_id)
+        .outerjoin(PlannerDrop, PlannerDrop.id == PlannerComponentReceipt.drop_id)
         .all()
     )
 
@@ -801,6 +499,11 @@ def get_planner_data(user_id, user_role):
                     "component_sku": r.component_sku,
                     "drop_id": r.drop_id,
                     "quantity": r.quantity,
+                    "vendor_dispatch_date": (
+                        r.vendor_dispatch_date.isoformat()
+                        if r.vendor_dispatch_date
+                        else None
+                    ),
                 }
                 for r in receipts
             ],

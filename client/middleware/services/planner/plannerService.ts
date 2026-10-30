@@ -7,7 +7,6 @@ export interface PlannerDrop {
   drop_number: number;
   vendor_dispatch_date: string | null;
   expected_date: string | null;
-  dispatch_date: string | null;
 }
 
 export interface ReadyDateItem {
@@ -41,6 +40,7 @@ export interface PlannerReceipt {
   component_sku: string;
   drop_id: number;
   quantity: number;
+  vendor_dispatch_date?: string | null;
 }
 
 export interface PlannerDispatch {
@@ -60,12 +60,12 @@ export class PlannerService {
 
   public static createDrop(
     expected_date: string,
-    dispatch_date?: string,
+    vendor_dispatch_date?: string,
   ): CancelablePromise<PlannerDrop> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/planner/drops",
-      body: { expected_date, dispatch_date },
+      body: { expected_date, vendor_dispatch_date },
     });
   }
 
@@ -81,31 +81,12 @@ export class PlannerService {
     data: {
       expected_date?: string;
       vendor_dispatch_date?: string;
-      dispatch_date?: string;
     },
   ): CancelablePromise<PlannerDrop> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/planner/drops/${dropId}`,
       body: data,
-    });
-  }
-
-  public static exportTemplate(): CancelablePromise<Blob> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/planner/export-template",
-      responseType: "blob",
-    });
-  }
-
-  public static uploadTemplate(
-    formData: FormData,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/planner/upload-template",
-      body: formData,
     });
   }
 

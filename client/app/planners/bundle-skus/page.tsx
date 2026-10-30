@@ -25,17 +25,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
-  Trash2,
-  Plus,
-  Calendar,
   Loader2,
   Search,
   Lock,
-  Upload,
-  ChevronDown,
-  ChevronUp,
-  FileDown,
-  FileUp,
   Save,
   Sparkles,
   AlertCircle,
@@ -45,17 +37,11 @@ import {
   CalendarDays,
   Layers,
   Info,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import { format, formatDistanceToNow, parseISO } from "date-fns";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -230,6 +216,8 @@ interface ReceiptInputProps {
   value: number;
   busy: boolean;
   canEdit: boolean;
+  vendorDispatchDate?: string | null;
+  expectedDate?: string | null;
   onChange: (qty: number) => void;
 }
 
@@ -237,6 +225,8 @@ const ReceiptInput = React.memo(function ReceiptInput({
   value,
   busy,
   canEdit,
+  vendorDispatchDate,
+  expectedDate,
   onChange,
 }: ReceiptInputProps) {
   const [localValue, setLocalValue] = useState<string>(
@@ -256,21 +246,32 @@ const ReceiptInput = React.memo(function ReceiptInput({
     }
   };
 
+  const tooltipText = vendorDispatchDate
+    ? `Vendor Dispatched: ${format(parseISO(vendorDispatchDate), "dd-MMM-yy")}`
+    : expectedDate
+      ? `Arrival: ${format(
+          parseISO(expectedDate),
+          "dd-MMM-yy",
+        )} (No vendor dispatch date)`
+      : "Vendor Dispatched: Not specified";
+
   return (
-    <Input
-      type="number"
-      className="h-8 text-center w-[90px] mx-auto bg-background transition-colors"
-      value={localValue}
-      disabled={busy || !canEdit}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onBlur={commitValue}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commitValue();
-          e.currentTarget.blur();
-        }
-      }}
-    />
+    <div className="relative inline-block" title={tooltipText}>
+      <Input
+        type="number"
+        className="h-8 text-center w-[90px] mx-auto bg-background transition-all hover:border-primary/50 focus:border-primary"
+        value={localValue}
+        disabled={busy || !canEdit}
+        onChange={(e) => setLocalValue(e.target.value)}
+        onBlur={commitValue}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            commitValue();
+            e.currentTarget.blur();
+          }
+        }}
+      />
+    </div>
   );
 });
 
@@ -278,6 +279,7 @@ interface ComponentRowProps {
   comp: BomComponent;
   sortedDrops: PlannerDrop[];
   receiptsForComp: Record<number, number>;
+  receiptDispatchDatesForComp?: Record<number, string | null>;
   busy: boolean;
   canEdit: boolean;
   onReceiptChange: (compSku: string, dropId: number, qty: number) => void;
@@ -288,6 +290,7 @@ const ComponentRow = React.memo(
     comp,
     sortedDrops,
     receiptsForComp,
+    receiptDispatchDatesForComp,
     busy,
     canEdit,
     onReceiptChange,
@@ -303,16 +306,24 @@ const ComponentRow = React.memo(
         <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
           {comp.available_qty}
         </TableCell>
-        {sortedDrops.map((drop) => (
-          <TableCell key={drop.id} className="p-1 text-center">
-            <ReceiptInput
-              value={receiptsForComp[drop.id] || 0}
-              busy={busy}
-              canEdit={canEdit}
-              onChange={(qty) => onReceiptChange(comp.component_sku, drop.id, qty)}
-            />
-          </TableCell>
-        ))}
+        {sortedDrops.map((drop) => {
+          const dispatchDate =
+            receiptDispatchDatesForComp?.[drop.id] || drop.vendor_dispatch_date;
+          return (
+            <TableCell key={drop.id} className="p-1 text-center">
+              <ReceiptInput
+                value={receiptsForComp[drop.id] || 0}
+                busy={busy}
+                canEdit={canEdit}
+                vendorDispatchDate={dispatchDate}
+                expectedDate={drop.expected_date}
+                onChange={(qty) =>
+                  onReceiptChange(comp.component_sku, drop.id, qty)
+                }
+              />
+            </TableCell>
+          );
+        })}
       </TableRow>
     );
   },
@@ -323,6 +334,7 @@ const ComponentRow = React.memo(
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
       prev.receiptsForComp !== next.receiptsForComp ||
+      prev.receiptDispatchDatesForComp !== next.receiptDispatchDatesForComp ||
       prev.onReceiptChange !== next.onReceiptChange
     ) {
       return false;
@@ -677,20 +689,16 @@ const BundlePlanCard = React.memo(
                     colSpan={2}
                     className="text-center border-l-2 border-muted min-w-[180px] p-0"
                   >
-                    <div className="font-bold py-1 text-sm">
-                      Drop {drop.drop_number}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground pb-0.5">
-                      Recv:{" "}
-                      {drop.expected_date
-                        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                        : "—"}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground pb-1">
-                      Assemble:{" "}
-                      {drop.dispatch_date
-                        ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
-                        : "—"}
+                    <div className="py-1 cursor-default">
+                      <div className="font-bold text-sm">
+                        Drop {drop.drop_number}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground pb-0.5">
+                        Recv:{" "}
+                        {drop.expected_date
+                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                          : "—"}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
                       <div className="py-1 text-slate-400 dark:text-slate-500">
@@ -893,6 +901,10 @@ const BeautySkuPlanner = () => {
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
+  const [receiptDispatchDates, setReceiptDispatchDates] = useState<
+    Record<string, Record<number, string | null>>
+  >({});
+  const [isComponentsFullscreen, setIsComponentsFullscreen] = useState(false);
   const [dispatches, setDispatches] = useState<
     Record<string, Record<number, number>>
   >({});
@@ -900,13 +912,8 @@ const BeautySkuPlanner = () => {
   const [busy, setBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveVersion, setSaveVersion] = useState(0); // State counter to immediately refresh dirty state
-  const [addDropOpen, setAddDropOpen] = useState(false);
-  const [deleteDropTarget, setDeleteDropTarget] = useState<PlannerDrop | null>(
-    null,
-  );
   const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
   const [lastStockSyncTime, setLastStockSyncTime] = useState<string | null>(null);
-  const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
 
   // Snapshot refs for initial baseline data (used for dirty tracking & discard)
   const initialReceiptsRef = useRef<Record<string, Record<number, number>>>({});
@@ -959,11 +966,17 @@ const BeautySkuPlanner = () => {
       setBundleDetails(bundleMap);
 
       const rMap: Record<string, Record<number, number>> = {};
+      const rDispatchMap: Record<string, Record<number, string | null>> = {};
       plannerData.receipts.forEach((r) => {
         if (!rMap[r.component_sku]) rMap[r.component_sku] = {};
         rMap[r.component_sku][r.drop_id] = r.quantity;
+        if (r.vendor_dispatch_date) {
+          if (!rDispatchMap[r.component_sku]) rDispatchMap[r.component_sku] = {};
+          rDispatchMap[r.component_sku][r.drop_id] = r.vendor_dispatch_date;
+        }
       });
       setReceipts(rMap);
+      setReceiptDispatchDates(rDispatchMap);
       initialReceiptsRef.current = JSON.parse(JSON.stringify(rMap));
 
       const dMap: Record<string, Record<number, number>> = {};
@@ -1507,166 +1520,27 @@ const BeautySkuPlanner = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [dirtyChanges.isDirty, canEdit, isSaving, handleSave]);
 
-  // --- Drop actions ---
-  const handleAddDrop = async (date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.createDrop(format(date, "yyyy-MM-dd"));
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
-      setAddDropOpen(false);
-      toast.success("Drop added");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to add drop",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Fullscreen keyboard escape & body scroll lock
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isComponentsFullscreen) {
+        setIsComponentsFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isComponentsFullscreen]);
 
-  const handleDeleteDrop = async (drop: PlannerDrop) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.deleteDrop(drop.id);
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
-      setDeleteDropTarget(null);
-      toast.success(`Drop deleted (renumbered)`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to delete drop",
-      );
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    if (isComponentsFullscreen) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
     }
-  };
-
-  const handleUpdateVendorDispatchDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        vendor_dispatch_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Vendor dispatch date updated");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to update date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleExportTemplate = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await PlannerService.exportTemplate();
-      const blob =
-        typeof res === "string"
-          ? new Blob([res], { type: "text/csv" })
-          : (res as Blob);
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "planner_receipts_template.csv";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to export template",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUploadTemplate = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (busy) return;
-    setBusy(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      await PlannerService.uploadTemplate(formData);
-      toast.success("Template uploaded successfully");
-      await loadData();
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error || err.body?.error || "Failed to upload template",
-      );
-    } finally {
-      setBusy(false);
-      e.target.value = "";
-    }
-  };
-
-  const handleUpdateReceiveDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        expected_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Receive date updated (renumbered)");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to update date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpdateDispatchDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    const drop = drops.find((d) => d.id === dropId);
-    if (drop?.expected_date && date < parseISO(drop.expected_date)) {
-      toast.error("Assemble deadline cannot be before the receive date");
-      return;
-    }
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        dispatch_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Assemble deadline updated");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Assemble deadline cannot be before the receive date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isComponentsFullscreen]);
 
   if (isLoading) {
     return (
@@ -1725,76 +1599,6 @@ const BeautySkuPlanner = () => {
             </span>
           )}
 
-          {/* Upload Template Hidden Input */}
-          <input
-            type="file"
-            id="template-upload"
-            accept=".csv"
-            className="hidden"
-            onChange={handleUploadTemplate}
-          />
-
-          {/* Export/Upload Controls */}
-          {canEdit && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  className="gap-2 font-medium border-dashed hover:border-primary/50 transition-all shadow-sm"
-                >
-                  <Upload className="h-4 w-4 text-muted-foreground" />
-                  <span>Template</span>
-                  <ChevronDown className="h-3 w-3 text-muted-foreground/70" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-[180px] p-1.5 shadow-lg rounded-xl border"
-              >
-                <DropdownMenuItem
-                  onClick={handleExportTemplate}
-                  className="flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors"
-                >
-                  <FileDown className="h-4 w-4 text-primary shrink-0" />
-                  <span className="text-xs font-semibold">Download Template</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    document.getElementById("template-upload")?.click()
-                  }
-                  className="flex items-center gap-2 p-2 rounded-lg mt-1 cursor-pointer transition-colors"
-                >
-                  <FileUp className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span className="text-xs font-semibold">Upload CSV</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {/* Add Drop */}
-          {canEdit && (
-            <Popover open={addDropOpen} onOpenChange={setAddDropOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={busy}
-                >
-                  <Calendar className="h-4 w-4" /> Add Drop
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0">
-                <CalendarComponent
-                  mode="single"
-                  onSelect={(d) => d && handleAddDrop(d)}
-                />
-              </PopoverContent>
-            </Popover>
-          )}
-
           {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
           <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
             <button
@@ -1834,196 +1638,24 @@ const BeautySkuPlanner = () => {
         </div>
       </div>
 
-      {/* ====== DROP TIMELINE ====== */}
-      {sortedDrops.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm p-4">
-          <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-sm font-semibold text-foreground">
-                Drop Timeline
-              </h2>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                {sortedDrops.length} Drops
-              </span>
-              {sortedDrops[0]?.expected_date && (
-                <span className="text-xs text-muted-foreground hidden sm:inline">
-                  ({format(parseISO(sortedDrops[0].expected_date), "dd-MMM-yy")}{" "}
-                  &rarr;{" "}
-                  {sortedDrops[sortedDrops.length - 1]?.expected_date
-                    ? format(
-                        parseISO(
-                          sortedDrops[sortedDrops.length - 1].expected_date!,
-                        ),
-                        "dd-MMM-yy",
-                      )
-                    : "Ongoing"}
-                  )
-                </span>
-              )}
-            </div>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs gap-1 text-muted-foreground hover:text-foreground"
-              onClick={() => setIsTimelineCollapsed(!isTimelineCollapsed)}
-            >
-              {isTimelineCollapsed ? (
-                <>
-                  <ChevronDown className="h-3.5 w-3.5" />
-                  <span>Expand Timeline</span>
-                </>
-              ) : (
-                <>
-                  <ChevronUp className="h-3.5 w-3.5" />
-                  <span>Collapse</span>
-                </>
-              )}
-            </Button>
-          </div>
-
-          {!isTimelineCollapsed && (
-            <div className="flex gap-3 overflow-x-auto pb-3 pt-1 scrollbar-thin">
-              {sortedDrops.map((drop) => (
-                <div
-                  key={drop.id}
-                  className="rounded-lg border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs min-w-[185px] max-w-[185px] shrink-0 shadow-xs hover:border-primary/40 transition-colors"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-bold text-sm text-foreground">
-                      Drop {drop.drop_number}
-                    </span>
-                    {canEdit && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-destructive/60 hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteDropTarget(drop)}
-                        disabled={busy}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Vendor Dispatch Date Picker */}
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[11px] text-muted-foreground">Vend:</span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.vendor_dispatch_date
-                            ? format(
-                                parseISO(drop.vendor_dispatch_date),
-                                "dd-MMM-yy",
-                              )
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.vendor_dispatch_date
-                              ? parseISO(drop.vendor_dispatch_date)
-                              : undefined
-                          }
-                          onSelect={(d) =>
-                            d && handleUpdateVendorDispatchDate(drop.id, d)
-                          }
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  {/* Receive Date */}
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[11px] text-muted-foreground">
-                      Receive:
-                    </span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.expected_date
-                            ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.expected_date
-                              ? parseISO(drop.expected_date)
-                              : undefined
-                          }
-                          onSelect={(d) => d && handleUpdateReceiveDate(drop.id, d)}
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  {/* Assemble Deadline Date */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-muted-foreground">
-                      Assemble:
-                    </span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.dispatch_date
-                            ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.dispatch_date
-                              ? parseISO(drop.dispatch_date)
-                              : undefined
-                          }
-                          onSelect={(d) =>
-                            d && handleUpdateDispatchDate(drop.id, d)
-                          }
-                          disabled={
-                            drop.expected_date
-                              ? { before: parseISO(drop.expected_date) }
-                              : undefined
-                          }
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Fullscreen Backdrop */}
+      {isComponentsFullscreen && (
+        <div
+          className="fixed inset-0 bg-background/80 backdrop-blur-md z-40 transition-opacity animate-in fade-in duration-200"
+          onClick={() => setIsComponentsFullscreen(false)}
+        />
       )}
 
       {/* ====== SECTION 1: Component Incoming Supply (Filtered by Search term & bundle) ====== */}
       {uniqueComponents.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm">
+        <div
+          className={cn(
+            "bg-card shadow-sm transition-all duration-300",
+            isComponentsFullscreen
+              ? "fixed inset-3 md:inset-5 z-50 flex flex-col rounded-2xl shadow-2xl border-2 border-primary/40 overflow-hidden animate-in zoom-in-95 fade-in duration-200"
+              : "rounded-xl border",
+          )}
+        >
           <div className="bg-muted/50 p-4 border-b flex justify-between items-center flex-wrap gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -2037,14 +1669,52 @@ const BeautySkuPlanner = () => {
                     : ""}{" "}
                   components
                 </span>
+                {isComponentsFullscreen && (
+                  <span className="text-[11px] font-semibold bg-primary/15 text-primary px-2 py-0.5 rounded-full border border-primary/30">
+                    Fullscreen Review
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Enter expected incoming quantities per component per drop (Changes
-                are saved when you click &ldquo;Save Changes&rdquo; below)
+                Enter expected incoming quantities per component per drop (hover
+                cell to view dispatch date)
               </p>
             </div>
+            <div className="flex items-center gap-2">
+              <Button
+                variant={isComponentsFullscreen ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setIsComponentsFullscreen(!isComponentsFullscreen)}
+                className="h-8 gap-1.5 text-xs font-medium border-primary/20 hover:bg-primary/10 hover:text-primary transition-all shadow-sm"
+                title={
+                  isComponentsFullscreen
+                    ? "Exit Fullscreen (Esc)"
+                    : "Expand Components Section to Fullscreen"
+                }
+              >
+                {isComponentsFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Exit Fullscreen</span>
+                    <kbd className="hidden sm:inline-block text-[10px] bg-muted px-1.5 py-0.5 rounded border text-muted-foreground ml-1">
+                      Esc
+                    </kbd>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Fullscreen</span>
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
-          <div className="max-h-[480px] overflow-y-auto overflow-x-auto scrollbar-thin">
+          <div
+            className={cn(
+              "overflow-y-auto overflow-x-auto scrollbar-thin transition-all duration-300",
+              isComponentsFullscreen ? "flex-1 h-full max-h-none" : "max-h-[620px]",
+            )}
+          >
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/20">
@@ -2092,7 +1762,7 @@ const BeautySkuPlanner = () => {
                   {sortedDrops.map((drop) => (
                     <TableHead
                       key={drop.id}
-                      className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b"
+                      className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
                     >
                       <div className="font-bold">Drop {drop.drop_number}</div>
                       <div className="text-[10px] font-normal text-muted-foreground">
@@ -2122,6 +1792,9 @@ const BeautySkuPlanner = () => {
                       sortedDrops={sortedDrops}
                       receiptsForComp={
                         receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
+                      }
+                      receiptDispatchDatesForComp={
+                        receiptDispatchDates[comp.component_sku]
                       }
                       busy={busy}
                       canEdit={canEdit}
@@ -2247,39 +1920,6 @@ const BeautySkuPlanner = () => {
               }}
             >
               Yes, Auto-Adjust &amp; Save
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-
-      {/* Delete Drop Confirmation */}
-      <AlertDialog
-        open={!!deleteDropTarget}
-        onOpenChange={() => setDeleteDropTarget(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Delete Drop {deleteDropTarget?.drop_number}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete Drop {deleteDropTarget?.drop_number}
-              {deleteDropTarget?.expected_date &&
-                ` (${format(
-                  parseISO(deleteDropTarget.expected_date),
-                  "dd-MMM-yyyy",
-                )})`}{" "}
-              and all associated receipt and dispatch data. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => deleteDropTarget && handleDeleteDrop(deleteDropTarget)}
-              disabled={busy}
-            >
-              Delete Drop
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
