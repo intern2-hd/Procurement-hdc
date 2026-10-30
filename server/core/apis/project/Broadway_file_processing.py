@@ -52,50 +52,42 @@ def safe_float(value):
 def clean_broadway_address(address_raw):
     """
     Strips the Broadway PO header noise that pdfplumber picks up before the
-    real street address.  The raw text looks like:
-
-        "Think9 Retail Private Limited-Telangana Purchase Order Region
-         8-2-269/12, Vamsiram BSR One, Road no 2 ..."
-
-    We want everything AFTER the keyword "Region" (case-insensitive).
-    If "Region" is not present, fall back to returning the whole string.
+    real street address. Both formats:
+    - Old format: "Think9 Retail Private Limited-Telangana Purchase Order Region 8-2-269/12, ..."
+    - New format: "THINK9 RETAIL PRIVATE LIMITED Purchase Order 8-2-269/12, ..."
     """
     if not address_raw:
         return ""
 
-    # Try to find "Region" (or "REGION") and return everything after it
-    region_match = re.search(r"\bRegion\b", address_raw, re.IGNORECASE)
-    if region_match:
-        address_raw = address_raw[region_match.end():].strip()
+    m = re.search(r'(?:Purchase\s*Order|Order\s*Region|\bRegion\b)', address_raw, re.IGNORECASE)
+    if m:
+        address_raw = address_raw[m.end():].strip()
 
-    # Collapse extra whitespace / newlines
+    address_raw = re.sub(r'^\s*Region\s*', '', address_raw, flags=re.IGNORECASE).strip()
     address_raw = re.sub(r"\s+", " ", address_raw).strip()
     return address_raw
 
+
 def extract_broadway_po_data(pdf_path):
     """
-    Extract fields from a Broadway PO PDF.
-
-    Expected layout (based on the sample PO provided):
-    - Top-left:  GSTIN of Broadway (supplier) e.g. "36AALCT0067G1ZA"
-    - Top area:  Ship-to address block (multiline) ending with pincode
-    - Table rows: EAN/Barcode | Description | HSN | Qty | Rate | ...
-    - Bottom tax table: HSN Code | Taxable Value | Qty | UOM | IGST Rate | IGST Amount | ...
+    Extract fields from a Broadway PO PDF. Supports both older layout and newer layout
+    with MRP/RSP columns.
 
     Returns dict:
         header:  { gst_no, ship_address, ship_city, ship_pincode, net_amount, order_number }
-        items:   [ { ean_code, hsn_code, qty, unit_rate, igst_rate } ]
+        tax_summary: { hsn_code: igst_rate }
+        items:   [ { ean_code, mrp, rsp, hsn_code, qty, unit_rate, uom, basic_amount, igst_rate } ]
     """
     import pdfplumber
 
-    extracted = {"header": {}, "items": []}
+    extracted = {"header": {}, "tax_summary": {}, "items": []}
 
     with pdfplumber.open(pdf_path) as pdf:
         full_text = "\n".join(
             page.extract_text() or "" for page in pdf.pages
         )
 
-    print("[Broadway] Raw extracted text:\n", full_text)
+    print(f"[Broadway] Raw extracted text length: {len(full_text)}")
 
     # ------------------------------------------------------------------
     # 1. GST Number  (first GSTIN-shaped token in the doc)
@@ -141,25 +133,19 @@ def extract_broadway_po_data(pdf_path):
             ship_pincode = pin_match.group(1)
 
         city_match = re.search(
-            r"\b([A-Z]{3,})\b[\s,]*" + re.escape(ship_pincode) if ship_pincode else r"\b([A-Z]{3,})\b",
+            r"\b([A-Za-z]{3,})\b[\s,]*" + (re.escape(ship_pincode) if ship_pincode else ""),
             address_raw
         )
         if city_match:
             ship_city = city_match.group(1).title()
 
-    extracted["header"]["ship_address"] = address_raw
+    extracted["header"]["ship_address"] = clean_broadway_address(address_raw)
     extracted["header"]["ship_city"]    = ship_city
     extracted["header"]["ship_pincode"] = ship_pincode
 
     # ------------------------------------------------------------------
     # 4. Net Amount
-    #    The PDF has a dedicated "Net Amount" row near the bottom:
-    #      Net Amount 7,564.62
-    #    We must match ONLY that label and not the intermediate "Total" row
-    #    ("Total 40.000 7,204.40") which the generic regex would hit first.
     # ------------------------------------------------------------------
-
-    # Try exact "Net Amount" label first
     net_match = re.search(
         r"Net\s+Amount\s+([\d,]+\.\d{2})",
         full_text, re.IGNORECASE
@@ -167,7 +153,6 @@ def extract_broadway_po_data(pdf_path):
     if net_match:
         extracted["header"]["net_amount"] = safe_float(net_match.group(1))
     else:
-        # Fallback: Grand Total / Total Amount (avoid bare "Total" which catches sub-totals)
         net_match2 = re.search(
             r"(?:Grand\s*Total|Total\s+Amount)[^\d]*([\d,]+\.\d{2})",
             full_text, re.IGNORECASE
@@ -180,103 +165,98 @@ def extract_broadway_po_data(pdf_path):
 
     # ------------------------------------------------------------------
     # 5. Parse bottom HSN tax summary table to get IGST rate per HSN code
-    #
-    #    Format (from sample PDF):
-    #    HSN Code | Taxable Value | Qty | UOM | IGST Rate | IGST Amount | CGST Rate | ...
-    #    96159000   7204.4          40.00  Pcs   5.00        360.22        0.00 ...
-    #
-    #    Strategy: look for the header row containing both "HSN" and "IGST",
-    #    then parse subsequent data rows until we hit "Total" line.
     # ------------------------------------------------------------------
-    hsn_igst_map: dict[str, float] = {}  # { hsn_code_str: igst_rate_float }
+    hsn_igst_map: dict[str, float] = {}
 
     lines_all = full_text.splitlines()
     tax_table_start = None
     for idx, line in enumerate(lines_all):
-        # Detect the header row of the tax summary table
-        if re.search(r"HSN", line, re.IGNORECASE) and re.search(r"IGST", line, re.IGNORECASE):
+        if re.search(r"HSN\s*Code", line, re.IGNORECASE) and (re.search(r"IGST", line, re.IGNORECASE) or re.search(r"Taxable", line, re.IGNORECASE)):
             tax_table_start = idx
             break
 
     if tax_table_start is not None:
-        # Determine column positions by finding where "Rate" appears after "IGST"
-        # Then parse data rows below the header until a blank or "Total" line
         for row_line in lines_all[tax_table_start + 1:]:
             stripped = row_line.strip()
-            # Stop at Total row or blank line
-            if not stripped or re.match(r"Total\s*:", stripped, re.IGNORECASE):
-                break
-            # A data row starts with an HSN-like number (4-8 digits)
-            hsn_row_match = re.match(r"(\d{4,8})", stripped)
-            if not hsn_row_match:
+            if not stripped or re.match(r"Total", stripped, re.IGNORECASE) or re.match(r"Print Date", stripped, re.IGNORECASE):
+                if re.match(r"Total", stripped, re.IGNORECASE):
+                    break
                 continue
-            row_hsn = hsn_row_match.group(1)
-            # Extract all decimal numbers from the row
-            # Layout: HSN | Taxable Value | Qty | UOM | IGST_Rate | IGST_Amount | ...
-            decimals = re.findall(r"\b(\d{1,3}(?:,\d{3})*\.\d+)\b", stripped)
-            # Also grab pure integers (like qty)
-            # We need: taxable_value, qty, then IGST_rate
-            # Simpler: get all numbers in order, skip the HSN, find rate
-            # After HSN: taxable_value(float) qty(float) UOM(text) igst_rate igst_amount ...
-            nums_in_row = re.findall(r"\b(\d+(?:\.\d+)?)\b", stripped)
-            # Remove the HSN itself from nums
-            nums_in_row = [n for n in nums_in_row if n != row_hsn]
-            # nums order (without UOM text tokens): taxable_value, qty, igst_rate, igst_amount, cgst_rate, ...
-            # UOM is non-numeric so findall skips it naturally
-            # Index 0 = taxable value, 1 = qty, 2 = igst_rate, 3 = igst_amount
-            if len(nums_in_row) >= 3:
-                igst_rate_val = safe_float(nums_in_row[2])
-                hsn_igst_map[row_hsn] = igst_rate_val
-                print(f"[Broadway] HSN tax table: HSN={row_hsn}, IGST rate={igst_rate_val}")
+            tax_m = re.match(r"(\d{4,8})\s+([\d,]+\.\d+)\s+([\d,]+\.\d+)\s+[A-Za-z]+\s+([\d,]+\.\d+)", stripped)
+            if tax_m:
+                hsn_code = tax_m.group(1)
+                igst_rate = safe_float(tax_m.group(4))
+                hsn_igst_map[hsn_code] = igst_rate
+            else:
+                hsn_m = re.match(r"(\d{4,8})", stripped)
+                if hsn_m:
+                    tokens = stripped.split()
+                    for t_idx, tok in enumerate(tokens[1:], 1):
+                        if re.match(r"^[A-Za-z]+$", tok) and t_idx + 1 < len(tokens):
+                            try:
+                                igst_rate = safe_float(tokens[t_idx + 1])
+                                hsn_igst_map[hsn_m.group(1)] = igst_rate
+                                break
+                            except ValueError:
+                                pass
 
-    print("[Broadway] HSN→IGST map from PDF:", hsn_igst_map)
+    extracted["tax_summary"] = hsn_igst_map
+    print("[Broadway] HSN->IGST map from PDF:", hsn_igst_map)
 
     # ------------------------------------------------------------------
-    # 6. Line items — EAN (13-digit barcode), HSN, Rate, Qty
-    #
-    #    Column order in Broadway PO after EAN+description:
-    #      HSN Code | Rate | Qty | UOM | Basic Amount
-    #    e.g. 96159000 180.110 35.000 Pcs 6303.85
-    #    So after excluding EAN and HSN from numbers:
-    #      index 0 = Rate  → unit_rate
-    #      index 1 = Qty   → qty
+    # 6. Line items — Robust parsing supporting:
+    #    Old layout: [EAN] ... [HSN Code] [Rate] [Qty] [UOM] [Basic Amount]
+    #    New layout: [EAN] ... [MRP] [RSP] [HSN Code] [Rate] [Qty] [UOM] [Basic Amount]
     # ------------------------------------------------------------------
-    lines = full_text.splitlines()
-    for i, line in enumerate(lines):
+    item_tail_regex = re.compile(
+        r'(?:([\d,]+(?:\.\d+)?)\s+([\d,]+(?:\.\d+)?)\s+)?'  # optional MRP, RSP
+        r'(\d{4,8})\s+'                                     # HSN Code
+        r'([\d,]+(?:\.\d+)?)\s+'                            # Rate
+        r'([\d,]+(?:\.\d+)?)\s+'                            # Qty
+        r'([A-Za-z]+)\s+'                                   # UOM
+        r'([\d,]+(?:\.\d+)?)'                               # Basic Amount
+    )
+
+    for i, line in enumerate(lines_all):
         ean_match = re.search(r"\b(\d{13})\b", line)
         if not ean_match:
             continue
+        ean = ean_match.group(1)
 
         try:
-            # Use 4 lines of lookahead to capture split description lines
-            lookahead = " ".join(lines[i: i + 4])
+            line_after_ean = line[ean_match.end():]
+            m = item_tail_regex.search(line_after_ean)
+            if not m:
+                combined = " ".join(lines_all[i: i + 4])
+                combined_after_ean = combined[combined.find(ean) + len(ean):]
+                m = item_tail_regex.search(combined_after_ean)
 
-            # HSN code: 4-8 digit number that is NOT the EAN
-            hsn_match = re.search(r"\b(\d{4,8})\b", lookahead)
-            hsn_code_val = hsn_match.group(1) if hsn_match and hsn_match.group(1) != ean_match.group(1) else None
+            if m:
+                mrp = safe_float(m.group(1)) if m.group(1) else None
+                rsp = safe_float(m.group(2)) if m.group(2) else None
+                hsn = m.group(3)
+                rate = safe_float(m.group(4))
+                qty = safe_float(m.group(5))
+                uom = m.group(6)
+                basic_amt = safe_float(m.group(7))
 
-            # Extract all numeric tokens, exclude EAN and HSN
-            nums = re.findall(r"\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\b", lookahead)
-            nums = [
-                n for n in nums
-                if n.replace(",", "") != ean_match.group(1)
-                and (hsn_code_val is None or n.replace(",", "") != hsn_code_val)
-            ]
-
-            # Column order: Rate (index 0), Qty (index 1)
-            rate_val = safe_float(nums[0]) if len(nums) > 0 else 0.0
-            qty_val  = safe_float(nums[1]) if len(nums) > 1 else 0.0
-
-            extracted["items"].append({
-                "ean_code":  ean_match.group(1),
-                "hsn_code":  hsn_code_val,
-                "qty":       qty_val,
-                "unit_rate": rate_val,
-            })
+                extracted["items"].append({
+                    "ean_code":     ean,
+                    "mrp":          mrp,
+                    "rsp":          rsp,
+                    "hsn_code":     hsn,
+                    "qty":          qty,
+                    "unit_rate":    rate,
+                    "uom":          uom,
+                    "basic_amount": basic_amt,
+                    "igst_rate":    hsn_igst_map.get(hsn, 0.0),
+                })
+            else:
+                print(f"[Broadway] Warning: could not parse row for EAN {ean} at line {i}")
         except Exception as exc:
             print(f"[Broadway] Row parse error line {i}: {exc}")
 
-    print("[Broadway] Extracted data:", extracted)
+    print(f"[Broadway] Extracted {len(extracted['items'])} items.")
     return extracted
 
 
@@ -372,9 +352,9 @@ def upload_broadway_file(user_id, user_role, ticket_id):
             # Lookup product by EAN barcode
             product = Product.query.filter(Product.barcode == ean).first()
 
-            # Lookup tax rate from hsn_code DB table matching hsn_code.code column
-            igst_rate = 0.0
-            if hsn_val:
+            # Tax rate: prefer PO extracted IGST rate, fallback to hsn_code master
+            igst_rate = safe_float(row.get("igst_rate", 0.0))
+            if not igst_rate and hsn_val:
                 hsn_obj = hsnCode.get_by_code(str(hsn_val).strip())
                 if hsn_obj and hsn_obj.tax is not None:
                     igst_rate = safe_float(hsn_obj.tax)
@@ -419,7 +399,7 @@ def upload_broadway_file(user_id, user_role, ticket_id):
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def get_broadway_data(user_id, user_role, ticket_id):
     try:
-        files = BroadwayFile.query.filter_by(ticket_id=ticket_id).all()
+        files = BroadwayFile.query.filter_by(ticket_id=ticket_id).order_by(BroadwayFile.id.desc()).all()
         if not files:
             return APIResponse.respond([], 200)
 
@@ -506,8 +486,248 @@ def get_broadway_data(user_id, user_role, ticket_id):
 
 
 # ---------------------------------------------------------------------------
-# POST /generate-broadway-excel/<file_id>
+# Broadway Excel & Reprocess Helpers
 # ---------------------------------------------------------------------------
+
+def build_and_upload_broadway_excel(file_record):
+    items = file_record.items.all() if hasattr(file_record, "items") and file_record.items is not None else BroadwayFileItem.query.filter_by(file_id=file_record.id).all()
+    if not items:
+        raise ValueError("No items found for this file")
+
+    broadway_customer_code = ""
+    ship_state_name = ""
+    state_obj = file_record.ship_state if hasattr(file_record, "ship_state") and file_record.ship_state else (State.query.get(file_record.ship_state_id) if file_record.ship_state_id else None)
+    if state_obj:
+        broadway_customer_code = state_obj.broadway_customer_code or ""
+        ship_state_name = state_obj.state_name or ""
+
+    ship_address_clean = clean_broadway_address(file_record.ship_address or "")
+    order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Broadway Order Data"
+
+    columns = [
+        "External Order Number",
+        "Order Type",
+        "Order Owner",
+        "Order Currency",
+        "Customer Code",
+        "Site Location",
+        "Customer_TinNo",
+        "Discount Code",
+        "Discount Amt",
+        "Address Type",
+        "Ship To Name",
+        "Ship Address 1",
+        "Ship Address 2",
+        "Ship Phone1",
+        "Ship Email1",
+        "Ship Country",
+        "Ship State",
+        "Ship City",
+        "Ship Pincode",
+        "Bill Address Same as Ship Address Flag",
+        "Bill To Name",
+        "Bill To Address 1",
+        "Bill To Address 2",
+        "Bill To Phone1",
+        "Bill To Email1",
+        "Bill To Country",
+        "Bill To State",
+        "Bill To City",
+        "Bill To Pincode",
+        "Disc Credit Coupan",
+        "Shipping Charges",
+        "Other Charge1",
+        "Other Charge2",
+        "Email Notification Flag",
+        "Source Wh Location",
+        "Is Hold",
+        "Payment Fees",
+        "Commissions",
+        "Shipping Fees",
+        "Status",
+        "Order Date",
+        "SKU",
+        "Alternate SKU Code",
+        "Order Qty",
+        "UOM",
+        "Unit Cost",
+        "Tax Percent",
+        "Discount Amount",
+        "MRP",
+        "MFG Date",
+        "lineLevelUdf3",
+        "lineLevelUdf4",
+        "lineLevelUdf5",
+        "Priority",
+    ]
+
+    ws.append([])       # blank row 1
+    ws.append(columns)  # headers on row 2
+
+    for item in items:
+        product = Product.query.get(item.sku_id) if item.sku_id else None
+        sku_code = product.sku if product else ""
+
+        ws.append(
+            [
+                file_record.order_number or "",
+                "Prepaid",
+                "HAIR",
+                "INR",
+                broadway_customer_code,
+                "Offline Orders",
+                "",
+                "",
+                "",
+                "",
+                "Think9 Retail Private Limited",
+                ship_address_clean,
+                "",
+                "9211232234",
+                "Abhishek@hairdramacompany.com",
+                "India",
+                ship_state_name,
+                file_record.ship_city or "",
+                file_record.ship_pincode or "",
+                "YES",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Confirmed",
+                order_date,
+                sku_code,
+                "",
+                item.qty or 0,
+                "01",
+                item.final_unit_price or 0,
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "Normal",
+            ]
+        )
+
+    temp_dir = os.path.join(os.getcwd(), "upload")
+    os.makedirs(temp_dir, exist_ok=True)
+    excel_name = f"broadway-final-{file_record.id}.xlsx"
+    excel_path = os.path.join(temp_dir, excel_name)
+    wb.save(excel_path)
+
+    blob_name = f"broadway_files/ticket_{file_record.ticket_id}/generated_excel/{excel_name}"
+    upload_file(blob_name, excel_path)
+    try:
+        os.remove(excel_path)
+    except Exception:
+        pass
+
+    file_record.generated_excel_url = blob_name
+    file_record.generated_excel_filename = excel_name
+    return blob_name
+
+
+def reprocess_broadway_file_record(file_record):
+    """
+    Downloads existing PO from Azure Blob Storage, re-extracts data with updated logic,
+    updates BroadwayFile headers, replaces BroadwayFileItem records,
+    and regenerates Excel if already generated.
+    """
+    if not file_record.uploaded_po_url:
+        raise ValueError("No uploaded PO found for this file record")
+
+    temp_dir = os.path.join(os.getcwd(), "upload")
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_path = os.path.join(temp_dir, f"reprocess_{file_record.id}_{uuid4().hex}.pdf")
+
+    container_client = get_container_client()
+    blob_client = container_client.get_blob_client(file_record.uploaded_po_url)
+    with open(temp_path, "wb") as f:
+        blob_client.download_blob().readinto(f)
+
+    extracted_data = extract_broadway_po_data(temp_path)
+    try:
+        os.remove(temp_path)
+    except Exception:
+        pass
+
+    header = extracted_data.get("header", {})
+    item_rows = extracted_data.get("items", [])
+
+    if header.get("order_number"):
+        file_record.order_number = header.get("order_number")
+    if header.get("ship_address"):
+        file_record.ship_address = clean_broadway_address(header.get("ship_address"))
+    if header.get("ship_city"):
+        file_record.ship_city = header.get("ship_city")
+    if header.get("ship_pincode"):
+        file_record.ship_pincode = header.get("ship_pincode")
+    if header.get("net_amount") is not None:
+        file_record.net_amount = header.get("net_amount")
+    if header.get("gst_no"):
+        file_record.gst_no = header.get("gst_no")
+
+    # Clear old items
+    BroadwayFileItem.query.filter_by(file_id=file_record.id).delete()
+
+    for row in item_rows:
+        ean = row.get("ean_code")
+        hsn_val = row.get("hsn_code")
+        unit_rate = safe_float(row.get("unit_rate"))
+
+        product = Product.query.filter(Product.barcode == ean).first()
+
+        igst_rate = safe_float(row.get("igst_rate", 0.0))
+        if not igst_rate and hsn_val:
+            hsn_obj = hsnCode.get_by_code(str(hsn_val).strip())
+            if hsn_obj and hsn_obj.tax is not None:
+                igst_rate = safe_float(hsn_obj.tax)
+
+        tax_value = (unit_rate * igst_rate) / 100
+        final_unit_price = round(unit_rate + tax_value, 2)
+
+        item = BroadwayFileItem(
+            file_id=file_record.id,
+            ean_code=ean,
+            sku_id=product.id if product else None,
+            qty=row.get("qty"),
+            unit_rate=unit_rate,
+            final_unit_price=final_unit_price,
+            igst_rate=igst_rate,
+            hsn_code=hsn_val,
+        )
+        db.session.add(item)
+
+    db.session.flush()
+
+    if file_record.generated_excel_url:
+        build_and_upload_broadway_excel(file_record)
+
+    db.session.commit()
+    return file_record
+
 
 @Broadway_file_processing_resources.route(
     "/generate-broadway-excel/<int:file_id>", methods=["POST"]
@@ -520,168 +740,7 @@ def generate_broadway_excel(user_id, user_role, file_id):
         if not file_record:
             return APIResponse.respond({"message": "Invalid file_id"}, 404)
 
-        items = BroadwayFileItem.query.filter_by(file_id=file_id).all()
-        if not items:
-            return APIResponse.respond({"message": "No items found for this file"}, 400)
-
-        # Resolve state name and Broadway customer code
-        broadway_customer_code = ""
-        ship_state_name = ""
-        if file_record.ship_state_id:
-            state_obj = State.query.get(file_record.ship_state_id)
-            if state_obj:
-                broadway_customer_code = state_obj.broadway_customer_code or ""
-                ship_state_name = state_obj.state_name or ""
-
-        # Clean the ship address (strip "Think9 ... Region" header noise)
-        ship_address_clean = clean_broadway_address(file_record.ship_address or "")
-
-        order_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Broadway Order Data"
-
-        # ----------------------------------------------------------------
-        # Vinculum-format columns (same order as Hamleys dispatch excel)
-        # ----------------------------------------------------------------
-        columns = [
-            "External Order Number",
-            "Order Type",
-            "Order Owner",
-            "Order Currency",
-            "Customer Code",
-            "Site Location",
-            "Customer_TinNo",
-            "Discount Code",
-            "Discount Amt",
-            "Address Type",
-            "Ship To Name",
-            "Ship Address 1",
-            "Ship Address 2",
-            "Ship Phone1",
-            "Ship Email1",
-            "Ship Country",
-            "Ship State",
-            "Ship City",
-            "Ship Pincode",
-            "Bill Address Same as Ship Address Flag",
-            "Bill To Name",
-            "Bill To Address 1",
-            "Bill To Address 2",
-            "Bill To Phone1",
-            "Bill To Email1",
-            "Bill To Country",
-            "Bill To State",
-            "Bill To City",
-            "Bill To Pincode",
-            "Disc Credit Coupan",
-            "Shipping Charges",
-            "Other Charge1",
-            "Other Charge2",
-            "Email Notification Flag",
-            "Source Wh Location",
-            "Is Hold",
-            "Payment Fees",
-            "Commissions",
-            "Shipping Fees",
-            "Status",
-            "Order Date",
-            "SKU",
-            "Alternate SKU Code",
-            "Order Qty",
-            "UOM",
-            "Unit Cost",
-            "Tax Percent",
-            "Discount Amount",
-            "MRP",
-            "MFG Date",
-            "lineLevelUdf3",
-            "lineLevelUdf4",
-            "lineLevelUdf5",
-            "Priority",
-        ]
-
-        ws.append([])       # blank row 1 (matches Hamleys format)
-        ws.append(columns)  # headers on row 2
-
-        for item in items:
-            product = Product.query.get(item.sku_id) if item.sku_id else None
-            sku_code = product.sku if product else ""
-
-            ws.append(
-                [
-                    file_record.order_number or "",         # External Order Number
-                    "Prepaid",                              # Order Type
-                    "HAIR",                                 # Order Owner
-                    "INR",                                  # Order Currency
-                    broadway_customer_code,                 # Customer Code (broadway_customer_code)
-                    "Offline Orders",                       # Site Location
-                    "",                                     # Customer_TinNo
-                    "",                                     # Discount Code
-                    "",                                     # Discount Amt
-                    "",                                     # Address Type
-                    "Think9 Retail Private Limited",        # Ship To Name
-                    ship_address_clean,                     # Ship Address 1
-                    "",                                     # Ship Address 2
-                    "9211232234",                           # Ship Phone1
-                    "Abhishek@hairdramacompany.com",        # Ship Email1
-                    "India",                                # Ship Country
-                    ship_state_name,                        # Ship State (from states table)
-                    file_record.ship_city or "",            # Ship City
-                    file_record.ship_pincode or "",         # Ship Pincode
-                    "YES",                                  # Bill Address Same as Ship Address Flag
-                    "",                                     # Bill To Name
-                    "",                                     # Bill To Address 1
-                    "",                                     # Bill To Address 2
-                    "",                                     # Bill To Phone1
-                    "",                                     # Bill To Email1
-                    "",                                     # Bill To Country
-                    "",                                     # Bill To State
-                    "",                                     # Bill To City
-                    "",                                     # Bill To Pincode
-                    "",                                     # Disc Credit Coupan
-                    "",                                     # Shipping Charges
-                    "",                                     # Other Charge1
-                    "",                                     # Other Charge2
-                    "",                                     # Email Notification Flag
-                    "",                                     # Source Wh Location
-                    "",                                     # Is Hold
-                    "",                                     # Payment Fees
-                    "",                                     # Commissions
-                    "",                                     # Shipping Fees
-                    "Confirmed",                            # Status
-                    order_date,                             # Order Date (YYYY-MM-DD HH:MM:SS)
-                    sku_code,                               # SKU
-                    "",                                     # Alternate SKU Code
-                    item.qty or 0,                          # Order Qty
-                    "01",                                   # UOM
-                    item.final_unit_price or 0,             # Unit Cost
-                    "",                                     # Tax Percent
-                    "",                                     # Discount Amount
-                    "",                                     # MRP
-                    "",                                     # MFG Date
-                    "",                                     # lineLevelUdf3
-                    "",                                     # lineLevelUdf4
-                    "",                                     # lineLevelUdf5
-                    "Normal",                               # Priority
-                ]
-            )
-
-        # Save and upload to Azure
-        # Path: broadway_files/ticket_<id>/generated_excel/<filename>
-        temp_dir = os.path.join(os.getcwd(), "upload")
-        os.makedirs(temp_dir, exist_ok=True)
-        excel_name = f"broadway-final-{file_id}.xlsx"
-        excel_path = os.path.join(temp_dir, excel_name)
-        wb.save(excel_path)
-
-        blob_name = f"broadway_files/ticket_{file_record.ticket_id}/generated_excel/{excel_name}"
-        upload_file(blob_name, excel_path)
-        os.remove(excel_path)
-
-        file_record.generated_excel_url = blob_name
-        file_record.generated_excel_filename = excel_name
+        blob_name = build_and_upload_broadway_excel(file_record)
         db.session.commit()
 
         return APIResponse.respond(
@@ -692,6 +751,56 @@ def generate_broadway_excel(user_id, user_role, file_id):
             200,
         )
 
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Broadway_file_processing_resources.route(
+    "/reprocess-broadway/<int:file_id>", methods=["POST"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def reprocess_broadway_endpoint(user_id, user_role, file_id):
+    try:
+        file_record = BroadwayFile.query.get(file_id)
+        if not file_record:
+            return APIResponse.respond({"message": "Invalid file_id"}, 404)
+
+        reprocess_broadway_file_record(file_record)
+        return APIResponse.respond(
+            {
+                "message": "Broadway PO data re-extracted successfully",
+                "file_id": file_id,
+            },
+            200,
+        )
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@Broadway_file_processing_resources.route(
+    "/reprocess-broadway-ticket/<int:ticket_id>", methods=["POST"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def reprocess_broadway_ticket_endpoint(user_id, user_role, ticket_id):
+    try:
+        files = BroadwayFile.query.filter_by(ticket_id=ticket_id).order_by(BroadwayFile.id.desc()).all()
+        if not files:
+            return APIResponse.respond({"message": "No Broadway file found for this ticket"}, 404)
+
+        latest_file = files[0]
+        reprocess_broadway_file_record(latest_file)
+        return APIResponse.respond(
+            {
+                "message": "Broadway PO data re-extracted successfully for ticket",
+                "file_id": latest_file.id,
+                "ticket_id": ticket_id,
+            },
+            200,
+        )
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)

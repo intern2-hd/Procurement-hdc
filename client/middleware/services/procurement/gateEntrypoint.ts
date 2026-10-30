@@ -180,6 +180,16 @@ export class GateEntryPointService {
     });
   }
 
+  public static notifyJobWorkInward(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/${id}/notify-jobwork-inward`,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
   public static checkDuplicateBill(
     vendorName: string,
     billNo: string,

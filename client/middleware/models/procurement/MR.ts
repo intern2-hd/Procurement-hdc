@@ -107,4 +107,21 @@ export type MR = {
 
   // Job Work Material Issue Status
   is_jobwork_material_final_issued?: boolean;
+  jobwork_plans?: Array<{
+    id: number;
+    plan_name: string;
+    pr_id: number;
+    status: string;
+    location?: string;
+    all_material_final_issued: boolean;
+    items: Array<{
+      id: number;
+      sku_id: number;
+      sku: string;
+      product_name?: string;
+      qty: number;
+      material_issue_status: string;
+    }>;
+  }>;
 };
+

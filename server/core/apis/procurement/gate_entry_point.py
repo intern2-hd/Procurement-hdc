@@ -405,6 +405,81 @@ def get_pending_approval_details(entry):
     }
 
 
+def get_job_work_plan_info(g):
+    """
+    Resolves whether a gate entry is linked to an active Job Work Plan.
+    Returns:
+    {
+        "has_job_work_plan": bool,
+        "job_work_plan_id": int | None,
+        "job_work_plan_name": str | None,
+        "is_legacy_job_work": bool,
+    }
+    """
+    try:
+        from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
+        from core.models.Worker.JobWorkPlan import JobWorkPlan
+
+        # 1. Check direct receipts
+        rcpt = JobWorkGateReceipt.query.filter_by(gate_entry_id=g.id).first()
+        if rcpt and rcpt.plan_id:
+            p = JobWorkPlan.query.get(rcpt.plan_id)
+            if p:
+                return {
+                    "has_job_work_plan": True,
+                    "job_work_plan_id": p.id,
+                    "job_work_plan_name": p.plan_name,
+                    "is_legacy_job_work": False,
+                }
+
+        # 2. Check po_number link
+        po_str = str(g.po_number or "").strip()
+        if po_str:
+            if po_str.isdigit():
+                p = JobWorkPlan.query.filter(
+                    or_(JobWorkPlan.id == int(po_str), JobWorkPlan.pr_id == int(po_str))
+                ).first()
+                if p:
+                    return {
+                        "has_job_work_plan": True,
+                        "job_work_plan_id": p.id,
+                        "job_work_plan_name": p.plan_name,
+                        "is_legacy_job_work": False,
+                    }
+
+            from core.models.procurement.mr import MR
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+
+            mr_matches = MR.query.filter(
+                or_(
+                    func.lower(func.trim(MR.po_number)) == po_str.lower(),
+                    MR.id == int(po_str) if po_str.isdigit() else False,
+                )
+            ).all()
+            for m in mr_matches:
+                bifs = SkuPRBifurcation.query.filter_by(mrid=m.id).all()
+                pr_ids = [b.prid for b in bifs if b.prid]
+                if pr_ids:
+                    p = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).first()
+                    if p:
+                        return {
+                            "has_job_work_plan": True,
+                            "job_work_plan_id": p.id,
+                            "job_work_plan_name": p.plan_name,
+                            "is_legacy_job_work": False,
+                        }
+    except Exception as e:
+        print(f"Error checking job work plan info for GE #{getattr(g, 'id', None)}: {e}")
+
+    is_legacy = (getattr(g, "process_type", None) == "job_work")
+    return {
+        "has_job_work_plan": False,
+        "job_work_plan_id": None,
+        "job_work_plan_name": None,
+        "is_legacy_job_work": is_legacy,
+    }
+
+
 def serialize_gate_entry(g):
 
     linked_invoice = None
@@ -448,9 +523,15 @@ def serialize_gate_entry(g):
                 total_passed += sum(item.passed_qty or 0.0 for item in batch.items)
                 total_failed += sum(item.failed_qty or 0.0 for item in batch.items)
 
+    jw_info = get_job_work_plan_info(g)
+
     return {
         "id": g.id,
         "gate_entry_no": g.gate_entry_no,
+        "has_job_work_plan": jw_info["has_job_work_plan"],
+        "job_work_plan_id": jw_info["job_work_plan_id"],
+        "job_work_plan_name": jw_info["job_work_plan_name"],
+        "is_legacy_job_work": jw_info["is_legacy_job_work"],
         "timing": {
             # User 1: Gate -> Identification (Created -> Checked At)
             "identification": get_duration_text(
@@ -904,8 +985,6 @@ def list_qc_pending_entries(user_id, user_role):
             data["qc_completed"] = g.qc_completed
             serialized.append(data)
 
-            print("qc entries", serialized)
-
         return APIResponse.respond(
             {
                 "entries": serialized,
@@ -1302,48 +1381,11 @@ def gate_entry_detail(user_id, user_role, id):
         if not gate_entry:
             return APIResponse.respond({"message": "Gate Entry not found"}, 404)
 
-        has_job_work_plan = False
-        job_work_plan_id = None
-        try:
-            from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
-            from core.models.Worker.JobWorkPlan import JobWorkPlan
-            receipt = JobWorkGateReceipt.query.filter_by(gate_entry_id=gate_entry.id).first()
-            if receipt:
-                has_job_work_plan = True
-                job_work_plan_id = receipt.plan_id
-            elif gate_entry.po_number:
-                po_clean = str(gate_entry.po_number).strip()
-                p = None
-                if po_clean.isdigit():
-                    p = JobWorkPlan.query.filter(
-                        or_(
-                            JobWorkPlan.id == int(po_clean),
-                            JobWorkPlan.pr_id == int(po_clean),
-                        )
-                    ).first()
-                if p:
-                    has_job_work_plan = True
-                    job_work_plan_id = p.id
-                else:
-                    from core.models.procurement.mr import MR
-                    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
-                    mr_matches = MR.query.filter(
-                        or_(
-                            func.lower(func.trim(MR.po_number)) == po_clean.lower(),
-                            MR.id == int(po_clean) if po_clean.isdigit() else False,
-                        )
-                    ).all()
-                    for mr in mr_matches:
-                        bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
-                        pr_ids = [b.prid for b in bifs if b.prid]
-                        if pr_ids:
-                            matching = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).first()
-                            if matching:
-                                has_job_work_plan = True
-                                job_work_plan_id = matching.id
-                                break
-        except Exception as plan_err:
-            print("Error checking job work plan linkage:", plan_err)
+        jw_info = get_job_work_plan_info(gate_entry)
+        has_job_work_plan = jw_info["has_job_work_plan"]
+        job_work_plan_id = jw_info["job_work_plan_id"]
+        job_work_plan_name = jw_info["job_work_plan_name"]
+        is_legacy_job_work = jw_info["is_legacy_job_work"]
 
         serilized = {
             "id": gate_entry.id,
@@ -1382,6 +1424,8 @@ def gate_entry_detail(user_id, user_role, id):
             "is_challan_flow": gate_entry.is_challan_flow,
             "has_job_work_plan": has_job_work_plan,
             "job_work_plan_id": job_work_plan_id,
+            "job_work_plan_name": job_work_plan_name,
+            "is_legacy_job_work": is_legacy_job_work,
             "material_type": gate_entry.material_type,
             "is_received_by_owner": gate_entry.is_received_by_owner,
             "is_received_by_owner_at": (
@@ -2077,6 +2121,7 @@ def update_gate_entry_status(user_id, user_role, id):
         # -------------------------
         # Handle Physical Invoice Timestamp
         # -------------------------
+        was_physical_invoice_checked_before = bool(entry.is_physical_invoice_checked)
         if is_verified and not entry.is_physical_invoice_checked:
             entry.is_physical_invoice_checked = True
             entry.physical_invoice_checked_at = helpers.get_ist_now()
@@ -2154,6 +2199,19 @@ def update_gate_entry_status(user_id, user_role, id):
             except Exception as jw_err:
                 print(f"[JobWork Sync Error] Gate Entry #{entry.id}: {jw_err}")
 
+            # ✉ Trigger Job Work Parcel Inward Email Notification
+            # when parcel identification is freshly completed or explicitly requested
+            should_send_jw_email = (
+                (is_verified and not was_physical_invoice_checked_before)
+                or bool(gate_data.get("send_inward_email"))
+            )
+            if should_send_jw_email and entry.identified_items:
+                try:
+                    from core.libs.mr_email import send_jobwork_parcel_inward_email
+                    send_jobwork_parcel_inward_email(gate_entry_id=entry.id, user_id=user_id)
+                except Exception as mail_err:
+                    print(f"[JobWork Parcel Email Error] Gate Entry #{entry.id}: {mail_err}")
+
         db.session.commit()
         # --- EMAIL TRIGGER LOGIC END ---
 
@@ -2177,6 +2235,32 @@ def update_gate_entry_status(user_id, user_role, id):
         db.session.rollback()
         print("Error:", e)
         return {"message": "Internal Server Error", "error": str(e)}, 500
+
+
+@gate_entry_resource.route(
+    "/<int:id>/notify-jobwork-inward", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
+def notify_jobwork_inward(user_id, user_role, id):
+    """
+    Manually triggers email notification to Preksha, Bhuvi, and Utsav for a Job Work
+    Gate Entry parcel identification, detailing SKUs and prompting QC routing.
+    """
+    try:
+        entry = GateEntry.query.get(id)
+        if not entry:
+            return {"message": "Gate entry not found"}, 404
+
+        from core.libs.mr_email import send_jobwork_parcel_inward_email
+        res = send_jobwork_parcel_inward_email(gate_entry_id=entry.id, user_id=user_id)
+        return {
+            "message": f"Inward notification email sent for Gate Entry #{entry.gate_entry_no or entry.id}",
+            "data": res,
+        }, 200
+    except Exception as e:
+        print(f"[NotifyJobWorkInward] Error: {e}")
+        return {"message": f"Failed to send email: {str(e)}"}, 500
 
 
 @gate_entry_resource.route(
@@ -4637,6 +4721,7 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
         )
 
         images = [safe_image_url(img.image_path) for img in review.images]
+        job_work_info = get_job_work_plan_info(review.gate_entry)
 
         result = {
             "id": review.id,
@@ -4671,6 +4756,11 @@ def get_qc_review_detail(user_id, user_role, gate_entry_id):
             ),
             "review_note": review.review_note,
             "images": images,
+            "process_type": review.gate_entry.process_type,
+            "has_job_work_plan": job_work_info.get("has_job_work_plan", False),
+            "job_work_plan_id": job_work_info.get("job_work_plan_id"),
+            "job_work_plan_name": job_work_info.get("job_work_plan_name"),
+            "is_legacy_job_work": job_work_info.get("is_legacy_job_work", False),
         }
 
         return APIResponse.respond(result, 200)

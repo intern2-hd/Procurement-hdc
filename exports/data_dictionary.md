@@ -13,6 +13,7 @@
 | `vendor_gstin` | `VARCHAR(50)` | Vendor GST Identification Number (Not maintained in ERP users) | `NULL` | `NULL` |
 | `po_no` | `VARCHAR(100)` | Purchase Order number | `gate_entries.po_number` / `mr.po_number` | `'PO/G/26-27/SEP171'` |
 | `po_date` | `DATE` | Date Purchase Order was created / released | `COALESCE(mr.po_created_date, mr.date)` | `'2026-09-28'` |
+| `po_type` | `VARCHAR(100)` | PO Type classification (Raw Material, Finished Goods, Packaging, etc.) | `mr_types.name` via `mr.type` | `'Raw Material'` |
 | `po_status` | `VARCHAR(50)` | Current status of the Purchase Order | `mr.purchase_state` | `'same'` |
 | `po_payment_terms` | `VARCHAR(200)` | Agreed commercial credit/payment terms from PO | `mr.payment_terms` | `'7 DAYS'` |
 | `po_line_no` | `NUMBER(38,0)` | Line item sequence number on the Purchase Order | `sku_bifurcation.id` | `4944` |
@@ -38,8 +39,10 @@
 | `grn_tax_amt_inr` | `NUMBER(18,2)` | GST tax amount on GRN line (`taxable * tax_pct / 100`) | Calculated | `162.50` |
 | `grn_line_total_amt_inr` | `NUMBER(18,2)` | Gross total value of GRN line including GST | Calculated | `3412.50` |
 | `grn_header_total_amt_inr` | `NUMBER(18,2)` | Grand total gross value of the entire GRN | Calculated SUM | `10305.75` |
-| `additional_charges_inr` | `NUMBER(18,2)` | Miscellaneous / Freight / Packaging charges added during gate entry | `identified_items` where `is_other_charge = true` | `0.00` |
-| `additional_charges_remarks` | `VARCHAR(500)` | Description of additional charges | `identified_items.product_name` | `NULL` |
+| `extra_charges_inr` | `NUMBER(18,2)` | Extra charges captured on invoice / gate entry (freight, packaging, etc.) | `po_invoice.extra_charges` / `identified_items` | `0.00` |
+| `extra_charges_remarks` | `VARCHAR(500)` | Remarks / justification for extra charges | `po_invoice.extra_charges_remarks` / `identified_items` | `NULL` |
+| `additional_charges_inr` | `NUMBER(18,2)` | Additional charges (legacy column alias) | `po_invoice.extra_charges` | `0.00` |
+| `additional_charges_remarks` | `VARCHAR(500)` | Additional charges remarks (legacy column alias) | `po_invoice.extra_charges_remarks` | `NULL` |
 | `invoice_no` | `VARCHAR(100)` | Vendor invoice / bill number recorded at gate | `gate_entries.bill_no` | `'1115'` |
 | `invoice_date` | `DATE` | Date invoice document was uploaded/booked in ERP | `po_invoice.created_at` | `'2026-09-30'` |
 | `invoice_amount_inr` | `NUMBER(18,2)` | Total value of the invoice in INR recorded in ERP | `SUM(identified_items.total_amount)` | `9815.00` |
