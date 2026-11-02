@@ -43,7 +43,22 @@ import {
   Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { format, formatDistanceToNow, parseISO } from "date-fns";
+import {
+  format,
+  formatDistanceToNow,
+  parseISO,
+  eachDayOfInterval,
+  startOfMonth,
+  endOfMonth,
+  isValid,
+} from "date-fns";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -359,40 +374,26 @@ const buildTooltip = (
   return lines.join("\n");
 };
 
+interface CalendarColumn {
+  dateStr: string;
+  dateObj: Date;
+  drop?: PlannerDrop;
+}
+
 interface ReceiptInputProps {
   value: number;
-  busy: boolean;
-  canEdit: boolean;
+  busy?: boolean;
+  canEdit?: boolean;
   receipt?: PlannerReceipt | null;
   drop: PlannerDrop;
-  onChange: (qty: number) => void;
+  onChange?: (qty: number) => void;
 }
 
 const ReceiptInput = React.memo(function ReceiptInput({
   value,
-  busy,
-  canEdit,
   receipt,
   drop,
-  onChange,
 }: ReceiptInputProps) {
-  const [localValue, setLocalValue] = useState<string>(
-    value > 0 ? String(value) : "",
-  );
-
-  useEffect(() => {
-    setLocalValue(value > 0 ? String(value) : "");
-  }, [value]);
-
-  const commitValue = () => {
-    let qty = parseInt(localValue, 10) || 0;
-    if (qty < 0) qty = 0;
-    setLocalValue(qty > 0 ? String(qty) : "");
-    if (qty !== value) {
-      onChange(qty);
-    }
-  };
-
   const hasValue = value > 0;
   const status = receipt?.status || "PROMISED";
   const isReceived = Boolean(receipt?.is_received);
@@ -400,24 +401,20 @@ const ReceiptInput = React.memo(function ReceiptInput({
   const tooltipText = buildTooltip(receipt, drop, value);
 
   return (
-    <div className="relative inline-block" title={tooltipText}>
-      <Input
-        type="number"
+    <div
+      className="relative inline-block cursor-default select-none"
+      title={tooltipText}
+    >
+      <div
         className={cn(
-          "h-8 text-center w-[92px] mx-auto transition-all text-xs font-semibold",
+          "h-8 flex items-center justify-center w-[92px] mx-auto transition-all text-xs font-semibold rounded-md border shadow-2xs",
           getStatusClasses(status, hasValue, isReceived),
+          !hasValue &&
+            "border-dashed border-border/40 text-muted-foreground/30 bg-muted/10 font-normal shadow-none",
         )}
-        value={localValue}
-        disabled={busy || !canEdit}
-        onChange={(e) => setLocalValue(e.target.value)}
-        onBlur={commitValue}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            commitValue();
-            e.currentTarget.blur();
-          }
-        }}
-      />
+      >
+        {hasValue ? value.toLocaleString() : "—"}
+      </div>
       {badge && (
         <span
           className={cn(
@@ -432,23 +429,21 @@ const ReceiptInput = React.memo(function ReceiptInput({
 
 interface ComponentRowProps {
   comp: BomComponent;
-  sortedDrops: PlannerDrop[];
+  displayedDrops: PlannerDrop[];
+  isCalendarView: boolean;
+  calendarColumns: CalendarColumn[];
   receiptsForComp: Record<number, number>;
   receiptMetaForComp?: Record<number, PlannerReceipt>;
-  busy: boolean;
-  canEdit: boolean;
-  onReceiptChange: (compSku: string, dropId: number, qty: number) => void;
 }
 
 const ComponentRow = React.memo(
   function ComponentRow({
     comp,
-    sortedDrops,
+    displayedDrops,
+    isCalendarView,
+    calendarColumns,
     receiptsForComp,
     receiptMetaForComp,
-    busy,
-    canEdit,
-    onReceiptChange,
   }: ComponentRowProps) {
     return (
       <TableRow className="hover:bg-muted/20">
@@ -461,35 +456,62 @@ const ComponentRow = React.memo(
         <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
           {comp.available_qty}
         </TableCell>
-        {sortedDrops.map((drop) => {
-          const receiptItem = receiptMetaForComp?.[drop.id];
-          return (
-            <TableCell key={drop.id} className="p-1 text-center">
-              <ReceiptInput
-                value={receiptsForComp[drop.id] || 0}
-                busy={busy}
-                canEdit={canEdit}
-                receipt={receiptItem}
-                drop={drop}
-                onChange={(qty) =>
-                  onReceiptChange(comp.component_sku, drop.id, qty)
-                }
-              />
-            </TableCell>
-          );
-        })}
+        {isCalendarView ? (
+          calendarColumns.map((col) => {
+            const drop = col.drop;
+            if (drop) {
+              const receiptItem = receiptMetaForComp?.[drop.id];
+              const val = receiptsForComp[drop.id] || 0;
+              return (
+                <TableCell
+                  key={col.dateStr}
+                  className="p-1 text-center bg-primary/[0.03] border-l border-primary/20"
+                >
+                  <ReceiptInput value={val} receipt={receiptItem} drop={drop} />
+                </TableCell>
+              );
+            }
+            return (
+              <TableCell
+                key={col.dateStr}
+                className="p-1 text-center border-l border-border/20 text-muted-foreground/30 text-xs select-none"
+                title={`No drop scheduled on ${format(col.dateObj, "dd-MMM-yyyy")}`}
+              >
+                <div className="h-8 flex items-center justify-center text-muted-foreground/25 text-xs font-mono">
+                  —
+                </div>
+              </TableCell>
+            );
+          })
+        ) : displayedDrops.length === 0 ? (
+          <TableCell className="p-2 text-center text-xs text-muted-foreground/35 italic font-mono">
+            —
+          </TableCell>
+        ) : (
+          displayedDrops.map((drop) => {
+            const receiptItem = receiptMetaForComp?.[drop.id];
+            return (
+              <TableCell key={drop.id} className="p-1 text-center">
+                <ReceiptInput
+                  value={receiptsForComp[drop.id] || 0}
+                  receipt={receiptItem}
+                  drop={drop}
+                />
+              </TableCell>
+            );
+          })
+        )}
       </TableRow>
     );
   },
   (prev, next) => {
     if (
       prev.comp !== next.comp ||
-      prev.sortedDrops !== next.sortedDrops ||
-      prev.busy !== next.busy ||
-      prev.canEdit !== next.canEdit ||
+      prev.isCalendarView !== next.isCalendarView ||
+      prev.displayedDrops !== next.displayedDrops ||
+      prev.calendarColumns !== next.calendarColumns ||
       prev.receiptsForComp !== next.receiptsForComp ||
-      prev.receiptMetaForComp !== next.receiptMetaForComp ||
-      prev.onReceiptChange !== next.onReceiptChange
+      prev.receiptMetaForComp !== next.receiptMetaForComp
     ) {
       return false;
     }
@@ -1105,6 +1127,11 @@ const BeautySkuPlanner = () => {
     | "RECEIVED"
   >("ALL");
   const [isComponentsFullscreen, setIsComponentsFullscreen] = useState(false);
+  const currentMonthKey = useMemo(() => format(new Date(), "yyyy-MM"), []);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    format(new Date(), "yyyy-MM"),
+  );
+  const [isCalendarView, setIsCalendarView] = useState<boolean>(false);
   const [dispatches, setDispatches] = useState<
     Record<string, Record<number, number>>
   >({});
@@ -1209,6 +1236,94 @@ const BeautySkuPlanner = () => {
       );
     });
   }, [drops]);
+
+  // Extract all unique months (yyyy-MM) where drops are scheduled, ensuring current month is present
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    const currentKey = format(new Date(), "yyyy-MM");
+    set.add(currentKey);
+    sortedDrops.forEach((d) => {
+      if (d.expected_date) {
+        try {
+          const parsed = parseISO(d.expected_date);
+          if (isValid(parsed)) {
+            set.add(format(parsed, "yyyy-MM"));
+          }
+        } catch {}
+      }
+    });
+    return Array.from(set).sort();
+  }, [sortedDrops]);
+
+  // Filter drops based on selectedMonth
+  const monthDrops = useMemo(() => {
+    if (selectedMonth === "ALL") return sortedDrops;
+    return sortedDrops.filter((d) => {
+      if (!d.expected_date) return false;
+      try {
+        const parsed = parseISO(d.expected_date);
+        return isValid(parsed) && format(parsed, "yyyy-MM") === selectedMonth;
+      } catch {
+        return false;
+      }
+    });
+  }, [sortedDrops, selectedMonth]);
+
+  // Calendar columns for calendar view mode (generates all days in selected month or active drop range)
+  const calendarColumns = useMemo<CalendarColumn[]>(() => {
+    if (!isCalendarView) return [];
+
+    let start: Date;
+    let end: Date;
+
+    if (selectedMonth === "ALL") {
+      const validDates = sortedDrops
+        .map((d) => (d.expected_date ? parseISO(d.expected_date) : null))
+        .filter((d): d is Date => d !== null && isValid(d));
+
+      if (validDates.length > 0) {
+        const sortedDates = [...validDates].sort(
+          (a, b) => a.getTime() - b.getTime(),
+        );
+        start = startOfMonth(sortedDates[0]);
+        end = endOfMonth(sortedDates[sortedDates.length - 1]);
+      } else {
+        start = startOfMonth(new Date());
+        end = endOfMonth(new Date());
+      }
+    } else {
+      try {
+        const parsed = parseISO(`${selectedMonth}-01`);
+        if (isValid(parsed)) {
+          start = startOfMonth(parsed);
+          end = endOfMonth(parsed);
+        } else {
+          start = startOfMonth(new Date());
+          end = endOfMonth(new Date());
+        }
+      } catch {
+        start = startOfMonth(new Date());
+        end = endOfMonth(new Date());
+      }
+    }
+
+    const days = eachDayOfInterval({ start, end });
+    const dropByDateMap = new Map<string, PlannerDrop>();
+    sortedDrops.forEach((d) => {
+      if (d.expected_date) {
+        dropByDateMap.set(d.expected_date, d);
+      }
+    });
+
+    return days.map((day) => {
+      const dStr = format(day, "yyyy-MM-dd");
+      return {
+        dateStr: dStr,
+        dateObj: day,
+        drop: dropByDateMap.get(dStr),
+      };
+    });
+  }, [isCalendarView, selectedMonth, sortedDrops]);
 
   // Pre-calculate fast shared bundle map across saved planner SKUs: bundleId -> list of other bundleIds sharing components
   const sharedPlannerBundlesMap = useMemo(() => {
@@ -1956,7 +2071,73 @@ const BeautySkuPlanner = () => {
                 dispatch &amp; arrival dates)
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Month Selector Dropdown */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
+                  Month:
+                </span>
+                <Select
+                  value={selectedMonth}
+                  onValueChange={(val) => setSelectedMonth(val)}
+                >
+                  <SelectTrigger className="h-8 w-[140px] text-xs font-semibold bg-background shadow-2xs border-border/70 hover:border-primary/50 transition-colors">
+                    <CalendarDays className="h-3.5 w-3.5 text-primary shrink-0 mr-1" />
+                    <SelectValue placeholder="Select Month" />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    <SelectItem value="ALL" className="font-semibold text-xs">
+                      All Months
+                    </SelectItem>
+                    {availableMonths.map((mKey) => {
+                      let label = mKey;
+                      try {
+                        const parsed = parseISO(`${mKey}-01`);
+                        if (isValid(parsed)) {
+                          label = format(parsed, "MMM yyyy");
+                        }
+                      } catch {}
+                      const isCurrent = mKey === currentMonthKey;
+                      return (
+                        <SelectItem key={mKey} value={mKey} className="text-xs">
+                          <span className="font-medium">{label}</span>
+                          {isCurrent && (
+                            <span className="ml-1.5 text-[10px] text-primary/80 font-semibold">
+                              (Now)
+                            </span>
+                          )}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Calendar View Mode Toggle */}
+              <Button
+                variant={isCalendarView ? "default" : "outline"}
+                size="sm"
+                onClick={() => setIsCalendarView((prev) => !prev)}
+                className={cn(
+                  "h-8 gap-1.5 text-xs font-semibold transition-all shadow-2xs",
+                  isCalendarView
+                    ? "bg-primary text-primary-foreground font-bold shadow-sm"
+                    : "border-border/70 hover:bg-primary/10 hover:text-primary text-foreground",
+                )}
+                title={
+                  isCalendarView
+                    ? "Currently showing all calendar dates. Click to view only scheduled drops."
+                    : "Switch to calendar timeline view (shows all dates in the month)."
+                }
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>Calendar View</span>
+                {isCalendarView && (
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-500/30 animate-pulse ml-0.5" />
+                )}
+              </Button>
+
+              {/* Fullscreen Mode Toggle */}
               <Button
                 variant={isComponentsFullscreen ? "secondary" : "outline"}
                 size="sm"
@@ -2146,26 +2327,77 @@ const BeautySkuPlanner = () => {
                       </span>
                     </button>
                   </TableHead>
-                  {sortedDrops.map((drop) => (
-                    <TableHead
-                      key={drop.id}
-                      className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
-                    >
-                      <div className="font-bold">Drop {drop.drop_number}</div>
-                      <div className="text-[10px] font-normal text-muted-foreground">
-                        {drop.expected_date
-                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                          : "—"}
-                      </div>
+                  {isCalendarView ? (
+                    calendarColumns.map((col) => {
+                      const hasDrop = Boolean(col.drop);
+                      const drop = col.drop;
+                      return (
+                        <TableHead
+                          key={col.dateStr}
+                          className={cn(
+                            "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 cursor-default transition-colors",
+                            hasDrop
+                              ? "bg-primary/10 border-l border-primary/30"
+                              : "bg-muted/60 text-muted-foreground/70 border-l border-border/30",
+                          )}
+                        >
+                          <div className="flex flex-col items-center justify-center">
+                            {hasDrop && drop ? (
+                              <span className="font-bold text-xs text-primary flex items-center gap-1">
+                                Drop {drop.drop_number}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground/50 font-mono">
+                                —
+                              </span>
+                            )}
+                            <span
+                              className={cn(
+                                "text-[11px] font-semibold mt-0.5",
+                                hasDrop
+                                  ? "text-foreground"
+                                  : "text-muted-foreground",
+                              )}
+                            >
+                              {format(col.dateObj, "dd-MMM")}
+                            </span>
+                            <span className="text-[9px] text-muted-foreground/75 font-normal uppercase">
+                              {format(col.dateObj, "EEE")}
+                            </span>
+                          </div>
+                        </TableHead>
+                      );
+                    })
+                  ) : monthDrops.length === 0 ? (
+                    <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
+                      No drops scheduled in this month
                     </TableHead>
-                  ))}
+                  ) : (
+                    monthDrops.map((drop) => (
+                      <TableHead
+                        key={drop.id}
+                        className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
+                      >
+                        <div className="font-bold">Drop {drop.drop_number}</div>
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          {drop.expected_date
+                            ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                            : "—"}
+                        </div>
+                      </TableHead>
+                    ))
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredUniqueComponents.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={sortedDrops.length + 3}
+                      colSpan={
+                        (isCalendarView
+                          ? calendarColumns.length
+                          : Math.max(1, monthDrops.length)) + 3
+                      }
                       className="text-center py-8 text-muted-foreground text-sm"
                     >
                       No components match &ldquo;{searchTerm}&rdquo;
@@ -2176,14 +2408,13 @@ const BeautySkuPlanner = () => {
                     <ComponentRow
                       key={comp.component_sku}
                       comp={comp}
-                      sortedDrops={sortedDrops}
+                      displayedDrops={monthDrops}
+                      isCalendarView={isCalendarView}
+                      calendarColumns={calendarColumns}
                       receiptsForComp={
                         receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
                       }
                       receiptMetaForComp={receiptMeta[comp.component_sku]}
-                      busy={busy}
-                      canEdit={canEdit}
-                      onReceiptChange={handleReceiptChange}
                     />
                   ))
                 )}
