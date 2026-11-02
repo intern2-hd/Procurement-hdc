@@ -36,11 +36,27 @@ export interface PlannerSavedSku {
   channel_targets?: ChannelTargetItem[];
 }
 
+export type ComponentDeliveryStatus =
+  | "PROMISED"
+  | "PROMISED_DELAYED"
+  | "DISPATCHED"
+  | "DELIVERY_DELAYED"
+  | "DISPATCHED_DELAYED"
+  | "RECEIVED"
+  | "QC_DONE";
+
 export interface PlannerReceipt {
+  id?: number;
   component_sku: string;
   drop_id: number;
   quantity: number;
+  original_quantity?: number;
+  qc_passed_qty?: number;
   vendor_dispatch_date?: string | null;
+  status?: ComponentDeliveryStatus;
+  po_number?: string | null;
+  awb?: string | null;
+  is_received?: boolean;
 }
 
 export interface PlannerDispatch {

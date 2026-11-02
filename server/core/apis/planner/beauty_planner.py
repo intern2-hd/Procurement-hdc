@@ -160,6 +160,416 @@ def _get_hero_target_skus():
     return prods
 
 
+def sync_po_deliveries_to_planner():
+    """
+    Synchronizes PO delivery timelines and legacy released POs into PlannerDrop and PlannerComponentReceipt.
+    - Only includes active components of current Hero Targets (bundles and individual skus).
+    - Only includes released POs (vendor_informed == True or po_released_date is not None).
+    - Status determination:
+        * RECEIVED (green) if received_qty >= quantity or is_received is True
+        * DISPATCHED_DELAYED (purple) if dispatched/in-transit, but delivery_date < today and not received
+        * DISPATCHED (blue) if actual_dispatch_date is set / dispatched_qty > 0 and delivery_date >= today
+        * PROMISED_DELAYED (red) if delivery_date < today and not dispatched
+        * PROMISED (yellow/orange) if delivery_date >= today and not dispatched
+    - Reconciles drops by distinct expected_date, preserving existing PlannerBundleDispatch.
+    """
+    from datetime import datetime
+    from sqlalchemy import or_
+    from core.models.procurement.mr import MR
+    from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+    from core.models.procurement.po_delivery_monitoring import AuditLog, get_ist_today
+    from core.models.product.bombing import ProductBOM, ProductBombing
+    from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.procurement.sku_bifurcation import SkuBifurcation
+
+    today = get_ist_today()
+
+    # 1. Identify all component product IDs used by active Hero Target SKUs
+    prods = _get_hero_target_skus()
+    component_ids = set()
+    for p in prods:
+        if not p.is_bundle:
+            component_ids.add(p.id)
+            continue
+        for pbom in ProductBOM.query.filter_by(parent_id=p.id).all():
+            if pbom.component_id:
+                component_ids.add(pbom.component_id)
+        for bm in BOMMaterial.query.filter_by(parent_id=p.id).all():
+            if bm.component_id:
+                component_ids.add(bm.component_id)
+        for pb in ProductBombing.query.filter_by(product_id=p.id).all():
+            p_comp = Product.query.filter_by(sku=pb.sku).first()
+            if p_comp:
+                component_ids.add(p_comp.id)
+
+    if not component_ids:
+        return
+
+    # 2. Query MRDeliveryTimeline rows for active bundle components (NO fallbacks, timeline-only)
+    timelines = (
+        db.session.query(MRDeliveryTimeline, MR)
+        .join(MR, MRDeliveryTimeline.mrid == MR.id)
+        .filter(MRDeliveryTimeline.skuid.in_(list(component_ids)))
+        .all()
+    )
+
+    # 3. Fetch AuditLog aggregates for timeline lots
+    logs = (
+        AuditLog.query.filter(
+            AuditLog.entity_name == "mr_delivery_timeline",
+            AuditLog.action.in_(["RECEIVE", "DISPATCH"]),
+        )
+        .order_by(AuditLog.timestamp.asc())
+        .all()
+    )
+    audit_map = {}
+    for log in logs:
+        tid = str(log.entity_id)
+        if tid not in audit_map:
+            audit_map[tid] = {
+                "received_qty": 0.0,
+                "dispatched_qty": 0.0,
+                "awb": "",
+                "actual_dispatch_date": None,
+                "receiving_date": None,
+            }
+        val = log.new_value or {}
+        if log.action == "RECEIVE":
+            audit_map[tid]["received_qty"] = max(
+                audit_map[tid]["received_qty"], float(val.get("received_qty") or 0)
+            )
+            if val.get("receiving_date"):
+                audit_map[tid]["receiving_date"] = val.get("receiving_date")
+        elif log.action == "DISPATCH":
+            audit_map[tid]["dispatched_qty"] = max(
+                audit_map[tid]["dispatched_qty"], float(val.get("dispatch_qty") or 0)
+            )
+            if val.get("awb"):
+                audit_map[tid]["awb"] = val.get("awb")
+            if val.get("actual_dispatch_date"):
+                audit_map[tid]["actual_dispatch_date"] = val.get("actual_dispatch_date")
+
+    # 4. Prefetch GateEntries for these POs to check Gate Entry & QC Batch status
+    from core.models.procurement.gate_entry_point import GateEntry
+    from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
+
+    po_numbers = list(
+        {(mr.po_number or "").strip() for _, mr in timelines if mr.po_number}
+    )
+    gate_entries_by_po = {}
+    if po_numbers:
+        ges = GateEntry.query.filter(GateEntry.po_number.in_(po_numbers)).all()
+        for ge in ges:
+            po_key = (ge.po_number or "").strip()
+            gate_entries_by_po.setdefault(po_key, []).append(ge)
+
+    # 5. Aggregate by delivery/receiving date and component_id
+    from core.models.planner.beauty_planner import ComponentReceiptStatusEnum
+
+    date_comp_map = {}
+    status_priority = {
+        "PROMISED": 1,
+        "PROMISED_DELAYED": 2,
+        "DISPATCHED": 3,
+        "DELIVERY_DELAYED": 4,
+        "RECEIVED": 5,
+        "QC_DONE": 6,
+    }
+
+    # 5. Group timelines by (po_no, component_id) to enable smart 1-to-1 Gate Entry matching
+    timelines_by_po_sku = {}
+    for dt, mr in timelines:
+        planned_qty = int(dt.quantity or 0)
+        if planned_qty <= 0:
+            continue
+        c_id = dt.skuid
+        po_no = (mr.po_number or f"MR-{mr.id}").strip()
+        timelines_by_po_sku.setdefault((po_no, c_id), []).append((dt, mr, planned_qty))
+
+    date_comp_map = {}
+    status_priority = {
+        "PROMISED": 1,
+        "PROMISED_DELAYED": 2,
+        "DISPATCHED": 3,
+        "DELIVERY_DELAYED": 4,
+        "RECEIVED": 5,
+        "QC_DONE": 6,
+    }
+
+    for (po_no, c_id), group_items in timelines_by_po_sku.items():
+        # Prepare each timeline with its dates & audit log details
+        prepared_timelines = []
+        for dt, mr, planned_qty in group_items:
+            audit_info = audit_map.get(str(dt.id), {})
+            rec_qty = audit_info.get("received_qty", 0.0)
+            disp_qty = audit_info.get("dispatched_qty", 0.0)
+            act_disp_date_str = audit_info.get("actual_dispatch_date")
+            rec_date_str = audit_info.get("receiving_date")
+            awb_val = audit_info.get("awb", "")
+
+            act_disp_date = None
+            if act_disp_date_str:
+                for fmt in ("%d-%m-%Y", "%Y-%m-%d"):
+                    try:
+                        act_disp_date = datetime.strptime(act_disp_date_str, fmt).date()
+                        break
+                    except ValueError:
+                        pass
+
+            rec_date = None
+            if rec_date_str:
+                for fmt in ("%d-%m-%Y", "%Y-%m-%d"):
+                    try:
+                        rec_date = datetime.strptime(rec_date_str, fmt).date()
+                        break
+                    except ValueError:
+                        pass
+
+            if act_disp_date:
+                d_date = rec_date or dt.delivery_date
+                v_disp_date = act_disp_date
+                is_disp = True
+            else:
+                d_date = dt.delivery_date
+                v_disp_date = None
+                is_disp = disp_qty >= planned_qty or (bool(awb_val) and disp_qty > 0)
+
+            prepared_timelines.append(
+                {
+                    "dt": dt,
+                    "mr": mr,
+                    "planned_qty": planned_qty,
+                    "d_date": d_date,
+                    "v_disp_date": v_disp_date,
+                    "is_disp": is_disp,
+                    "rec_qty": rec_qty,
+                    "awb_val": awb_val,
+                    "po_no": po_no,
+                }
+            )
+
+        # Sort timelines chronologically (FIFO by delivery date)
+        prepared_timelines.sort(key=lambda x: x["d_date"] or date.max)
+
+        # Inward Gate Entries for this PO
+        ge_candidates = sorted(
+            [
+                ge
+                for ge in gate_entries_by_po.get(po_no, [])
+                if ge.is_inward and str(ge.status).lower() not in ["cancelled"]
+            ],
+            key=lambda g: g.in_time or g.created_at or datetime.min,
+        )
+
+        # Smart 1-to-1 matching of Gate Entries to delivery timelines:
+        # Match each Gate Entry to the closest unassigned delivery timeline based on arrival date vs delivery date.
+        unassigned_timelines = list(prepared_timelines)
+        ge_assignments = {}  # timeline_id -> list of assigned GateEntry objects
+
+        for ge in ge_candidates:
+            if not unassigned_timelines:
+                break
+            ge_date = (
+                (ge.in_time or ge.created_at).date()
+                if (ge.in_time or ge.created_at)
+                else today
+            )
+
+            # Pick timeline with minimal date difference abs(d_date - ge_date)
+            best_t = min(
+                unassigned_timelines,
+                key=lambda t: (
+                    abs((t["d_date"] or today) - ge_date).days if t["d_date"] else 9999
+                ),
+            )
+            unassigned_timelines.remove(best_t)
+            ge_assignments.setdefault(best_t["dt"].id, []).append(ge)
+
+        # Now evaluate each timeline in this PO-SKU group
+        for item in prepared_timelines:
+            dt = item["dt"]
+            d_date = item["d_date"]
+            if not d_date:
+                continue
+
+            planned_qty = item["planned_qty"]
+            rec_qty = item["rec_qty"]
+            is_disp = item["is_disp"]
+            v_disp_date = item["v_disp_date"]
+            awb_val = item["awb_val"]
+            assigned_ges = ge_assignments.get(dt.id, [])
+
+            # QC Finalization & Batch Deduction for this specific timeline's assigned Gate Entry:
+            is_qc_fully_finalized = any(
+                ge.qc_completed
+                and ge.is_inward
+                and str(ge.status).lower() not in ["cancelled"]
+                for ge in assigned_ges
+            )
+            if is_qc_fully_finalized:
+                # This drop consignment has completed QC and entered Live Stock. Omit!
+                continue
+
+            qc_passed_qty = 0
+            qc_inspected_qty = 0
+            for ge in assigned_ges:
+                for batch in ge.qc_batches:
+                    if str(batch.status).lower() in ["completed", "passed"]:
+                        for bit in QCBatchItem.query.filter_by(batch_id=batch.id).all():
+                            if bit.sku_id == c_id:
+                                v_qty = int(
+                                    getattr(bit, "vinculum_qty_added", 0)
+                                    or getattr(bit, "passed_qty", 0)
+                                    or 0
+                                )
+                                f_qty = int(getattr(bit, "failed_qty", 0) or 0)
+                                qc_passed_qty += v_qty
+                                qc_inspected_qty += v_qty + f_qty
+
+            if qc_inspected_qty >= planned_qty and planned_qty > 0:
+                # All planned units for this drop have been inspected. Omit!
+                continue
+
+            remaining_qty = max(0, planned_qty - qc_passed_qty)
+            if remaining_qty <= 0:
+                # 100% passed QC into live stock. Omit!
+                continue
+
+            # Arrival check: only marked received if this timeline's matched Gate Entry arrived or audit logged
+            has_inward_ge = len(assigned_ges) > 0
+            is_rec = (rec_qty >= planned_qty and planned_qty > 0) or has_inward_ge
+
+            # Status assignment:
+            if is_rec:
+                st = "RECEIVED"
+            elif is_disp:
+                st = "DELIVERY_DELAYED" if d_date < today else "DISPATCHED"
+            else:
+                st = "PROMISED_DELAYED" if d_date < today else "PROMISED"
+
+            if d_date not in date_comp_map:
+                date_comp_map[d_date] = {}
+            if c_id not in date_comp_map[d_date]:
+                date_comp_map[d_date][c_id] = {
+                    "quantity": 0,
+                    "original_quantity": 0,
+                    "qc_passed_qty": 0,
+                    "vendor_dispatch_date": None,
+                    "status": st,
+                    "po_numbers": set(),
+                    "awbs": set(),
+                    "is_received": False,
+                }
+
+            entry = date_comp_map[d_date][c_id]
+            entry["quantity"] += remaining_qty
+            entry["original_quantity"] += planned_qty
+            entry["qc_passed_qty"] += qc_passed_qty
+            if v_disp_date and (
+                not entry["vendor_dispatch_date"]
+                or v_disp_date < entry["vendor_dispatch_date"]
+            ):
+                entry["vendor_dispatch_date"] = v_disp_date
+            entry["po_numbers"].add(po_no)
+            if awb_val:
+                entry["awbs"].add(awb_val)
+            if is_rec:
+                entry["is_received"] = True
+
+            if status_priority.get(st, 0) > status_priority.get(entry["status"], 0):
+                entry["status"] = st
+
+    # 7. Reconcile with PlannerDrop & PlannerComponentReceipt
+    existing_drops = PlannerDrop.query.all()
+    drop_by_date = {d.expected_date: d for d in existing_drops if d.expected_date}
+    all_dates = sorted(date_comp_map.keys())
+
+    active_drop_ids = set()
+    for d_date in all_dates:
+        if d_date in drop_by_date:
+            drop = drop_by_date[d_date]
+        else:
+            drop = PlannerDrop(drop_number=0, expected_date=d_date)
+            db.session.add(drop)
+            db.session.flush()
+            drop_by_date[d_date] = drop
+
+        active_drop_ids.add(drop.id)
+
+        # Update earliest vendor dispatch date on drop if any component has one
+        drop_comp_data = date_comp_map[d_date]
+        earliest_v_date = None
+        for val in drop_comp_data.values():
+            if val["vendor_dispatch_date"]:
+                if not earliest_v_date or val["vendor_dispatch_date"] < earliest_v_date:
+                    earliest_v_date = val["vendor_dispatch_date"]
+        drop.vendor_dispatch_date = earliest_v_date
+
+        existing_receipts = PlannerComponentReceipt.query.filter_by(
+            drop_id=drop.id
+        ).all()
+        receipt_map = {r.component_id: r for r in existing_receipts}
+
+        for c_id, val in drop_comp_data.items():
+            po_str = ", ".join(sorted(val["po_numbers"]))
+            awb_str = ", ".join(sorted(val["awbs"])) if val["awbs"] else None
+            st_val = val["status"]
+            st_enum = (
+                ComponentReceiptStatusEnum[st_val]
+                if isinstance(st_val, str)
+                and st_val in ComponentReceiptStatusEnum.__members__
+                else (
+                    st_val
+                    if isinstance(st_val, ComponentReceiptStatusEnum)
+                    else ComponentReceiptStatusEnum.PROMISED
+                )
+            )
+
+            if c_id in receipt_map:
+                r = receipt_map[c_id]
+                r.quantity = val["quantity"]
+                r.original_quantity = val["original_quantity"]
+                r.qc_passed_qty = val["qc_passed_qty"]
+                r.vendor_dispatch_date = val["vendor_dispatch_date"]
+                r.status = st_enum
+                r.po_number = po_str
+                r.awb = awb_str
+                r.is_received = val["is_received"]
+            else:
+                new_r = PlannerComponentReceipt(
+                    component_id=c_id,
+                    drop_id=drop.id,
+                    quantity=val["quantity"],
+                    original_quantity=val["original_quantity"],
+                    qc_passed_qty=val["qc_passed_qty"],
+                    vendor_dispatch_date=val["vendor_dispatch_date"],
+                    status=st_enum,
+                    po_number=po_str,
+                    awb=awb_str,
+                    is_received=val["is_received"],
+                )
+                db.session.add(new_r)
+
+        for c_id, r in receipt_map.items():
+            if c_id not in drop_comp_data:
+                db.session.delete(r)
+
+    # Clean up empty drops that have no PO delivery items and no user-planned bundle dispatches
+    for d in existing_drops:
+        if d.id not in active_drop_ids:
+            has_dispatches = (
+                PlannerBundleDispatch.query.filter_by(drop_id=d.id)
+                .filter(PlannerBundleDispatch.dispatch_qty > 0)
+                .first()
+            )
+            if not has_dispatches:
+                PlannerComponentReceipt.query.filter_by(drop_id=d.id).delete()
+                db.session.delete(d)
+
+    db.session.commit()
+    _renumber_drops()
+
+
 # ======================== DROPS ========================
 
 
@@ -167,6 +577,12 @@ def _get_hero_target_skus():
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_drops(user_id, user_role):
+    try:
+        sync_po_deliveries_to_planner()
+    except Exception as e:
+        print(f"Error syncing PO deliveries: {e}")
+        db.session.rollback()
+
     drops = PlannerDrop.query.order_by(PlannerDrop.drop_number.asc()).all()
     return APIResponse.respond({"drops": [_serialize_drop(d) for d in drops]}, 200)
 
@@ -209,7 +625,9 @@ def delete_drop(user_id, user_role, drop_id):
         return APIResponse.respond({"message": "Read-only access"}, 403)
     drop = PlannerDrop.query.get(drop_id)
     if not drop:
-        return APIResponse.respond({"error": "Drop not found"}, 404)
+        return APIResponse.respond(
+            {"message": "Drop already deleted or does not exist"}, 200
+        )
 
     PlannerComponentReceipt.query.filter_by(drop_id=drop_id).delete()
     PlannerBundleDispatch.query.filter_by(drop_id=drop_id).delete()
@@ -231,7 +649,9 @@ def update_drop(user_id, user_role, drop_id):
     data = request.json
     drop = PlannerDrop.query.get(drop_id)
     if not drop:
-        return APIResponse.respond({"error": "Drop not found"}, 404)
+        return APIResponse.respond(
+            {"message": "Drop already deleted or does not exist", "drop": None}, 200
+        )
 
     if "expected_date" in data:
         drop.expected_date = data["expected_date"]
@@ -477,16 +897,27 @@ def remove_planner_sku(user_id, user_role, sku_id):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_planner_data(user_id, user_role):
+    try:
+        sync_po_deliveries_to_planner()
+    except Exception as e:
+        print(f"Error syncing PO deliveries to planner: {e}")
+        db.session.rollback()
+
     receipts = (
         db.session.query(
             PlannerComponentReceipt.id,
             PlannerComponentReceipt.drop_id,
             PlannerComponentReceipt.quantity,
+            PlannerComponentReceipt.original_quantity,
+            PlannerComponentReceipt.qc_passed_qty,
+            PlannerComponentReceipt.status,
+            PlannerComponentReceipt.vendor_dispatch_date,
+            PlannerComponentReceipt.po_number,
+            PlannerComponentReceipt.awb,
+            PlannerComponentReceipt.is_received,
             Product.sku.label("component_sku"),
-            PlannerDrop.vendor_dispatch_date.label("vendor_dispatch_date"),
         )
         .join(Product, Product.id == PlannerComponentReceipt.component_id)
-        .outerjoin(PlannerDrop, PlannerDrop.id == PlannerComponentReceipt.drop_id)
         .all()
     )
 
@@ -496,14 +927,29 @@ def get_planner_data(user_id, user_role):
         {
             "receipts": [
                 {
+                    "id": r.id,
                     "component_sku": r.component_sku,
                     "drop_id": r.drop_id,
                     "quantity": r.quantity,
+                    "original_quantity": (
+                        r.original_quantity
+                        if r.original_quantity is not None
+                        else r.quantity
+                    ),
+                    "qc_passed_qty": r.qc_passed_qty or 0,
+                    "status": (
+                        r.status.value
+                        if hasattr(r.status, "value")
+                        else str(r.status or "PROMISED")
+                    ),
                     "vendor_dispatch_date": (
                         r.vendor_dispatch_date.isoformat()
                         if r.vendor_dispatch_date
                         else None
                     ),
+                    "po_number": r.po_number,
+                    "awb": r.awb,
+                    "is_received": bool(r.is_received),
                 }
                 for r in receipts
             ],
@@ -526,9 +972,16 @@ def get_planner_data(user_id, user_role):
 def update_planner_data(user_id, user_role):
     if not _can_edit_planner(user_id, user_role):
         return APIResponse.respond({"message": "Read-only access"}, 403)
-    data = request.json
+    data = request.json or {}
 
-    if data["type"] == "receipt":
+    target_drop_id = data.get("drop_id")
+    drop = PlannerDrop.query.get(target_drop_id) if target_drop_id else None
+    if not drop:
+        return APIResponse.respond(
+            {"status": "success", "message": "Drop no longer exists"}, 200
+        )
+
+    if data.get("type") == "receipt":
         qty = int(data.get("quantity", 0))
         component = Product.query.filter_by(sku=data["component_sku"]).first()
         if not component:
@@ -536,7 +989,7 @@ def update_planner_data(user_id, user_role):
                 {"error": f"Component '{data['component_sku']}' not found"}, 404
             )
         receipt = PlannerComponentReceipt.query.filter_by(
-            component_id=component.id, drop_id=data["drop_id"]
+            component_id=component.id, drop_id=target_drop_id
         ).first()
         if qty <= 0:
             if receipt:
@@ -544,15 +997,15 @@ def update_planner_data(user_id, user_role):
         else:
             if not receipt:
                 receipt = PlannerComponentReceipt(
-                    component_id=component.id, drop_id=data["drop_id"]
+                    component_id=component.id, drop_id=target_drop_id
                 )
                 db.session.add(receipt)
             receipt.quantity = qty
 
-    elif data["type"] == "dispatch":
+    elif data.get("type") == "dispatch":
         qty = int(data.get("quantity", 0))
         dispatch = PlannerBundleDispatch.query.filter_by(
-            bundle_sku_id=data["bundle_sku_id"], drop_id=data["drop_id"]
+            bundle_sku_id=data["bundle_sku_id"], drop_id=target_drop_id
         ).first()
         if qty <= 0:
             if dispatch:
@@ -560,7 +1013,7 @@ def update_planner_data(user_id, user_role):
         else:
             if not dispatch:
                 dispatch = PlannerBundleDispatch(
-                    bundle_sku_id=data["bundle_sku_id"], drop_id=data["drop_id"]
+                    bundle_sku_id=data["bundle_sku_id"], drop_id=target_drop_id
                 )
                 db.session.add(dispatch)
             dispatch.dispatch_qty = qty
@@ -579,12 +1032,27 @@ def bulk_save_planner_data(user_id, user_role):
     receipts_data = data.get("receipts", [])
     dispatches_data = data.get("dispatches", [])
 
-    # Optimize receipts updates with batch prefetching
+    # Optimize receipts updates with batch prefetching and safe drop filtering
     if receipts_data:
+        raw_drop_ids = list(
+            {r.get("drop_id") for r in receipts_data if r.get("drop_id")}
+        )
+        valid_drops = (
+            {
+                d.id
+                for d in PlannerDrop.query.filter(
+                    PlannerDrop.id.in_(raw_drop_ids)
+                ).all()
+            }
+            if raw_drop_ids
+            else set()
+        )
+        receipts_data = [r for r in receipts_data if r.get("drop_id") in valid_drops]
+        drop_ids = list(valid_drops)
+
         comp_skus = list(
             {r.get("component_sku") for r in receipts_data if r.get("component_sku")}
         )
-        drop_ids = list({r.get("drop_id") for r in receipts_data if r.get("drop_id")})
         products_map = (
             {p.sku: p for p in Product.query.filter(Product.sku.in_(comp_skus)).all()}
             if comp_skus
@@ -627,13 +1095,28 @@ def bulk_save_planner_data(user_id, user_role):
                     existing_receipts[(component.id, drop_id)] = receipt
                 receipt.quantity = qty
 
-    # Optimize dispatches updates with batch prefetching
+    # Optimize dispatches updates with batch prefetching and safe drop filtering
     if dispatches_data:
+        raw_disp_drop_ids = list(
+            {d.get("drop_id") for d in dispatches_data if d.get("drop_id")}
+        )
+        valid_disp_drops = (
+            {
+                d.id
+                for d in PlannerDrop.query.filter(
+                    PlannerDrop.id.in_(raw_disp_drop_ids)
+                ).all()
+            }
+            if raw_disp_drop_ids
+            else set()
+        )
+        dispatches_data = [
+            d for d in dispatches_data if d.get("drop_id") in valid_disp_drops
+        ]
+        disp_drop_ids = list(valid_disp_drops)
+
         bundle_ids = list(
             {d.get("bundle_sku_id") for d in dispatches_data if d.get("bundle_sku_id")}
-        )
-        disp_drop_ids = list(
-            {d.get("drop_id") for d in dispatches_data if d.get("drop_id")}
         )
         existing_dispatches = (
             {

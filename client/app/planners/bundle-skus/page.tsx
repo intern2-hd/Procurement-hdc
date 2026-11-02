@@ -7,6 +7,8 @@ import {
   PlannerService,
   PlannerDrop,
   PlannerSavedSku,
+  PlannerReceipt,
+  ComponentDeliveryStatus,
 } from "@/middleware/services/planner/plannerService";
 import {
   DashboardService,
@@ -212,12 +214,157 @@ function DispatchInput({
 
 const EMPTY_RECEIPTS_MAP: Record<number, number> = {};
 
+const isConfirmedReceipt = (
+  r?: PlannerReceipt | null,
+  fallbackDropDispatchDate?: string | null,
+) => {
+  if (!r) return Boolean(fallbackDropDispatchDate);
+  if (r.is_received || r.status === "RECEIVED" || r.status === "QC_DONE")
+    return true;
+  if (
+    r.status === "DISPATCHED" ||
+    r.status === "DELIVERY_DELAYED" ||
+    r.status === "DISPATCHED_DELAYED"
+  )
+    return true;
+  if (r.vendor_dispatch_date) return true;
+  return false;
+};
+
+const getStatusBadge = (
+  status?: ComponentDeliveryStatus | string,
+  isReceived?: boolean,
+) => {
+  if (isReceived || status === "RECEIVED") {
+    return {
+      dot: "bg-emerald-500 ring-emerald-200",
+      label: "Received",
+      textColor: "text-emerald-700 dark:text-emerald-300",
+    };
+  }
+  if (status === "DELIVERY_DELAYED" || status === "DISPATCHED_DELAYED") {
+    return {
+      dot: "bg-purple-600 ring-purple-200 animate-pulse",
+      label: "Delivery Delayed",
+      textColor: "text-purple-700 dark:text-purple-300",
+    };
+  }
+  if (status === "DISPATCHED") {
+    return {
+      dot: "bg-blue-500 ring-blue-200",
+      label: "Dispatched",
+      textColor: "text-blue-700 dark:text-blue-300",
+    };
+  }
+  if (status === "PROMISED_DELAYED") {
+    return {
+      dot: "bg-rose-500 ring-rose-200 animate-pulse",
+      label: "Promised (Delayed)",
+      textColor: "text-rose-700 dark:text-rose-300",
+    };
+  }
+  return {
+    dot: "bg-amber-400 ring-amber-200",
+    label: "Promised",
+    textColor: "text-amber-700 dark:text-amber-300",
+  };
+};
+
+const getStatusClasses = (
+  status?: ComponentDeliveryStatus | string,
+  hasValue: boolean = false,
+  isReceived?: boolean,
+) => {
+  if (!hasValue)
+    return "bg-background border-input text-muted-foreground hover:border-primary/40";
+
+  if (isReceived || status === "RECEIVED") {
+    return "bg-emerald-50/90 text-emerald-950 font-bold border-emerald-500 shadow-xs dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-600 focus:border-emerald-600 focus:ring-emerald-500/30";
+  }
+  if (status === "DELIVERY_DELAYED" || status === "DISPATCHED_DELAYED") {
+    return "bg-purple-50 text-purple-950 font-bold border-purple-500 shadow-xs dark:bg-purple-950/40 dark:text-purple-200 dark:border-purple-600 focus:border-purple-600 focus:ring-purple-500/30";
+  }
+  if (status === "DISPATCHED") {
+    return "bg-blue-50 text-blue-950 font-bold border-blue-500 shadow-xs dark:bg-blue-950/40 dark:text-blue-200 dark:border-blue-600 focus:border-blue-600 focus:ring-blue-500/30";
+  }
+  if (status === "PROMISED_DELAYED") {
+    return "bg-rose-50 text-rose-950 font-bold border-rose-500 shadow-xs dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-600 focus:border-rose-600 focus:ring-rose-500/30";
+  }
+  return "bg-amber-50/90 text-amber-950 font-semibold border-amber-400 shadow-xs dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-600 focus:border-amber-600 focus:ring-amber-500/30";
+};
+
+const buildTooltip = (
+  receipt?: PlannerReceipt | null,
+  drop?: PlannerDrop | null,
+  value: number = 0,
+) => {
+  if (!value || value <= 0) return "No incoming supply scheduled for this drop";
+
+  const st = receipt?.status || "PROMISED";
+  const stLabels: Record<string, string> = {
+    PROMISED: "🟡 Promised (Tentative On-Time)",
+    PROMISED_DELAYED: "🔴 Promised Delayed (Expected arrival passed - Not shipped)",
+    DISPATCHED: "🔵 Vendor Dispatched (Confirmed In-Transit)",
+    DELIVERY_DELAYED: "🟣 Delivery Delayed (Shipped - Overdue arrival)",
+    DISPATCHED_DELAYED: "🟣 Delivery Delayed (Shipped - Overdue arrival)",
+    RECEIVED: "🟢 Gate Entry Received (Completed at warehouse)",
+    QC_DONE: "✅ QC Completed (Added to live stock)",
+  };
+
+  const lines = [`Status: ${stLabels[st] || st}`];
+
+  if (receipt?.qc_passed_qty && receipt.qc_passed_qty > 0) {
+    const planned = receipt.original_quantity || value + receipt.qc_passed_qty;
+    lines.push(`Planned Drop: ${planned.toLocaleString()} Units`);
+    lines.push(
+      `QC done (Added to live stock): ${receipt.qc_passed_qty.toLocaleString()} Units`,
+    );
+    lines.push(`Pending in QC: ${value.toLocaleString()} Units`);
+  } else {
+    lines.push(`Quantity: ${value.toLocaleString()} Units`);
+  }
+
+  if (receipt?.po_number) {
+    lines.push(`PO Number(s): ${receipt.po_number}`);
+  }
+
+  if (drop?.expected_date) {
+    lines.push(
+      `Expected Arrival: ${format(parseISO(drop.expected_date), "dd-MMM-yyyy")}`,
+    );
+  }
+
+  const dispDate = receipt?.vendor_dispatch_date || drop?.vendor_dispatch_date;
+  if (dispDate) {
+    lines.push(`Vendor Dispatch: ${format(parseISO(dispDate), "dd-MMM-yyyy")}`);
+  } else {
+    lines.push(`Vendor Dispatch: Not Confirmed`);
+  }
+
+  if (receipt?.awb) {
+    lines.push(`AWB: ${receipt.awb}`);
+  }
+
+  if (receipt?.is_received || st === "RECEIVED") {
+    lines.push(`Gate Entry: Done`);
+  }
+
+  const isConfirmed = isConfirmedReceipt(receipt, drop?.vendor_dispatch_date);
+  if (isConfirmed) {
+    lines.push(`Bundle Producibles: Included in Producibles (SOH+Drop)`);
+  } else {
+    lines.push(`Bundle Producibles: Excluded until vendor dispatches`);
+  }
+
+  return lines.join("\n");
+};
+
 interface ReceiptInputProps {
   value: number;
   busy: boolean;
   canEdit: boolean;
-  vendorDispatchDate?: string | null;
-  expectedDate?: string | null;
+  receipt?: PlannerReceipt | null;
+  drop: PlannerDrop;
   onChange: (qty: number) => void;
 }
 
@@ -225,8 +372,8 @@ const ReceiptInput = React.memo(function ReceiptInput({
   value,
   busy,
   canEdit,
-  vendorDispatchDate,
-  expectedDate,
+  receipt,
+  drop,
   onChange,
 }: ReceiptInputProps) {
   const [localValue, setLocalValue] = useState<string>(
@@ -246,20 +393,20 @@ const ReceiptInput = React.memo(function ReceiptInput({
     }
   };
 
-  const tooltipText = vendorDispatchDate
-    ? `Vendor Dispatched: ${format(parseISO(vendorDispatchDate), "dd-MMM-yy")}`
-    : expectedDate
-      ? `Arrival: ${format(
-          parseISO(expectedDate),
-          "dd-MMM-yy",
-        )} (No vendor dispatch date)`
-      : "Vendor Dispatched: Not specified";
+  const hasValue = value > 0;
+  const status = receipt?.status || "PROMISED";
+  const isReceived = Boolean(receipt?.is_received);
+  const badge = hasValue ? getStatusBadge(status, isReceived) : null;
+  const tooltipText = buildTooltip(receipt, drop, value);
 
   return (
     <div className="relative inline-block" title={tooltipText}>
       <Input
         type="number"
-        className="h-8 text-center w-[90px] mx-auto bg-background transition-all hover:border-primary/50 focus:border-primary"
+        className={cn(
+          "h-8 text-center w-[92px] mx-auto transition-all text-xs font-semibold",
+          getStatusClasses(status, hasValue, isReceived),
+        )}
         value={localValue}
         disabled={busy || !canEdit}
         onChange={(e) => setLocalValue(e.target.value)}
@@ -271,6 +418,14 @@ const ReceiptInput = React.memo(function ReceiptInput({
           }
         }}
       />
+      {badge && (
+        <span
+          className={cn(
+            "absolute top-1 right-1.5 h-2 w-2 rounded-full pointer-events-none ring-1 ring-background",
+            badge.dot,
+          )}
+        />
+      )}
     </div>
   );
 });
@@ -279,7 +434,7 @@ interface ComponentRowProps {
   comp: BomComponent;
   sortedDrops: PlannerDrop[];
   receiptsForComp: Record<number, number>;
-  receiptDispatchDatesForComp?: Record<number, string | null>;
+  receiptMetaForComp?: Record<number, PlannerReceipt>;
   busy: boolean;
   canEdit: boolean;
   onReceiptChange: (compSku: string, dropId: number, qty: number) => void;
@@ -290,7 +445,7 @@ const ComponentRow = React.memo(
     comp,
     sortedDrops,
     receiptsForComp,
-    receiptDispatchDatesForComp,
+    receiptMetaForComp,
     busy,
     canEdit,
     onReceiptChange,
@@ -307,16 +462,15 @@ const ComponentRow = React.memo(
           {comp.available_qty}
         </TableCell>
         {sortedDrops.map((drop) => {
-          const dispatchDate =
-            receiptDispatchDatesForComp?.[drop.id] || drop.vendor_dispatch_date;
+          const receiptItem = receiptMetaForComp?.[drop.id];
           return (
             <TableCell key={drop.id} className="p-1 text-center">
               <ReceiptInput
                 value={receiptsForComp[drop.id] || 0}
                 busy={busy}
                 canEdit={canEdit}
-                vendorDispatchDate={dispatchDate}
-                expectedDate={drop.expected_date}
+                receipt={receiptItem}
+                drop={drop}
                 onChange={(qty) =>
                   onReceiptChange(comp.component_sku, drop.id, qty)
                 }
@@ -334,7 +488,7 @@ const ComponentRow = React.memo(
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
       prev.receiptsForComp !== next.receiptsForComp ||
-      prev.receiptDispatchDatesForComp !== next.receiptDispatchDatesForComp ||
+      prev.receiptMetaForComp !== next.receiptMetaForComp ||
       prev.onReceiptChange !== next.onReceiptChange
     ) {
       return false;
@@ -387,6 +541,7 @@ interface BundlePlanCardProps {
   bundle: BundleProduct;
   sortedDrops: PlannerDrop[];
   receipts: Record<string, Record<number, number>>;
+  receiptMeta?: Record<string, Record<number, PlannerReceipt>>;
   sharedBundleIds: string[];
   calculatedData: CalculatedData;
   dispatches: Record<string, Record<number, number>>;
@@ -404,6 +559,7 @@ const BundlePlanCard = React.memo(
     bundle,
     sortedDrops,
     receipts,
+    receiptMeta,
     sharedBundleIds,
     calculatedData,
     dispatches,
@@ -767,8 +923,43 @@ const BundlePlanCard = React.memo(
                                 ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
                                 : "text-foreground",
                             )}
+                            title={(() => {
+                              const rMeta =
+                                receiptMeta?.[comp.component_sku]?.[drop.id];
+                              const rawIncoming =
+                                receipts[comp.component_sku]?.[drop.id] || 0;
+                              const isConf = isConfirmedReceipt(
+                                rMeta,
+                                drop.vendor_dispatch_date,
+                              );
+                              if (!isConf && rawIncoming > 0) {
+                                return `${eta} confirmed (+${rawIncoming} promised pending vendor dispatch)`;
+                              }
+                              return undefined;
+                            })()}
                           >
                             {eta}
+                            {(() => {
+                              const rMeta =
+                                receiptMeta?.[comp.component_sku]?.[drop.id];
+                              const rawIncoming =
+                                receipts[comp.component_sku]?.[drop.id] || 0;
+                              const isConf = isConfirmedReceipt(
+                                rMeta,
+                                drop.vendor_dispatch_date,
+                              );
+                              if (!isConf && rawIncoming > 0) {
+                                return (
+                                  <span
+                                    className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ml-0.5"
+                                    title={`${rawIncoming} pcs promised (pending vendor dispatch)`}
+                                  >
+                                    *
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
                           </TableCell>
                         </React.Fragment>
                       );
@@ -853,7 +1044,8 @@ const BundlePlanCard = React.memo(
       prev.sortedDrops !== next.sortedDrops ||
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
-      prev.sharedBundleIds !== next.sharedBundleIds
+      prev.sharedBundleIds !== next.sharedBundleIds ||
+      prev.receiptMeta !== next.receiptMeta
     ) {
       return false;
     }
@@ -901,9 +1093,17 @@ const BeautySkuPlanner = () => {
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
-  const [receiptDispatchDates, setReceiptDispatchDates] = useState<
-    Record<string, Record<number, string | null>>
+  const [receiptMeta, setReceiptMeta] = useState<
+    Record<string, Record<number, PlannerReceipt>>
   >({});
+  const [componentStatusFilter, setComponentStatusFilter] = useState<
+    | "ALL"
+    | "PROMISED"
+    | "PROMISED_DELAYED"
+    | "DISPATCHED"
+    | "DELIVERY_DELAYED"
+    | "RECEIVED"
+  >("ALL");
   const [isComponentsFullscreen, setIsComponentsFullscreen] = useState(false);
   const [dispatches, setDispatches] = useState<
     Record<string, Record<number, number>>
@@ -966,17 +1166,15 @@ const BeautySkuPlanner = () => {
       setBundleDetails(bundleMap);
 
       const rMap: Record<string, Record<number, number>> = {};
-      const rDispatchMap: Record<string, Record<number, string | null>> = {};
+      const rMetaMap: Record<string, Record<number, PlannerReceipt>> = {};
       plannerData.receipts.forEach((r) => {
         if (!rMap[r.component_sku]) rMap[r.component_sku] = {};
         rMap[r.component_sku][r.drop_id] = r.quantity;
-        if (r.vendor_dispatch_date) {
-          if (!rDispatchMap[r.component_sku]) rDispatchMap[r.component_sku] = {};
-          rDispatchMap[r.component_sku][r.drop_id] = r.vendor_dispatch_date;
-        }
+        if (!rMetaMap[r.component_sku]) rMetaMap[r.component_sku] = {};
+        rMetaMap[r.component_sku][r.drop_id] = r;
       });
       setReceipts(rMap);
-      setReceiptDispatchDates(rDispatchMap);
+      setReceiptMeta(rMetaMap);
       initialReceiptsRef.current = JSON.parse(JSON.stringify(rMap));
 
       const dMap: Record<string, Record<number, number>> = {};
@@ -1122,10 +1320,34 @@ const BeautySkuPlanner = () => {
     });
   }, [visibleUniqueComponents, compSortKey, compSortDir]);
 
-  // --- Search filtered components (Matches component SKU/name OR belongs to matching bundle) ---
+  // --- Search & Status filtered components ---
   const filteredUniqueComponents = useMemo(() => {
+    let list = sortedUniqueComponents;
+
+    // Filter by component delivery status
+    if (componentStatusFilter !== "ALL") {
+      list = list.filter((comp) => {
+        const compReceipts = receiptMeta[comp.component_sku] || {};
+        return Object.values(compReceipts).some((r) => {
+          if ((r.quantity || 0) <= 0) return false;
+          if (componentStatusFilter === "RECEIVED")
+            return r.status === "RECEIVED" || r.is_received;
+          if (componentStatusFilter === "DELIVERY_DELAYED")
+            return (
+              r.status === "DELIVERY_DELAYED" || r.status === "DISPATCHED_DELAYED"
+            );
+          if (componentStatusFilter === "DISPATCHED")
+            return r.status === "DISPATCHED";
+          if (componentStatusFilter === "PROMISED_DELAYED")
+            return r.status === "PROMISED_DELAYED";
+          if (componentStatusFilter === "PROMISED") return r.status === "PROMISED";
+          return false;
+        });
+      });
+    }
+
     const q = (searchTerm ?? "").toLowerCase().trim();
-    if (!q) return sortedUniqueComponents;
+    if (!q) return list;
 
     const matchingBundleCompSkus = new Set<string>();
     filteredSavedSkus.forEach((s) => {
@@ -1141,7 +1363,7 @@ const BeautySkuPlanner = () => {
       }
     });
 
-    return sortedUniqueComponents.filter((comp) => {
+    return list.filter((comp) => {
       const skuLower = comp.component_sku.toLowerCase();
       const nameLower = (comp.component_name ?? "").toLowerCase();
       return (
@@ -1150,7 +1372,57 @@ const BeautySkuPlanner = () => {
         matchingBundleCompSkus.has(skuLower)
       );
     });
-  }, [sortedUniqueComponents, searchTerm, filteredSavedSkus, bundleDetails]);
+  }, [
+    sortedUniqueComponents,
+    componentStatusFilter,
+    receiptMeta,
+    searchTerm,
+    filteredSavedSkus,
+    bundleDetails,
+  ]);
+
+  // Pre-calculate status counts for filter pills
+  const statusCounts = useMemo(() => {
+    const counts = {
+      ALL: visibleUniqueComponents.length,
+      PROMISED: 0,
+      PROMISED_DELAYED: 0,
+      DISPATCHED: 0,
+      DELIVERY_DELAYED: 0,
+      RECEIVED: 0,
+    };
+
+    visibleUniqueComponents.forEach((comp) => {
+      const compReceipts = receiptMeta[comp.component_sku] || {};
+      let hasPromised = false;
+      let hasPromisedDelayed = false;
+      let hasDispatched = false;
+      let hasDeliveryDelayed = false;
+      let hasReceived = false;
+
+      Object.values(compReceipts).forEach((r) => {
+        if ((r.quantity || 0) > 0) {
+          if (r.status === "RECEIVED" || r.is_received) hasReceived = true;
+          else if (
+            r.status === "DELIVERY_DELAYED" ||
+            r.status === "DISPATCHED_DELAYED"
+          )
+            hasDeliveryDelayed = true;
+          else if (r.status === "DISPATCHED") hasDispatched = true;
+          else if (r.status === "PROMISED_DELAYED") hasPromisedDelayed = true;
+          else if (r.status === "PROMISED") hasPromised = true;
+        }
+      });
+
+      if (hasPromised) counts.PROMISED++;
+      if (hasPromisedDelayed) counts.PROMISED_DELAYED++;
+      if (hasDispatched) counts.DISPATCHED++;
+      if (hasDeliveryDelayed) counts.DELIVERY_DELAYED++;
+      if (hasReceived) counts.RECEIVED++;
+    });
+
+    return counts;
+  }, [visibleUniqueComponents, receiptMeta]);
 
   const handleCompSort = (key: "sku" | "live_stock") => {
     if (compSortKey === key) {
@@ -1178,11 +1450,14 @@ const BeautySkuPlanner = () => {
     sortedDrops.forEach((drop) => {
       result[drop.id] = { dropStartSOH: {}, dropStartETA: {}, bundles: {} };
 
-      // 1. Calculate drop start state (after incoming receipts)
+      // 1. Calculate drop start state (only confirmed vendor dispatches / receipts add to producible pool)
       uniqueComponents.forEach((comp) => {
         const soh = pool[comp.component_sku] ?? 0;
         const incoming = receipts[comp.component_sku]?.[drop.id] || 0;
-        const eta = soh + incoming;
+        const meta = receiptMeta[comp.component_sku]?.[drop.id];
+        const isConfirmed = isConfirmedReceipt(meta, drop.vendor_dispatch_date);
+        const incomingConfirmed = isConfirmed ? incoming : 0;
+        const eta = soh + incomingConfirmed;
         result[drop.id].dropStartSOH[comp.component_sku] = soh;
         result[drop.id].dropStartETA[comp.component_sku] = eta;
         pool[comp.component_sku] = eta;
@@ -1274,6 +1549,7 @@ const BeautySkuPlanner = () => {
     savedSkus,
     bundleDetails,
     receipts,
+    receiptMeta,
     dispatches,
   ]);
 
@@ -1676,8 +1952,8 @@ const BeautySkuPlanner = () => {
                 )}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Enter expected incoming quantities per component per drop (hover
-                cell to view dispatch date)
+                Color-coded PO timeline receipts (hover any cell to view PO #, AWB,
+                dispatch &amp; arrival dates)
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -1707,6 +1983,117 @@ const BeautySkuPlanner = () => {
                   </>
                 )}
               </Button>
+            </div>
+          </div>
+
+          {/* Status Color Filter Bar & Producible Rule Legend */}
+          <div className="px-4 py-2.5 bg-muted/20 border-b flex items-center justify-between gap-3 flex-wrap text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-semibold text-muted-foreground mr-1">
+                Filter Status:
+              </span>
+              <Button
+                variant={componentStatusFilter === "ALL" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setComponentStatusFilter("ALL")}
+                className="h-6 text-[11px] px-2.5 rounded-full"
+              >
+                All ({statusCounts.ALL})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "PROMISED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("PROMISED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-amber-300 dark:border-amber-700/60 transition-colors",
+                  componentStatusFilter === "PROMISED"
+                    ? "bg-amber-500 hover:bg-amber-600 text-white"
+                    : "text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-amber-400 mr-1.5" />
+                Promised ({statusCounts.PROMISED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "PROMISED_DELAYED"
+                    ? "default"
+                    : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("PROMISED_DELAYED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-rose-300 dark:border-rose-700/60 transition-colors",
+                  componentStatusFilter === "PROMISED_DELAYED"
+                    ? "bg-rose-600 hover:bg-rose-700 text-white"
+                    : "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-rose-600 mr-1.5 animate-pulse" />
+                Promised Delayed ({statusCounts.PROMISED_DELAYED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "DISPATCHED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("DISPATCHED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-blue-300 dark:border-blue-700/60 transition-colors",
+                  componentStatusFilter === "DISPATCHED"
+                    ? "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-blue-500 mr-1.5" />
+                Dispatched ({statusCounts.DISPATCHED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "DELIVERY_DELAYED"
+                    ? "default"
+                    : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("DELIVERY_DELAYED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-purple-300 dark:border-purple-700/60 transition-colors",
+                  componentStatusFilter === "DELIVERY_DELAYED"
+                    ? "bg-purple-600 hover:bg-purple-700 text-white"
+                    : "text-purple-700 dark:text-purple-300 bg-purple-50/60 dark:bg-purple-950/20 hover:bg-purple-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-purple-600 mr-1.5 animate-pulse" />
+                Delivery Delayed ({statusCounts.DELIVERY_DELAYED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "RECEIVED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("RECEIVED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-emerald-300 dark:border-emerald-700/60 transition-colors",
+                  componentStatusFilter === "RECEIVED"
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 hover:bg-emerald-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-emerald-500 mr-1.5" />
+                Received ({statusCounts.RECEIVED})
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-background/80 px-2.5 py-1 rounded-md border shadow-2xs">
+              <Info className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+              <span>
+                <strong className="font-semibold text-foreground">Rule:</strong>{" "}
+                Only <span className="text-blue-600 font-bold">Dispatched</span>{" "}
+                &amp; <span className="text-emerald-600 font-bold">Received</span>{" "}
+                quantities count towards Producible Bundles (SOH + Drop).
+              </span>
             </div>
           </div>
           <div
@@ -1793,9 +2180,7 @@ const BeautySkuPlanner = () => {
                       receiptsForComp={
                         receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
                       }
-                      receiptDispatchDatesForComp={
-                        receiptDispatchDates[comp.component_sku]
-                      }
+                      receiptMetaForComp={receiptMeta[comp.component_sku]}
                       busy={busy}
                       canEdit={canEdit}
                       onReceiptChange={handleReceiptChange}
@@ -1834,6 +2219,7 @@ const BeautySkuPlanner = () => {
             bundle={bundle}
             sortedDrops={sortedDrops}
             receipts={receipts}
+            receiptMeta={receiptMeta}
             sharedBundleIds={sharedPlannerBundlesMap[bundle.id] || []}
             calculatedData={calculatedData}
             dispatches={dispatches}

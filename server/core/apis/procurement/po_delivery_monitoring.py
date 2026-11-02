@@ -24,6 +24,15 @@ from core.models.procurement.po_delivery_monitoring import (
 po_monitoring_bp = Blueprint("po_monitoring_bp", __name__)
 
 
+def _trigger_planner_sync_safe():
+    try:
+        from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+
+        sync_po_deliveries_to_planner()
+    except Exception as e:
+        print(f"Warning: Failed to sync PO deliveries to planner: {e}")
+
+
 def parse_strict_dmy(date_str):
     """Strictly parse dd-mm-yyyy or yyyy-mm-dd format. Returns date object or None."""
     if not date_str or not isinstance(date_str, str):
@@ -46,7 +55,10 @@ def get_current_user_info():
         token = auth_header.split()[1]
         try:
             import jwt, os
-            data = jwt.decode(token, os.getenv("FLASK_SECRET_KEY"), algorithms=["HS256"])
+
+            data = jwt.decode(
+                token, os.getenv("FLASK_SECRET_KEY"), algorithms=["HS256"]
+            )
             user = User.get_by_id(data.get("user_id"))
             if user:
                 user_name = user.name or user.email or f"User-{user.id}"
@@ -56,7 +68,16 @@ def get_current_user_info():
     return user_name, user_role
 
 
-def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, received_qty=0, awb="", actual_dispatch_date="", status_override="", today=None):
+def compute_timeline_status(
+    delivery_date,
+    planned_qty,
+    dispatched_qty=0,
+    received_qty=0,
+    awb="",
+    actual_dispatch_date="",
+    status_override="",
+    today=None,
+):
     if today is None:
         today = get_ist_today()
 
@@ -64,18 +85,32 @@ def compute_timeline_status(delivery_date, planned_qty, dispatched_qty=0, receiv
     is_dispatched = (dispatched_qty or 0) >= planned_qty and planned_qty > 0
 
     # If marked dispatched or completed, show as Completed
-    if status_override in ["Completed", "Dispatched"] or is_received or is_dispatched or (awb and (dispatched_qty or 0) > 0) or actual_dispatch_date:
+    if (
+        status_override in ["Completed", "Dispatched"]
+        or is_received
+        or is_dispatched
+        or (awb and (dispatched_qty or 0) > 0)
+        or actual_dispatch_date
+    ):
         status = "Completed"
         pending_qty = 0
         delay_days = 0
     elif (received_qty or 0) > 0 and (received_qty or 0) < planned_qty:
         status = "Partially Received"
         pending_qty = max(0, planned_qty - (received_qty or 0))
-        delay_days = (today - delivery_date).days if (delivery_date and today > delivery_date) else 0
+        delay_days = (
+            (today - delivery_date).days
+            if (delivery_date and today > delivery_date)
+            else 0
+        )
     elif (dispatched_qty or 0) > 0 and (dispatched_qty or 0) < planned_qty:
         status = "Partially Dispatched"
         pending_qty = max(0, planned_qty - (dispatched_qty or 0))
-        delay_days = (today - delivery_date).days if (delivery_date and today > delivery_date) else 0
+        delay_days = (
+            (today - delivery_date).days
+            if (delivery_date and today > delivery_date)
+            else 0
+        )
     elif delivery_date == today:
         status = "Due Today"
         pending_qty = planned_qty
@@ -119,7 +154,9 @@ def get_timeline_audit_aggregates():
             }
         val = log.new_value or {}
         if log.action == "RECEIVE":
-            agg[tid]["received_qty"] = max(agg[tid]["received_qty"], float(val.get("received_qty") or 0))
+            agg[tid]["received_qty"] = max(
+                agg[tid]["received_qty"], float(val.get("received_qty") or 0)
+            )
         elif log.action == "DISPATCH":
             d_qty = float(val.get("dispatch_qty") or 0)
             agg[tid]["dispatched_qty"] = max(agg[tid]["dispatched_qty"], d_qty)
@@ -183,7 +220,15 @@ def get_control_tower_metrics():
             po_number = mr.po_number or f"MR-{mr.id}"
             po_type = mr_type.name if mr_type else "Standard PO"
             planned_qty = int(dt.quantity or 0)
-            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            info = agg.get(
+                str(dt.id),
+                {
+                    "received_qty": 0.0,
+                    "dispatched_qty": 0.0,
+                    "awb": "",
+                    "actual_dispatch_date": "",
+                },
+            )
 
             status_info = compute_timeline_status(
                 dt.delivery_date,
@@ -209,31 +254,47 @@ def get_control_tower_metrics():
             elif st == "Due Today":
                 due_today_count += 1
 
-            if dt.delivery_date and today <= dt.delivery_date <= seven_days_later and pending > 0:
+            if (
+                dt.delivery_date
+                and today <= dt.delivery_date <= seven_days_later
+                and pending > 0
+            ):
                 due_next_7_days_count += 1
 
             # Needs action today (Delayed or Due Today)
             if st in ["Delayed", "Due Today"] and pending > 0:
-                needs_action_today.append({
-                    "schedule_id": dt.id,
-                    "po_number": po_number,
-                    "po_type": po_type,
-                    "mr_id": f"MR {mr.id}",
-                    "vendor": vendor_name,
-                    "sku": prod.sku,
-                    "part_no": dt.delivery_label or "Part 1",
-                    "planned_qty": planned_qty,
-                    "pending_qty": pending,
-                    "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                    "delay_days": del_days,
-                    "status": st,
-                    "awb": info["awb"],
-                    "last_follow_up": "Pending Follow-up",
-                    "next_follow_up": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "-",
-                })
+                needs_action_today.append(
+                    {
+                        "schedule_id": dt.id,
+                        "po_number": po_number,
+                        "po_type": po_type,
+                        "mr_id": f"MR {mr.id}",
+                        "vendor": vendor_name,
+                        "sku": prod.sku,
+                        "part_no": dt.delivery_label or "Part 1",
+                        "planned_qty": planned_qty,
+                        "pending_qty": pending,
+                        "planned_dispatch_date": (
+                            dt.delivery_date.strftime("%d-%m-%Y")
+                            if dt.delivery_date
+                            else ""
+                        ),
+                        "delay_days": del_days,
+                        "status": st,
+                        "awb": info["awb"],
+                        "last_follow_up": "Pending Follow-up",
+                        "next_follow_up": (
+                            dt.delivery_date.strftime("%d-%m-%Y")
+                            if dt.delivery_date
+                            else "-"
+                        ),
+                    }
+                )
 
         # Sort needs action today by delay days desc
-        needs_action_today.sort(key=lambda x: (x["delay_days"], x["status"] == "Due Today"), reverse=True)
+        needs_action_today.sort(
+            key=lambda x: (x["delay_days"], x["status"] == "Due Today"), reverse=True
+        )
 
         # Real payment timeline query from MRPaymentTimeline (for released or completed POs)
         payments_query = (
@@ -263,7 +324,9 @@ def get_control_tower_metrics():
                     bucket = "3 Weeks Ago"
 
                 if bucket:
-                    calc = compute_timeline_status(dt.delivery_date, int(dt.quantity or 0), today=today)
+                    calc = compute_timeline_status(
+                        dt.delivery_date, int(dt.quantity or 0), today=today
+                    )
                     if calc["status"] == "Delayed":
                         weekly_trend[bucket]["delayed"] += 1
                     else:
@@ -271,7 +334,9 @@ def get_control_tower_metrics():
 
         delays_by_vendor = [
             {"vendor": v, "delayed_lines": count}
-            for v, count in sorted(vendor_delays.items(), key=lambda x: x[1], reverse=True)
+            for v, count in sorted(
+                vendor_delays.items(), key=lambda x: x[1], reverse=True
+            )
         ]
 
         weekly_chart = [
@@ -280,13 +345,20 @@ def get_control_tower_metrics():
         ]
 
         # Vendor scorecard from real data
-        all_vendors = list(set((u.name if u else "Unknown") for _, _, _, u, _ in timelines_query))
+        all_vendors = list(
+            set((u.name if u else "Unknown") for _, _, _, u, _ in timelines_query)
+        )
         vendor_performance = []
         for v in all_vendors:
-            v_items = [t for t, m, p, u, _ in timelines_query if (u.name if u else "Unknown") == v]
+            v_items = [
+                t
+                for t, m, p, u, _ in timelines_query
+                if (u.name if u else "Unknown") == v
+            ]
             total_v = len(v_items)
             delayed_v = sum(
-                1 for t in v_items
+                1
+                for t in v_items
                 if compute_timeline_status(
                     t.delivery_date,
                     int(t.quantity or 0),
@@ -294,9 +366,14 @@ def get_control_tower_metrics():
                     received_qty=agg.get(str(t.id), {}).get("received_qty", 0),
                     awb=agg.get(str(t.id), {}).get("awb", ""),
                     today=today,
-                )["status"] == "Delayed"
+                )["status"]
+                == "Delayed"
             )
-            on_time_pct = round(((total_v - delayed_v) / total_v * 100), 1) if total_v > 0 else 100
+            on_time_pct = (
+                round(((total_v - delayed_v) / total_v * 100), 1)
+                if total_v > 0
+                else 100
+            )
             delays = [
                 compute_timeline_status(
                     t.delivery_date,
@@ -312,21 +389,30 @@ def get_control_tower_metrics():
                     dispatched_qty=agg.get(str(t.id), {}).get("dispatched_qty", 0),
                     received_qty=agg.get(str(t.id), {}).get("received_qty", 0),
                     today=today,
-                )["delay_days"] > 0
+                )["delay_days"]
+                > 0
             ]
             avg_delay = round(sum(delays) / len(delays), 1) if delays else 0
 
-            vendor_performance.append({
-                "vendor": v,
-                "total_lines": total_v,
-                "on_time_pct": on_time_pct,
-                "avg_delay_days": avg_delay,
-                "fill_rate_pct": 100,
-                "splits_count": sum(1 for t in v_items if "Part" in (t.delivery_label or "")),
-            })
+            vendor_performance.append(
+                {
+                    "vendor": v,
+                    "total_lines": total_v,
+                    "on_time_pct": on_time_pct,
+                    "avg_delay_days": avg_delay,
+                    "fill_rate_pct": 100,
+                    "splits_count": sum(
+                        1 for t in v_items if "Part" in (t.delivery_label or "")
+                    ),
+                }
+            )
 
         # Count Open & Overdue POs missing delivery timelines (exclude Tally closed/short-closed)
-        open_opr_pos_subquery = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == True).distinct()
+        open_opr_pos_subquery = (
+            db.session.query(OpenPurchaseOrder.order_number)
+            .filter(OpenPurchaseOrder.is_open == True)
+            .distinct()
+        )
         timelines_mrid_subquery = db.session.query(MRDeliveryTimeline.mrid).distinct()
         unscheduled_pos_count = (
             db.session.query(MR.id)
@@ -413,7 +499,9 @@ def list_delivery_schedules():
                 )
             )
 
-        results = query.order_by(MRDeliveryTimeline.delivery_date.asc(), MRDeliveryTimeline.id.asc()).all()
+        results = query.order_by(
+            MRDeliveryTimeline.delivery_date.asc(), MRDeliveryTimeline.id.asc()
+        ).all()
 
         rows = []
         for dt, mr, prod, vendor_user, mr_type in results:
@@ -421,7 +509,15 @@ def list_delivery_schedules():
             po_number = mr.po_number or f"MR-{mr.id}"
             po_type = mr_type.name if mr_type else "Standard PO"
             planned_qty = int(dt.quantity or 0)
-            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            info = agg.get(
+                str(dt.id),
+                {
+                    "received_qty": 0.0,
+                    "dispatched_qty": 0.0,
+                    "awb": "",
+                    "actual_dispatch_date": "",
+                },
+            )
 
             calc = compute_timeline_status(
                 dt.delivery_date,
@@ -438,42 +534,60 @@ def list_delivery_schedules():
 
             if delayed_only and st != "Delayed":
                 continue
-            if status_filter and status_filter.lower() != "all" and st.lower() != status_filter.lower():
+            if (
+                status_filter
+                and status_filter.lower() != "all"
+                and st.lower() != status_filter.lower()
+            ):
                 continue
 
             delivery_label = dt.delivery_label or f"{mr.id}/Delivery 1"
-            rows.append({
-                "id": dt.id,
-                "schedule_id": dt.id,
-                "po_line_id": dt.skuid,
-                "mr_id": f"MR {mr.id}",
-                "mrid_raw": mr.id,
-                "po_number": po_number,
-                "po_type": po_type,
-                "vendor": vendor_name,
-                "sku": prod.sku,
-                "product_name": prod.name or "",
-                "part_no": delivery_label,
-                "delivery_label": delivery_label,
-                "delivery_group_key": f"{mr.id}::{delivery_label}",
-                "promised_qty": planned_qty,
-                "original_promised_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                "planned_qty": planned_qty,
-                "dispatched_qty": info["dispatched_qty"],
-                "received_qty": info["received_qty"],
-                "pending_qty": calc["pending_qty"],
-                "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                "actual_dispatch_date": info["actual_dispatch_date"],
-                "delay_days": delay,
-                "awb": info["awb"],
-                "status": st,
-                "delay_reason": "",
-                "confirmed_by_vendor": "",
-                "remarks": f"Connected to MR {mr.id}",
-                "last_follow_up": "Initial schedule",
-                "next_follow_up": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "-",
-                "last_vendor_response": "",
-            })
+            rows.append(
+                {
+                    "id": dt.id,
+                    "schedule_id": dt.id,
+                    "po_line_id": dt.skuid,
+                    "mr_id": f"MR {mr.id}",
+                    "mrid_raw": mr.id,
+                    "po_number": po_number,
+                    "po_type": po_type,
+                    "vendor": vendor_name,
+                    "sku": prod.sku,
+                    "product_name": prod.name or "",
+                    "part_no": delivery_label,
+                    "delivery_label": delivery_label,
+                    "delivery_group_key": f"{mr.id}::{delivery_label}",
+                    "promised_qty": planned_qty,
+                    "original_promised_dispatch_date": (
+                        dt.delivery_date.strftime("%d-%m-%Y")
+                        if dt.delivery_date
+                        else ""
+                    ),
+                    "planned_qty": planned_qty,
+                    "dispatched_qty": info["dispatched_qty"],
+                    "received_qty": info["received_qty"],
+                    "pending_qty": calc["pending_qty"],
+                    "planned_dispatch_date": (
+                        dt.delivery_date.strftime("%d-%m-%Y")
+                        if dt.delivery_date
+                        else ""
+                    ),
+                    "actual_dispatch_date": info["actual_dispatch_date"],
+                    "delay_days": delay,
+                    "awb": info["awb"],
+                    "status": st,
+                    "delay_reason": "",
+                    "confirmed_by_vendor": "",
+                    "remarks": f"Connected to MR {mr.id}",
+                    "last_follow_up": "Initial schedule",
+                    "next_follow_up": (
+                        dt.delivery_date.strftime("%d-%m-%Y")
+                        if dt.delivery_date
+                        else "-"
+                    ),
+                    "last_vendor_response": "",
+                }
+            )
 
         total_count = len(rows)
         start_idx = (page - 1) * limit
@@ -525,7 +639,9 @@ def get_po_detail(po_number=None):
             mr = MR.query.filter(MR.po_number.ilike(f"%{po_number}%")).first()
 
         if not mr:
-            return APIResponse.respond({"message": f"PO / MR '{po_number}' not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"PO / MR '{po_number}' not found"}, 404
+            )
 
         vendor_user = User.get_by_id(mr.vendor_code) if mr.vendor_code else None
         vendor_name = vendor_user.name if vendor_user else (mr.details or "Unknown")
@@ -546,13 +662,25 @@ def get_po_detail(po_number=None):
         for dt in timelines:
             prod = prod_map.get(dt.skuid)
             sku_name = prod.sku if prod else f"SKU-{dt.skuid}"
-            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            info = agg.get(
+                str(dt.id),
+                {
+                    "received_qty": 0.0,
+                    "dispatched_qty": 0.0,
+                    "awb": "",
+                    "actual_dispatch_date": "",
+                },
+            )
             if sku_name not in lines_dict:
                 lines_dict[sku_name] = {
                     "id": dt.skuid,
                     "sku": sku_name,
                     "promised_qty": 0,
-                    "original_promised_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                    "original_promised_dispatch_date": (
+                        dt.delivery_date.strftime("%d-%m-%Y")
+                        if dt.delivery_date
+                        else ""
+                    ),
                     "schedules": [],
                     "follow_ups": [],
                 }
@@ -565,43 +693,62 @@ def get_po_detail(po_number=None):
                 awb=info["awb"],
                 today=today,
             )
-            lines_dict[sku_name]["schedules"].append({
-                "id": dt.id,
-                "part_no": dt.delivery_label or "Part 1",
-                "planned_qty": int(dt.quantity or 0),
-                "planned_dispatch_date": dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                "status": calc["status"],
-                "delay_days": calc["delay_days"],
-                "dispatch_qty": info["dispatched_qty"],
-                "received_qty": info["received_qty"],
-                "awb": info["awb"],
-                "actual_dispatch_date": info["actual_dispatch_date"],
-                "revised": False,
-            })
+            lines_dict[sku_name]["schedules"].append(
+                {
+                    "id": dt.id,
+                    "part_no": dt.delivery_label or "Part 1",
+                    "planned_qty": int(dt.quantity or 0),
+                    "planned_dispatch_date": (
+                        dt.delivery_date.strftime("%d-%m-%Y")
+                        if dt.delivery_date
+                        else ""
+                    ),
+                    "status": calc["status"],
+                    "delay_days": calc["delay_days"],
+                    "dispatch_qty": info["dispatched_qty"],
+                    "received_qty": info["received_qty"],
+                    "awb": info["awb"],
+                    "actual_dispatch_date": info["actual_dispatch_date"],
+                    "revised": False,
+                }
+            )
 
         # Payment timeline for this MR
         payments = MRPaymentTimeline.get_by_mrid(mr.id)
         payments_data = []
         for p in payments:
             is_overdue = bool(p.payment_date and p.payment_date < today)
-            payments_data.append({
-                "id": p.id,
-                "milestone": p.payment_label or "Milestone",
-                "linked_delivery_label": p.linked_delivery_label,
-                "credit_days": p.credit_days,
-                "amount": float(p.amount or 0),
-                "due_date": p.payment_date.strftime("%d-%m-%Y") if p.payment_date else "",
-                "status": "Overdue" if is_overdue else "Pending",
-                "payment_due_before_goods_received": is_overdue,
-            })
+            payments_data.append(
+                {
+                    "id": p.id,
+                    "milestone": p.payment_label or "Milestone",
+                    "linked_delivery_label": p.linked_delivery_label,
+                    "credit_days": p.credit_days,
+                    "amount": float(p.amount or 0),
+                    "due_date": (
+                        p.payment_date.strftime("%d-%m-%Y") if p.payment_date else ""
+                    ),
+                    "status": "Overdue" if is_overdue else "Pending",
+                    "payment_due_before_goods_received": is_overdue,
+                }
+            )
 
         # Audit logs
-        audits = AuditLog.query.filter(
-            or_(
-                and_(AuditLog.entity_name == "mr", AuditLog.entity_id == str(mr.id)),
-                and_(AuditLog.entity_name == "mr_delivery_timeline", AuditLog.entity_id.in_([str(t.id) for t in timelines])),
+        audits = (
+            AuditLog.query.filter(
+                or_(
+                    and_(
+                        AuditLog.entity_name == "mr", AuditLog.entity_id == str(mr.id)
+                    ),
+                    and_(
+                        AuditLog.entity_name == "mr_delivery_timeline",
+                        AuditLog.entity_id.in_([str(t.id) for t in timelines]),
+                    ),
+                )
             )
-        ).order_by(AuditLog.timestamp.desc()).all()
+            .order_by(AuditLog.timestamp.desc())
+            .all()
+        )
 
         return APIResponse.respond(
             {
@@ -638,24 +785,36 @@ def split_delivery():
         user_name, _ = get_current_user_info()
 
         if not timeline_id:
-            return APIResponse.respond({"message": "Delivery Timeline ID is required"}, 400)
+            return APIResponse.respond(
+                {"message": "Delivery Timeline ID is required"}, 400
+            )
 
         dt = db.session.get(MRDeliveryTimeline, timeline_id)
         if not dt:
-            return APIResponse.respond({"message": f"Timeline #{timeline_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Timeline #{timeline_id} not found"}, 404
+            )
 
         today = get_ist_today()
         pending_qty = int(dt.quantity or 0)
         if pending_qty <= 0:
-            return APIResponse.respond({"message": "Cannot split a timeline with 0 quantity"}, 400)
+            return APIResponse.respond(
+                {"message": "Cannot split a timeline with 0 quantity"}, 400
+            )
 
         if not delay_reason:
-            return APIResponse.respond({"message": "Reason for delay is mandatory"}, 400)
+            return APIResponse.respond(
+                {"message": "Reason for delay is mandatory"}, 400
+            )
         if not confirmed_by_vendor:
-            return APIResponse.respond({"message": "Vendor confirmation contact is mandatory"}, 400)
+            return APIResponse.respond(
+                {"message": "Vendor confirmation contact is mandatory"}, 400
+            )
 
         if not parts or not isinstance(parts, list):
-            return APIResponse.respond({"message": "At least one split part is required"}, 400)
+            return APIResponse.respond(
+                {"message": "At least one split part is required"}, 400
+            )
 
         # Validate parts
         total_split_qty = 0
@@ -668,29 +827,44 @@ def split_delivery():
             try:
                 p_qty = int(p_qty)
             except (ValueError, TypeError):
-                return APIResponse.respond({"message": f"Part #{idx+1}: Quantity must be positive integer"}, 400)
+                return APIResponse.respond(
+                    {"message": f"Part #{idx+1}: Quantity must be positive integer"},
+                    400,
+                )
 
             if p_qty <= 0:
-                return APIResponse.respond({"message": f"Part #{idx+1}: Quantity must be greater than 0"}, 400)
+                return APIResponse.respond(
+                    {"message": f"Part #{idx+1}: Quantity must be greater than 0"}, 400
+                )
 
             p_date = parse_strict_dmy(p_date_str)
             if not p_date:
-                return APIResponse.respond({"message": f"Part #{idx+1}: Please select a valid date"}, 400)
+                return APIResponse.respond(
+                    {"message": f"Part #{idx+1}: Please select a valid date"}, 400
+                )
 
             if p_date < today:
-                return APIResponse.respond({"message": f"Part #{idx+1}: New dispatch date cannot be in the past"}, 400)
+                return APIResponse.respond(
+                    {
+                        "message": f"Part #{idx+1}: New dispatch date cannot be in the past"
+                    },
+                    400,
+                )
 
             total_split_qty += p_qty
             parsed_parts.append({"qty": p_qty, "date": p_date, "remarks": p_remarks})
 
         # Strict validation: sum of parts == pending qty
         if total_split_qty != pending_qty:
-            return APIResponse.respond({
-                "message": f"Sum of new parts ({total_split_qty}) does not equal pending quantity ({pending_qty}). Remaining: {pending_qty - total_split_qty}",
-                "pending_qty": pending_qty,
-                "allocated_qty": total_split_qty,
-                "remaining_to_allocate": pending_qty - total_split_qty,
-            }, 400)
+            return APIResponse.respond(
+                {
+                    "message": f"Sum of new parts ({total_split_qty}) does not equal pending quantity ({pending_qty}). Remaining: {pending_qty - total_split_qty}",
+                    "pending_qty": pending_qty,
+                    "allocated_qty": total_split_qty,
+                    "remaining_to_allocate": pending_qty - total_split_qty,
+                },
+                400,
+            )
 
         # 1. Update the original timeline row as Part 1
         old_val = {
@@ -701,7 +875,11 @@ def split_delivery():
         }
         dt.quantity = parsed_parts[0]["qty"]
         dt.delivery_date = parsed_parts[0]["date"]
-        dt.delivery_label = f"Part 1 ({parsed_parts[0]['remarks']})" if parsed_parts[0]['remarks'] else "Part 1"
+        dt.delivery_label = (
+            f"Part 1 ({parsed_parts[0]['remarks']})"
+            if parsed_parts[0]["remarks"]
+            else "Part 1"
+        )
 
         # 2. Insert the subsequent parts into mr_delivery_timeline
         created_timelines = [dt]
@@ -709,7 +887,9 @@ def split_delivery():
             new_dt = MRDeliveryTimeline(
                 mrid=dt.mrid,
                 skuid=dt.skuid,
-                delivery_label=f"Part {idx} ({p['remarks']})" if p['remarks'] else f"Part {idx}",
+                delivery_label=(
+                    f"Part {idx} ({p['remarks']})" if p["remarks"] else f"Part {idx}"
+                ),
                 delivery_date=p["date"],
                 quantity=float(p["qty"]),
             )
@@ -729,13 +909,17 @@ def split_delivery():
                 "skuid": dt.skuid,
                 "delay_reason": delay_reason,
                 "confirmed_by_vendor": confirmed_by_vendor,
-                "parts": [{"qty": p["qty"], "date": p["date"].strftime("%d-%m-%Y")} for p in parsed_parts],
+                "parts": [
+                    {"qty": p["qty"], "date": p["date"].strftime("%d-%m-%Y")}
+                    for p in parsed_parts
+                ],
             },
             user_id=user_name,
         )
         db.session.add(audit)
 
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -785,7 +969,9 @@ def get_data_issues():
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@po_monitoring_bp.route("/data-issues/<int:issue_id>/resolve", methods=["POST"], strict_slashes=False)
+@po_monitoring_bp.route(
+    "/data-issues/<int:issue_id>/resolve", methods=["POST"], strict_slashes=False
+)
 def resolve_data_issue(issue_id):
     try:
         issue = db.session.get(DataIssueLog, issue_id)
@@ -816,15 +1002,21 @@ def record_dispatch():
 
         dt = db.session.get(MRDeliveryTimeline, schedule_id)
         if not dt:
-            return APIResponse.respond({"message": f"Delivery timeline #{schedule_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Delivery timeline #{schedule_id} not found"}, 404
+            )
 
         try:
             dispatch_qty = float(dispatch_qty)
         except (ValueError, TypeError):
-            return APIResponse.respond({"message": "Valid dispatch quantity is required"}, 400)
+            return APIResponse.respond(
+                {"message": "Valid dispatch quantity is required"}, 400
+            )
 
         if dispatch_qty <= 0:
-            return APIResponse.respond({"message": "Dispatch quantity must be greater than 0"}, 400)
+            return APIResponse.respond(
+                {"message": "Dispatch quantity must be greater than 0"}, 400
+            )
 
         d_date = parse_strict_dmy(dispatch_date_str) or get_ist_today()
 
@@ -843,6 +1035,7 @@ def record_dispatch():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -875,15 +1068,21 @@ def record_receive():
 
         dt = db.session.get(MRDeliveryTimeline, schedule_id)
         if not dt:
-            return APIResponse.respond({"message": f"Delivery timeline #{schedule_id} not found"}, 404)
+            return APIResponse.respond(
+                {"message": f"Delivery timeline #{schedule_id} not found"}, 404
+            )
 
         try:
             received_qty = float(received_qty)
         except (ValueError, TypeError):
-            return APIResponse.respond({"message": "Valid received quantity is required"}, 400)
+            return APIResponse.respond(
+                {"message": "Valid received quantity is required"}, 400
+            )
 
         if received_qty <= 0:
-            return APIResponse.respond({"message": "Received quantity must be greater than 0"}, 400)
+            return APIResponse.respond(
+                {"message": "Received quantity must be greater than 0"}, 400
+            )
 
         r_date = parse_strict_dmy(receiving_date_str) or get_ist_today()
 
@@ -901,6 +1100,7 @@ def record_receive():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -933,10 +1133,31 @@ def export_csv():
 
         output = io.StringIO()
         writer = csv.writer(output)
-        writer.writerow(["MR ID", "PO Number", "PO Type", "Vendor", "SKU", "Part Label", "Planned Qty", "Delivery Date", "Delay Days", "Status"])
+        writer.writerow(
+            [
+                "MR ID",
+                "PO Number",
+                "PO Type",
+                "Vendor",
+                "SKU",
+                "Part Label",
+                "Planned Qty",
+                "Delivery Date",
+                "Delay Days",
+                "Status",
+            ]
+        )
 
         for dt, mr, prod, vendor_user, mr_type in timelines_query:
-            info = agg.get(str(dt.id), {"received_qty": 0.0, "dispatched_qty": 0.0, "awb": "", "actual_dispatch_date": ""})
+            info = agg.get(
+                str(dt.id),
+                {
+                    "received_qty": 0.0,
+                    "dispatched_qty": 0.0,
+                    "awb": "",
+                    "actual_dispatch_date": "",
+                },
+            )
             calc = compute_timeline_status(
                 dt.delivery_date,
                 int(dt.quantity or 0),
@@ -945,21 +1166,25 @@ def export_csv():
                 awb=info["awb"],
                 today=today,
             )
-            writer.writerow([
-                f"MR {mr.id}",
-                mr.po_number or "",
-                mr_type.name if mr_type else "Standard PO",
-                vendor_user.name if vendor_user else (mr.details or ""),
-                prod.sku,
-                dt.delivery_label or "",
-                dt.quantity,
-                dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
-                calc["delay_days"],
-                calc["status"],
-            ])
+            writer.writerow(
+                [
+                    f"MR {mr.id}",
+                    mr.po_number or "",
+                    mr_type.name if mr_type else "Standard PO",
+                    vendor_user.name if vendor_user else (mr.details or ""),
+                    prod.sku,
+                    dt.delivery_label or "",
+                    dt.quantity,
+                    dt.delivery_date.strftime("%d-%m-%Y") if dt.delivery_date else "",
+                    calc["delay_days"],
+                    calc["status"],
+                ]
+            )
 
         response = make_response(output.getvalue())
-        response.headers["Content-Disposition"] = f"attachment; filename=mr_delivery_timelines_{today.strftime('%d-%m-%Y')}.csv"
+        response.headers["Content-Disposition"] = (
+            f"attachment; filename=mr_delivery_timelines_{today.strftime('%d-%m-%Y')}.csv"
+        )
         response.headers["Content-type"] = "text/csv; charset=utf-8"
         return response
     except Exception as e:
@@ -986,6 +1211,7 @@ def get_mr_skus(mr_id):
             from core.models.Worker.JobWorkPlan import JobWorkPlan
             from core.models.procurement.job_work import JobWork
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+
             pr_bifs = SkuPRBifurcation.query.filter_by(mrid=mr_id).all()
             pr_ids = list({b.prid for b in pr_bifs if b.prid})
             if pr_ids:
@@ -993,39 +1219,48 @@ def get_mr_skus(mr_id):
                     prod = Product.get_by_id(jw.skuid)
                     if prod and prod.id not in seen:
                         seen.add(prod.id)
-                        skus.append({
-                            "skuid": prod.id,
-                            "sku": prod.sku,
-                            "name": prod.name or "",
-                            "qty": float(jw.qty or 0),
-                        })
-                for plan in JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all():
+                        skus.append(
+                            {
+                                "skuid": prod.id,
+                                "sku": prod.sku,
+                                "name": prod.name or "",
+                                "qty": float(jw.qty or 0),
+                            }
+                        )
+                for plan in JobWorkPlan.query.filter(
+                    JobWorkPlan.pr_id.in_(pr_ids)
+                ).all():
                     for item in plan.items:
                         prod = Product.get_by_id(item.sku_id)
                         if prod and prod.id not in seen:
                             seen.add(prod.id)
-                            skus.append({
-                                "skuid": prod.id,
-                                "sku": prod.sku,
-                                "name": prod.name or "",
-                                "qty": float(item.qty or 0),
-                            })
+                            skus.append(
+                                {
+                                    "skuid": prod.id,
+                                    "sku": prod.sku,
+                                    "name": prod.name or "",
+                                    "qty": float(item.qty or 0),
+                                }
+                            )
         except Exception:
             pass
 
     if not skus:
         from core.models.procurement.sku_bifurcation import SkuBifurcation
+
         bifs = SkuBifurcation.get_by_mrid(mr_id)
         for b in bifs:
             prod = Product.get_by_id(b.skuid)
             if prod and prod.id not in seen:
                 seen.add(prod.id)
-                skus.append({
-                    "skuid": prod.id,
-                    "sku": prod.sku,
-                    "name": prod.name or "",
-                    "qty": float(b.qty or 0),
-                })
+                skus.append(
+                    {
+                        "skuid": prod.id,
+                        "sku": prod.sku,
+                        "name": prod.name or "",
+                        "qty": float(b.qty or 0),
+                    }
+                )
     return skus
 
 
@@ -1039,8 +1274,16 @@ def list_unscheduled_pos():
         status_filter = request.args.get("status", "open").strip().lower()
 
         timelines_mrid_subquery = db.session.query(MRDeliveryTimeline.mrid).distinct()
-        open_opr_sub = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == True).distinct()
-        closed_opr_sub = db.session.query(OpenPurchaseOrder.order_number).filter(OpenPurchaseOrder.is_open == False).distinct()
+        open_opr_sub = (
+            db.session.query(OpenPurchaseOrder.order_number)
+            .filter(OpenPurchaseOrder.is_open == True)
+            .distinct()
+        )
+        closed_opr_sub = (
+            db.session.query(OpenPurchaseOrder.order_number)
+            .filter(OpenPurchaseOrder.is_open == False)
+            .distinct()
+        )
 
         # Base query of eligible MRs missing delivery timelines
         base_query = (
@@ -1074,13 +1317,19 @@ def list_unscheduled_pos():
             )
 
         total_count = query.count()
-        results = query.order_by(MR.id.desc()).offset((page - 1) * limit).limit(limit).all()
+        results = (
+            query.order_by(MR.id.desc()).offset((page - 1) * limit).limit(limit).all()
+        )
 
         # Fetch OPR records for the current page
         po_nums = [mr.po_number for mr, _, _ in results if mr.po_number]
         opr_map = {}
         if po_nums:
-            opr_records = db.session.query(OpenPurchaseOrder).filter(OpenPurchaseOrder.order_number.in_(po_nums)).all()
+            opr_records = (
+                db.session.query(OpenPurchaseOrder)
+                .filter(OpenPurchaseOrder.order_number.in_(po_nums))
+                .all()
+            )
             for opr in opr_records:
                 if opr.order_number not in opr_map:
                     opr_map[opr.order_number] = opr
@@ -1103,21 +1352,33 @@ def list_unscheduled_pos():
                 else:
                     tally_status = "Open"
             else:
-                tally_status = "Open" if not mr.purchase_booking_ref_number else "Closed"
+                tally_status = (
+                    "Open" if not mr.purchase_booking_ref_number else "Closed"
+                )
 
-            items.append({
-                "mrid": mr.id,
-                "mr_id": f"MR {mr.id}",
-                "po_number": po_number,
-                "po_type": po_type,
-                "vendor": vendor_name,
-                "date": mr.date.strftime("%d-%m-%Y") if mr.date else "",
-                "po_released_date": mr.po_released_date.strftime("%d-%m-%Y") if mr.po_released_date else "",
-                "total_qty": total_qty,
-                "skus": skus,
-                "tally_status": tally_status,
-                "due_on": opr_item.due_on.strftime("%d-%m-%Y") if (opr_item and opr_item.due_on) else "",
-            })
+            items.append(
+                {
+                    "mrid": mr.id,
+                    "mr_id": f"MR {mr.id}",
+                    "po_number": po_number,
+                    "po_type": po_type,
+                    "vendor": vendor_name,
+                    "date": mr.date.strftime("%d-%m-%Y") if mr.date else "",
+                    "po_released_date": (
+                        mr.po_released_date.strftime("%d-%m-%Y")
+                        if mr.po_released_date
+                        else ""
+                    ),
+                    "total_qty": total_qty,
+                    "skus": skus,
+                    "tally_status": tally_status,
+                    "due_on": (
+                        opr_item.due_on.strftime("%d-%m-%Y")
+                        if (opr_item and opr_item.due_on)
+                        else ""
+                    ),
+                }
+            )
 
         return APIResponse.respond(
             {
@@ -1136,7 +1397,9 @@ def list_unscheduled_pos():
         return HDCoError.server_error(rollback_db=False, error=e)
 
 
-@po_monitoring_bp.route("/po-timeline-status-map", methods=["GET"], strict_slashes=False)
+@po_monitoring_bp.route(
+    "/po-timeline-status-map", methods=["GET"], strict_slashes=False
+)
 def get_po_timeline_status_map():
     """Returns mapping of po_number -> timeline setup status for fast lookups in OPR PO tables."""
     try:
@@ -1184,16 +1447,21 @@ def setup_delivery_timeline():
             return APIResponse.respond({"message": f"MR #{mrid} not found"}, 404)
 
         if not deliveries or not isinstance(deliveries, list):
-            return APIResponse.respond({"message": "At least one delivery milestone is required"}, 400)
+            return APIResponse.respond(
+                {"message": "At least one delivery milestone is required"}, 400
+            )
 
         existing = MRDeliveryTimeline.get_by_mrid(mr.id)
         if existing:
             agg = get_timeline_audit_aggregates()
             has_activity = any(str(t.id) in agg for t in existing)
             if has_activity:
-                return APIResponse.respond({
-                    "message": "Cannot overwrite delivery timeline: Dispatches or receipts already recorded. Use Split instead."
-                }, 400)
+                return APIResponse.respond(
+                    {
+                        "message": "Cannot overwrite delivery timeline: Dispatches or receipts already recorded. Use Split instead."
+                    },
+                    400,
+                )
             MRDeliveryTimeline.query.filter_by(mrid=mr.id).delete()
 
         created_count = 0
@@ -1209,9 +1477,12 @@ def setup_delivery_timeline():
             date_str = d.get("delivery_date")
             parsed_date = parse_strict_dmy(date_str)
             if not parsed_date:
-                return APIResponse.respond({
-                    "message": f"Delivery '{label}': Valid delivery date (dd-mm-yyyy or yyyy-mm-dd) is required"
-                }, 400)
+                return APIResponse.respond(
+                    {
+                        "message": f"Delivery '{label}': Valid delivery date (dd-mm-yyyy or yyyy-mm-dd) is required"
+                    },
+                    400,
+                )
 
             items = d.get("items", [])
             for it in items:
@@ -1236,17 +1507,26 @@ def setup_delivery_timeline():
                     created_count += 1
 
         if created_count == 0:
-            return APIResponse.respond({"message": "No valid delivery items with positive quantities found to save"}, 400)
+            return APIResponse.respond(
+                {
+                    "message": "No valid delivery items with positive quantities found to save"
+                },
+                400,
+            )
 
         audit = AuditLog(
             entity_name="mr",
             entity_id=str(mr.id),
             action="SETUP_TIMELINE",
-            new_value={"deliveries_count": len(deliveries), "timelines_count": created_count},
+            new_value={
+                "deliveries_count": len(deliveries),
+                "timelines_count": created_count,
+            },
             user_id=user_name,
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -1261,7 +1541,9 @@ def setup_delivery_timeline():
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@po_monitoring_bp.route("/dispatch-delivery", methods=["POST", "OPTIONS"], strict_slashes=False)
+@po_monitoring_bp.route(
+    "/dispatch-delivery", methods=["POST", "OPTIONS"], strict_slashes=False
+)
 def dispatch_delivery_milestone():
     """Records dispatch for an entire delivery milestone (or selected SKU quantities within it)."""
     if request.method == "OPTIONS":
@@ -1277,7 +1559,9 @@ def dispatch_delivery_milestone():
         user_name, _ = get_current_user_info()
 
         if not items or not isinstance(items, list):
-            return APIResponse.respond({"message": "No SKU items provided for dispatch"}, 400)
+            return APIResponse.respond(
+                {"message": "No SKU items provided for dispatch"}, 400
+            )
 
         dispatch_date = parse_strict_dmy(dispatch_date_str) or get_ist_today()
 
@@ -1296,7 +1580,11 @@ def dispatch_delivery_milestone():
             if not dt:
                 continue
 
-            status = "Completed" if d_qty >= float(dt.quantity or 0) else "Partially Dispatched"
+            status = (
+                "Completed"
+                if d_qty >= float(dt.quantity or 0)
+                else "Partially Dispatched"
+            )
 
             audit = AuditLog(
                 entity_name="mr_delivery_timeline",
@@ -1317,9 +1605,12 @@ def dispatch_delivery_milestone():
             dispatched_items.append({"schedule_id": dt.id, "dispatch_qty": d_qty})
 
         if not dispatched_items:
-            return APIResponse.respond({"message": "No valid dispatch items with positive quantities"}, 400)
+            return APIResponse.respond(
+                {"message": "No valid dispatch items with positive quantities"}, 400
+            )
 
         db.session.commit()
+        _trigger_planner_sync_safe()
         return APIResponse.respond(
             {
                 "message": f"Successfully marked dispatch for {len(dispatched_items)} items under {delivery_label or 'delivery'} (AWB: {awb or 'N/A'})!",
@@ -1333,7 +1624,9 @@ def dispatch_delivery_milestone():
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
-@po_monitoring_bp.route("/split-delivery", methods=["POST", "OPTIONS"], strict_slashes=False)
+@po_monitoring_bp.route(
+    "/split-delivery", methods=["POST", "OPTIONS"], strict_slashes=False
+)
 def split_delivery_milestone():
     """Splits a delivery milestone (e.g. 2040/Delivery 1) into a new delivery milestone (e.g. 2040/Delivery 2)."""
     if request.method == "OPTIONS":
@@ -1353,17 +1646,25 @@ def split_delivery_milestone():
         if not mrid:
             return APIResponse.respond({"message": "MR ID is required"}, 400)
         if not new_delivery_label:
-            return APIResponse.respond({"message": "New delivery label is required (e.g. Delivery 2)"}, 400)
+            return APIResponse.respond(
+                {"message": "New delivery label is required (e.g. Delivery 2)"}, 400
+            )
         if not new_delivery_date_str:
-            return APIResponse.respond({"message": "New delivery date is required"}, 400)
+            return APIResponse.respond(
+                {"message": "New delivery date is required"}, 400
+            )
 
         new_date = parse_strict_dmy(new_delivery_date_str)
         if not new_date:
-            return APIResponse.respond({"message": "Valid new delivery date is required"}, 400)
+            return APIResponse.respond(
+                {"message": "Valid new delivery date is required"}, 400
+            )
 
         today = get_ist_today()
         if new_date < today:
-            return APIResponse.respond({"message": "New delivery date cannot be in the past"}, 400)
+            return APIResponse.respond(
+                {"message": "New delivery date cannot be in the past"}, 400
+            )
 
         if not splits or not isinstance(splits, list):
             return APIResponse.respond({"message": "Split lines are required"}, 400)
@@ -1388,11 +1689,19 @@ def split_delivery_milestone():
 
             orig_qty = float(dt.quantity or 0)
             if round(keep_qty + move_qty, 2) != round(orig_qty, 2):
-                return APIResponse.respond({
-                    "message": f"Quantity mismatch for timeline #{dt.id}: Keep ({keep_qty}) + Move ({move_qty}) must equal Original ({orig_qty})"
-                }, 400)
+                return APIResponse.respond(
+                    {
+                        "message": f"Quantity mismatch for timeline #{dt.id}: Keep ({keep_qty}) + Move ({move_qty}) must equal Original ({orig_qty})"
+                    },
+                    400,
+                )
 
-            old_val = {"id": dt.id, "label": dt.delivery_label, "qty": dt.quantity, "date": str(dt.delivery_date)}
+            old_val = {
+                "id": dt.id,
+                "label": dt.delivery_label,
+                "qty": dt.quantity,
+                "date": str(dt.delivery_date),
+            }
             dt.quantity = keep_qty
 
             new_dt = MRDeliveryTimeline(
@@ -1424,12 +1733,17 @@ def split_delivery_milestone():
                 user_id=user_name,
             )
             db.session.add(audit)
-            processed.append({"old_id": dt.id, "new_id": new_dt.id, "move_qty": move_qty})
+            processed.append(
+                {"old_id": dt.id, "new_id": new_dt.id, "move_qty": move_qty}
+            )
 
         if not processed:
-            return APIResponse.respond({"message": "No items were moved to the new delivery"}, 400)
+            return APIResponse.respond(
+                {"message": "No items were moved to the new delivery"}, 400
+            )
 
         db.session.commit()
+        _trigger_planner_sync_safe()
         return APIResponse.respond(
             {
                 "message": f"Successfully split delivery! Created '{final_new_label}' scheduled for {new_date.strftime('%d-%m-%Y')}.",
@@ -1440,4 +1754,3 @@ def split_delivery_milestone():
     except Exception as e:
         db.session.rollback()
         return HDCoError.server_error(rollback_db=True, error=e)
-
