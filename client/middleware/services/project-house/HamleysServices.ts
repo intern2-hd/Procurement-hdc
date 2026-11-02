@@ -201,4 +201,67 @@ public static verifySecurityOtp(
     });
 }
 
+    public static getAllStores(): CancelablePromise<Array<{
+        id: number;
+        store_name: string;
+        store_code: string;
+        gst_no?: string;
+    }>> {
+        return __request(OpenAPI, {
+            method: "GET",
+            url: `/project/hamleys/stores`,
+            errors: {
+                500: "Internal Server Error",
+            },
+        });
+    }
+
+    public static autoCreatePoTicket(
+        file: File,
+        options?: {
+            owner_id?: number;
+            deadline_date?: string;
+            assigned_department?: string;
+            location?: string;
+            manual_store_id?: number;
+            allow_reimport?: boolean;
+        }
+    ): CancelablePromise<{
+        status: "success" | "error";
+        file_name: string;
+        ticket_id?: number;
+        project_name?: string;
+        po_number?: string;
+        store_name?: string;
+        store_id?: number;
+        city?: string;
+        state_id?: number;
+        state_name?: string;
+        items_count?: number;
+        skus_count?: number;
+        total_qty?: number;
+        net_amount?: number;
+        error_type?: string;
+        message?: string;
+        resolution?: string;
+        details?: any;
+    }> {
+        const formData: Record<string, any> = {
+            file: file,
+        };
+        if (options?.owner_id) formData.owner_id = options.owner_id;
+        if (options?.deadline_date) formData.deadline_date = options.deadline_date;
+        if (options?.assigned_department) formData.assigned_department = options.assigned_department;
+        if (options?.location) formData.location = options.location;
+        if (options?.manual_store_id) formData.manual_store_id = options.manual_store_id;
+        if (options?.allow_reimport) formData.allow_reimport = "true";
+
+        return __request(OpenAPI, {
+            method: "POST",
+            url: `/project/hamleys/auto-create-po-ticket`,
+            formData: formData,
+            mediaType: "multipart/form-data",
+        });
+    }
+
 }

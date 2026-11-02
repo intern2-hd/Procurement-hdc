@@ -61,8 +61,11 @@ export const PROCESS_TYPES = [
 
 // ── BOM component (as fetched from backend) ────────────────────
 export interface BomComponent {
-  id: number;       // ProductBombing.id
+  id: number;       // ProductBombing.id or BOMMaterial.id
   sku: string;
+  name?: string;
+  component_id?: number;
+  level?: number;
   quantity: number;
   unit_of_measure: string;
   image_url?: string;
@@ -396,13 +399,28 @@ export default function CreateJobWorkForm({
   onEditSuccess,
   onLoading,
 }: CreateJobWorkFormProps) {
+  const user = useStore((state) => state.user);
+  const isDelhiUser = Boolean(
+    user?.location && user.location.toLowerCase().includes("delhi")
+  );
+
   const [planName, setPlanName] = useState(initialData?.planName || "");
   const [items, setItems] = useState<JobWorkItem[]>(initialData?.items || []);
   const [isSaving, setIsSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedLocation, setSelectedLocation] = useState<string>(
-    initialData?.location || useStore((state) => state.selectedLocation) || "Ahmedabad"
+    isDelhiUser
+      ? "Delhi"
+      : initialData?.location || useStore.getState().selectedLocation || "Ahmedabad"
   );
+
+  useEffect(() => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+    }
+  }, [isDelhiUser]);
+
+  const effectiveLocation = isDelhiUser ? "Delhi" : (selectedLocation || "Ahmedabad");
 
   // ── Existing-PR linking mode ──────────────────────────────
   const [existingPrId, setExistingPrId] = useState<number | null>(
@@ -457,8 +475,11 @@ export default function CreateJobWorkForm({
         return data.map((b: any) => ({
           id: b.id,
           sku: b.sku,
-          quantity: b.quantity,
-          unit_of_measure: b.unit_of_measure || "Nos",
+          name: b.name || "",
+          component_id: b.component_id || b.id,
+          level: b.level ?? 1,
+          quantity: b.quantity ?? b.qty_per_unit ?? 1,
+          unit_of_measure: b.unit_of_measure || b.uom || "Nos",
           image_url: b.image_url || "",
         }));
       }
@@ -529,29 +550,33 @@ export default function CreateJobWorkForm({
     return map;
   }, [vendors]);
 
-  // Filter products to ONLY those with an approved BOM (is_bom_approved === true)
-  const bomProducts = useMemo(() => {
-    return products.filter((p) => Boolean(p.is_bom_approved));
+  // All available products for Job Work (BOM products, Raw Materials, SFG, etc.)
+  const availableProducts = useMemo(() => {
+    return products || [];
   }, [products]);
+  const bomProducts = availableProducts;
 
-  // Pre-index BOM products for O(1) lookup
+  // Pre-index all available products for O(1) lookup
   const productMap = useMemo(() => {
     const map = new Map<string, any>();
-    bomProducts.forEach((p) => {
+    availableProducts.forEach((p) => {
       map.set(String(p.id), p);
       if (p.sku) map.set(p.sku.toUpperCase(), p);
     });
     return map;
-  }, [bomProducts]);
+  }, [availableProducts]);
 
-  // Product select options for FastSearchableSelect (Only BOM SKUs)
+  // Product select options for FastSearchableSelect (Includes Raw Materials & BOM SKUs)
   const productOptions = useMemo<SelectOption[]>(() => {
-    return bomProducts.map((p) => ({
-      value: String(p.id),
-      label: p.sku || `Product #${p.id}`,
-      subLabel: p.name && p.name !== p.sku ? p.name : undefined,
-    }));
-  }, [bomProducts]);
+    return availableProducts.map((p) => {
+      const typeBadge = p.type ? ` [${p.type}]` : "";
+      return {
+        value: String(p.id),
+        label: p.sku || `Product #${p.id}`,
+        subLabel: (p.name && p.name !== p.sku ? `${p.name}${typeBadge}` : typeBadge) || undefined,
+      };
+    });
+  }, [availableProducts]);
 
   // Vendor select options for FastSearchableSelect
   const vendorOptions = useMemo<SelectOption[]>(() => {
@@ -807,14 +832,7 @@ export default function CreateJobWorkForm({
                   addedCount++;
                 }
               } else {
-                const rawProduct = products.find(
-                  (p) => p.sku?.toUpperCase() === skuCode
-                );
-                if (rawProduct && !rawProduct.is_bom_approved) {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" does not have an approved BOM`);
-                } else {
-                  errors.push(`Row ${index + 1}: SKU "${skuCode}" not found`);
-                }
+                errors.push(`Row ${index + 1}: SKU "${skuCode}" not found in products list`);
               }
             });
 
@@ -859,15 +877,22 @@ export default function CreateJobWorkForm({
 
   // --- Helper: build selected_bom payload for a given item -----
   const buildSelectedBom = (item: JobWorkItem) => {
+    const allBom = item.bom_components || [];
+    if (allBom.length === 0) return [];
     const selectedIds = new Set(item.selected_bom_ids || []);
-    return (item.bom_components || [])
-      .filter((c) => selectedIds.has(c.id))
-      .map((c) => ({
-        component_id: c.id,
-        sku: c.sku,
-        quantity: c.quantity,
-        unit_of_measure: c.unit_of_measure,
-      }));
+    const filtered = allBom.filter((c) => selectedIds.has(c.id));
+    const chosen = filtered.length > 0 ? filtered : allBom;
+    return chosen.map((c: any) => ({
+      id: c.id || c.component_id,
+      component_id: c.component_id || c.id,
+      sku: c.sku || "",
+      name: c.name || "",
+      quantity: Number(c.quantity ?? 1),
+      unit_of_measure: c.unit_of_measure || "Nos",
+      image_url: c.image_url || "",
+      level: c.level ?? 1,
+      is_selected: true,
+    }));
   };
 
   // --- Auto-Generate PR / Save or Update Job Work Plan ---
@@ -897,7 +922,7 @@ export default function CreateJobWorkForm({
         toast.info("Updating Job Work Plan and synchronizing PR...");
         const editPayload = {
           plan_name: planName.trim(),
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           items: items.map((item) => ({
             sku_id: item.sku_id,
             qty: item.qty,
@@ -984,7 +1009,7 @@ export default function CreateJobWorkForm({
         const planPayload = {
           plan_name: planName.trim(),
           pr_id: existingPrId,
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           items: items.map((item) => ({
             sku_id: item.sku_id,
             qty: item.qty,
@@ -1001,7 +1026,7 @@ export default function CreateJobWorkForm({
         onSuccess({
           planName: planName.trim(),
           prId: existingPrId,
-          location: selectedLocation || "Ahmedabad",
+          location: effectiveLocation,
           status: "PR",
           items,
           createdAt: new Date().toISOString(),
@@ -1041,7 +1066,7 @@ export default function CreateJobWorkForm({
 
       // 2. Automatically generate PR payload
       const prPayload: any = {
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         type: "Job Work",
         department: "Production",
         reason: "Inventory",
@@ -1110,7 +1135,7 @@ export default function CreateJobWorkForm({
       const planPayload = {
         plan_name: planName.trim(),
         pr_id: prId,
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         items: items.map((item) => ({
           sku_id: item.sku_id,
           qty: item.qty,
@@ -1126,7 +1151,7 @@ export default function CreateJobWorkForm({
       const planData = {
         planName: planName.trim(),
         prId: prId,
-        location: selectedLocation || "Ahmedabad",
+        location: effectiveLocation,
         status: "PR",
         items: items,
         createdAt: new Date().toISOString(),
@@ -1305,23 +1330,30 @@ export default function CreateJobWorkForm({
             <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">
               Plan Location *
             </Label>
-            <Select
-              value={selectedLocation}
-              onValueChange={setSelectedLocation}
-              disabled={isSaving}
-            >
-              <SelectTrigger className="h-11 rounded-xl bg-white border-slate-200 text-xs font-bold text-slate-700">
-                <SelectValue placeholder="Select Location" />
-              </SelectTrigger>
-              <SelectContent className="z-[99999]">
-                <SelectItem value="Ahmedabad" className="text-xs font-medium">
-                  Ahmedabad
-                </SelectItem>
-                <SelectItem value="Delhi" className="text-xs font-medium">
-                  Delhi
-                </SelectItem>
-              </SelectContent>
-            </Select>
+            {isDelhiUser ? (
+              <div className="h-11 px-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold flex items-center gap-1.5">
+                <span>📍</span>
+                <span>Delhi (Assigned to your profile)</span>
+              </div>
+            ) : (
+              <Select
+                value={selectedLocation}
+                onValueChange={setSelectedLocation}
+                disabled={isSaving}
+              >
+                <SelectTrigger className="h-11 rounded-xl bg-white border-slate-200 text-xs font-bold text-slate-700">
+                  <SelectValue placeholder="Select Location" />
+                </SelectTrigger>
+                <SelectContent className="z-[99999]">
+                  <SelectItem value="Ahmedabad" className="text-xs font-medium">
+                    Ahmedabad
+                  </SelectItem>
+                  <SelectItem value="Delhi" className="text-xs font-medium">
+                    Delhi
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </div>
 
@@ -1330,18 +1362,18 @@ export default function CreateJobWorkForm({
           <div className="md:col-span-8 space-y-1.5">
             <div className="flex items-center justify-between">
               <Label className="text-[10px] font-black uppercase text-slate-400 tracking-widest">
-                SELECT PRODUCT (BOM ONLY)
+                SELECT PRODUCT
               </Label>
               <span className="text-[10px] font-bold text-indigo-600">
-                {bomProducts.length} BOM SKUs available
+                {availableProducts.length} SKUs available
               </span>
             </div>
             <FastSearchableSelect
               options={productOptions}
               onChange={handleAddSku}
-              placeholder={isLoadingProducts ? "Loading Catalog..." : "Search BOM SKU..."}
-              searchPlaceholder="Search BOM SKU or name..."
-              emptyMessage="No BOM SKU found."
+              placeholder={isLoadingProducts ? "Loading Catalog..." : "Search SKU..."}
+              searchPlaceholder="Search SKU or name..."
+              emptyMessage="No SKU found."
               triggerClassName="h-11 rounded-xl bg-white border-slate-200 text-sm font-medium"
             />
           </div>

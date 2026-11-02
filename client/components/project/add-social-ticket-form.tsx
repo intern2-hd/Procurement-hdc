@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import { useForm, useFieldArray, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -7,7 +7,18 @@ import { User } from "@/middleware/models/User";
 import { SocialTicketServices } from "@/middleware/services/project-house/SocialTicketServices";
 import { toast } from "sonner";
 import { Combobox } from "@/components/ui/combobox";
-import { Trash2, Plus, Send, MessageSquare, AlertCircle } from "lucide-react";
+import {
+  Trash2,
+  Plus,
+  Send,
+  MessageSquare,
+  AlertCircle,
+  Lock,
+  ExternalLink,
+  CheckCircle2,
+  XCircle,
+  RefreshCw,
+} from "lucide-react";
 
 const PRIORITY_TYPES = [
   { label: "Low", value: "Low" },
@@ -38,8 +49,62 @@ const socialTicketSchema = z.object({
 
 type SocialTicketFormType = z.infer<typeof socialTicketSchema>;
 
+interface CompletedTicketItem {
+  id: number;
+  ticket_number: string;
+  subject: string;
+  status: string;
+  ticket_type: string;
+  priority: string;
+  assigned_agent_name?: string;
+  created_at?: string;
+  completed_at?: string;
+}
+
 export default function SocialTicketForm({ allUsers, parentId }: { allUsers: User[], parentId?: number }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
+  const [lockStatus, setLockStatus] = useState<{
+    is_locked: boolean;
+    completed_tickets: CompletedTicketItem[];
+  }>({ is_locked: false, completed_tickets: [] });
+
+  const fetchLockStatus = useCallback(async () => {
+    try {
+      const res = await SocialTicketServices.checkCreationLock();
+      const data = res?.data || res;
+      setLockStatus({
+        is_locked: !!data?.is_locked,
+        completed_tickets: data?.completed_tickets || [],
+      });
+    } catch (err) {
+      console.error("Failed to check creation lock status", err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchLockStatus();
+  }, [fetchLockStatus]);
+
+  const handleUpdateStatus = async (ticketId: number, status: "Closed" | "Cancelled") => {
+    try {
+      setActionLoadingId(ticketId);
+      await SocialTicketServices.updateSocialTicket(ticketId, { status });
+      toast.success(`Ticket marked as ${status}`);
+      setLockStatus((prev) => {
+        const remaining = prev.completed_tickets.filter((t) => t.id !== ticketId);
+        return {
+          is_locked: remaining.length > 0,
+          completed_tickets: remaining,
+        };
+      });
+    } catch (err: any) {
+      const msg = err?.body?.data?.message || err?.message || "Failed to update ticket status";
+      toast.error(msg);
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
 
   const form = useForm<SocialTicketFormType>({
     resolver: zodResolver(socialTicketSchema),
@@ -90,7 +155,14 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
         window.location.href = "/project-house/Social-Ticket";
       }
     } catch (err: any) {
-      toast.error(err.message || "Failed to create tickets");
+      const errData = err?.body?.data;
+      if (errData?.is_locked && errData?.completed_tickets) {
+        setLockStatus({
+          is_locked: true,
+          completed_tickets: errData.completed_tickets,
+        });
+      }
+      toast.error(errData?.message || err?.message || "Failed to create tickets");
     } finally {
       setIsSubmitting(false);
     }
@@ -106,12 +178,105 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
         </div>
         <button
           type="button"
+          disabled={lockStatus.is_locked}
           onClick={() => append({ subject: "", description: "", ticket_type: "Content", priority: "Medium", assigned_agent_id: 0, deadline_date: "" })}
-          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-all"
+          className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Plus size={18} /> Add Row
         </button>
       </div>
+
+      {/* 🔒 LOCK BANNER: Shows when requester has completed tickets that need closure */}
+      {lockStatus.is_locked && lockStatus.completed_tickets.length > 0 && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border-2 border-amber-300 dark:border-amber-700/60 p-5 rounded-2xl shadow-sm space-y-4 animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 bg-amber-500/20 text-amber-600 dark:text-amber-400 rounded-xl shrink-0 mt-0.5">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-base font-bold text-amber-900 dark:text-amber-200">
+                  Ticket Creation Locked
+                </h3>
+                <button
+                  type="button"
+                  onClick={fetchLockStatus}
+                  className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300 hover:underline"
+                >
+                  <RefreshCw className="w-3 h-3" /> Refresh
+                </button>
+              </div>
+              <p className="text-xs text-amber-800 dark:text-amber-300/90 mt-1 leading-relaxed">
+                You have <strong>{lockStatus.completed_tickets.length}</strong> main ticket(s) currently marked as <strong>Completed</strong>.
+                As the requester, you must review and update them to <strong>Closed</strong> (or <strong>Cancelled</strong>) before creating any new tickets.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-gray-200 dark:divide-gray-800 bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-800 overflow-hidden shadow-inner">
+            {lockStatus.completed_tickets.map((t) => (
+              <div
+                key={t.id}
+                className="p-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 hover:bg-gray-50 dark:hover:bg-gray-800/60 transition-colors"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">
+                      {t.ticket_number || `SOC-${t.id}`}
+                    </span>
+                    <span className="px-2 py-0.5 text-[11px] rounded-full font-medium bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                      {t.status}
+                    </span>
+                    <span className="px-2 py-0.5 text-[11px] rounded-full font-medium bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">
+                      {t.ticket_type}
+                    </span>
+                    {t.assigned_agent_name && (
+                      <span className="text-[11px] text-gray-500 dark:text-gray-400">
+                        Agent: {t.assigned_agent_name}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-medium text-gray-900 dark:text-white line-clamp-1">
+                    {t.subject}
+                  </p>
+                  {t.completed_at && (
+                    <p className="text-[11px] text-gray-400">
+                      Completed: {t.completed_at}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={`/project-house/Social-Ticket/${t.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 transition-colors"
+                  >
+                    <ExternalLink size={13} /> View
+                  </a>
+                  <button
+                    type="button"
+                    disabled={actionLoadingId === t.id}
+                    onClick={() => handleUpdateStatus(t.id, "Closed")}
+                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-all disabled:opacity-50 shadow-sm"
+                  >
+                    <CheckCircle2 size={13} /> Mark Closed
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionLoadingId === t.id}
+                    onClick={() => handleUpdateStatus(t.id, "Cancelled")}
+                    className="flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 transition-all disabled:opacity-50"
+                  >
+                    <XCircle size={13} /> Cancel
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {fields.map((field, index) => (
         <div key={field.id} className="relative bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-xl shadow-sm transition-colors animate-in fade-in slide-in-from-bottom-2">
@@ -213,13 +378,18 @@ export default function SocialTicketForm({ allUsers, parentId }: { allUsers: Use
       <div className="flex flex-col items-center gap-4 pb-12">
         <button
           type="submit"
-          disabled={isSubmitting}
-          className={`flex items-center gap-3 px-12 py-4 rounded-xl font-bold transition-all shadow-md ${isSubmitting
-              ? "bg-blue-400 dark:bg-blue-900 text-white cursor-not-allowed"
+          disabled={isSubmitting || lockStatus.is_locked}
+          className={`flex items-center gap-3 px-12 py-4 rounded-xl font-bold transition-all shadow-md ${
+            isSubmitting || lockStatus.is_locked
+              ? "bg-gray-400 dark:bg-gray-700 text-gray-200 dark:text-gray-400 cursor-not-allowed"
               : "bg-blue-600 hover:bg-blue-700 text-white hover:scale-[1.02]"
-            }`}
+          }`}
         >
-          {isSubmitting ? (
+          {lockStatus.is_locked ? (
+            <>
+              <Lock size={18} /> Creation Locked (Close Completed Tickets)
+            </>
+          ) : isSubmitting ? (
             "Creating Tickets..."
           ) : (
             <>

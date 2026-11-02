@@ -202,6 +202,16 @@ The system uses an upload directory for storing files. Make sure the directory s
 
 - Verify the PostgreSQL server is running
 
+## PO Delivery & Payment Timeline Monitoring Dashboard
+
+This module empowers procurement follow-up executives to monitor delivery delays, contact vendors, split delayed deliveries into dated parts, and monitor linked payment cashflows.
+
+- **Route (Frontend):** `/procurement/po-timeline-monitor`
+- **API Base:** `/procurement/monitoring`
+- **SOP & User Guide:** [PO_DELIVERY_MONITORING_SOP.md](docs/PO_DELIVERY_MONITORING_SOP.md)
+- **Seed Script:** `.venv\Scripts\python.exe scripts/seed_po_delivery_monitoring.py`
+- **Automated Tests:** `.venv\Scripts\python.exe -m unittest tests/test_po_split_logic.py`
+
 ## License
 
 All rights reserved. This code is proprietary to Hair Drama Company.

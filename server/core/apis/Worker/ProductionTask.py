@@ -39,6 +39,215 @@ Production_Task_Routes = Blueprint("ProductionTaskRoutes", __name__)
 
 
 from core.libs.helpers import send_rm_request_email
+from core.models.Worker.ManufacturingPlan import ManufacturingPlan
+from core.models.Worker.ProductionDailyPlan import ProductionDispatch, DispatchManifest
+from core.libs.helpers import async_task
+from collections import defaultdict
+import traceback
+
+
+@async_task
+def send_production_completed_email_async(app, link_id, task_id=None):
+    with app.app_context():
+        try:
+            link = db.session.get(ManufacturingTicketLink, link_id)
+            if not link:
+                return
+
+            plan = db.session.get(ManufacturingPlan, link.plan_id) if link.plan_id else None
+            product = db.session.get(Product, link.sku_id) if link.sku_id else None
+            dispatch = (
+                db.session.get(ProductionDispatch, link.daily_plan_id)
+                if link.daily_plan_id
+                else None
+            )
+
+            # Fetch tasks for this link
+            tasks = (
+                ProductionTask.query.filter(
+                    ProductionTask.mfg_link_id == link.id,
+                    ProductionTask.status != "cancelled",
+                    ProductionTask.is_replaced != True,
+                )
+                .options(joinedload(ProductionTask.worker))
+                .all()
+            )
+
+            recipients = ["bhuvi@hairdramacompany.com", "inv.ahmd@hairdramacompany.com"]
+
+            sku_code = product.sku if product else "N/A"
+            product_name = product.name if product else "N/A"
+            plan_id = link.plan_id if link.plan_id else (plan.id if plan else "N/A")
+            plan_name = plan.plan_name if plan and plan.plan_name else f"Plan #{plan_id}"
+            batch_identifier = (
+                dispatch.daily_plan_name
+                or dispatch.dispatch_no
+                or (f"Batch #{link.daily_plan_id}" if link.daily_plan_id else "Batch N/A")
+            )
+            target_qty = (
+                link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)
+            )
+            completed_qty = link.completed_qty or 0
+            completed_time = helpers.get_ist_now().strftime("%d %b %Y, %I:%M %p")
+
+            subject = f"Production Completed: Plan #{plan_id} - {plan_name} | {product_name} ({sku_code}) - Batch: {batch_identifier}"
+
+            worker_rows_html = ""
+            for t in tasks:
+                w_name = t.worker.name if t.worker else "Unknown"
+                w_role = (
+                    f"Sequential (Step {t.step_number})"
+                    if t.flow_type == "sequential"
+                    else "Parallel"
+                )
+                status_color = "#15803d" if t.status == "completed" else "#b45309"
+                status_bg = "#dcfce7" if t.status == "completed" else "#fef3c7"
+                worker_rows_html += f"""
+                <tr style="border-bottom: 1px solid #e2e8f0;">
+                    <td style="padding: 10px 12px; font-size: 13px; color: #1e293b; font-weight: 600;">{w_name}</td>
+                    <td style="padding: 10px 12px; font-size: 12px; color: #64748b;">{w_role}</td>
+                    <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #1e293b; font-weight: 700;">{t.assigned_qty}</td>
+                    <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #16a34a; font-weight: 700;">{t.completed_qty or 0}</td>
+                    <td style="padding: 10px 12px; font-size: 12px; text-align: right;"><span style="background-color: {status_bg}; color: {status_color}; padding: 4px 8px; border-radius: 9999px; font-size: 11px; font-weight: 700; text-transform: uppercase;">{t.status}</span></td>
+                </tr>
+                """
+
+            html = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+            </head>
+            <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px;">
+              <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);">
+                <div style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); padding: 24px 32px; color: #ffffff;">
+                  <span style="display: inline-block; background-color: #22c55e; color: #ffffff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 9999px; letter-spacing: 0.05em; text-transform: uppercase; margin-bottom: 8px;">Production Completed</span>
+                  <h1 style="margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: #ffffff;">Manufacturing Batch Finished</h1>
+                </div>
+                <div style="padding: 28px 32px;">
+                  <p style="margin-top: 0; font-size: 14px; color: #475569; line-height: 1.5;">
+                    Production tasks for batch <strong>{batch_identifier}</strong> under manufacturing plan <strong>#{plan_id} - {plan_name}</strong> have been completed.
+                  </p>
+                  
+                  <table style="width: 100%; margin-bottom: 24px; background: #f8fafc; border-radius: 12px; border: 1px solid #e2e8f0; border-collapse: collapse;">
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; width: 35%; text-transform: uppercase;">Plan ID</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #4f46e5; font-weight: 800;">#{plan_id}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Plan Name</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #0f172a; font-weight: 700;">{plan_name}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Batch / Dispatch</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #0f172a; font-weight: 700;">{batch_identifier}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">SKU Code</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #4f46e5; font-weight: 800;">{sku_code}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Product Name</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #0f172a; font-weight: 700;">{product_name}</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Completed / Target</td>
+                      <td style="padding: 8px 12px; font-size: 14px; color: #16a34a; font-weight: 800;">{completed_qty} / {target_qty} PCS</td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 8px 12px; font-size: 11px; color: #64748b; font-weight: 700; text-transform: uppercase;">Completed At</td>
+                      <td style="padding: 8px 12px; font-size: 13px; color: #0f172a; font-weight: 600;">{completed_time}</td>
+                    </tr>
+                  </table>
+
+                  <h3 style="font-size: 12px; font-weight: 800; text-transform: uppercase; color: #334155; margin-bottom: 8px; letter-spacing: 0.05em;">Assigned Personnel Breakdown</h3>
+                  <div style="border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
+                    <table style="width: 100%; border-collapse: collapse;">
+                      <thead>
+                        <tr style="background-color: #f1f5f9;">
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #475569; text-align: left;">Karigar</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #475569; text-align: left;">Flow</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #475569; text-align: center;">Assigned</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #475569; text-align: center;">Completed</th>
+                          <th style="padding: 10px 12px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #475569; text-align: right;">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {worker_rows_html}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div style="padding: 20px 32px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 12px; color: #94a3b8;">
+                  This is an automated notification from HairDrama Internal ERP system.
+                </div>
+              </div>
+            </body>
+            </html>
+            """
+
+            helpers.send_email(
+                subject=subject,
+                recipients=recipients,
+                html=html,
+                body=f"Production Completed for Plan #{plan_id} - {plan_name} | SKU: {sku_code} ({product_name}). Batch: {batch_identifier}. Total Completed: {completed_qty}/{target_qty} PCS."
+            )
+            print(f"[EMAIL] Production completion email sent to {recipients} for link #{link_id}")
+        except Exception as e:
+            print(f"[EMAIL] Failed to send production completed email for link #{link_id}: {str(e)}")
+            traceback.print_exc()
+
+
+def check_and_trigger_production_completion(link, triggering_task_id=None):
+    """
+    Checks if production is complete for this batch/link:
+    1. Either all active tasks for this link are completed
+    2. Or link.completed_qty >= target_qty
+    If complete:
+    - Marks link.is_production_complete = True
+    - Sets link.completed_at
+    - Updates associated DispatchManifest to Completed
+    Returns True if batch completion condition is satisfied.
+    """
+    if not link:
+        return False
+
+    active_tasks = ProductionTask.query.filter(
+        ProductionTask.mfg_link_id == link.id,
+        ProductionTask.status != "cancelled",
+        ProductionTask.is_replaced != True,
+    ).all()
+
+    target_qty = (
+        link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0.0)
+    )
+    qty_reached = target_qty > 0 and (link.completed_qty or 0) >= target_qty
+
+    all_tasks_completed = False
+    if active_tasks:
+        all_tasks_completed = all(
+            t.status == "completed" or (triggering_task_id and t.id == triggering_task_id)
+            for t in active_tasks
+        )
+
+    if qty_reached or all_tasks_completed:
+        link.is_production_complete = True
+        if not link.completed_at:
+            link.completed_at = helpers.get_ist_now()
+
+        # Also complete associated DispatchManifest if any
+        if link.daily_plan_id:
+            manifests = DispatchManifest.query.filter_by(
+                dispatch_id=link.daily_plan_id, product_id=link.sku_id
+            ).all()
+            for manifest in manifests:
+                manifest.status = "Completed"
+                if link.completed_qty:
+                    manifest.produced_qty = link.completed_qty
+
+        return True
+
+    return False
 
 
 @Production_Task_Routes.route("/task-created", methods=["POST"], strict_slashes=False)
@@ -131,6 +340,50 @@ def task_creation(user_id, user_role):
                 ticket_obj = db.session.get(Ticket, ticket_id)
                 if ticket_obj and ticket_obj.ticket_type == "Repair-Maintenance":
                     task_work_type = "maintenance"
+
+            # Check allocation if manufacturing batch link exists
+            if mfg_link_id and task_work_type != "qc_rework":
+                link_obj = db.session.get(ManufacturingTicketLink, mfg_link_id)
+                if link_obj and link_obj.plan_id:
+                    batched_qty = (
+                        db.session.query(
+                            db.func.coalesce(db.func.sum(DispatchManifest.planned_qty), 0)
+                        )
+                        .join(ProductionDispatch)
+                        .filter(
+                            ProductionDispatch.plan_id == link_obj.plan_id,
+                            DispatchManifest.product_id == sku_id,
+                        )
+                        .scalar()
+                    ) or 0.0
+
+                    if batched_qty > 0:
+                        plan_links = ManufacturingTicketLink.query.filter_by(
+                            plan_id=link_obj.plan_id
+                        ).all()
+                        plan_link_ids = [l.id for l in plan_links]
+                        existing_tasks = ProductionTask.query.filter(
+                            ProductionTask.mfg_link_id.in_(plan_link_ids),
+                            ProductionTask.sku_id == sku_id,
+                            ProductionTask.status != "cancelled",
+                            ProductionTask.is_replaced != True,
+                            ProductionTask.work_type != "qc_rework",
+                        ).all()
+
+                        already_assigned = 0.0
+                        seq_groups = defaultdict(list)
+                        for t in existing_tasks:
+                            if t.flow_type == "sequential":
+                                gid = t.group_id or f"single_{t.id}"
+                                seq_groups[gid].append(t.assigned_qty or 0)
+                            else:
+                                already_assigned += float(t.assigned_qty or 0)
+                        for gid, qtys in seq_groups.items():
+                            already_assigned += float(max(qtys) if qtys else 0)
+
+                        demand_qty = qty * len(worker_ids) if flow_type == "parallel" else qty
+                        remaining_avail = max(0.0, float(batched_qty) - already_assigned)
+                        # Over-allocation lock removed: user can assign additional tasks if desired
 
             # Get BOM Recipe
             bombing_records = ProductBombing.get_by_product(sku_id)
@@ -415,10 +668,11 @@ def get_my_tasks(user_id, user_role):
                         task.created_at.isoformat() if task.created_at else None
                     ),
                     "current_session_start": (
-                        active_session.start_time.isoformat()
-                        if active_session
+                        f"{active_session.start_time.isoformat()}Z"
+                        if active_session and active_session.start_time
                         else None
                     ),
+                    "accumulated_effort_seconds": accumulated_seconds,
                     "total_effort_seconds": total_seconds,
                     "total_effort_formatted": helpers.format_seconds_to_hms(
                         total_seconds
@@ -435,6 +689,50 @@ def get_my_tasks(user_id, user_role):
         db.session.rollback()
 
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+def _is_sample_or_exempt_task(task):
+    """
+    Checks if a task is a sample, customization, rework, or maintenance task
+    which does not require raw material store issuance.
+    """
+    if not task:
+        return False
+
+    # 1. Non-production / exempted work types
+    exempt_work_types = {
+        "qc_rework",
+        "repair_maintenance",
+        "repair-maintenance",
+        "maintenance",
+        "sampling",
+        "sample",
+        "customization",
+    }
+    if (task.work_type or "").strip().lower() in exempt_work_types:
+        return True
+
+    # 2. Legacy sample SKU (ID 11820)
+    if task.sku_id == 11820:
+        return True
+
+    # 3. Check SKU attributes
+    sku = task.sku or db.session.get(Product, task.sku_id)
+    if sku:
+        # main_product_type_id == 7 is Sample, 3 is Customization
+        if sku.main_product_type_id in [3, 7]:
+            return True
+
+        sku_code = (sku.sku or "").strip().upper()
+        sku_name = (sku.name or "").strip().upper()
+
+        if "SAMPLE" in sku_code or "SAMPLE" in sku_name:
+            return True
+
+        if sku_code.startswith("SMP") or sku_code.startswith("S-") or sku_code.startswith("SAM-"):
+            return True
+
+    return False
 
 
 @Production_Task_Routes.route(
@@ -454,11 +752,22 @@ def update_task_status(user_id, user_role, task_id):
 
         task = db.session.get(ProductionTask, task_id)
         if not task or task.worker_id != user_id:
-            return APIResponse.respond({"error": "Unauthorized"}, 404)
+            return APIResponse.respond({"error": "Unauthorized or task not found"}, 404)
+
+        batch_completion_link_id = None
 
         if new_status == "in_progress":
-            # 🚀 NEW LOCK: Prevent starting newly assigned production tasks if RM is not issued
-            if task.status == "assigned" and task.work_type not in ["qc_rework", "repair_maintenance", "Repair-Maintenance"] and task.sku_id != 11820:
+            # 🚀 Auto-heal mfg_link_id if missing
+            if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                matched_link = ManufacturingTicketLink.query.filter_by(
+                    ticket_id=task.ticket_id, sku_id=task.sku_id
+                ).first()
+                if matched_link:
+                    task.mfg_link_id = matched_link.id
+
+            # 🚀 NEW LOCK: Prevent starting or resuming production tasks if RM is not issued
+            # Sample SKUs, sampling work, and maintenance/rework do NOT require material to be issued
+            if not _is_sample_or_exempt_task(task):
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
                     if link and not link.is_material_issued:
@@ -485,8 +794,11 @@ def update_task_status(user_id, user_role, task_id):
                                 ).update({"mfg_link_id": issued_link.id}, synchronize_session=False)
                             link = issued_link
                         else:
+                            action_name = "resume" if task.status == "paused" else "start"
                             return APIResponse.respond({
-                                "error": "Raw Material Issue is pending. You cannot start this newly assigned task until materials are issued by the store."
+                                "error": f"Raw material not issued. Please tell Prahlad to issue material before you can {action_name} this task.",
+                                "error_type": "RAW_MATERIAL_NOT_ISSUED",
+                                "material_pending": True,
                             }, 403)
 
             # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
@@ -497,8 +809,10 @@ def update_task_status(user_id, user_role, task_id):
                 old_session.status = "paused"
                 old_session.end_time = now
                 # Calculate duration before pausing
-                duration = now - old_session.start_time
-                old_session.total_seconds = int(duration.total_seconds())
+                if old_session.start_time:
+                    st = old_session.start_time.replace(tzinfo=None) if hasattr(old_session.start_time, 'tzinfo') and old_session.start_time.tzinfo else old_session.start_time
+                    duration = now - st
+                    old_session.total_seconds = max(int(duration.total_seconds()), 0)
 
             # Start new session
             db.session.add(
@@ -521,12 +835,21 @@ def update_task_status(user_id, user_role, task_id):
                 session.worker_remarks = remarks
 
                 # Calculate duration
-                duration = now - session.start_time
-                session.total_seconds = int(duration.total_seconds())
-
+                if session.start_time:
+                    st = session.start_time.replace(tzinfo=None) if hasattr(session.start_time, 'tzinfo') and session.start_time.tzinfo else session.start_time
+                    duration = now - st
+                    session.total_seconds = max(int(duration.total_seconds()), 0)
             if new_status == "completed":
                 # Ensure the quantity is transferred
                 task.completed_qty = task.assigned_qty
+
+                # Auto-heal mfg_link_id if missing
+                if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                    matched_link = ManufacturingTicketLink.query.filter_by(
+                        ticket_id=task.ticket_id, sku_id=task.sku_id
+                    ).first()
+                    if matched_link:
+                        task.mfg_link_id = matched_link.id
 
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
@@ -539,13 +862,10 @@ def update_task_status(user_id, user_role, task_id):
                                 link.completed_qty or 0
                             ) + task.completed_qty
 
-                        # Auto-check the "Production Complete" checkbox
-                        if link.completed_qty >= (
-                            link.qty
-                            if link.qty is not None
-                            else (link.Adjusted_batch_qty or 0)
-                        ):
-                            link.is_production_complete = True
+                        # Auto-check production complete
+                        is_complete = check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                        if is_complete:
+                            batch_completion_link_id = link.id
 
                 if task.work_type == "qc_rework":
                     qc_line = (
@@ -566,6 +886,11 @@ def update_task_status(user_id, user_role, task_id):
             task.status = new_status
 
         db.session.commit()
+
+        # Trigger email after successful commit so background thread sees committed data
+        if batch_completion_link_id:
+            send_production_completed_email_async(batch_completion_link_id, task_id)
+
         return APIResponse.respond({"message": "Success"}, 200)
 
     except Exception as e:
@@ -1581,6 +1906,7 @@ def admin_manage_task(user_id, user_role, task_id):
             if new_completed_qty is not None:
                 task.completed_qty = int(new_completed_qty)
 
+            batch_completion_link_id = None
             # Handle Status Change & Session Management
             if new_status and new_status != task.status:
                 now = datetime.utcnow()
@@ -1604,6 +1930,14 @@ def admin_manage_task(user_id, user_role, task_id):
                         # Ensure the quantity is transferred
                         task.completed_qty = task.assigned_qty
 
+                        # Auto-heal mfg_link_id if missing
+                        if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                            matched_link = ManufacturingTicketLink.query.filter_by(
+                                ticket_id=task.ticket_id, sku_id=task.sku_id
+                            ).first()
+                            if matched_link:
+                                task.mfg_link_id = matched_link.id
+
                         if task.mfg_link_id:
                             link = db.session.get(
                                 ManufacturingTicketLink, task.mfg_link_id
@@ -1616,13 +1950,10 @@ def admin_manage_task(user_id, user_role, task_id):
                                         link.completed_qty or 0
                                     ) + task.completed_qty
 
-                                # Auto-check the "Production Complete" checkbox
-                                if link.completed_qty >= (
-                                    link.qty
-                                    if link.qty is not None
-                                    else (link.Adjusted_batch_qty or 0)
-                                ):
-                                    link.is_production_complete = True
+                                # Auto-check production complete and trigger email notification
+                                is_complete = check_and_trigger_production_completion(link, triggering_task_id=task.id)
+                                if is_complete:
+                                    batch_completion_link_id = link.id
 
                         if task.work_type == "qc_rework":
                             qc_line = (
@@ -1671,6 +2002,10 @@ def admin_manage_task(user_id, user_role, task_id):
                 task.status = new_status
 
             db.session.commit()
+
+            # Trigger email after successful commit so background thread sees committed data
+            if batch_completion_link_id:
+                send_production_completed_email_async(batch_completion_link_id, task_id)
             return APIResponse.respond(
                 {
                     "status": "success",

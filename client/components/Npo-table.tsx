@@ -67,8 +67,8 @@ const getColumns = (
   detailsCache?: Record<string, PoVendorDetails>,
   loadingPo?: string | null,
   onFetchDetails?: (orderNumber: string) => void,
-  statusFilter,
-  onToggleStatusFilter,
+  statusFilter?: { column: string; value: string } | null,
+  onToggleStatusFilter: (column: string, value: string) => void = () => {},
 ): ColumnDef<GroupedOpr>[] => [
   {
     id: "expander",
@@ -526,6 +526,59 @@ const getColumns = (
   },
 
   { accessorKey: "overdue", header: "Overdue" },
+
+  {
+    id: "delivery_timeline",
+    header: "Delivery Timeline",
+    cell: ({ row }) => {
+      const po = row.original;
+      if (po.isGroupHeader) return null;
+
+      const tInfo = po.delivery_timeline_status;
+      const orderNumber = po.order_number ? encodeURIComponent(po.order_number) : "";
+
+      if (tInfo?.has_timeline) {
+        return (
+          <Link
+            href={`/procurement/po-timeline-monitor?search=${orderNumber}`}
+            target="_blank"
+            className="inline-block"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-300">
+              <Check className="w-3 h-3 text-emerald-600" />
+              {tInfo.is_dispatched ? "Dispatched" : `${tInfo.milestones_count} Deliveries Set`}
+            </span>
+          </Link>
+        );
+      }
+
+      if (po.is_open === false) {
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium bg-zinc-100 text-zinc-500 border border-zinc-200">
+            Tally Short-Closed
+          </span>
+        );
+      }
+
+      return (
+        <Link
+          href={`/procurement/po-timeline-monitor?tab=unscheduled-pos&search=${orderNumber}`}
+          target="_blank"
+          className="inline-block"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 text-[10px] px-2 border-pink-300 text-pink-700 hover:bg-pink-50 font-bold gap-1"
+          >
+            + Set Timeline
+          </Button>
+        </Link>
+      );
+    },
+  },
 
   {
     accessorKey: "actionable_date",

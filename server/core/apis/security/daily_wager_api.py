@@ -7,7 +7,7 @@ from core.libs import helpers
 from core.models.security.daily_wager import Worker, WorkerAttendance
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
-from datetime import datetime, date as date_type
+from datetime import datetime, date as date_type, timedelta
 
 daily_wager_resources = Blueprint("daily_wager_resources", __name__)
 
@@ -16,7 +16,7 @@ daily_wager_resources = Blueprint("daily_wager_resources", __name__)
 @role_required([1, 2, 7, 10, 12])  # Assuming security/admin roles
 def get_daily_workers(user_id, user_role):
     try:
-        workers = Worker.query.filter_by(is_daily=True).all()
+        workers = Worker.query.filter_by(is_daily=True).order_by(Worker.name.asc()).all()
         result = []
         for w in workers:
             result.append({
@@ -244,6 +244,8 @@ def clock_out(user_id, user_role, attendance_id):
 def get_history(user_id, user_role):
     try:
         search = request.args.get('search', '').strip()
+        month = request.args.get('month')
+        year = request.args.get('year')
         page = int(request.args.get('page', 1))
         limit_str = request.args.get('limit', '10')
         limit = int(limit_str) if limit_str.lower() != 'all' else 999999
@@ -256,6 +258,13 @@ def get_history(user_id, user_role):
             .filter(WorkerAttendance.clock_out != None)
         )
         
+        date_col = func.coalesce(WorkerAttendance.date, func.cast(WorkerAttendance.clock_in, db.Date))
+
+        if month and month.isdigit():
+            query = query.filter(func.extract('month', date_col) == int(month))
+        if year and year.isdigit():
+            query = query.filter(func.extract('year', date_col) == int(year))
+
         if search:
             query = query.filter(
                 db.or_(
@@ -270,8 +279,15 @@ def get_history(user_id, user_role):
         total = query.count()
         attendances = query.offset(offset).limit(limit).all()
 
-        result = [
-            {
+        result = []
+        for a in attendances:
+            is_night = False
+            if a.clock_in and a.clock_out:
+                diff_sec = (a.clock_out - a.clock_in).total_seconds()
+                if diff_sec < 0 or (a.clock_out.date() > a.clock_in.date()) or (a.clock_in.hour >= 18 and a.clock_out.hour <= 10):
+                    is_night = True
+
+            result.append({
                 "id": a.id,
                 "worker_id": a.worker.id,
                 "worker_name": a.worker.name,
@@ -280,9 +296,8 @@ def get_history(user_id, user_role):
                 "date": a.date.isoformat() if a.date else (a.clock_in.date().isoformat() if a.clock_in else None),
                 "clock_in": a.clock_in.isoformat() if a.clock_in else None,
                 "clock_out": a.clock_out.isoformat() if a.clock_out else None,
-            }
-            for a in attendances
-        ]
+                "is_night_shift": is_night,
+            })
         
         return APIResponse.respond({
             "entries": result,
@@ -362,6 +377,9 @@ def edit_history(user_id, user_role, attendance_id):
             base_date = attendance.date or (attendance.clock_in.date() if attendance.clock_in else datetime.today().date())
             h, m = map(int, data["clock_out_time"].split(":"))
             attendance.clock_out = datetime.combine(base_date, datetime.min.time().replace(hour=h, minute=m))
+            is_night = data.get("is_night_shift", False)
+            if attendance.clock_in and (attendance.clock_out < attendance.clock_in or is_night):
+                attendance.clock_out += timedelta(days=1)
             _handle_worker_clock_out_tasks(attendance.worker_id, attendance.clock_out)
             
         db.session.commit()
@@ -384,5 +402,221 @@ def delete_history(user_id, user_role, attendance_id):
         return APIResponse.respond({"message": "Attendance record deleted successfully"}, 200)
     except Exception as e:
         db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/all-workers", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def get_all_workers(user_id, user_role):
+    try:
+        workers = Worker.query.order_by(Worker.name.asc()).all()
+        result = [
+            {
+                "id": w.id,
+                "name": w.name,
+                "mobile_number": w.mobile_number,
+                "is_daily": w.is_daily
+            }
+            for w in workers
+        ]
+        return APIResponse.respond({"workers": result}, 200)
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/batch-attendance", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def batch_attendance(user_id, user_role):
+    """
+    Backfill or batch-save attendance records for a worker across one or multiple dates.
+    Upserts existing attendance records for the worker on each given date.
+    """
+    try:
+        data = request.get_json() or {}
+        worker_id = data.get("worker_id")
+        name = (data.get("name") or "").strip()
+        mobile = (data.get("mobile_number") or "").strip()
+        entries = data.get("entries") or []
+
+        if not entries:
+            return APIResponse.respond({"message": "At least one attendance entry is required"}, 400)
+
+        # Resolve or create worker
+        worker = None
+        if worker_id:
+            worker = Worker.query.get(worker_id)
+        if not worker and mobile:
+            worker = Worker.query.filter_by(mobile_number=mobile).first()
+        if not worker and name:
+            worker = Worker(name=name, mobile_number=mobile or None, is_daily=True)
+            db.session.add(worker)
+            db.session.flush()
+        elif worker and name and not worker.name:
+            worker.name = name
+
+        if not worker:
+            return APIResponse.respond({"message": "Valid worker profile is required"}, 400)
+
+        saved_count = 0
+        for item in entries:
+            date_str = item.get("date")
+            clock_in_str = item.get("clock_in_time")
+            clock_out_str = item.get("clock_out_time")
+
+            if not date_str:
+                continue
+
+            entry_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+
+            clock_in_dt = None
+            if clock_in_str:
+                h_in, m_in = map(int, clock_in_str.split(":"))
+                clock_in_dt = datetime.combine(entry_date, datetime.min.time().replace(hour=h_in, minute=m_in))
+
+            clock_out_dt = None
+            is_night = item.get("is_night_shift", False)
+            if clock_out_str:
+                h_out, m_out = map(int, clock_out_str.split(":"))
+                clock_out_dt = datetime.combine(entry_date, datetime.min.time().replace(hour=h_out, minute=m_out))
+                if clock_in_dt and (clock_out_dt < clock_in_dt or is_night):
+                    clock_out_dt += timedelta(days=1)
+
+            # Check if attendance already exists for this worker on this date
+            existing_att = WorkerAttendance.query.filter(
+                WorkerAttendance.worker_id == worker.id,
+                func.coalesce(WorkerAttendance.date, func.cast(WorkerAttendance.clock_in, db.Date)) == entry_date
+            ).first()
+
+            if existing_att:
+                existing_att.date = entry_date
+                if clock_in_dt:
+                    existing_att.clock_in = clock_in_dt
+                if clock_out_dt:
+                    existing_att.clock_out = clock_out_dt
+            else:
+                new_att = WorkerAttendance(
+                    worker_id=worker.id,
+                    date=entry_date,
+                    clock_in=clock_in_dt,
+                    clock_out=clock_out_dt
+                )
+                db.session.add(new_att)
+
+            saved_count += 1
+
+        db.session.commit()
+        return APIResponse.respond({
+            "message": f"Successfully saved {saved_count} attendance record(s) for {worker.name}",
+            "saved_count": saved_count,
+            "worker_id": worker.id,
+            "worker_name": worker.name
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        return APIResponse.respond({"error": str(e)}, 500)
+
+@daily_wager_resources.route("/monthly-report", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def get_monthly_report(user_id, user_role):
+    """
+    Get full attendance records for a specific month and year, pre-grouped/sorted
+    worker-by-worker and row-by-row with working hours and summary aggregates.
+    """
+    try:
+        now_dt = helpers.get_ist_now_datetime()
+        month = int(request.args.get("month", now_dt.month))
+        year = int(request.args.get("year", now_dt.year))
+        worker_id = request.args.get("worker_id")
+
+        date_col = func.coalesce(WorkerAttendance.date, func.cast(WorkerAttendance.clock_in, db.Date))
+
+        query = (
+            WorkerAttendance.query
+            .join(Worker)
+            .options(joinedload(WorkerAttendance.worker))
+            .filter(
+                func.extract("month", date_col) == month,
+                func.extract("year", date_col) == year
+            )
+        )
+
+        if worker_id and worker_id.isdigit():
+            query = query.filter(WorkerAttendance.worker_id == int(worker_id))
+
+        # Order by worker name ascending, then date ascending
+        query = query.order_by(Worker.name.asc(), date_col.asc(), WorkerAttendance.clock_in.asc())
+
+        attendances = query.all()
+
+        entries = []
+        worker_summary = {}
+
+        for a in attendances:
+            w = a.worker
+            att_date = a.date if a.date else (a.clock_in.date() if a.clock_in else None)
+            date_str = att_date.isoformat() if att_date else ""
+            day_name = att_date.strftime("%A") if att_date else ""
+
+            hours_worked = 0.0
+            is_night = False
+            clock_out_formatted = a.clock_out.strftime("%I:%M %p") if a.clock_out else "--"
+
+            if a.clock_in and a.clock_out:
+                diff_sec = (a.clock_out - a.clock_in).total_seconds()
+                # Cross-midnight healing if saved with same calendar date
+                if diff_sec < 0 and diff_sec > -86400:
+                    diff_sec += 86400
+                    is_night = True
+                elif (a.clock_out.date() > a.clock_in.date()) or (a.clock_in.hour >= 18 and a.clock_out.hour <= 10):
+                    is_night = True
+
+                hours_worked = round(max(diff_sec, 0) / 3600.0, 2)
+                if is_night and a.clock_out:
+                    clock_out_formatted += " (+1 Day)"
+
+            entries.append({
+                "id": a.id,
+                "worker_id": w.id,
+                "worker_name": w.name,
+                "mobile_number": w.mobile_number,
+                "is_daily": w.is_daily,
+                "date": date_str,
+                "day_of_week": day_name,
+                "clock_in": a.clock_in.isoformat() if a.clock_in else None,
+                "clock_out": a.clock_out.isoformat() if a.clock_out else None,
+                "clock_in_time": a.clock_in.strftime("%I:%M %p") if a.clock_in else "--",
+                "clock_out_time": clock_out_formatted,
+                "total_hours": hours_worked,
+                "is_night_shift": is_night,
+                "shift_type": "Night Shift 🌙" if is_night else "Day Shift ☀️",
+                "status": "Completed" if a.clock_out else ("Clocked In" if a.clock_in else "Absent")
+            })
+
+            # Aggregate per worker
+            if w.id not in worker_summary:
+                worker_summary[w.id] = {
+                    "worker_id": w.id,
+                    "worker_name": w.name,
+                    "mobile_number": w.mobile_number,
+                    "is_daily": w.is_daily,
+                    "total_days": 0,
+                    "total_hours": 0.0,
+                }
+            worker_summary[w.id]["total_days"] += 1
+            worker_summary[w.id]["total_hours"] = round(worker_summary[w.id]["total_hours"] + hours_worked, 2)
+
+        summary_list = list(worker_summary.values())
+        for s in summary_list:
+            s["avg_hours_per_day"] = round(s["total_hours"] / s["total_days"], 2) if s["total_days"] > 0 else 0.0
+
+        return APIResponse.respond({
+            "month": month,
+            "year": year,
+            "total_entries": len(entries),
+            "entries": entries,
+            "summary": summary_list
+        }, 200)
+    except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
 

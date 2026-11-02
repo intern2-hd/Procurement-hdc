@@ -7,6 +7,7 @@ export interface PoVendorDetails {
   mr_id: number; // Assuming mr_id is a number
   vendor_name: string;
   vendor_number: string;
+  owner_name?: string;
 }
 export class OpenPurchaseOrderService {
   public static getAllOpenPurchaseOrders(): CancelablePromise<Array<Opr>> {
@@ -88,30 +89,6 @@ export class OpenPurchaseOrderService {
       errors: {
         500: "Internal Server Error",
         204: `Open Purchase Order with ID ${order_number} and item name ${item_name} not found`,
-      },
-    });
-  }
-
-  public static getOpenPOsFromTally(): CancelablePromise<any[]> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/procurement/opr/from_tally", // Correct URL
-      errors: {
-        500: "Internal Server Error",
-      },
-    });
-  }
-
-  // Add this new function to your OpenPurchaseOrderService class
-
-  public static processSyncedPOs(poData: any[]): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/procurement/opr/process_tally_data",
-      body: poData,
-      mediaType: "application/json",
-      errors: {
-        500: "Internal Server Error",
       },
     });
   }

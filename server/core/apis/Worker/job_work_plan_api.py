@@ -11,6 +11,76 @@ from core.models.Worker.JobWorkPlan import JobWorkPlan, JobWorkPlanItem, JobWork
 job_work_plan_routes = Blueprint("job_work_plan_routes", __name__)
 
 
+# ─────────────────────────────────────────────────────────────
+#  Location Config — maps unit/location → team personas & emails
+# ─────────────────────────────────────────────────────────────
+
+def _get_location_config(location: str = None) -> dict:
+    """
+    Returns a dict of persona names + email addresses for the given
+    unit/location. All action labels, email subject/bodies, and
+    notification recipients are driven by this config so that:
+      • Ahmedabad → Prahlad (materials/returns), Abhishek (invoice),
+                     Bhuvi (production voucher), Preksha (oversight)
+      • Delhi      → Pankaj  (materials/returns), Veerendra (invoice +
+                     oversight + post-QC notifications),
+                     Bhaskar (production entry)
+    """
+    is_delhi = location and "delhi" in str(location).lower()
+    if is_delhi:
+        return {
+            "location_label": "Delhi",
+            # Roles
+            "materials_person": "Pankaj",       # issues raw material
+            "returns_person": "Pankaj",          # enters return material
+            "invoice_person": "Veerendra",       # verifies physical invoice
+            "inward_person": "Veerendra",        # sets FG/SFG & QC
+            "production_person": "Bhaskar",      # adds production entry / voucher
+            "oversight_person": "Veerendra",     # receives post-QC mails
+            # Emails
+            "materials_email": "pankaj@hairdramacompany.com",
+            "returns_email": "pankaj@hairdramacompany.com",
+            "invoice_email": "veerendra.kumar@hairdramacompany.com",
+            "production_email": "bhaskar@hairdramacompany.com",
+            "oversight_email": "veerendra.kumar@hairdramacompany.com",
+            "cc_emails": ["utsav@hairdramacompany.com"],
+        }
+    else:
+        return {
+            "location_label": "Ahmedabad",
+            # Roles
+            "materials_person": "Prahlad",
+            "returns_person": "Prahlad",
+            "invoice_person": "Abhishek",
+            "inward_person": "Prahlad",
+            "production_person": "Bhuvi",
+            "oversight_person": "Preksha",
+            # Emails
+            "materials_email": "prahlad@hairdramacompany.com",
+            "returns_email": "prahlad@hairdramacompany.com",
+            "invoice_email": "inv.ahmd@hairdramacompany.com",
+            "production_email": "bhuvi@hairdramacompany.com",
+            "oversight_email": "Preksha@hairdramacompany.com",
+            "cc_emails": ["utsav@hairdramacompany.com"],
+        }
+
+
+def _safe_image(url, cache=None):
+    """Safely convert stored image path/url to accessible SAS url."""
+    if not url:
+        return None
+    if cache is not None and url in cache:
+        return cache[url]
+    from core.models.product.product import _safe_image_url
+    try:
+        res = _safe_image_url(url)
+    except Exception:
+        res = url
+    if cache is not None:
+        cache[url] = res
+    return res
+
+
 def _batch_serialize_plans(plans: list) -> list:
     """Batch serialize a list of JobWorkPlan instances with pre-fetched relations and cached SAS URLs."""
     if not plans:
@@ -23,6 +93,7 @@ def _batch_serialize_plans(plans: list) -> list:
     from core.libs.azure_blob import get_sas_url
 
     pr_ids = list({p.pr_id for p in plans if p.pr_id})
+    img_cache = {}
 
     # 1. Pre-fetch PRs
     pr_map = {}
@@ -71,6 +142,201 @@ def _batch_serialize_plans(plans: list) -> list:
                         sas_cache[m.po_drive_id] = None
         except Exception:
             pass
+
+    # 4. Pre-fetch Gate Entries, Inward status, and OpenPurchaseOrder PO status in fast batch
+    plan_to_ge_stats = {}
+    plan_to_po_status = {}
+    if plans:
+        try:
+            from core.models.procurement.gate_entry_point import GateEntry
+            from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
+            from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+            from sqlalchemy import or_, func
+
+            plan_po_map = {}
+            all_clean_identifiers = set()
+            all_po_numbers = set()
+            for p in plans:
+                if not p.pr_id:
+                    continue
+                ident_set = {str(p.pr_id).strip()}
+                for m_id in pr_to_mr_ids.get(p.pr_id, []):
+                    ident_set.add(str(m_id).strip())
+                    m = mr_map.get(m_id)
+                    if m and m.po_number and m.po_number.strip():
+                        po_clean = m.po_number.strip()
+                        ident_set.add(po_clean)
+                        all_po_numbers.add(po_clean)
+                plan_po_map[p.id] = ident_set
+                all_clean_identifiers.update(ident_set)
+
+            # Query OpenPurchaseOrder to check if POs are closed (is_open == False)
+            po_to_oprs = {}
+            if all_po_numbers:
+                try:
+                    oprs = OpenPurchaseOrder.query.filter(
+                        OpenPurchaseOrder.order_number.in_(list(all_po_numbers))
+                    ).all()
+                    for o in oprs:
+                        if o.order_number:
+                            po_to_oprs.setdefault(o.order_number.strip(), []).append(o)
+                except Exception as opr_ex:
+                    print(f"Error pre-fetching OpenPurchaseOrder records: {opr_ex}")
+
+            for p in plans:
+                plan_po_list = [
+                    m.po_number.strip()
+                    for m_id in pr_to_mr_ids.get(p.pr_id, [])
+                    if (m := mr_map.get(m_id)) and m.po_number and m.po_number.strip()
+                ]
+                plan_oprs = []
+                for po_num in plan_po_list:
+                    plan_oprs.extend(po_to_oprs.get(po_num, []))
+
+                # A PO is closed in OpenPurchaseOrder if records exist and all lines have is_open == False
+                is_po_closed = bool(plan_oprs and all(o.is_open is False for o in plan_oprs))
+                has_open_po = bool(plan_oprs and any(o.is_open is True for o in plan_oprs))
+                plan_to_po_status[p.id] = {
+                    "is_po_closed": is_po_closed,
+                    "has_open_po": has_open_po,
+                    "has_opr_records": bool(plan_oprs),
+                }
+
+            if all_clean_identifiers:
+                clean_list = [x for x in all_clean_identifiers if x]
+                ges = GateEntry.query.filter(
+                    or_(
+                        func.trim(GateEntry.po_number).in_(clean_list),
+                        func.lower(func.trim(GateEntry.po_number)).in_([x.lower() for x in clean_list]),
+                    )
+                ).all()
+
+                ge_ids = [g.id for g in ges]
+                rcpts_by_ge = {}
+                if ge_ids:
+                    all_rcpts = JobWorkGateReceipt.query.filter(
+                        JobWorkGateReceipt.gate_entry_id.in_(ge_ids)
+                    ).all()
+                    for r in all_rcpts:
+                        rcpts_by_ge.setdefault(r.gate_entry_id, []).append(r)
+
+                for p in plans:
+                    try:
+                        idents = plan_po_map.get(p.id, set())
+                        idents_lower = [i.lower() for i in idents]
+                        matching_ges = [
+                            g
+                            for g in ges
+                            if (g.po_number and g.po_number.strip() in idents)
+                            or (g.po_number and g.po_number.strip().lower() in idents_lower)
+                        ]
+
+                        ge_count = len(matching_ges)
+                        action_label = "No Gate Entry Yet"
+                        action_badge = "bg-slate-100 text-slate-600 border-slate-200"
+
+                        po_stat = plan_to_po_status.get(p.id, {})
+                        is_po_closed = po_stat.get("is_po_closed", False)
+
+                        # Auto-completion rule:
+                        # If gate entries are done AND PO is closed in ERP (/procurement/add-new-purchse-order, is_open=False)
+                        if ge_count > 0 and is_po_closed and p.status != JobWorkPlanStatusEnum.Completed:
+                            try:
+                                p.status = JobWorkPlanStatusEnum.Completed
+                                if not p.closed_at:
+                                    p.closed_at = helpers.get_ist_now()
+                                if not p.closure_notes:
+                                    p.closure_notes = "Auto-completed: Gate entries received and PO closed in ERP (is_open=False)."
+                                db.session.add(p)
+                                db.session.commit()
+                            except Exception as auto_err:
+                                db.session.rollback()
+                                print(f"Error auto-completing plan #{p.id}: {auto_err}")
+
+                        if p.status == JobWorkPlanStatusEnum.Completed or (ge_count > 0 and is_po_closed):
+                            action_label = "Completed ✓"
+                            action_badge = "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        elif ge_count == 0:
+                            all_issued = (
+                                all(
+                                    (
+                                        getattr(item, "material_issue_status", None).value
+                                        if hasattr(
+                                            getattr(item, "material_issue_status", None),
+                                            "value",
+                                        )
+                                        else str(
+                                            getattr(item, "material_issue_status", "Pending")
+                                        )
+                                    )
+                                    in ["Final Issued", "Final_Issued"]
+                                    for item in p.items
+                                )
+                                if p.items
+                                else False
+                            )
+                            _loc_cfg = _get_location_config(getattr(p, 'location', None))
+                            if not all_issued:
+                                action_label = f"{_loc_cfg['materials_person']}: Issue Raw Materials"
+                                action_badge = "bg-blue-50 text-blue-700 border-blue-200"
+                            else:
+                                action_label = "Awaiting Gate Entry"
+                                action_badge = "bg-amber-50 text-amber-700 border-amber-200"
+                        else:
+                            invoice_pending = any(
+                                not (g.is_physical_invoice_checked or g.physical_invoice_checked_at)
+                                for g in matching_ges
+                            )
+                            routing_pending = False
+                            qc_pending = False
+                            prod_voucher_pending = False
+
+                            for g in matching_ges:
+                                r_list = rcpts_by_ge.get(g.id, [])
+                                if not r_list:
+                                    routing_pending = True
+                                if not g.material_type or g.is_qc_required is None:
+                                    routing_pending = True
+                                elif g.is_qc_required and not g.qc_completed:
+                                    qc_pending = True
+                                for r in r_list:
+                                    if not r.production_voucher_no:
+                                        prod_voucher_pending = True
+
+                            _loc_cfg = _get_location_config(getattr(p, 'location', None))
+                            if invoice_pending:
+                                action_label = f"{_loc_cfg['invoice_person']}: Invoice Pending"
+                                action_badge = "bg-rose-50 text-rose-700 border-rose-200"
+                            elif routing_pending:
+                                action_label = f"{_loc_cfg['inward_person']}: Set FG/SFG & QC"
+                                action_badge = "bg-amber-50 text-amber-700 border-amber-200"
+                            elif qc_pending:
+                                action_label = "QC Team: Inspection Pending"
+                                action_badge = "bg-orange-50 text-orange-700 border-orange-200"
+                            elif not getattr(p, "is_returns_confirmed", False):
+                                action_label = f"{_loc_cfg['returns_person']}: Return Material"
+                                action_badge = "bg-purple-50 text-purple-700 border-purple-200"
+                            elif prod_voucher_pending:
+                                action_label = f"{_loc_cfg['production_person']}: Prod. Voucher"
+                                action_badge = "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            else:
+                                action_label = "Inward in Progress"
+                                action_badge = "bg-cyan-50 text-cyan-700 border-cyan-200"
+
+                        plan_to_ge_stats[p.id] = {
+                            "gate_entries_count": ge_count,
+                            "inward_action_label": action_label,
+                            "inward_action_badge": action_badge,
+                        }
+                    except Exception as single_ge_ex:
+                        print(f"Error computing gate entry stats for plan #{p.id}: {single_ge_ex}")
+                        plan_to_ge_stats[p.id] = {
+                            "gate_entries_count": 0,
+                            "inward_action_label": "No Gate Entry Yet",
+                            "inward_action_badge": "bg-slate-100 text-slate-600 border-slate-200",
+                        }
+        except Exception as ge_ex:
+            print(f"Error computing gate entry stats: {ge_ex}")
 
     results = []
     for plan in plans:
@@ -130,6 +396,21 @@ def _batch_serialize_plans(plans: list) -> list:
             except Exception as ex:
                 print(f"Error checking PO release status for plan #{plan.id}: {ex}")
 
+        ge_stats = plan_to_ge_stats.get(plan.id, {
+            "gate_entries_count": 0,
+            "inward_action_label": "No Gate Entry Yet",
+            "inward_action_badge": "bg-slate-100 text-slate-600 border-slate-200",
+        })
+
+        po_stat = plan_to_po_status.get(plan.id, {})
+        is_po_closed = po_stat.get("is_po_closed", False)
+        ge_count = ge_stats["gate_entries_count"]
+        is_completed = (
+            (plan.status == JobWorkPlanStatusEnum.Completed or str(getattr(plan.status, "value", plan.status)) == "Completed")
+            or (ge_count > 0 and is_po_closed)
+            or bool(getattr(plan, "closed_at", None))
+        )
+
         results.append({
             "id": plan.id,
             "plan_name": plan.plan_name,
@@ -147,7 +428,19 @@ def _batch_serialize_plans(plans: list) -> list:
             "mr_id": mr_id,
             "po_number": po_number,
             "released_pos": released_pos,
-            "items": [_serialize_item(item, jw_bom_map.get((plan.pr_id, item.sku_id))) for item in plan.items],
+            "gate_entries_count": ge_count,
+            "inward_action_label": ge_stats["inward_action_label"],
+            "inward_action_badge": ge_stats["inward_action_badge"],
+            "is_po_closed": is_po_closed,
+            "is_completed": is_completed,
+            "is_returns_confirmed": bool(getattr(plan, "is_returns_confirmed", False)),
+            "returns_confirmed_at": plan.returns_confirmed_at.isoformat() if getattr(plan, "returns_confirmed_at", None) else None,
+            "returns_confirmed_by": getattr(plan, "returns_confirmed_by", None),
+            "returns_notes": getattr(plan, "returns_notes", None),
+            "closed_at": plan.closed_at.isoformat() if getattr(plan, "closed_at", None) else None,
+            "closed_by": getattr(plan, "closed_by", None),
+            "closure_notes": getattr(plan, "closure_notes", None),
+            "items": [_serialize_item(item, jw_bom_map.get((plan.pr_id, item.sku_id)), img_cache) for item in plan.items],
         })
 
     return results
@@ -160,7 +453,7 @@ def _serialize_plan(plan: JobWorkPlan) -> dict:
 
 
 
-def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
+def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None, img_cache: dict = None) -> dict:
     """Serialize a single JobWorkPlanItem.
     
     saved_bom: the bom_data list previously saved to job_work, so the
@@ -174,11 +467,16 @@ def _serialize_item(item: JobWorkPlanItem, saved_bom: list = None) -> dict:
     else:
         issue_status_str = "Pending"
 
+    prod_image = None
+    if item.product and item.product.image_url:
+        prod_image = _safe_image(item.product.image_url, img_cache)
+
     return {
         "id": item.id,
         "plan_id": item.plan_id,
         "sku_id": item.sku_id,
         "sku_code": item.product.sku if item.product else None,
+        "image_url": prod_image,
         "qty": item.qty,
         "vendor_id": item.vendor_id,
         "vendor_name": (
@@ -226,10 +524,17 @@ def create_job_work_plan(user_id, user_role):
             return HDCoError.bad_request(message="At least one SKU item is required")
 
         # Create the plan record
+        from core.models.user.user import User as _User
+        creator_user = _User.get_by_id(user_id)
+        if creator_user and creator_user.location and "delhi" in creator_user.location.lower():
+            plan_location = "Delhi"
+        else:
+            plan_location = data.get("location", "Ahmedabad")
+
         plan = JobWorkPlan(
             plan_name=plan_name,
             pr_id=data.get("pr_id"),
-            location=data.get("location", "Ahmedabad"),
+            location=plan_location,
             status=JobWorkPlanStatusEnum.PR,
             created_by=user_id,
         )
@@ -366,13 +671,27 @@ def list_job_work_plans(user_id, user_role):
     """
     try:
         search = request.args.get("search", "").strip().lower()
+        location_filter = request.args.get("location", "").strip()
 
         from sqlalchemy.orm import selectinload, joinedload
+        from core.models.user.user import User as _User
+
+        req_user = _User.get_by_id(user_id)
+        is_delhi_user = bool(req_user and req_user.location and "delhi" in req_user.location.lower())
+
+        # If user is assigned to Delhi, strictly lock to Delhi plans only
+        if is_delhi_user:
+            location_filter = "Delhi"
+        elif location_filter and location_filter.lower() == "all":
+            location_filter = ""
 
         query = JobWorkPlan.query.options(
             selectinload(JobWorkPlan.items).joinedload(JobWorkPlanItem.product),
             selectinload(JobWorkPlan.items).joinedload(JobWorkPlanItem.vendor),
         ).order_by(JobWorkPlan.id.desc())
+
+        if location_filter:
+            query = query.filter(JobWorkPlan.location.ilike(f"%{location_filter}%"))
 
         if search:
             query = query.filter(
@@ -430,8 +749,13 @@ def list_job_work_prs(user_id, user_role):
             )
 
         # Fetch Job Work PRs newest first
+        prs_query = PR.query.filter(PR.type == job_work_type.id)
+        req_user = UserModel.get_by_id(user_id)
+        if req_user and req_user.location and "delhi" in req_user.location.lower():
+            prs_query = prs_query.filter(PR.location.ilike("%delhi%"))
+
         prs = (
-            PR.query.filter(PR.type == job_work_type.id)
+            prs_query
             .order_by(PR.id.desc())
             .limit(200)
             .all()
@@ -520,6 +844,12 @@ def get_job_work_plan(user_id, user_role, plan_id):
         plan = JobWorkPlan.query.get(plan_id)
         if not plan:
             return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        from core.models.user.user import User as _User
+        req_user = _User.get_by_id(user_id)
+        if req_user and req_user.location and "delhi" in req_user.location.lower():
+            if plan.location and "delhi" not in plan.location.lower():
+                return HDCoError.forbidden(message="You are only authorized to access Delhi Job Work Plans")
 
         return APIResponse.respond(
             {"data": _serialize_plan(plan), "message": "Fetched successfully"},
@@ -853,10 +1183,16 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
 
                 unit_qty = float(b.get("quantity") or 0)
                 uom = b.get("unit_of_measure") or "Nos"
-                req_qty = unit_qty * float(item.qty or 0)
+                effective_item_qty = (
+                    float(item.completed_qty or 0.0)
+                    if getattr(item, "is_settled", False)
+                    else float(item.qty or 0.0)
+                )
+                req_qty = round(unit_qty * effective_item_qty, 4)
 
                 comp_prod = prod_map.get(comp_sku)
                 comp_id = comp_prod.id if comp_prod else (b.get("component_id") or 0)
+                comp_img = _safe_image(comp_prod.image_url) if comp_prod and comp_prod.image_url else None
 
                 if comp_sku not in materials_map:
                     inv = inv_map.get(comp_sku)
@@ -870,6 +1206,7 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                         "component_id": comp_id,
                         "component_sku": comp_sku,
                         "component_name": comp_prod.name if comp_prod else comp_sku,
+                        "image_url": comp_img,
                         "uom": uom,
                         "unit_bom_qty": unit_qty,
                         "total_required_qty": 0.0,
@@ -879,11 +1216,22 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                         "allocations": [],
                     }
 
+                parent_img = (
+                    _safe_image(item.product.image_url)
+                    if item.product and item.product.image_url
+                    else None
+                )
+
                 materials_map[comp_sku]["total_required_qty"] += req_qty
                 materials_map[comp_sku]["allocations"].append({
                     "sku_id": item.sku_id,
                     "sku_code": item.product.sku if item.product else None,
+                    "image_url": parent_img,
                     "plan_qty": item.qty,
+                    "completed_qty": item.completed_qty or 0.0,
+                    "is_settled": bool(getattr(item, "is_settled", False)),
+                    "settled_shortage_qty": getattr(item, "settled_shortage_qty", 0.0) or 0.0,
+                    "effective_qty": effective_item_qty,
                     "vendor_id": item.vendor_id,
                     "vendor_name": (
                         item.vendor.name or item.vendor.email if item.vendor else None
@@ -1631,6 +1979,26 @@ def get_inward_flow(user_id, user_role, plan_id):
                 "skus": ge.skus,
             }
 
+        # Check if PO is closed in OpenPurchaseOrder (/procurement/add-new-purchse-order)
+        is_po_closed = False
+        all_chk_pos = [p["po_number"].strip() for p in released_pos if p.get("po_number") and p["po_number"].strip()]
+        if po_number and po_number.strip() and po_number.strip() not in all_chk_pos:
+            all_chk_pos.append(po_number.strip())
+        if all_chk_pos:
+            try:
+                from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+                oprs = OpenPurchaseOrder.query.filter(OpenPurchaseOrder.order_number.in_(all_chk_pos)).all()
+                if oprs:
+                    is_po_closed = all(o.is_open is False for o in oprs)
+            except Exception:
+                pass
+
+        is_completed = (
+            (plan.status == JobWorkPlanStatusEnum.Completed or str(getattr(plan.status, "value", plan.status)) == "Completed")
+            or (len(gate_entries) > 0 and is_po_closed)
+            or bool(getattr(plan, "closed_at", None))
+        )
+
         return APIResponse.respond(
             {
                 "data": [_ser_ge(ge) for ge in gate_entries],
@@ -1640,6 +2008,8 @@ def get_inward_flow(user_id, user_role, plan_id):
                 "is_po_released": is_po_released,
                 "po_download_link": po_download_link,
                 "released_pos": released_pos,
+                "is_po_closed": is_po_closed,
+                "is_completed": is_completed,
                 "message": "Inward flow fetched successfully",
             },
             200,
@@ -1669,26 +2039,34 @@ def jobwork_tally_issue_dashboard(user_id, user_role):
         from core.models.user.user import User
 
         req_user = User.query.get(user_id)
-        user_location = getattr(req_user, "location", "Ahmedabad")
-
-        if user_location == "Ahmedabad":
-            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.is_(None))
+        req_loc = request.args.get("location")
+        if req_loc and req_loc.strip():
+            user_location = req_loc.strip()
         else:
-            loc_filter = JobWorkPlan.location == user_location
+            user_location = getattr(req_user, "location", "Ahmedabad") or "Ahmedabad"
 
-        issues = (
+        if user_location.lower() == "all":
+            loc_filter = None
+        elif user_location.lower() == "ahmedabad":
+            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.ilike("%ahmedabad%"), JobWorkPlan.location.is_(None))
+        else:
+            loc_filter = or_(JobWorkPlan.location == user_location, JobWorkPlan.location.ilike(f"%{user_location}%"))
+
+        query = (
             db.session.query(JobWorkMaterialIssue, JobWorkPlan)
             .join(JobWorkPlan, JobWorkPlan.id == JobWorkMaterialIssue.plan_id)
             .filter(
-                loc_filter,
                 JobWorkPlan.status != JobWorkPlanStatusEnum.Cancelled,
                 or_(
                     JobWorkMaterialIssue.issued_qty > 0,
                     JobWorkMaterialIssue.extra_issued_qty > 0,
                 )
             )
-            .all()
         )
+        if loc_filter is not None:
+            query = query.filter(loc_filter)
+
+        issues = query.all()
 
         skus = list({issue.component_sku for issue, plan in issues if issue.component_sku})
         products_map = {}
@@ -1757,23 +2135,31 @@ def jobwork_tally_return_dashboard(user_id, user_role):
         from core.models.user.user import User
 
         req_user = User.query.get(user_id)
-        user_location = getattr(req_user, "location", "Ahmedabad")
-
-        if user_location == "Ahmedabad":
-            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.is_(None))
+        req_loc = request.args.get("location")
+        if req_loc and req_loc.strip():
+            user_location = req_loc.strip()
         else:
-            loc_filter = JobWorkPlan.location == user_location
+            user_location = getattr(req_user, "location", "Ahmedabad") or "Ahmedabad"
 
-        issues = (
+        if user_location.lower() == "all":
+            loc_filter = None
+        elif user_location.lower() == "ahmedabad":
+            loc_filter = or_(JobWorkPlan.location == "Ahmedabad", JobWorkPlan.location.ilike("%ahmedabad%"), JobWorkPlan.location.is_(None))
+        else:
+            loc_filter = or_(JobWorkPlan.location == user_location, JobWorkPlan.location.ilike(f"%{user_location}%"))
+
+        query = (
             db.session.query(JobWorkMaterialIssue, JobWorkPlan)
             .join(JobWorkPlan, JobWorkPlan.id == JobWorkMaterialIssue.plan_id)
             .filter(
-                loc_filter,
                 JobWorkPlan.status != JobWorkPlanStatusEnum.Cancelled,
                 JobWorkMaterialIssue.returned_qty > 0,
             )
-            .all()
         )
+        if loc_filter is not None:
+            query = query.filter(loc_filter)
+
+        issues = query.all()
 
         skus = list({issue.component_sku for issue, plan in issues if issue.component_sku})
         products_map = {}
@@ -2107,6 +2493,22 @@ def settle_job_work_plan_item(user_id, user_role, plan_id, item_id):
         item.status = "Completed"
         item.updated_at = helpers.get_ist_now()
 
+        # Recalculate BOM target qty for linked JobWorkMaterialIssue records based on final produced qty
+        final_completed_qty = float(item.completed_qty or 0.0)
+        old_planned_qty = float(item.qty or 1.0)
+        from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+        issues = JobWorkMaterialIssue.query.filter_by(plan_item_id=item.id).all()
+        for issue in issues:
+            if old_planned_qty > 0 and (issue.bom_target_qty or 0) > 0:
+                unit_ratio = issue.bom_target_qty / old_planned_qty
+                issue.bom_target_qty = round(final_completed_qty * unit_ratio, 4)
+            issue.consumption_qty = (
+                (issue.issued_qty or 0.0)
+                + (issue.extra_issued_qty or 0.0)
+                - (issue.returned_qty or 0.0)
+            )
+            issue.updated_at = helpers.get_ist_now()
+
         # Check if all items are completed
         if all(pi.status == "Completed" for pi in plan.items):
             plan.status = JobWorkPlanStatusEnum.Completed
@@ -2114,7 +2516,7 @@ def settle_job_work_plan_item(user_id, user_role, plan_id, item_id):
         db.session.commit()
 
         return APIResponse.respond({
-            "message": f"Item {item.sku_id} shortage settled successfully",
+            "message": f"Item {item.sku_id} shortage settled successfully (BOM target updated to {final_completed_qty} units)",
             "item_id": item.id,
             "completed_qty": item.completed_qty,
             "settled_shortage_qty": item.settled_shortage_qty,
@@ -2127,4 +2529,277 @@ def settle_job_work_plan_item(user_id, user_role, plan_id, item_id):
         return HDCoError.server_error(error=e)
 
 
+# ─────────────────────────────────────────────────────────────
+#  POST /worker/job-work-plan/<int:plan_id>/confirm-returns
+#  Prahlad confirms raw material returns (even if 0 returns)
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route("/<int:plan_id>/confirm-returns", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 10])
+def confirm_job_work_plan_returns(user_id, user_role, plan_id):
+    """
+    Prahlad confirms that raw material returns (leftover or 0 return) have been reconciled.
+    Unlocks Bhuvi to add the final Tally production entry.
+    """
+    try:
+        from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
 
+        plan = JobWorkPlan.query.get(plan_id)
+        if not plan:
+            return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        data = request.get_json(force=True) or {}
+        note = (data.get("note") or "").strip()
+        issues_data = data.get("issues", [])
+
+        # If issues data provided, update return quantities and vouchers
+        for rec in issues_data:
+            p_item_id = rec.get("plan_item_id")
+            c_sku = (rec.get("component_sku") or "").strip()
+            if not p_item_id or not c_sku:
+                continue
+
+            issue = JobWorkMaterialIssue.query.filter_by(
+                plan_id=plan_id,
+                plan_item_id=p_item_id,
+                component_sku=c_sku,
+            ).first()
+
+            if issue:
+                raw_returned = rec.get("returned_qty")
+                issue.returned_qty = float(raw_returned if raw_returned is not None and raw_returned != "" else 0.0)
+                if rec.get("tally_return_voucher_no"):
+                    issue.tally_return_voucher_no = rec.get("tally_return_voucher_no")
+                issue.consumption_qty = (issue.issued_qty or 0.0) + (issue.extra_issued_qty or 0.0) - issue.returned_qty
+                issue.updated_at = helpers.get_ist_now()
+
+        loc_cfg = _get_location_config(getattr(plan, 'location', None))
+        returns_person = loc_cfg['returns_person']
+        production_person = loc_cfg['production_person']
+
+        plan.is_returns_confirmed = True
+        plan.returns_confirmed_at = helpers.get_ist_now()
+        plan.returns_confirmed_by = user_id
+        plan.returns_notes = note or f"Raw material returns confirmed by {returns_person} (Reconciliation complete)"
+        plan.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        # Trigger notification email to production person (Bhuvi / Bhaskar)
+        try:
+            from core.libs.helpers import send_email
+            email_body = (
+                f"Hi {production_person},\n\n"
+                f"{returns_person} has successfully reconciled and confirmed the Raw Material Returns "
+                f"for Job Work Plan #{plan.id} ({plan.plan_name}) [{loc_cfg['location_label']}].\n"
+                f"Note: {plan.returns_notes}\n\n"
+                f"You can now proceed to enter the final Tally Production Vouchers for all completed SKUs.\n\n"
+                f"Thanks,\nProduction Operations"
+            )
+            recipients = [loc_cfg['production_email']] + loc_cfg['cc_emails']
+            if loc_cfg.get('oversight_email') and loc_cfg['oversight_email'] not in recipients:
+                recipients.append(loc_cfg['oversight_email'])
+            send_email(
+                subject=f"Job Work Plan #{plan.id} [{loc_cfg['location_label']}] - Raw Material Returns Confirmed by {returns_person}",
+                recipients=recipients,
+                body=email_body,
+            )
+        except Exception as email_err:
+            print(f"[EMAIL ERROR] Failed to send return confirmation email: {email_err}")
+
+        return APIResponse.respond({
+            "message": f"Raw material returns confirmed by {returns_person} ✓. {production_person} is now unlocked to add production entries.",
+            "data": _serialize_plan(plan),
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e)
+
+
+# ─────────────────────────────────────────────────────────────
+#  POST /worker/job-work-plan/<int:plan_id>/close
+#  Formally Close Job Work Plan (settles remaining shortages & locks)
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route("/<int:plan_id>/close", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 10])
+def close_job_work_plan(user_id, user_role, plan_id):
+    """
+    Formally close a Job Work Plan.
+    Checks that raw materials returns are confirmed.
+    Optionally settles remaining shortages across any unfinished SKUs.
+    Marks plan status as Completed.
+    """
+    try:
+        plan = JobWorkPlan.query.get(plan_id)
+        if not plan:
+            return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        data = request.get_json(force=True) or {}
+        closure_note = (data.get("closure_note") or "").strip()
+        settle_shortages = data.get("settle_shortages", True)
+        force = data.get("force", False)
+
+        # Validation: check returns confirmed unless forced
+        if not plan.is_returns_confirmed and not force:
+            return HDCoError.bad_request(
+                message="Cannot close plan: Prahlad must confirm final raw material returns first."
+            )
+
+        now = helpers.get_ist_now()
+
+        # If settle_shortages is true, complete remaining items
+        for item in plan.items:
+            comp = item.completed_qty or 0.0
+            req = item.qty or 0.0
+            shortage = max(0.0, req - comp)
+
+            if not item.is_settled and shortage > 0 and settle_shortages:
+                item.is_settled = True
+                item.settled_shortage_qty = shortage
+                item.settlement_note = (
+                    f"Plan closure write-off: {shortage} pcs shortage settled. {closure_note}".strip()
+                )
+                item.status = "Completed"
+                item.updated_at = now
+
+                # Recalculate BOM target for raw material issues based on completed qty
+                old_planned = float(req or 1.0)
+                from core.models.Worker.JobWorkMaterialIssue import JobWorkMaterialIssue
+                for issue in JobWorkMaterialIssue.query.filter_by(plan_item_id=item.id).all():
+                    if old_planned > 0 and (issue.bom_target_qty or 0) > 0:
+                        unit_ratio = issue.bom_target_qty / old_planned
+                        issue.bom_target_qty = round(comp * unit_ratio, 4)
+                    issue.consumption_qty = (
+                        (issue.issued_qty or 0.0)
+                        + (issue.extra_issued_qty or 0.0)
+                        - (issue.returned_qty or 0.0)
+                    )
+                    issue.updated_at = now
+            elif comp >= req and item.status != "Completed":
+                item.status = "Completed"
+                item.updated_at = now
+
+        plan.status = JobWorkPlanStatusEnum.Completed
+        plan.closed_at = now
+        plan.closed_by = user_id
+        plan.closure_notes = closure_note or "Plan formally completed and closed."
+        plan.updated_at = now
+
+        db.session.commit()
+
+        # Send closure notification email — route to correct unit team
+        try:
+            from core.libs.helpers import send_email
+            _close_cfg = _get_location_config(getattr(plan, 'location', None))
+            email_body = (
+                f"Job Work Plan #{plan.id} ({plan.plan_name}) [{_close_cfg['location_label']}] has been formally COMPLETED & CLOSED.\n\n"
+                f"Plan ID: #{plan.id}\n"
+                f"Plan Name: {plan.plan_name}\n"
+                f"PR #{plan.pr_id or '—'}\n"
+                f"Location: {_close_cfg['location_label']}\n"
+                f"Completed By User ID: {user_id}\n"
+                f"Completion Note: {plan.closure_notes}\n"
+                f"Total Line Items: {len(plan.items)}\n\n"
+                f"All inward gate entries, quality checks, raw material returns, and Tally vouchers have been verified and settled.\n\n"
+                f"Direct Link: http://internal.hairdramacompany.com/worker-task-master/job-work-plan/{plan.id}\n\n"
+                f"Hair Drama Company - Production System"
+            )
+            closure_recipients = [
+                _close_cfg['production_email'],
+                _close_cfg['oversight_email'],
+            ] + _close_cfg['cc_emails']
+            # Always keep Utsav in the loop
+            if "utsav@hairdramacompany.com" not in closure_recipients:
+                closure_recipients.append("utsav@hairdramacompany.com")
+            closure_recipients = list(dict.fromkeys(closure_recipients))  # deduplicate
+            send_email(
+                subject=f"[COMPLETED] Job Work Plan #{plan.id} ({plan.plan_name}) [{_close_cfg['location_label']}] Formally COMPLETED ✓",
+                recipients=closure_recipients,
+                body=email_body,
+            )
+        except Exception as email_err:
+            print(f"[EMAIL ERROR] Failed to send plan closure email: {email_err}")
+
+        return APIResponse.respond({
+            "message": f"Job Work Plan #{plan.id} has been formally closed and completed ✓",
+            "data": _serialize_plan(plan),
+        }, 200)
+    except Exception as e:
+        db.session.rollback()
+        return HDCoError.server_error(error=e)
+
+
+# ─────────────────────────────────────────────────────────────
+#  POST /worker/job-work-plan/<int:plan_id>/gate-entry/<int:gate_entry_id>/request-return-email
+#  Bhuvi sends an email reminder to Prahlad to enter Return Material
+# ─────────────────────────────────────────────────────────────
+@job_work_plan_routes.route(
+    "/<int:plan_id>/gate-entry/<int:gate_entry_id>/request-return-email",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 10])
+def request_return_material_email(user_id, user_role, plan_id, gate_entry_id):
+    """
+    Trigger an email from Bhuvi/User to Prahlad requesting Return Material entry for this gate entry lot.
+    """
+    try:
+        from core.models.procurement.gate_entry_point import GateEntry
+        from core.models.Worker.JobWorkGateReceipt import JobWorkGateReceipt
+        from core.libs.helpers import send_email
+
+        plan = JobWorkPlan.query.get(plan_id)
+        if not plan:
+            return HDCoError.not_found(message=f"Job Work Plan #{plan_id} not found")
+
+        ge = GateEntry.query.get(gate_entry_id)
+        if not ge:
+            return HDCoError.not_found(message=f"Gate Entry #{gate_entry_id} not found")
+
+        data = request.get_json(force=True) or {}
+        custom_note = (data.get("note") or "").strip()
+        sku_code = (data.get("sku_code") or "").strip()
+
+        rcpts = JobWorkGateReceipt.query.filter_by(gate_entry_id=gate_entry_id).all()
+        rcpt_lines = []
+        for r in rcpts:
+            item_sku = (
+                r.plan_item.product.sku
+                if r.plan_item and getattr(r.plan_item, "product", None) and r.plan_item.product.sku
+                else sku_code or "SKU"
+            )
+            mat_type = ge.material_type or "Job Work FG"
+            rcpt_lines.append(f"• {item_sku}: {r.received_qty} Units inwarded ({mat_type})")
+        rcpts_str = "\n".join(rcpt_lines) if rcpt_lines else f"• SKU: {sku_code or 'All items'}"
+
+        _req_cfg = _get_location_config(getattr(plan, 'location', None))
+        returns_person = _req_cfg['returns_person']
+        production_person = _req_cfg['production_person']
+
+        email_body = (
+            f"Hi {returns_person},\n\n"
+            f"Gate Entry #{ge.gate_entry_no} for Job Work Plan #{plan.id} ({plan.plan_name}) "
+            f"[{_req_cfg['location_label']}] has arrived and inward has been processed:\n\n"
+            f"{rcpts_str}\n\n"
+            f"The final Tally Production Entry for {production_person} is currently LOCKED pending reconciliation of Raw Material Returns.\n"
+            f"Please open the Job Work Plan workspace, enter the return material quantities (even if 0 returns) and Tally Return Voucher, and click 'Confirm Returns ✓'.\n\n"
+            + (f"Note from {production_person}: {custom_note}\n\n" if custom_note else "")
+            + f"Direct Plan Link: http://internal.hairdramacompany.com/worker-task-master/job-work-plan/{plan.id}?tab=inward-tracking\n\n"
+            f"Thanks,\nProduction Operations"
+        )
+
+        return_req_recipients = [_req_cfg['returns_email']] + _req_cfg['cc_emails']
+        return_req_recipients = list(dict.fromkeys(return_req_recipients))  # deduplicate
+        send_email(
+            subject=f"[ACTION REQUIRED] Job Work Plan #{plan.id} [{_req_cfg['location_label']}] (PR #{plan.pr_id or '—'}) - Gate Entry #{ge.gate_entry_no}: Please Add Return Material Entry",
+            recipients=return_req_recipients,
+            body=email_body,
+        )
+
+        return APIResponse.respond({
+            "message": f"Return material request email sent to Prahlad for Gate Entry #{ge.gate_entry_no} ✓"
+        }, 200)
+    except Exception as e:
+        return HDCoError.server_error(error=e)

@@ -87,10 +87,11 @@ function MRsPage() {
     let owners = globalOwners;
 
     try {
-      // Get all required data with pagination and search
-      const mrRes = await (showAll ? MRService.getAllMRs(page, limit, debouncedSearch) : MRService.getNewMRs(page, limit, debouncedSearch));
-
-      const [vendorsRes, mrtypesRes, ownersRes] = await Promise.all([
+      // Fire MR fetch and dropdown fetches in parallel
+      const [mrRes, vendorsRes, mrtypesRes, ownersRes] = await Promise.all([
+        showAll
+          ? MRService.getAllMRs(page, limit, debouncedSearch)
+          : MRService.getNewMRs(page, limit, debouncedSearch),
         fetchIfEmpty(vendors, UsersService.getAllVendors),
         fetchIfEmpty(mrtypes, MRTypeService.getAllMRTypes),
         fetchIfEmpty(owners, UsersService.getAllUser),
@@ -374,4 +375,4 @@ function MRsPage() {
   );
 }
 
-export default withAuth(MRsPage, [1, 2, 7]);
+export default withAuth(MRsPage, [1, 2, 7], [270, 294, 16]);

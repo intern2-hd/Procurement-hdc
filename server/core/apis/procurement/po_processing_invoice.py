@@ -67,6 +67,18 @@ def upload_po_invoice(user_id, user_role, order_number):
     gateEntryId = request.form.get("gateEntryId", None)
     files = request.files.get("files")
 
+    extra_charges_raw = request.form.get("extra_charges")
+    extra_charges = None
+    if extra_charges_raw not in [None, "", "null", "undefined"]:
+        try:
+            extra_charges = float(extra_charges_raw)
+        except (ValueError, TypeError):
+            extra_charges = None
+
+    extra_charges_remarks = request.form.get("extra_charges_remarks")
+    if extra_charges_remarks in ["", "null", "undefined"]:
+        extra_charges_remarks = None
+
     document_type = "challan" if is_challan else "invoice"
 
     if not files:
@@ -139,6 +151,8 @@ def upload_po_invoice(user_id, user_role, order_number):
             document_type=document_type,
             is_challan=is_challan,
             gate_entry_id=gateEntryId,
+            extra_charges=extra_charges,
+            extra_charges_remarks=extra_charges_remarks,
         )
 
         db.session.add(invoice)
@@ -276,6 +290,14 @@ def get_po_invoice(order_number):
                     inv.PBUser.email if inv.PBUser else None
                 ),
                 "purchase_booking_uploaded_by_id": inv.PoInvoice.purchase_booking_uploaded_by,
+                "extra_charges": (
+                    float(inv.PoInvoice.extra_charges)
+                    if getattr(inv.PoInvoice, "extra_charges", None) is not None
+                    else None
+                ),
+                "extra_charges_remarks": getattr(
+                    inv.PoInvoice, "extra_charges_remarks", None
+                ),
             }
             for inv in invoices
         ]
@@ -344,6 +366,18 @@ def update_po_invoice(user_id, user_role, invoice_id):
         if new_remarks is not None and new_remarks != invoice.remarks:
             invoice.remarks = new_remarks
 
+        # === Extra Charges & Remarks ===
+        if "extra_charges" in data:
+            raw_ec = data.get("extra_charges")
+            invoice.extra_charges = (
+                float(raw_ec) if raw_ec not in [None, "", "null", "undefined"] else None
+            )
+        if "extra_charges_remarks" in data:
+            raw_ec_rem = data.get("extra_charges_remarks")
+            invoice.extra_charges_remarks = (
+                raw_ec_rem if raw_ec_rem not in ["", "null", "undefined"] else None
+            )
+
         db.session.commit()
 
         return APIResponse.respond(
@@ -364,6 +398,12 @@ def update_po_invoice(user_id, user_role, invoice_id):
                 "debit_note_date": (
                     str(invoice.debit_note_date) if invoice.debit_note_date else None
                 ),
+                "extra_charges": (
+                    float(invoice.extra_charges)
+                    if getattr(invoice, "extra_charges", None) is not None
+                    else None
+                ),
+                "extra_charges_remarks": getattr(invoice, "extra_charges_remarks", None),
                 "remarks": invoice.remarks,
                 "updated_at": str(invoice.updated_at) if invoice.updated_at else None,
             },

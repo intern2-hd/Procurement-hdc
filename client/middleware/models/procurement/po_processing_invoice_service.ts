@@ -12,5 +12,7 @@ export type ProcurementPoProcessingInvoice = {
     purchase_booking_date:Date,
     remarks:string,
     created_at:Date,
-    updated_at:Date
+    updated_at:Date,
+    extra_charges?: number | null,
+    extra_charges_remarks?: string | null,
 }

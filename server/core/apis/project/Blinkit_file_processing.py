@@ -1,5 +1,6 @@
 ﻿from core import db
 import os
+import json
 from uuid import uuid4
 import requests
 
@@ -525,6 +526,174 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+
+def check_blinkit_mrp_logic(file_id):
+    """
+    Checks Blinkit RO item MRPs against Vinculum ERP SKU master data.
+    Also syncs the internal products table (Product.mrp) with the RO MRP if mismatched.
+    Returns: (data_dict, status_code)
+    """
+    try:
+        file = BlinkitFile.query.get(file_id)
+        if not file:
+            return {"message": "Invalid file_id"}, 404
+
+        items = BlinkitFileItem.query.filter_by(file_id=file_id).all()
+        if not items:
+            return {"message": "No items found for this file"}, 400
+
+        api_key = os.getenv("VINCULUM_API_KEY")
+        api_owner = "API"
+        detail_url = "https://hairdramaco.vineretail.com/RestWS/api/eretail/v1/sku/skuDetail"
+
+        db_updated_count = 0
+        sku_set = set()
+
+        # 1. Update internal product mrp if different from RO mrp
+        for item in items:
+            prod = item.product
+            if not prod and item.item_code:
+                prod = Product.query.filter_by(blinkit_item_code=item.item_code).first()
+
+            if prod:
+                if prod.sku:
+                    sku_set.add(prod.sku)
+
+                if item.mrp is not None:
+                    try:
+                        item_mrp_float = float(item.mrp)
+                        if prod.mrp is None or abs(float(prod.mrp) - item_mrp_float) > 0.01:
+                            prod.mrp = item_mrp_float
+                            db_updated_count += 1
+                    except (ValueError, TypeError):
+                        pass
+
+        if db_updated_count > 0:
+            db.session.commit()
+
+        # 2. Fetch Vinculum ERP SKU Details
+        vinculum_sku_map = {}
+        if sku_set and api_key:
+            sku_list = list(sku_set)
+            chunk_size = 100
+            for i in range(0, len(sku_list), chunk_size):
+                chunk = sku_list[i : i + chunk_size]
+                form_data = {
+                    "RequestBody": json.dumps({"skuCodes": chunk, "pageNumber": "1"}),
+                    "ApiOwner": api_owner,
+                    "ApiKey": api_key,
+                }
+                try:
+                    resp = requests.post(detail_url, data=form_data, timeout=30)
+                    if resp.status_code == 200:
+                        v_json = resp.json()
+                        v_items = v_json.get("response", {}).get("skuList", [])
+                        for v in v_items:
+                            code = v.get("skuCode")
+                            mrp_val = v.get("mrp")
+                            try:
+                                mrp_float = float(mrp_val) if mrp_val is not None else None
+                            except (ValueError, TypeError):
+                                mrp_float = None
+                            vinculum_sku_map[code] = {
+                                "mrp": mrp_float,
+                                "skuName": v.get("skuName"),
+                                "salePrice": v.get("salePrice"),
+                            }
+                except Exception as ex:
+                    current_app.logger.error(f"Vinculum SKU Detail fetch error: {ex}")
+
+        # 3. Compare RO MRP vs Vinculum ERP MRP
+        mismatches = []
+        seen_skus = set()
+
+        for item in items:
+            prod = item.product or (
+                Product.query.filter_by(blinkit_item_code=item.item_code).first()
+                if item.item_code
+                else None
+            )
+            sku = prod.sku if prod else None
+            try:
+                ro_mrp = float(item.mrp) if item.mrp is not None else 0.0
+            except (ValueError, TypeError):
+                ro_mrp = 0.0
+
+            if not sku:
+                key = f"unmapped_{item.item_code}"
+                if key not in seen_skus:
+                    seen_skus.add(key)
+                    mismatches.append({
+                        "item_code": item.item_code,
+                        "sku": "Unmapped",
+                        "product_name": item.product_description or "Unmapped SKU",
+                        "ro_mrp": ro_mrp,
+                        "vinculum_mrp": None,
+                        "diff": None,
+                        "reason": "Item code not mapped to Product in database",
+                    })
+                continue
+
+            v_info = vinculum_sku_map.get(sku)
+            if not v_info:
+                if sku not in seen_skus:
+                    seen_skus.add(sku)
+                    mismatches.append({
+                        "item_code": item.item_code,
+                        "sku": sku,
+                        "product_name": prod.name if prod else (item.product_description or ""),
+                        "ro_mrp": ro_mrp,
+                        "vinculum_mrp": None,
+                        "diff": None,
+                        "reason": "SKU not found in Vinculum ERP",
+                    })
+                continue
+
+            v_mrp = v_info.get("mrp")
+            if v_mrp is None or abs(ro_mrp - v_mrp) > 0.01:
+                if sku not in seen_skus:
+                    seen_skus.add(sku)
+                    diff = round(v_mrp - ro_mrp, 2) if v_mrp is not None else None
+                    mismatches.append({
+                        "item_code": item.item_code,
+                        "sku": sku,
+                        "product_name": prod.name if prod else (item.product_description or ""),
+                        "ro_mrp": ro_mrp,
+                        "vinculum_mrp": v_mrp,
+                        "diff": diff,
+                        "reason": (
+                            f"Vinculum has ₹{v_mrp:.2f}, Blinkit RO has ₹{ro_mrp:.2f}"
+                            if v_mrp is not None
+                            else "MRP not configured in Vinculum"
+                        ),
+                    })
+
+        return {
+            "has_mismatch": len(mismatches) > 0,
+            "total_items": len(items),
+            "mismatches": mismatches,
+            "db_synced_count": db_updated_count,
+            "message": (
+                f"{len(mismatches)} MRP mismatches detected with Vinculum ERP."
+                if mismatches
+                else "All SKUs match Vinculum ERP MRP."
+            ),
+        }, 200
+
+    except Exception as e:
+        return {"message": f"Error checking MRP: {str(e)}"}, 500
+
+
+@Blinkit_file_processing_resources.route(
+    "/check-mrp/<int:file_id>", methods=["GET", "POST"]
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def check_blinkit_mrp(user_id, user_role, file_id):
+    result, status_code = check_blinkit_mrp_logic(file_id)
+    return APIResponse.respond(result, status_code)
+
+
 @Blinkit_file_processing_resources.route(
     "/generate-excel/<int:file_id>", methods=["POST"]
 )
@@ -532,6 +701,21 @@ def upload_blinkit_pdf(user_id, user_role, file_id):
 @role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
 def generate_blinkit_excel(user_id, user_role, file_id):
     try:
+        # Check for MRP mismatches before generating Excel
+        mrp_check_result, check_status = check_blinkit_mrp_logic(file_id)
+        if check_status != 200:
+            return APIResponse.respond(mrp_check_result, check_status)
+        if mrp_check_result.get("has_mismatch"):
+            return APIResponse.respond(
+                {
+                    "message": "Cannot generate Excel: MRP mismatch detected with Vinculum ERP. Please update MRP in Vinculum first.",
+                    "has_mismatch": True,
+                    "mismatches": mrp_check_result.get("mismatches", []),
+                    "db_synced_count": mrp_check_result.get("db_synced_count", 0),
+                },
+                400,
+            )
+
         # 1. Fetch file
         file = BlinkitFile.query.get(file_id)
         if not file:
@@ -757,7 +941,7 @@ def generate_blinkit_excel(user_id, user_role, file_id):
                     item.unit_cost or "",  # Unit Cost
                     "",
                     "",  # Tax Percent, Discount Amount
-                    "",  # MRP
+                    item.mrp if item.mrp is not None else "",  # MRP
                     "",
                     "",
                     "",

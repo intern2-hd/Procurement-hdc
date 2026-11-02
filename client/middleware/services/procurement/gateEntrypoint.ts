@@ -180,6 +180,16 @@ export class GateEntryPointService {
     });
   }
 
+  public static notifyJobWorkInward(id: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/gate-entry/${id}/notify-jobwork-inward`,
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
   public static checkDuplicateBill(
     vendorName: string,
     billNo: string,
@@ -205,6 +215,87 @@ export class GateEntryPointService {
         exclude_id: excludeId,
       },
       errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static checkDuplicatePo(
+    poNumber: string,
+    excludeId?: number,
+  ): CancelablePromise<{
+    is_duplicate: boolean;
+    message?: string;
+    duplicate_count?: number;
+    duplicate_gate_entry?: {
+      id: number;
+      gate_entry_no: string;
+      bill_no: string;
+      vendor_name: string;
+      status: string;
+      po_number: string;
+    };
+    all_duplicates?: Array<{
+      id: number;
+      gate_entry_no: string;
+      bill_no: string;
+      vendor_name: string;
+      status: string;
+      po_number: string;
+    }>;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/gate-entry/check-duplicate-po`,
+      query: {
+        po_number: poNumber,
+        exclude_id: excludeId,
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static updateGateEntryPo(
+    id: number,
+    payload: { po_number: string; vendor_name?: string },
+  ): CancelablePromise<{
+    message: string;
+    po_number: string;
+    is_duplicate_po?: boolean;
+    duplicate_gate_entry?: any;
+  }> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/procurement/gate-entry/update-po/${id}`,
+      body: payload,
+      errors: {
+        400: "Bad Request",
+        403: "Forbidden",
+        404: "Gate Entry Not Found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  public static updateGateEntryBillNo(
+    id: number,
+    payload: { bill_no: string },
+  ): CancelablePromise<{
+    message: string;
+    bill_no: string;
+    is_duplicate_bill?: boolean;
+    duplicate_gate_entry?: any;
+  }> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/procurement/gate-entry/update-bill-no/${id}`,
+      body: payload,
+      errors: {
+        400: "Bad Request",
+        403: "Forbidden",
+        404: "Gate Entry Not Found",
         500: "Internal Server Error",
       },
     });

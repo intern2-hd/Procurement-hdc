@@ -38,7 +38,7 @@ from flask import Blueprint, request, send_file, current_app
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
-from core.libs.user_helper import role_required, api_key_required
+from core.libs.user_helper import role_required, api_key_required, api_key_or_jwt_required
 import json
 import logging
 import threading
@@ -4790,75 +4790,108 @@ def cron_completion_progress_summary():
 @check_jwt
 def send_matrix_snapshot_whatsapp(user_id, user_role):
     """
-    Receives a high-resolution base64 JPEG image captured directly from the
-    Warehouse SKU Planning Matrix modal in the frontend, saves it temporarily,
-    and dispatches it directly to the WhatsApp group via OpenWA.
+    Receives high-resolution base64 JPEG image(s) captured directly from the
+    Warehouse SKU Planning Matrix modal in the frontend, saves them temporarily,
+    and dispatches directly to the WhatsApp group via OpenWA.
+    Supports single 'image_base64' or multiple 'images': [{'image_base64': ..., 'caption': ...}].
     """
     try:
         import base64
         import uuid
         import io
+        import time
         from PIL import Image
+        from core.libs.openwa import send_image_to_whatsapp
 
         data = request.get_json() or {}
-        image_base64 = data.get("image_base64")
-        caption = data.get("caption") or (
-            f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
-            "Thank you,\nThe Hair Drama Company"
-        )
         targets = data.get("targets") or ["120363428680333033@g.us"]
 
-        if not image_base64:
-            return APIResponse.respond({"message": "image_base64 is required."}, 400)
+        # Normalize incoming payload into a list of items to send
+        items_to_send = []
+        raw_images = data.get("images")
+        if isinstance(raw_images, list) and len(raw_images) > 0:
+            for item in raw_images:
+                if isinstance(item, dict) and item.get("image_base64"):
+                    items_to_send.append({
+                        "b64": item["image_base64"],
+                        "caption": item.get("caption") or "",
+                    })
+        else:
+            if data.get("summary_image_base64"):
+                items_to_send.append({
+                    "b64": data["summary_image_base64"],
+                    "caption": data.get("summary_caption") or (
+                        f"@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        "Thank you,\nThe Hair Drama Company"
+                    ),
+                })
+            if data.get("image_base64"):
+                items_to_send.append({
+                    "b64": data["image_base64"],
+                    "caption": data.get("caption") or (
+                        f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        "Thank you,\nThe Hair Drama Company"
+                    ),
+                })
 
-        # Strip data URL prefix if present
-        if "," in image_base64:
-            image_base64 = image_base64.split(",", 1)[1]
-
-        raw_bytes = base64.b64decode(image_base64)
-        token = uuid.uuid4().hex
+        if not items_to_send:
+            return APIResponse.respond({"message": "image_base64 or images list is required."}, 400)
 
         upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "..", "upload")
         os.makedirs(upload_dir, exist_ok=True)
 
-        jpeg_filename = f"matrix_snapshot_{token}.jpeg"
-        jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
-
-        # Save and compress image
-        with Image.open(io.BytesIO(raw_bytes)) as img:
-            rgb_img = img.convert("RGB")
-            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
-
-        # Build public URL for OpenWA
         _url_root = request.url_root
-        base_url = (_url_root or "").rstrip("/")
+        base_url = (
+            os.getenv("SERVER_PUBLIC_URL")
+            or os.getenv("RENDER_EXTERNAL_URL")
+            or (_url_root or "").rstrip("/")
+        )
         if "ngrok" in base_url:
             pass
         elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
             base_url = "https://ahoy-magnify-caddy.ngrok-free.dev"
         elif base_url.startswith("http://"):
             base_url = "https://" + base_url[len("http://"):]
-        public_url = f"{base_url}/upload/{jpeg_filename}"
 
-        # Delete after 300 seconds
-        helpers.delete_file_later(jpeg_path, delay=300)
+        sent_count = 0
+        all_urls = []
 
-        # Send image to WhatsApp via OpenWA
-        from core.libs.openwa import send_image_to_whatsapp
-        openwa_sent = send_image_to_whatsapp(
-            image_url=public_url,
-            caption=caption,
-            targets=targets,
-        )
+        for idx, item in enumerate(items_to_send):
+            b64_str = item["b64"]
+            if "," in b64_str:
+                b64_str = b64_str.split(",", 1)[1]
+
+            raw_bytes = base64.b64decode(b64_str)
+            token = uuid.uuid4().hex
+            jpeg_filename = f"matrix_snapshot_{token}.jpeg"
+            jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
+
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                rgb_img = img.convert("RGB")
+                rgb_img.save(jpeg_path, "JPEG", quality=95, optimize=True, subsampling=0)
+
+            public_url = f"{base_url}/upload/{jpeg_filename}"
+            all_urls.append(public_url)
+            helpers.delete_file_later(jpeg_path, delay=300)
+
+            if idx > 0:
+                time.sleep(1.5)
+
+            openwa_sent = send_image_to_whatsapp(
+                image_url=public_url,
+                caption=item["caption"],
+                targets=targets,
+            )
+            if openwa_sent:
+                sent_count += 1
 
         return APIResponse.respond(
             {
                 "success": True,
-                "message": "Planning Matrix snapshot sent to WhatsApp group!"
-                if openwa_sent
-                else "Snapshot saved, but WhatsApp dispatch may have failed (check OpenWA connection).",
-                "image_url": public_url,
-                "openwa_success": openwa_sent,
+                "message": f"Successfully sent {sent_count} of {len(items_to_send)} snapshot image(s) to WhatsApp!",
+                "images_sent": sent_count,
+                "image_urls": all_urls,
+                "openwa_success": sent_count > 0,
             },
             200,
         )
@@ -4872,7 +4905,7 @@ def send_matrix_snapshot_whatsapp(user_id, user_role):
 # ─────────────────────────────────────────────────────────────────────────────
 
 @ticket_resources.route("/cron/planning-matrix-whatsapp", methods=["POST"], strict_slashes=False)
-@api_key_required
+@api_key_or_jwt_required
 def cron_planning_matrix_whatsapp():
     """
     Cron endpoint — builds the Warehouse SKU Planning Matrix data and sends
@@ -5007,34 +5040,156 @@ def cron_planning_matrix_whatsapp():
         def _send_matrix_cron_bg():
             with _app.app_context():
                 try:
-                    screenshot_info = helpers.save_planning_matrix_screenshot(
+                    import time
+                    today_disp = today_date.strftime("%d %b %Y")
+                    grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
+
+                    # Extract Top Urgent Action SKUs (Overdue + Due Today) to show directly in WhatsApp text
+                    urgent_skus = []
+                    for r in sku_rows:
+                        s_code = r.get("sku_code", "")
+                        s_overdue = 0
+                        s_today = 0
+                        for d_str, cell in r.get("dates", {}).items():
+                            q = cell.get("qty", 0)
+                            if q <= 0:
+                                continue
+                            if d_str == today_str:
+                                s_today += q
+                            elif d_str != "No Deadline":
+                                try:
+                                    if _dt.strptime(d_str[:10], "%Y-%m-%d").date() < today_date:
+                                        s_overdue += q
+                                except Exception:
+                                    pass
+                        if s_overdue > 0 or s_today > 0:
+                            urgent_skus.append({
+                                "code": s_code,
+                                "overdue": s_overdue,
+                                "today": s_today,
+                                "total": s_overdue + s_today,
+                            })
+
+                    urgent_skus.sort(key=lambda x: x["total"], reverse=True)
+                    urgent_bullets = []
+                    for u in urgent_skus[:6]:
+                        parts = []
+                        if u["overdue"] > 0:
+                            parts.append(f"⚡ {u['overdue']:,} overdue")
+                        if u["today"] > 0:
+                            parts.append(f"⏰ {u['today']:,} today")
+                        urgent_bullets.append(f"• *{u['code']}*: {', '.join(parts)}")
+
+                    urgent_block = ""
+                    if urgent_bullets:
+                        urgent_block = "\n\n🚨 *Top Urgent Action Items (Overdue & Today):*\n" + "\n".join(urgent_bullets)
+
+                    # 1. Executive Summary image (Compact Header + Dates + Total Demand Row only)
+                    summary_info = helpers.save_planning_matrix_screenshot(
                         matrix_data=matrix_data,
                         url_root=_url_root,
+                        summary_only=True,
                     )
-                    image_url = (
-                        screenshot_info.get("public_url")
-                        if isinstance(screenshot_info, dict)
+                    summary_url = (
+                        summary_info.get("public_url")
+                        if isinstance(summary_info, dict)
                         else None
                     )
-                    if image_url:
-                        today_disp = today_date.strftime("%d %b %Y")
-                        grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
-                        caption = (
-                            f"@all 📊 *Warehouse SKU Planning Matrix Daily Report* ({today_disp})\n\n"
+                    if summary_url:
+                        caption_summary = (
+                            f"@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* ({today_disp})\n\n"
                             f"📦 Total Demand: {grand_total:,} pcs ({len(sku_rows)} SKUs · {len(active_tickets)} tickets)\n"
                             f"⚡ Overdue: {overdue_qty:,} pcs\n"
                             f"⏰ Today: {today_qty:,} pcs\n"
                             f"📅 Upcoming: {upcoming_qty:,} pcs\n"
-                            f"✅ Completed: {grand_completed:,} pcs ({grand_pct}%)\n\n"
+                            f"✅ Completed: {grand_completed:,} pcs ({grand_pct}%)"
+                            f"{urgent_block}\n\n"
                             "Thank you,\nThe Hair Drama Company"
                         )
                         send_image_to_whatsapp(
-                            image_url=image_url,
-                            caption=caption,
+                            image_url=summary_url,
+                            caption=caption_summary,
                             targets=["120363428680333033@g.us"],
                         )
+                        print(f"[OpenWA] Sent Planning Matrix Executive Summary: {summary_url}")
                     else:
-                        print(f"[OpenWA] Planning matrix screenshot returned no image_url: {screenshot_info}")
+                        print(f"[OpenWA] Planning matrix summary screenshot returned no image_url: {summary_info}")
+
+                    # Delay to ensure OpenWA sends messages in clean sequence
+                    time.sleep(1.5)
+
+                    # 2. Detailed Breakdown: Chunk into 2 parts if > 22 SKUs to prevent WhatsApp compression blur
+                    if len(sku_rows) <= 22:
+                        full_info = helpers.save_planning_matrix_screenshot(
+                            matrix_data=matrix_data,
+                            url_root=_url_root,
+                            summary_only=False,
+                        )
+                        full_url = (
+                            full_info.get("public_url")
+                            if isinstance(full_info, dict)
+                            else None
+                        )
+                        if full_url:
+                            caption_full = (
+                                f"@all 📋 *Warehouse SKU Planning Matrix — Full SKU Breakdown* ({today_disp})\n\n"
+                                f"Showing all {len(sku_rows)} SKUs across {len(active_tickets)} tickets.\n"
+                                f"📦 Total Demand: {grand_total:,} pcs | Completed: {grand_completed:,} pcs ({grand_pct}%)\n\n"
+                                "Thank you,\nThe Hair Drama Company"
+                            )
+                            send_image_to_whatsapp(
+                                image_url=full_url,
+                                caption=caption_full,
+                                targets=["120363428680333033@g.us"],
+                            )
+                            print(f"[OpenWA] Sent Planning Matrix Full Breakdown: {full_url}")
+                    else:
+                        # Part 1 (Top Priority SKUs 1 to 22)
+                        part1_info = helpers.save_planning_matrix_screenshot(
+                            matrix_data=matrix_data,
+                            url_root=_url_root,
+                            summary_only=False,
+                            sku_slice=(0, 22),
+                            part_label="SKU BREAKDOWN · PART 1 OF 2 (SKUs 1–22)",
+                        )
+                        part1_url = part1_info.get("public_url") if isinstance(part1_info, dict) else None
+                        if part1_url:
+                            caption_p1 = (
+                                f"@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 1 of 2: SKUs 1–22)* ({today_disp})\n\n"
+                                f"Showing Top Priority SKUs 1 to 22 of {len(sku_rows)} total SKUs.\n\n"
+                                "Thank you,\nThe Hair Drama Company"
+                            )
+                            send_image_to_whatsapp(
+                                image_url=part1_url,
+                                caption=caption_p1,
+                                targets=["120363428680333033@g.us"],
+                            )
+                            print(f"[OpenWA] Sent Planning Matrix Part 1: {part1_url}")
+
+                        time.sleep(1.5)
+
+                        # Part 2 (Remaining SKUs 23 to end)
+                        part2_info = helpers.save_planning_matrix_screenshot(
+                            matrix_data=matrix_data,
+                            url_root=_url_root,
+                            summary_only=False,
+                            sku_slice=(22, None),
+                            part_label=f"SKU BREAKDOWN · PART 2 OF 2 (SKUs 23–{len(sku_rows)})",
+                        )
+                        part2_url = part2_info.get("public_url") if isinstance(part2_info, dict) else None
+                        if part2_url:
+                            caption_p2 = (
+                                f"@all 📋 *Warehouse SKU Planning Matrix — Detailed Breakdown (Part 2 of 2: SKUs 23–{len(sku_rows)})* ({today_disp})\n\n"
+                                f"Showing Remaining SKUs 23 to {len(sku_rows)}.\n\n"
+                                "Thank you,\nThe Hair Drama Company"
+                            )
+                            send_image_to_whatsapp(
+                                image_url=part2_url,
+                                caption=caption_p2,
+                                targets=["120363428680333033@g.us"],
+                            )
+                            print(f"[OpenWA] Sent Planning Matrix Part 2: {part2_url}")
+
                 except Exception as img_err:
                     print(f"[OpenWA] Error sending Planning Matrix WhatsApp: {img_err}")
                     logging.error(f"Error sending Planning Matrix WhatsApp: {img_err}")

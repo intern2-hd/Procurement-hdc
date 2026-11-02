@@ -27,6 +27,75 @@ from core.libs.helpers import (
 
 social_ticket_resources = Blueprint("social_ticket_resources", __name__)
 
+
+@social_ticket_resources.route(
+    "/check-creation-lock",
+    methods=["GET"],
+    strict_slashes=False,
+)
+@check_jwt
+def check_social_ticket_creation_lock(user_id, user_role):
+    """
+    Check if the user is locked from creating new tickets due to
+    having main tickets currently in 'Completed' status.
+    Returns lock status and list of completed main tickets needing closure.
+    """
+    try:
+        completed_main_tickets = (
+            SocialTicket.query.filter(
+                SocialTicket.created_by == user_id,
+                SocialTicket.status == "Completed",
+                SocialTicket.parent_id.is_(None),
+            )
+            .order_by(SocialTicket.id.desc())
+            .all()
+        )
+
+        ticket_list = [
+            {
+                "id": t.id,
+                "ticket_number": t.ticket_number or f"SOC-{t.id}",
+                "subject": t.subject,
+                "status": t.status,
+                "ticket_type": t.ticket_type,
+                "priority": t.priority,
+                "assigned_agent_name": (
+                    t.assigned_agent.name or t.assigned_agent.email
+                    if t.assigned_agent
+                    else None
+                ),
+                "created_at": (
+                    t.created_at.strftime("%d-%m-%Y %H:%M")
+                    if t.created_at
+                    else None
+                ),
+                "completed_at": (
+                    t.completed_at.strftime("%d-%m-%Y %H:%M")
+                    if t.completed_at
+                    else None
+                ),
+            }
+            for t in completed_main_tickets
+        ]
+
+        return APIResponse.respond(
+            {
+                "is_locked": len(completed_main_tickets) > 0,
+                "completed_tickets": ticket_list,
+            },
+            200,
+        )
+    except Exception as e:
+        logging.error(f"Error checking creation lock for user {user_id}: {str(e)}")
+        return APIResponse.respond(
+            {
+                "message": "Failed to check ticket creation lock",
+                "error": str(e),
+            },
+            500,
+        )
+
+
 @social_ticket_resources.route(
     "/social-ticket-creation",
     methods=["POST"],
@@ -60,6 +129,61 @@ def create_social_tickets(user_id, user_role):
             {
                 "message":
                 "Invalid JSON format"
+            },
+            400,
+        )
+
+    # ---------------------------------
+    # 🔒 LOCK CHECK: User Completed Main Tickets
+    # If the user (requester) has already created main tickets that are in 'Completed' status,
+    # block ticket creation until those tickets are updated to 'Closed' or 'Cancelled'.
+    # ---------------------------------
+    completed_main_tickets = (
+        SocialTicket.query.filter(
+            SocialTicket.created_by == user_id,
+            SocialTicket.status == "Completed",
+            SocialTicket.parent_id.is_(None),
+        )
+        .order_by(SocialTicket.id.desc())
+        .all()
+    )
+
+    if completed_main_tickets:
+        ticket_list = [
+            {
+                "id": t.id,
+                "ticket_number": t.ticket_number or f"SOC-{t.id}",
+                "subject": t.subject,
+                "status": t.status,
+                "ticket_type": t.ticket_type,
+                "priority": t.priority,
+                "assigned_agent_name": (
+                    t.assigned_agent.name or t.assigned_agent.email
+                    if t.assigned_agent
+                    else None
+                ),
+                "created_at": (
+                    t.created_at.strftime("%d-%m-%Y %H:%M")
+                    if t.created_at
+                    else None
+                ),
+                "completed_at": (
+                    t.completed_at.strftime("%d-%m-%Y %H:%M")
+                    if t.completed_at
+                    else None
+                ),
+            }
+            for t in completed_main_tickets
+        ]
+        ticket_nums = [t.ticket_number or f"SOC-{t.id}" for t in completed_main_tickets]
+        return APIResponse.respond(
+            {
+                "message": (
+                    f"Ticket creation is locked. You have {len(completed_main_tickets)} completed ticket(s) "
+                    f"({', '.join(ticket_nums)}) that must be updated to Closed or Cancelled before creating a new ticket."
+                ),
+                "is_locked": True,
+                "completed_tickets": ticket_list,
             },
             400,
         )

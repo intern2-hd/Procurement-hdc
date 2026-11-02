@@ -14,7 +14,7 @@ export default function WorkerQcTab() {
   // 1. Fetch Gate Entries
   const { data: allGateEntriesRes, isLoading: loadingEntries } = useQuery({
     queryKey: ["all-gate-entries-qc"],
-    queryFn: GateEntryPointService.getGateEntryByQCPending,
+    queryFn: () => GateEntryPointService.getGateEntryByQCPending(1, 100),
   });
 
   // 2. Fetch Active/Paused Session for the logged-in worker
@@ -23,9 +23,16 @@ export default function WorkerQcTab() {
     queryFn: () => QCWorkerService.getCurrentSession(),
   });
 
-  // Extract the actual array data from OpenAPI response
-  const rawData = allGateEntriesRes?.data || allGateEntriesRes || {};
-  const pendingQC = Array.isArray(rawData) ? rawData : (rawData.entries || []);
+  // Extract the actual array data from OpenAPI response and filter out already completed / owner-pending entries
+  const rawData: any = (allGateEntriesRes as any)?.data || allGateEntriesRes || {};
+  const rawList = Array.isArray(rawData) ? rawData : (rawData.entries || []);
+  const pendingQC = rawList.filter(
+    (entry: any) =>
+      !entry.qc_completed &&
+      entry.status !== "qc_receipient_pending" &&
+      entry.status !== "pending_pb" &&
+      entry.status !== "closed"
+  );
 
   const currentSessionData = currentSessionRes?.data || currentSessionRes || {};
   const currentSession = currentSessionData?.session || null;
@@ -110,6 +117,17 @@ export default function WorkerQcTab() {
                 <p className="text-xl font-black text-gray-900 dark:text-gray-100">
                   {entry.gate_entry_no}
                 </p>
+                {/* Job Work Plan Identification */}
+                {entry.has_job_work_plan ? (
+                  <div className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                    <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse" />
+                    <span>Job Work Plan #{entry.job_work_plan_id}{entry.job_work_plan_name ? `: ${entry.job_work_plan_name}` : ""}</span>
+                  </div>
+                ) : (entry.is_legacy_job_work || (entry.process_type === "job_work" && !entry.has_job_work_plan)) ? (
+                  <div className="inline-flex items-center gap-1.5 mt-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                    <span>Job Work: Legacy Data (No Plan Assigned)</span>
+                  </div>
+                ) : null}
                 {/* User requested vendor_name display */}
                 {entry.vendor_name && (
                   <p className="text-sm text-gray-600 dark:text-gray-300 font-medium mt-1">

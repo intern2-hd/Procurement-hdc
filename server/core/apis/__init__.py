@@ -54,6 +54,7 @@ from core.apis.procurement.porter import porter_resources
 from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
+from core.apis.procurement.po_delivery_monitoring import po_monitoring_bp
 from core.apis.dashboard.profitability import profitability_dashboard_bp
 from core.apis.dashboard.reliability import reliability_dashboard_bp
 from core.apis.dashboard.combined import combined_dashboard_bp
@@ -191,4 +192,5 @@ ALL_API_ROUTES = [
     (daily_wager_resources, "/security/daily-wager"),
     (reports_bp, "/api/reports"),
     (tally_sync_bp, "/api/tally"),
+    (po_monitoring_bp, "/procurement/monitoring"),
 ]

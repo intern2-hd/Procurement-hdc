@@ -216,12 +216,12 @@ def send_email(subject, recipients, body=None, html=None, sender=None):
         if html:
             msg.html = html
 
-        print("📧 Preparing to send email...")
+        print("[EMAIL] Preparing to send email...")
         with mail.connect() as conn:
 
             conn.send(msg)
 
-        print("✅ Email sent successfully")
+        print("[EMAIL] Email sent successfully")
         return True
     except Exception as e:
         print(f"Email sending failed: {e}")
@@ -2801,7 +2801,9 @@ def extract_hamleys_po_data(pdf_source):
             print("page1 extracted data", page1_text)
 
             # Extract PO, GST, and Net Amount
-            po_match = re.search(r"PO NO\.:\s*(\d+)", page1_text)
+            po_match = re.search(r"PO\s*NO\.?\s*[:.]?\s*(\d+)", page1_text, re.IGNORECASE)
+            if not po_match:
+                po_match = re.search(r"PO\s*(?:Number|No)?\s*[:.]?\s*(\d+)", page1_text, re.IGNORECASE)
             extracted_data["header"]["external_no"] = (
                 po_match.group(1) if po_match else None
             )
@@ -2815,9 +2817,18 @@ def extract_hamleys_po_data(pdf_source):
                 (g for g in all_gst_found if g != OUR_GST), None
             )
 
-            store_match = re.search(r"(RBL Hamleys [^\n]+)", page1_text)
+            store_match = re.search(
+                r"((?:RBL|RLHL|Reliance\s*Brands\s*Limited)[^\n]+)",
+                page1_text,
+                re.IGNORECASE,
+            )
             extracted_data["header"]["store_name"] = (
                 store_match.group(1).strip() if store_match else None
+            )
+
+            site_match = re.search(r"Site\s*:\s*([A-Za-z0-9]+)", page1_text, re.IGNORECASE)
+            extracted_data["header"]["site_code"] = (
+                site_match.group(1).strip() if site_match else None
             )
 
             val_match = re.search(
@@ -2870,23 +2881,32 @@ def extract_hamleys_po_data(pdf_source):
 
                 try:
                     lookahead_block = " ".join(lines[i : i + 4])
-
                     ean_match = re.search(r"\b(\d{13})\b", lookahead_block)
 
-                    tax_match = re.search(r"(\d{1,2}\.\d{2})\s*%", lookahead_block)
-
-                    # FIXED numeric regex (see issue 2)
-                    nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
-
                     if ean_match:
+                        # Pattern: <qty> <UOM> <mrp> <base_cost> <tax_rate> <tax_amt> <total_base>
+                        tm = re.search(r"([\d,.]+)\s+[A-Za-z]{2,4}\s+([\d,.]+)\s+([\d,.]+)\s+(\d{1,2}(?:\.\d{1,2})?)\s+([\d,.]+)\s+([\d,.]+)", lookahead_block)
+                        if tm:
+                            qty = to_float(tm.group(1))
+                            mrp = to_float(tm.group(2))
+                            base_cost = to_float(tm.group(3))
+                            tax_rate = to_float(tm.group(4))
+                        else:
+                            nums = re.findall(r"\d{1,3}(?:,\d{3})*\.\d{2}", lookahead_block)
+                            tax_match = re.search(r"(\d{1,2}(?:\.\d{1,2})?)\s*%", lookahead_block)
+                            tax_rate = to_float(tax_match.group(1)) if tax_match else 18.0
+                            qty = to_float(nums[0]) if len(nums) > 0 else 0.0
+                            mrp = to_float(nums[1]) if len(nums) > 1 else 0.0
+                            base_cost = to_float(nums[2]) if len(nums) > 2 else 0.0
 
                         item = {
                             "article_no": article_match.group(1),
                             "ean_code": ean_match.group(1),
-                            "igst_percent": tax_match.group(1) if tax_match else "0.00",
-                            "qty": to_float(nums[0]) if len(nums) > 0 else 0.0,
-                            "mrp": to_float(nums[1]) if len(nums) > 1 else 0.0,
-                            "base_cost": to_float(nums[2]) if len(nums) > 2 else 0.0,
+                            "tax_rate": tax_rate,
+                            "igst_percent": f"{tax_rate:.2f}",
+                            "qty": qty,
+                            "mrp": mrp,
+                            "base_cost": base_cost,
                         }
                         extracted_data["items"].append(item)
 
@@ -6363,10 +6383,20 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     <tr>
       <td>
         <div class="brand-title">HAIR DRAMA CO.</div>
-        <div class="brand-subtitle">Purchase Order Review &amp; Official Terms Acceptance Record</div>
+        <div class="brand-subtitle">
+          {% if has_terms %}
+          Purchase Order Review &amp; Official Terms Acceptance Record
+          {% else %}
+          Purchase Order Delivery &amp; Payment Schedule Annexure
+          {% endif %}
+        </div>
       </td>
       <td class="text-r">
+        {% if has_terms %}
         <span class="badge-accepted">[ACCEPTED] Terms Officially Accepted</span>
+        {% else %}
+        <span class="badge-accepted" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;">Official Schedule Annexure</span>
+        {% endif %}
       </td>
     </tr>
   </table>
@@ -6502,8 +6532,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- Section: Delivery Timelines (if multi-delivery) -->
-  {% if delivery_timelines and delivery_timelines|length > 1 %}
+  <!-- Section: Delivery Timelines (if delivery parts exist) -->
+  {% if delivery_timelines and delivery_timelines|length > 0 %}
   <div class="card">
     <div class="card-hdr">{{ "4" if (extra_charges and extra_charges|length > 0) else "3" }}. Delivery Schedule Breakdown</div>
     <div style="padding:0;">
@@ -6564,7 +6594,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
   </div>
   {% endif %}
 
-  <!-- Section: Quality, Return & Logistic Terms -->
+  <!-- Section: Quality, Return & Logistic Terms (only if Quality Terms were configured) -->
+  {% if has_terms %}
   <div class="card">
     <div class="card-hdr">Quality, Return &amp; Transportation Policy</div>
     <div style="padding:0;">
@@ -6590,8 +6621,8 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
           <td class="policy-val"><span class="badge-pill pill-blue">{{ mode_of_transportation or "Road" }}</span></td>
           <td class="policy-lbl">Transport Cost Responsibility</td>
           <td class="policy-val">
-            <strong>{{ transport_cost_responsibility or "Standard" }}</strong>
-            {% if vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none %}
+            <strong>{{ transport_cost_responsibility or "Vendor" }}</strong>
+            {% if transport_cost_responsibility == "SPLIT" or (vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none) %}
             <span style="font-size:10px;color:#64748b;">(Vendor: {{ vendor_transport_percentage_formatted }} / Company: {{ company_transport_percentage_formatted }})</span>
             {% endif %}
           </td>
@@ -6612,10 +6643,41 @@ VENDOR_TERMS_HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
     {% endif %}
   </div>
+  {% else %}
+  <!-- Section: Logistic Details (when standard annexure with logistics configured) -->
+  {% if has_logistic_details %}
+  <div class="card">
+    <div class="card-hdr">Logistic Details</div>
+    <div style="padding:0;">
+      <table class="policy-tbl">
+        <tr>
+          <td class="policy-lbl" style="width:25%;">Mode of Transport</td>
+          <td class="policy-val" style="width:25%;"><span class="badge-pill pill-blue">{{ mode_of_transportation or "Road" }}</span></td>
+          <td class="policy-lbl" style="width:25%;">Transport Cost Bearer</td>
+          <td class="policy-val" style="width:25%;">
+            <strong>{{ transport_cost_responsibility or "Vendor" }}</strong>
+            {% if transport_cost_responsibility == "SPLIT" or (vendor_transport_percentage_formatted is not none and company_transport_percentage_formatted is not none) %}
+            <span style="font-size:10px;color:#64748b;">(Vendor: {{ vendor_transport_percentage_formatted }} / Company: {{ company_transport_percentage_formatted }})</span>
+            {% endif %}
+          </td>
+        </tr>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Notice Box for Standard Schedule Annexure -->
+  <div class="accept-box" style="background:#f8fafc;border:1.5px solid #cbd5e1;">
+    <div class="accept-title" style="color:#0f172a;">Official Purchase Order Delivery &amp; Payment Schedule</div>
+    <div class="accept-desc" style="color:#334155;">
+      This schedule forms an official annexure to Purchase Order <strong>{{ po_number or ("MR #" ~ mrid) }}</strong> issued by Hair Drama Company to <strong>{{ vendor_name }}</strong>. Please adhere strictly to the scheduled delivery parts, item quantities, and payment milestones specified above.
+    </div>
+  </div>
+  {% endif %}
 
   <!-- Footer -->
   <div class="ftr">
-    Hair Drama Company &middot; Official Procurement &amp; Vendor Acceptance Record &middot; Generated on {{ accepted_at }}
+    Hair Drama Company &middot; Official Procurement &middot; Generated on {{ accepted_at }}
   </div>
 </body>
 </html>"""
@@ -6663,13 +6725,47 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
 
     accepted_at = (
         q_terms.vendor_response_at.strftime("%d %b %Y, %I:%M %p")
-        if getattr(q_terms, "vendor_response_at", None)
+        if q_terms and getattr(q_terms, "vendor_response_at", None)
         else datetime.datetime.now().strftime("%d %b %Y, %I:%M %p")
     )
     transport_responsibility = None
-    if getattr(q_terms, "transport_cost_responsibility", None):
+    if q_terms and getattr(q_terms, "transport_cost_responsibility", None):
         raw = q_terms.transport_cost_responsibility
         transport_responsibility = raw.value if hasattr(raw, "value") else str(raw)
+    elif getattr(mr, "logistic_cost_bearer", None):
+        transport_responsibility = mr.logistic_cost_bearer
+    elif extra_context.get("logistic_cost_bearer"):
+        transport_responsibility = extra_context.get("logistic_cost_bearer")
+
+    mode_of_transport = (
+        (getattr(q_terms, "mode_of_transportation", None) if q_terms else None)
+        or getattr(mr, "logistic_mode_of_transport", None)
+        or extra_context.get("logistic_mode_of_transport")
+    )
+
+    v_pct = (
+        q_terms.vendor_transport_percentage
+        if q_terms and getattr(q_terms, "vendor_transport_percentage", None) is not None
+        else getattr(mr, "logistic_vendor_percentage", None)
+        if getattr(mr, "logistic_vendor_percentage", None) is not None
+        else extra_context.get("logistic_vendor_percentage")
+    )
+    c_pct = (
+        q_terms.company_transport_percentage
+        if q_terms and getattr(q_terms, "company_transport_percentage", None) is not None
+        else getattr(mr, "logistic_company_percentage", None)
+        if getattr(mr, "logistic_company_percentage", None) is not None
+        else extra_context.get("logistic_company_percentage")
+    )
+
+    if transport_responsibility == "VENDOR" and v_pct is None:
+        v_pct = 100
+        c_pct = 0
+    elif transport_responsibility == "COMPANY" and c_pct is None:
+        v_pct = 0
+        c_pct = 100
+
+    has_logistic_details = bool(mode_of_transport or transport_responsibility)
 
     # Process and format SKUs
     raw_skus = skus_data or []
@@ -6797,24 +6893,24 @@ def render_vendor_terms_html(q_terms, mr, vendor_name, skus_data=None, **extra_c
         "payment_timelines": formatted_payments,
         "payment_terms": extra_context.get("payment_terms") or getattr(mr, "payment_terms", "Standard"),
         "advances": formatted_advances,
-        "return_allowed": getattr(q_terms, "return_allowed", True),
-        "replacement_allowed": getattr(q_terms, "replacement_allowed", True),
-        "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None),
+        "has_terms": q_terms is not None,
+        "has_logistic_details": has_logistic_details,
+        "return_allowed": getattr(q_terms, "return_allowed", True) if q_terms else None,
+        "replacement_allowed": getattr(q_terms, "replacement_allowed", True) if q_terms else None,
+        "replacement_days_limit": getattr(q_terms, "replacement_days_limit", None) if q_terms else None,
         "fault_tolerance_percentage_formatted": (
             _fmt_pct(q_terms.fault_tolerance_percentage)
-            if getattr(q_terms, "fault_tolerance_percentage", None) is not None else None
+            if q_terms and getattr(q_terms, "fault_tolerance_percentage", None) is not None else None
         ),
         "transport_cost_responsibility": transport_responsibility,
         "vendor_transport_percentage_formatted": (
-            _fmt_pct(q_terms.vendor_transport_percentage)
-            if getattr(q_terms, "vendor_transport_percentage", None) is not None else None
+            _fmt_pct(v_pct) if v_pct is not None else None
         ),
         "company_transport_percentage_formatted": (
-            _fmt_pct(q_terms.company_transport_percentage)
-            if getattr(q_terms, "company_transport_percentage", None) is not None else None
+            _fmt_pct(c_pct) if c_pct is not None else None
         ),
-        "mode_of_transportation": getattr(q_terms, "mode_of_transportation", None),
-        "vendor_remarks": getattr(q_terms, "vendor_remarks", None),
+        "mode_of_transportation": mode_of_transport,
+        "vendor_remarks": getattr(q_terms, "vendor_remarks", None) if q_terms else None,
     }
     return Template(VENDOR_TERMS_HTML_TEMPLATE).render(**context)
 
@@ -7721,10 +7817,20 @@ def save_ticket_completion_summary_screenshot(tickets_data, url_root=None, repor
 #  Warehouse SKU Planning Matrix Screenshot Generator (for WhatsApp Cron)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> dict:
+def save_planning_matrix_screenshot(
+    matrix_data: dict,
+    url_root: str = None,
+    summary_only: bool = False,
+    sku_slice: tuple = None,
+    part_label: str = None,
+) -> dict:
     """
-    Renders the Executive Warehouse SKU Planning Matrix into a high-resolution
-    image and saves it to server/upload/, returning public_url for OpenWA.
+    Renders the Warehouse SKU Planning Matrix into a high-resolution, ultra-crisp image
+    and saves it to server/upload/, returning public_url for OpenWA.
+    When summary_only=True, renders just the Executive Header, Date Columns, and
+    Bottom Demand Summary Row (omitting detailed SKU rows).
+    When sku_slice is provided, renders a chunk (e.g. Part 1: SKUs 1-22) to avoid
+    WhatsApp's vertical downscaling and compression blur.
     """
     import os
     import shutil
@@ -7747,17 +7853,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     sku_count = matrix_data.get("sku_count", 0)
     ticket_count = matrix_data.get("ticket_count", 0)
     deadlines = matrix_data.get("deadlines", [])
-    sku_rows = matrix_data.get("sku_rows", [])
+    all_sku_rows = matrix_data.get("sku_rows", [])
+
+    # Always compute complete column totals over ALL SKUs so bottom row is 100% accurate
+    col_totals = {d: {"qty": 0, "completed": 0} for d in deadlines}
+    for r in all_sku_rows:
+        dates_map = r.get("dates", {})
+        for dl in deadlines:
+            cell = dates_map.get(dl)
+            if cell and cell.get("qty", 0) > 0:
+                col_totals[dl]["qty"] += cell.get("qty", 0)
+                col_totals[dl]["completed"] += cell.get("completion_qty", 0)
+
+    # Determine which rows to render
+    if summary_only:
+        render_rows = []
+    elif sku_slice:
+        start_idx, end_idx = sku_slice
+        render_rows = all_sku_rows[start_idx:end_idx] if end_idx is not None else all_sku_rows[start_idx:]
+    else:
+        render_rows = all_sku_rows
+
+    accent_colors = ["#2563eb", "#059669", "#d97706", "#4f46e5"]
 
     # Column headers HTML
     th_cols_html = ""
-    col_totals = {d: {"qty": 0, "completed": 0} for d in deadlines}
-    accent_colors = ["#2563eb", "#10b981", "#f59e0b", "#6366f1"]
-
     for idx, dl in enumerate(deadlines):
         if dl == "No Deadline":
             th_cols_html += """
-            <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:#64748b; font-size:11px; text-transform:uppercase; border:1px solid #e2e8f0; width:150px;">
+            <th align="center" style="padding:14px 12px; background-color:#f1f5f9; color:#475569; font-size:11px; text-transform:uppercase; border:1px solid #cbd5e1; width:150px;">
                 <div>NO DEADLINE</div>
             </th>"""
         else:
@@ -7768,27 +7892,27 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
                 diff = (d_obj - today_date).days
 
                 if diff < 0:
-                    badge = f'<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#b91c1c; border-radius:12px; font-size:10px; font-weight:700;">{abs(diff)}d overdue</div>'
+                    badge = f'<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fee2e2; color:#991b1b; border-radius:12px; font-size:10px; font-weight:800;">{abs(diff)}d overdue</div>'
                     th_color = "#991b1b"
                 elif diff == 0:
-                    badge = '<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#b45309; border-radius:12px; font-size:10px; font-weight:700;">TODAY</div>'
-                    th_color = "#b45309"
+                    badge = '<div style="display:inline-block; margin-top:4px; padding:2px 8px; background-color:#fef3c7; color:#92400e; border-radius:12px; font-size:10px; font-weight:800;">TODAY</div>'
+                    th_color = "#92400e"
                 else:
-                    badge = f'<div style="display:inline-block; margin-top:4px; font-size:10px; color:#64748b; font-weight:600;">in {diff}d</div>'
-                    th_color = "#1e293b"
+                    badge = f'<div style="display:inline-block; margin-top:4px; font-size:10px; color:#475569; font-weight:700;">in {diff}d</div>'
+                    th_color = "#0f172a"
 
                 th_cols_html += f"""
-                <th align="center" style="padding:14px 12px; background-color:#f8fafc; color:{th_color}; border:1px solid #e2e8f0; width:150px;">
-                    <div style="font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase;">{day_name}</div>
-                    <div style="font-size:16px; font-weight:900; margin-top:2px;">{date_disp}</div>
+                <th align="center" style="padding:14px 12px; background-color:#f1f5f9; color:{th_color}; border:1px solid #cbd5e1; width:150px;">
+                    <div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">{day_name}</div>
+                    <div style="font-size:17px; font-weight:900; margin-top:2px; color:#0f172a;">{date_disp}</div>
                     {badge}
                 </th>"""
             except Exception:
-                th_cols_html += f"""<th align="center" style="padding:12px; background-color:#f8fafc; border:1px solid #e2e8f0;">{dl}</th>"""
+                th_cols_html += f"""<th align="center" style="padding:12px; background-color:#f1f5f9; border:1px solid #cbd5e1;">{dl}</th>"""
 
     # Rows HTML
     tbody_html = ""
-    for r in sku_rows:
+    for r in render_rows:
         sku_code = r.get("sku_code", "—")
         prod_name = r.get("product_name", "")
         planned_total = r.get("planned_total", 0)
@@ -7796,28 +7920,25 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         pct = r.get("pct", 0)
         dates_map = r.get("dates", {})
 
-        pct_badge_color = "#16a34a" if pct >= 80 else ("#d97706" if pct >= 50 else "#2563eb")
+        pct_badge_color = "#15803d" if pct >= 80 else ("#b45309" if pct >= 50 else "#1d4ed8")
         pct_badge_bg = "#dcfce7" if pct >= 80 else ("#fef3c7" if pct >= 50 else "#dbeafe")
 
         cells_html = ""
         for idx, dl in enumerate(deadlines):
             cell = dates_map.get(dl)
             if not cell or cell.get("qty", 0) <= 0:
-                cells_html += '<td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; color:#cbd5e1; font-size:14px; font-weight:600;">-</td>'
+                cells_html += '<td align="center" style="padding:14px 10px; border:1px solid #cbd5e1; color:#94a3b8; font-size:14px; font-weight:700;">-</td>'
             else:
                 q = cell.get("qty", 0)
                 cq = cell.get("completion_qty", 0)
                 t_ids = cell.get("ticket_ids", [])
                 line_color = accent_colors[idx % len(accent_colors)]
-                t_badge = f'<div style="color:#94a3b8; font-size:10px; font-weight:600; margin-top:2px;">#{t_ids[0]}</div>' if t_ids else ""
-                comp_badge = f'<div style="color:#16a34a; font-size:12px; font-weight:800; margin-top:4px;">✓ {cq:,}</div>' if cq > 0 else ""
-
-                col_totals[dl]["qty"] += q
-                col_totals[dl]["completed"] += cq
+                t_badge = f'<div style="color:#64748b; font-size:10px; font-weight:700; margin-top:2px;">#{t_ids[0]}</div>' if t_ids else ""
+                comp_badge = f'<div style="color:#15803d; font-size:12px; font-weight:900; margin-top:4px;">✓ {cq:,}</div>' if cq > 0 else ""
 
                 cells_html += f"""
-                <td align="center" style="padding:14px 10px; border:1px solid #e2e8f0; vertical-align:middle;">
-                    <div style="font-size:16px; font-weight:900; color:{line_color if q > 5000 else '#0f172a'};">{q:,}</div>
+                <td align="center" style="padding:14px 10px; border:1px solid #cbd5e1; vertical-align:middle;">
+                    <div style="font-size:17px; font-weight:900; color:{line_color if q > 5000 else '#0f172a'};">{q:,}</div>
                     <div style="width:50px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
                     {comp_badge}
                     {t_badge}
@@ -7825,32 +7946,32 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 
         tbody_html += f"""
         <tr style="background-color:#ffffff;">
-            <!-- SKU Column -->
-            <td style="padding:14px 16px; border:1px solid #e2e8f0; vertical-align:middle;">
+            <!-- SKU Column (High contrast dark fonts for instant readability) -->
+            <td style="padding:14px 16px; border:1px solid #cbd5e1; vertical-align:middle;">
                 <div style="display:flex; align-items:flex-start; gap:12px;">
-                    <div style="width:40px; height:40px; border-radius:8px; background:linear-gradient(135deg, #f1f5f9, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
-                        🎁
+                    <div style="width:40px; height:40px; border-radius:8px; background:linear-gradient(135deg, #f8fafc, #e2e8f0); border:1px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;">
+                        📦
                     </div>
                     <div style="flex:1; min-width:0;">
                         <div style="display:flex; align-items:center; gap:6px;">
-                            <span style="font-size:14px; font-weight:900; color:#0f172a; font-family:'SFMono-Regular',Consolas,monospace;">{sku_code}</span>
+                            <span style="font-size:15px; font-weight:900; color:#020617; font-family:'SFMono-Regular',Consolas,monospace;">{sku_code}</span>
                             <span style="font-size:9px; font-weight:800; background-color:#ede9fe; color:#6d28d9; padding:2px 6px; border-radius:4px; text-transform:uppercase;">SET</span>
-                            <span style="font-size:9px; font-weight:700; background-color:#f1f5f9; color:#64748b; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
+                            <span style="font-size:9px; font-weight:800; background-color:#f1f5f9; color:#475569; padding:2px 6px; border-radius:4px; text-transform:uppercase;">PCS</span>
                         </div>
-                        <div style="font-size:12px; color:#64748b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px;">
+                        <div style="font-size:13px; font-weight:600; color:#1e293b; margin-top:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:250px;">
                             {prod_name}
                         </div>
                         <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
                             <div>
-                                <span style="font-size:12px; font-weight:800; color:#2563eb;">{completed_total:,}</span>
-                                <span style="font-size:11px; color:#94a3b8; font-weight:600;"> / {planned_total:,}</span>
+                                <span style="font-size:13px; font-weight:900; color:#1d4ed8;">{completed_total:,}</span>
+                                <span style="font-size:12px; color:#475569; font-weight:700;"> / {planned_total:,}</span>
                             </div>
-                            <span style="font-size:10px; font-weight:800; background-color:{pct_badge_bg}; color:{pct_badge_color}; padding:2px 8px; border-radius:12px;">
+                            <span style="font-size:11px; font-weight:900; background-color:{pct_badge_bg}; color:{pct_badge_color}; padding:2px 8px; border-radius:12px;">
                                 {pct}%
                             </span>
                         </div>
                         <div style="width:100%; height:4px; background-color:#e2e8f0; border-radius:2px; margin-top:4px; overflow:hidden;">
-                            <div style="width:{pct}%; height:4px; background-color:#2563eb; border-radius:2px;"></div>
+                            <div style="width:{pct}%; height:4px; background-color:#1d4ed8; border-radius:2px;"></div>
                         </div>
                     </div>
                 </div>
@@ -7859,7 +7980,7 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
             {cells_html}
 
             <!-- Consolidated Total Column -->
-            <td align="center" style="padding:14px 12px; border:1px solid #e2e8f0; background-color:#faf5ff; vertical-align:middle;">
+            <td align="center" style="padding:14px 12px; border:1px solid #cbd5e1; background-color:#faf5ff; vertical-align:middle;">
                 <div style="font-size:18px; font-weight:900; color:#4338ca;">{planned_total:,}</div>
                 <div style="width:70px; height:3px; background-color:#818cf8; border-radius:2px; margin:4px auto 0;"></div>
                 <div style="font-size:11px; font-weight:800; color:#4338ca; margin-top:4px;">{completed_total:,} done - {pct}%</div>
@@ -7873,16 +7994,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         tc = col_totals[dl]["completed"]
         pct_col = min(100, int((tc / tq) * 100)) if tq else 0
         line_color = accent_colors[idx % len(accent_colors)]
-        comp_text = f'<div style="font-size:11px; color:#86efac; font-weight:800; margin-top:4px;">✓ {tc:,} · {pct_col}%</div>' if tc > 0 else '<div style="font-size:11px; color:#64748b; margin-top:4px;">—</div>'
+        comp_text = f'<div style="font-size:12px; color:#86efac; font-weight:900; margin-top:4px;">✓ {tc:,} · {pct_col}%</div>' if tc > 0 else '<div style="font-size:12px; color:#64748b; margin-top:4px;">—</div>'
 
         total_cells_html += f"""
         <td align="center" style="padding:16px 10px; border:1px solid #1e293b; vertical-align:middle;">
-            <div style="font-size:18px; font-weight:900; color:#ffffff;">{tq:,}</div>
+            <div style="font-size:19px; font-weight:900; color:#ffffff;">{tq:,}</div>
             <div style="width:60px; height:3px; background-color:{line_color}; border-radius:2px; margin:4px auto 0;"></div>
             {comp_text}
         </td>"""
 
     grand_pct = min(100, int((grand_completed / grand_total) * 100)) if grand_total else 0
+
+    if summary_only:
+        badge_text = "EXECUTIVE SUMMARY"
+        badge_style = "background-color:rgba(16,185,129,0.25); color:#6ee7b7; border:1px solid rgba(110,231,183,0.4);"
+        sub_title = "Daily Summary by Packing Deadline · Total Demand &amp; Packed Status"
+        sku_col_title = "METRIC / STATUS"
+        sku_col_sub = f"Consolidated totals across {sku_count} SKUs"
+    elif part_label:
+        badge_text = part_label
+        badge_style = "background-color:rgba(99,102,241,0.25); color:#a5b4fc; border:1px solid rgba(165,180,252,0.3);"
+        sub_title = f"Effective Deadline · Packing &amp; Assembly Schedule ({len(render_rows)} of {sku_count} SKUs)"
+        sku_col_title = "SKU &amp; PRODUCT DETAILS"
+        sku_col_sub = "Packed ✓ / Planned qty · High priority items highlighted"
+    else:
+        badge_text = "FULL MATRIX REPORT"
+        badge_style = "background-color:rgba(99,102,241,0.25); color:#a5b4fc; border:1px solid rgba(165,180,252,0.3);"
+        sub_title = "Effective Deadline · Packing &amp; Assembly Schedule"
+        sku_col_title = "SKU &amp; PRODUCT DETAILS"
+        sku_col_sub = "Packed ✓ / Planned qty · SET items highlighted"
 
     full_html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -7891,8 +8031,8 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 <title>Warehouse SKU Planning Matrix</title>
 <style>
   * {{ box-sizing: border-box; }}
-  body {{ margin:0; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; }}
-  .matrix-wrapper {{ max-width:1380px; margin:0 auto; background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:1px solid #1e293b; }}
+  body {{ margin:0; padding:20px; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; background-color:#0b0f19; color:#0f172a; -webkit-font-smoothing:antialiased; }}
+  .matrix-wrapper {{ max-width:1400px; margin:0 auto; background-color:#ffffff; border-radius:16px; overflow:hidden; box-shadow:0 25px 60px rgba(0,0,0,0.4); border:2px solid #1e293b; }}
   table {{ border-collapse:collapse; width:100%; }}
 </style>
 </head>
@@ -7901,35 +8041,35 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
 <div class="matrix-wrapper">
 
   <!-- Header -->
-  <div style="background-color:#020617; padding:16px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
-    <div style="position:absolute; top:0; left:0; right:0; height:3px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
+  <div style="background-color:#020617; padding:18px 24px; color:#ffffff; position:relative; border-bottom:1px solid #1e293b;">
+    <div style="position:absolute; top:0; left:0; right:0; height:4px; background:linear-gradient(90deg, #3b82f6, #6366f1, #10b981);"></div>
 
     <div style="display:flex; justify-content:space-between; align-items:center;">
       <div style="display:flex; align-items:center; gap:12px;">
-        <div style="width:36px; height:36px; border-radius:10px; background-color:rgba(99,102,241,0.18); border:1px solid rgba(99,102,241,0.35); display:flex; align-items:center; justify-content:center; font-size:18px;">
+        <div style="width:38px; height:38px; border-radius:10px; background-color:rgba(99,102,241,0.2); border:1px solid rgba(99,102,241,0.4); display:flex; align-items:center; justify-content:center; font-size:20px;">
           📊
         </div>
         <div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <h1 style="margin:0; font-size:16px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
-            <span style="font-size:9px; font-weight:800; background-color:rgba(99,102,241,0.25); color:#a5b4fc; padding:2px 8px; border-radius:12px; border:1px solid rgba(165,180,252,0.3); text-transform:uppercase;">EXECUTIVE</span>
+            <h1 style="margin:0; font-size:18px; font-weight:900; letter-spacing:-0.3px; color:#ffffff;">Warehouse SKU Planning Matrix</h1>
+            <span style="font-size:10px; font-weight:800; {badge_style} padding:3px 10px; border-radius:12px; text-transform:uppercase;">{badge_text}</span>
           </div>
-          <p style="margin:3px 0 0; font-size:11px; color:#94a3b8;">Effective Deadline · Packing &amp; Assembly Schedule</p>
+          <p style="margin:3px 0 0; font-size:12px; color:#94a3b8; font-weight:600;">{sub_title}</p>
         </div>
       </div>
 
       <!-- KPI Pills -->
-      <div style="display:flex; align-items:center; gap:10px; font-size:11px; background-color:#0f172a; padding:7px 16px; border-radius:10px; border:1px solid #1e293b;">
-        <span style="color:#94a3b8;">Total:</span>
-        <strong style="color:#ffffff; font-size:13px; font-weight:900;">{grand_total:,}</strong>
+      <div style="display:flex; align-items:center; gap:12px; font-size:12px; background-color:#0f172a; padding:8px 18px; border-radius:10px; border:1px solid #334155;">
+        <span style="color:#94a3b8; font-weight:600;">Total:</span>
+        <strong style="color:#ffffff; font-size:14px; font-weight:900;">{grand_total:,}</strong>
         <span style="color:#334155;">|</span>
-        <strong style="color:#f87171; font-weight:900;">{overdue_qty:,}</strong> <span style="color:#f87171; opacity:0.8;">overdue</span>
+        <strong style="color:#f87171; font-weight:900;">{overdue_qty:,}</strong> <span style="color:#f87171; font-weight:700;">overdue</span>
         <span style="color:#334155;">|</span>
-        <strong style="color:#fbbf24; font-weight:900;">{today_qty:,}</strong> <span style="color:#fbbf24; opacity:0.8;">today</span>
+        <strong style="color:#fbbf24; font-weight:900;">{today_qty:,}</strong> <span style="color:#fbbf24; font-weight:700;">today</span>
         <span style="color:#334155;">|</span>
-        <strong style="color:#34d399; font-weight:900;">{upcoming_qty:,}</strong> <span style="color:#34d399; opacity:0.8;">upcoming</span>
+        <strong style="color:#34d399; font-weight:900;">{upcoming_qty:,}</strong> <span style="color:#34d399; font-weight:700;">upcoming</span>
         <span style="color:#334155;">|</span>
-        <span style="color:#94a3b8;">{sku_count} SKUs · {ticket_count} tickets</span>
+        <span style="color:#94a3b8; font-weight:700;">{sku_count} SKUs · {ticket_count} tickets</span>
       </div>
     </div>
   </div>
@@ -7939,12 +8079,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     <table>
       <thead>
         <tr>
-          <th align="left" style="padding:14px 18px; background-color:#f8fafc; color:#475569; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e2e8f0; width:300px;">
-            <div>SKU &amp; PRODUCT DETAILS</div>
-            <div style="font-size:10px; color:#94a3b8; font-weight:600; text-transform:none; margin-top:2px;">Packed ✓ / Planned qty · SET items highlighted</div>
+          <th align="left" style="padding:14px 18px; background-color:#f1f5f9; color:#1e293b; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #cbd5e1; width:300px;">
+            <div>{sku_col_title}</div>
+            <div style="font-size:10px; color:#64748b; font-weight:700; text-transform:none; margin-top:2px;">{sku_col_sub}</div>
           </th>
           {th_cols_html}
-          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #e9d5ff; width:170px;">
+          <th align="center" style="padding:14px 16px; background-color:#faf5ff; color:#6d28d9; font-size:11px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; border:1px solid #cbd5e1; width:170px;">
             CONSOLIDATED TOTAL
           </th>
         </tr>
@@ -7956,12 +8096,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         <tr style="background-color:#020617; color:#ffffff;">
           <td style="padding:16px 20px; border:1px solid #1e293b;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
-              <span style="font-size:13px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
-              <span style="font-size:10px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">{sku_count} SKUs</span>
+              <span style="font-size:14px; font-weight:900; text-transform:uppercase; letter-spacing:0.5px; color:#ffffff;">TOTAL DEMAND</span>
+              <span style="font-size:11px; font-weight:800; background-color:#1e293b; color:#94a3b8; padding:2px 8px; border-radius:6px;">{sku_count} SKUs</span>
             </div>
-            <div style="font-size:12px; color:#4ade80; font-weight:800; margin-top:4px;">
+            <div style="font-size:13px; color:#4ade80; font-weight:900; margin-top:4px;">
               ✓ {grand_completed:,} packed
-              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.18); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:800;">{grand_pct}%</span>
+              <span style="display:inline-block; margin-left:6px; font-size:10px; background-color:rgba(74,222,128,0.2); color:#4ade80; padding:1px 6px; border-radius:10px; font-weight:900;">{grand_pct}%</span>
             </div>
             <div style="width:100%; height:4px; background-color:#1e293b; border-radius:2px; margin-top:6px; overflow:hidden;">
               <div style="width:{grand_pct}%; height:4px; background-color:#4ade80; border-radius:2px;"></div>
@@ -7969,9 +8109,9 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
           </td>
           {total_cells_html}
           <td align="center" style="padding:16px 12px; background-color:#312e81; border:1px solid #4338ca;">
-            <div style="font-size:20px; font-weight:900; color:#ffffff;">{grand_total:,}</div>
+            <div style="font-size:22px; font-weight:900; color:#ffffff;">{grand_total:,}</div>
             <div style="width:70px; height:3px; background-color:#a5b4fc; border-radius:2px; margin:4px auto 0;"></div>
-            <div style="font-size:12px; color:#86efac; font-weight:800; margin-top:4px;">✓ {grand_completed:,} · {grand_pct}%</div>
+            <div style="font-size:13px; color:#86efac; font-weight:900; margin-top:4px;">✓ {grand_completed:,} · {grand_pct}%</div>
           </td>
         </tr>
       </tfoot>
@@ -7997,10 +8137,12 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         else None
     )
 
+    # Use zoom 1.35 and 1400 width to render high-DPI crystal clear fonts
     options = {
         "format": "png",
-        "width": 1350,
-        "quality": 95,
+        "width": 1400,
+        "zoom": "1.35",
+        "quality": 100,
         "enable-local-file-access": None,
         "disable-smart-width": None,
     }
@@ -8008,17 +8150,28 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
     upload_dir = os.path.join(os.path.dirname(__file__), "..", "..", "upload")
     os.makedirs(upload_dir, exist_ok=True)
     token = uuid.uuid4().hex
-    png_filename = f"matrix_report_{token}.png"
+
+    if summary_only:
+        file_prefix = "matrix_summary"
+    elif part_label and "PART 1" in part_label.upper():
+        file_prefix = "matrix_part1"
+    elif part_label and "PART 2" in part_label.upper():
+        file_prefix = "matrix_part2"
+    else:
+        file_prefix = "matrix_report"
+
+    png_filename = f"{file_prefix}_{token}.png"
     png_path = os.path.abspath(os.path.join(upload_dir, png_filename))
-    jpeg_filename = f"matrix_report_{token}.jpeg"
+    jpeg_filename = f"{file_prefix}_{token}.jpeg"
     jpeg_path = os.path.abspath(os.path.join(upload_dir, jpeg_filename))
 
     try:
         imgkit.from_string(full_html, png_path, options=options, config=config)
 
+        # Save with subsampling=0 to prevent text edge blur and preserve 100% color crispness
         with Image.open(png_path) as img:
             rgb_img = img.convert("RGB")
-            rgb_img.save(jpeg_path, "JPEG", quality=90, optimize=True)
+            rgb_img.save(jpeg_path, "JPEG", quality=95, optimize=True, subsampling=0)
 
         try:
             if os.path.exists(png_path):
@@ -8035,7 +8188,11 @@ def save_planning_matrix_screenshot(matrix_data: dict, url_root: str = None) -> 
         logging.error(f"Planning matrix imgkit failed: {e}")
         raise
 
-    base_url = (url_root or "").rstrip("/")
+    base_url = (
+        os.getenv("SERVER_PUBLIC_URL")
+        or os.getenv("RENDER_EXTERNAL_URL")
+        or (url_root or "").rstrip("/")
+    )
     if "ngrok" in base_url:
         pass
     elif not base_url or "localhost" in base_url or "127.0.0.1" in base_url:
@@ -8805,4 +8962,218 @@ def append_jobwork_html_to_po_pdf(
                 os.remove(annex_pdf_path)
         except OSError:
             pass
+
+
+def append_schedule_annexure_to_po_pdf(po_filepath: str, mr, vendor_name: str) -> str:
+    """
+    Appends the official 'Delivery & Payment Schedule Annexure' page to the PO PDF
+    if the MR has delivery or payment timelines configured, and Quality & Return
+    terms were NOT set (since terms flow handles this upon vendor acceptance).
+
+    SAFEGUARDS:
+    1. If Quality & Return terms exist for this MR, returns po_filepath untouched.
+    2. If neither delivery_timeline nor payment_timeline has records (e.g. legacy PO),
+       returns po_filepath untouched.
+    3. Entire process is wrapped in try/except; on any failure, logs the error and
+       returns original po_filepath so PO release NEVER fails or crashes.
+    """
+    import logging
+    from core.models.procurement.MRDeliveryTimeline import MRDeliveryTimeline
+    from core.models.procurement.MRPaymentTimeline import MRPaymentTimeline
+    from core.models.procurement.QualityReturnTerms import QualityReturnTerms
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.ExtraChargesBifurcation import ExtraChargesBifurcation
+    from core.models.procurement.po_advance import POAdvance
+    from core.models.product.product import Product
+
+    try:
+        if not po_filepath or not os.path.exists(po_filepath) or not mr:
+            return po_filepath
+
+        # Safeguard 1: If Quality & Return terms exist, terms pipeline handles this upon acceptance
+        q_terms = QualityReturnTerms.query.filter_by(mrid=mr.id).first()
+        if q_terms:
+            return po_filepath
+
+        # Safeguard 2: Fetch timelines & logistics; if empty (legacy PO), do nothing
+        timelines = MRDeliveryTimeline.get_by_mrid(mr.id) or []
+        payment_timelines = MRPaymentTimeline.get_by_mrid(mr.id) or []
+        has_logistics = bool(
+            getattr(mr, "logistic_mode_of_transport", None)
+            or getattr(mr, "logistic_cost_bearer", None)
+        )
+
+        if not timelines and not payment_timelines and not has_logistics:
+            logging.info(
+                f"[POScheduleAnnex] MR #{mr.id} has no delivery/payment timelines or logistic details — skipping annexure."
+            )
+            return po_filepath
+
+        logging.info(
+            f"[POScheduleAnnex] MR #{mr.id} has {len(timelines)} delivery parts, "
+            f"{len(payment_timelines)} payment milestones. Generating Schedule Annexure..."
+        )
+
+        # Products map for SKU descriptions
+        prod_map = {}
+        try:
+            all_prods = Product.query.all()
+            prod_map = {p.id: p for p in all_prods}
+        except Exception as p_err:
+            logging.warning(f"[POScheduleAnnex] Product fetch warning: {p_err}")
+
+        # SKUs data
+        skus_data = []
+        try:
+            bifs = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
+            for b in bifs:
+                prod = prod_map.get(b.skuid) if b.skuid in prod_map else None
+                rate_val = float(b.rate) if b.rate is not None else 0.0
+                qty_val = float(b.qty) if b.qty is not None else 0.0
+                tax_val = float(b.tax) if b.tax is not None and float(b.tax) >= 0 else 0.0
+                amt_before = float(b.amount_before_tax) if b.amount_before_tax is not None else round(rate_val * qty_val, 2)
+                amt_after = float(b.amount_after_tax) if b.amount_after_tax is not None else round(amt_before * (1 + (tax_val / 100.0)), 2)
+                uom_val = b.uom or (getattr(prod, "unit_of_measure", None) or getattr(prod, "uom", None)) or "Units"
+                skus_data.append({
+                    "skuid": b.skuid,
+                    "sku": b.sku or (prod.sku if prod else f"SKU-{b.skuid}"),
+                    "name": prod.name if prod else (b.sku or "Item"),
+                    "qty": qty_val,
+                    "rate": rate_val,
+                    "tax": tax_val,
+                    "uom": uom_val,
+                    "amount_before_tax": amt_before,
+                    "amount_after_tax": amt_after,
+                })
+        except Exception as sku_err:
+            logging.warning(f"[POScheduleAnnex] SKU fetch warning: {sku_err}")
+
+        # Delivery timelines data
+        delivery_timelines_data = []
+        delivery_date_display = None
+        try:
+            for tl in timelines:
+                tl_prod = prod_map.get(tl.skuid) if tl.skuid in prod_map else None
+                delivery_timelines_data.append({
+                    "id": tl.id,
+                    "delivery_label": tl.delivery_label or "Delivery",
+                    "delivery_date": tl.delivery_date.strftime("%b %d, %Y") if tl.delivery_date else None,
+                    "quantity": float(tl.quantity) if tl.quantity is not None else 0.0,
+                    "skuid": tl.skuid,
+                    "sku": tl_prod.sku if tl_prod else f"SKU-{tl.skuid}",
+                })
+            valid_dates = [t.delivery_date for t in timelines if t.delivery_date]
+            if valid_dates:
+                min_date = min(valid_dates)
+                max_date = max(valid_dates)
+                delivery_date_display = min_date.strftime("%b %d, %Y") if min_date == max_date else f"{min_date.strftime('%b %d, %Y')} – {max_date.strftime('%b %d, %Y')}"
+        except Exception as dt_err:
+            logging.warning(f"[POScheduleAnnex] Delivery timeline formatting warning: {dt_err}")
+
+        if not delivery_date_display:
+            if getattr(mr, "po_due_date", None):
+                delivery_date_display = mr.po_due_date.strftime("%b %d, %Y")
+            elif getattr(mr, "revised_po_due_date", None):
+                delivery_date_display = mr.revised_po_due_date.strftime("%b %d, %Y")
+            else:
+                delivery_date_display = "To be scheduled"
+
+        # Payment timelines data
+        payment_timelines_data = []
+        try:
+            for pt in payment_timelines:
+                payment_timelines_data.append({
+                    "id": pt.id,
+                    "payment_label": pt.payment_label or "Payment",
+                    "payment_date": pt.payment_date.strftime("%b %d, %Y") if pt.payment_date else None,
+                    "amount": float(pt.amount) if pt.amount is not None else 0.0,
+                })
+        except Exception as pt_err:
+            logging.warning(f"[POScheduleAnnex] Payment timeline formatting warning: {pt_err}")
+
+        # Extra charges data
+        extra_charges_data = []
+        try:
+            ecs = ExtraChargesBifurcation.get_by_mrid(mr.id) or []
+            for ec in ecs:
+                amt = float(ec.amount) if ec.amount is not None else 0.0
+                tax = float(ec.tax) if ec.tax is not None else 0.0
+                extra_charges_data.append({
+                    "id": ec.id,
+                    "remarks": ec.remarks or "Extra Charge",
+                    "amount": amt,
+                    "tax": tax,
+                    "amount_after_tax": round(amt * (1 + (tax / 100.0)), 2),
+                })
+        except Exception as ec_err:
+            logging.warning(f"[POScheduleAnnex] Extra charges warning: {ec_err}")
+
+        # Advances data
+        advances_data = []
+        try:
+            advs = POAdvance.query.filter_by(mr_id=mr.id).all() if hasattr(POAdvance, "mr_id") else []
+            for adv in advs:
+                advances_data.append({
+                    "id": adv.id,
+                    "unit_type": str(adv.unit_type) if adv.unit_type else "Amount",
+                    "value": float(adv.value) if adv.value is not None else 0.0,
+                    "due_date": adv.due_date.strftime("%b %d, %Y") if adv.due_date else None,
+                    "calculated_amount": float(adv.calculated_amount) if adv.calculated_amount is not None else 0.0,
+                })
+        except Exception as adv_err:
+            logging.warning(f"[POScheduleAnnex] Advances warning: {adv_err}")
+
+        date_issued = mr.date.strftime("%b %d, %Y") if getattr(mr, "date", None) else None
+
+        extra_context = {
+            "vendor_code": mr.vendor_code,
+            "date_issued": date_issued,
+            "delivery_date": delivery_date_display,
+            "delivery_timelines": delivery_timelines_data,
+            "payment_timelines": payment_timelines_data,
+            "extra_charges": extra_charges_data,
+            "advances": advances_data,
+            "payment_terms": mr.payment_terms or "Standard",
+            "total_amount": float(mr.total_amount) if mr.total_amount is not None else 0.0,
+            "logistic_mode_of_transport": getattr(mr, "logistic_mode_of_transport", None),
+            "logistic_cost_bearer": getattr(mr, "logistic_cost_bearer", None),
+            "logistic_vendor_percentage": getattr(mr, "logistic_vendor_percentage", None),
+            "logistic_company_percentage": getattr(mr, "logistic_company_percentage", None),
+        }
+
+        # Generate schedule images (PNGs)
+        temp_files = []
+        try:
+            image_paths = generate_terms_images(
+                None, mr, vendor_name, skus_data, **extra_context
+            )
+            temp_files.extend(image_paths)
+
+            if image_paths:
+                merged_pdf_path = build_accepted_terms_pdf(
+                    po_filepath,
+                    image_paths,
+                    mr.po_number,
+                )
+                logging.info(
+                    f"[POScheduleAnnex] Successfully merged Delivery & Payment Schedule to PO PDF for MR #{mr.id}: {merged_pdf_path}"
+                )
+                return merged_pdf_path
+        finally:
+            for tf in temp_files:
+                try:
+                    if tf and os.path.exists(tf):
+                        os.remove(tf)
+                except OSError:
+                    pass
+
+    except Exception as annex_err:
+        logging.error(
+            f"[POScheduleAnnex] Failed to append schedule annexure to PO PDF for MR #{getattr(mr, 'id', None)}: {annex_err}",
+            exc_info=True,
+        )
+
+    # Return original file on any error or if no changes made
+    return po_filepath
+
 

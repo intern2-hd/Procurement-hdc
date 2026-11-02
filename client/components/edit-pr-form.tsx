@@ -1087,6 +1087,8 @@ export default function EditPRForm({
     { label: "Traveling Expenses", value: "Traveling Expenses" },
     { label: "Web Maintenance", value: "Web Maintenance" },
     { label: "Scrap Material", value: "Scrap Material" },
+    { label: "Asset / Machinery", value: "Asset / Machinery" },
+    { label: "Assets / Machinery", value: "Asset / Machinery" },
   ];
 
   // Example: Filter the options before rendering the JSX

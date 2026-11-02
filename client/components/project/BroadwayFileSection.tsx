@@ -40,6 +40,7 @@ export default function BroadwaySection({
   const [showPrintDialog, setShowPrintDialog] = useState(false);
   const [approving, setApproving] = useState(false);
   const [delayRemark, setDelayRemark] = useState("");
+  const [reprocessing, setReprocessing] = useState(false);
 
   const isPastDeadline = ticketDeadline && new Date() > new Date(ticketDeadline);
 
@@ -83,6 +84,23 @@ export default function BroadwaySection({
       alert("Failed to upload/process Broadway file");
     } finally {
       setUploading(false);
+    }
+  };
+
+  // ---------------- REPROCESS PO ----------------
+  const handleReprocessFile = async () => {
+    if (!fileData?.file_id) return;
+    if (!confirm("Re-extract data from uploaded PO? This will refresh all quantities, rates, and tax values.")) return;
+    setReprocessing(true);
+    try {
+      await BroadwayServices.reprocessBroadwayFile(fileData.file_id);
+      await loadBroadwayFile();
+      alert("Broadway PO re-extracted successfully!");
+    } catch (err) {
+      console.error("Reprocess failed:", err);
+      alert("Failed to re-extract Broadway data. Please try again.");
+    } finally {
+      setReprocessing(false);
     }
   };
 
@@ -207,13 +225,23 @@ export default function BroadwaySection({
               <p className="font-bold text-gray-900 dark:text-gray-100">{fileData.original_filename}</p>
               <p className="text-xs text-gray-500">Uploaded on {new Date(fileData.uploaded_at).toLocaleDateString()}</p>
             </div>
-            <a
-              href={fileData.uploaded_po_url}
-              target="_blank"
-              className="px-3 py-1 bg-gray-100 text-gray-700 rounded text-xs font-bold hover:bg-gray-200"
-            >
-              View Source PO
-            </a>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleReprocessFile}
+                disabled={reprocessing}
+                className="px-3 py-1 bg-amber-50 text-amber-700 border border-amber-300 rounded text-xs font-bold hover:bg-amber-100 disabled:opacity-50"
+              >
+                {reprocessing ? "Re-extracting..." : "Re-extract PO"}
+              </button>
+              <a
+                href={fileData.uploaded_po_url}
+                target="_blank"
+                className="px-3 py-1 bg-gray-100 text-gray-700 rounded text-xs font-bold hover:bg-gray-200"
+              >
+                View Source PO
+              </a>
+            </div>
           </div>
 
           {/* Action Row */}

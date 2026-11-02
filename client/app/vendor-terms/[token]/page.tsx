@@ -28,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
+import useStore from "@/stores/authStore";
 
 interface SkuItem {
   skuid?: number;
@@ -128,6 +129,18 @@ export default function VendorTermsPage() {
   const [error, setError] = useState<string | null>(null);
   const [acceptedTerms, setAcceptedTerms] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const currentUser = useStore((state) => state.user);
+  const isAuthorizedApprover =
+    currentUser?.id === 270 || currentUser?.id === 294 || currentUser?.id === 16 || currentUser?.role === 7;
+  const approverName =
+    currentUser?.id === 270
+      ? "Bhavin Solanki"
+      : currentUser?.id === 294
+      ? "Abhishek Chawda"
+      : currentUser?.id === 16
+      ? "Veerendra Kumar"
+      : "Authorized Dev / Admin";
 
   useEffect(() => {
     fetchTermsData();
@@ -297,6 +310,9 @@ export default function VendorTermsPage() {
           },
           body: JSON.stringify({
             action: "ACCEPT",
+            vendor_remarks: isAuthorizedApprover
+              ? `Approved on behalf of vendor by ${approverName}`
+              : undefined,
           }),
         }
       );
@@ -1142,31 +1158,46 @@ export default function VendorTermsPage() {
                 <div>
                   <span className="text-gray-500 block">Transport Cost Bearer</span>
                   <p className="text-sm font-semibold text-gray-900 mt-0.5">
-                    {data.logistic_details?.logistic_cost_bearer === "VENDOR" ||
-                    data.transport_cost_responsibility === "VENDOR"
-                      ? "Vendor (100%)"
-                      : data.logistic_details?.logistic_cost_bearer === "COMPANY" ||
-                        data.transport_cost_responsibility === "COMPANY"
-                      ? "Company (100%)"
-                      : "Split / Shared Cost"}
+                    {(() => {
+                      const bearer = (
+                        data.transport_cost_responsibility ||
+                        data.logistic_details?.logistic_cost_bearer ||
+                        ""
+                      ).toUpperCase();
+                      if (bearer === "COMPANY") return "Company (100%)";
+                      if (bearer === "SPLIT") return "Split / Shared Cost";
+                      return "Vendor (100%)";
+                    })()}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2 mt-2">
-                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
-                    Vendor:{" "}
-                    {data.logistic_details?.logistic_vendor_percentage ??
+                  {(() => {
+                    const bearer = (
+                      data.transport_cost_responsibility ||
+                      data.logistic_details?.logistic_cost_bearer ||
+                      ""
+                    ).toUpperCase();
+                    const vendorPct =
                       data.vendor_transport_percentage ??
-                      (data.transport_cost_responsibility === "COMPANY" ? 0 : 100)}
-                    %
-                  </span>
-                  <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
-                    Company:{" "}
-                    {data.logistic_details?.logistic_company_percentage ??
+                      data.logistic_details?.logistic_vendor_percentage ??
+                      (bearer === "COMPANY" ? 0 : 100);
+                    const companyPct =
                       data.company_transport_percentage ??
-                      (data.transport_cost_responsibility === "COMPANY" ? 100 : 0)}
-                    %
-                  </span>
+                      data.logistic_details?.logistic_company_percentage ??
+                      (bearer === "COMPANY" ? 100 : 0);
+
+                    return (
+                      <>
+                        <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                          Vendor: {vendorPct}%
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-white border border-gray-300 text-gray-800 font-semibold text-[11px]">
+                          Company: {companyPct}%
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -1178,6 +1209,15 @@ export default function VendorTermsPage() {
         {/* ========================================================= */}
         {data.status === "Pending" && (
           <div className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm space-y-4">
+            {isAuthorizedApprover && (
+              <div className="flex items-center gap-2 p-2.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium">
+                <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>
+                  Logged in as <strong>{approverName}</strong> — You are authorized to accept these terms on behalf of the vendor.
+                </span>
+              </div>
+            )}
+
             {/* Checkbox */}
             <div className="flex items-start space-x-3 p-3.5 rounded-md bg-gray-50 border border-gray-200">
               <Checkbox

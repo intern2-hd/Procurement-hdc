@@ -412,9 +412,9 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
           newBombingData.push({
             sku: sku,
             unit_of_measure: selectedSkuData.unit_of_measure,
-
             quantity: 0,
             image_url: selectedSkuData.image_url,
+            type: selectedSkuData.type,
           });
         }
       }
@@ -1233,9 +1233,11 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
 
     let isPackagingBomMissing = false;
     if (formState.is_bundle) {
-      const hasPackagingBom = currentBomData.some(
-        (b: any) => String(b.type || "").toLowerCase() === "packaging",
-      );
+      const hasPackagingBom = currentBomData.some((b: any) => {
+        const itemType =
+          b.type || bomingSkus?.find((s: any) => s.sku === b.sku)?.type || "";
+        return String(itemType).toLowerCase() === "packaging";
+      });
       if (!hasPackagingBom) {
         isPackagingBomMissing = true;
       }
@@ -1258,8 +1260,14 @@ function ProductViewPage(productBomingEditing: productBomingEditing) {
   const userId = useStore((state) => state.user?.id);
   const [isTransferring, setIsTransferring] = useState(false);
   const canTransferToCommercial =
-    product?.main_product_type_id === 7 &&
-    (role === 7 || userId === 14 || userId === 16 || userId === 466);
+    (product?.main_product_type_id === 7 ||
+      product?.main_product_type_id === 3) &&
+    (role === 1 ||
+      role === 2 ||
+      role === 7 ||
+      userId === 14 ||
+      userId === 16 ||
+      userId === 466);
 
   const handleTransferToCommercial = async () => {
     try {

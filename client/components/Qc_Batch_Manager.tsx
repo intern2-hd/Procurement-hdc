@@ -36,7 +36,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { X, Image as ImageIcon } from "lucide-react";
 import { CachedImage } from "@/components/ui/cached-image";
 
-export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: any) {
+export default function QCBatchManager({
+  gateEntryId,
+  poNumber,
+  onComplete,
+  isQcCompleted = false,
+}: any) {
   const [availableSkus, setAvailableSkus] = useState<any[]>([]);
   const [batches, setBatches] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -144,9 +149,20 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
 
       if (onComplete) onComplete();
     } catch (err: any) {
-      const errorMsg = err.response?.data?.message || "Finalization failed";
+      const errorMsg =
+        err.body?.message ||
+        err.body?.error ||
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.message ||
+        "Finalization failed";
+      const isWaitingOwner =
+        errorMsg.toLowerCase().includes("waiting for owner") ||
+        errorMsg.toLowerCase().includes("approve batch receipt");
       toast.error(errorMsg, {
-        description: "Check if all items from GRN were added to batches.",
+        description: isWaitingOwner
+          ? "Warehouse owner must click 'Approve QC Batch' in the email notification."
+          : "Check if all items from GRN were added to batches.",
       });
     } finally {
       setIsFinalizing(false);
@@ -250,32 +266,39 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
             Step 1: Create Batch → Step 2: Set Qty → Step 3: Log Inspection
           </p>
         </div>
-        <div className="flex gap-2">
-          <Button
-            disabled={isCreating}
-            onClick={handleStartBatch}
-            className="bg-emerald-600 hover:bg-emerald-700 rounded-2xl font-black uppercase text-[10px] h-12 px-8 shadow-lg shadow-emerald-100 transition-all active:scale-95"
-          >
-            {isCreating ? (
-              <Loader2 className="animate-spin" size={16} />
-            ) : (
-              "+ New Inspection Batch"
-            )}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={isFinalizing || batches.length === 0}
-            onClick={handleFinalizeQC}
-            className="rounded-2xl font-black uppercase text-[10px] h-12 border-slate-200 hover:bg-slate-50 flex items-center gap-2"
-          >
-            {isFinalizing ? (
-              <Loader2 className="animate-spin" size={16} />
-            ) : (
-              <ShieldCheck size={18} className="text-emerald-600" />
-            )}
-            Finalize QC
-          </Button>
-        </div>
+        {isQcCompleted ? (
+          <div className="flex items-center gap-2 bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 px-4 py-2.5 rounded-2xl font-black text-xs uppercase shadow-sm">
+            <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
+            QC Inspection Completed
+          </div>
+        ) : (
+          <div className="flex gap-2">
+            <Button
+              disabled={isCreating}
+              onClick={handleStartBatch}
+              className="bg-emerald-600 hover:bg-emerald-700 rounded-2xl font-black uppercase text-[10px] h-12 px-8 shadow-lg shadow-emerald-100 transition-all active:scale-95"
+            >
+              {isCreating ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                "+ New Inspection Batch"
+              )}
+            </Button>
+            <Button
+              variant="outline"
+              disabled={isFinalizing || batches.length === 0}
+              onClick={handleFinalizeQC}
+              className="rounded-2xl font-black uppercase text-[10px] h-12 border-slate-200 hover:bg-slate-50 flex items-center gap-2"
+            >
+              {isFinalizing ? (
+                <Loader2 className="animate-spin" size={16} />
+              ) : (
+                <ShieldCheck size={18} className="text-emerald-600" />
+              )}
+              Finalize QC
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="space-y-6">
@@ -444,7 +467,7 @@ export default function QCBatchManager({ gateEntryId, poNumber, onComplete }: an
 function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
   const [selectedItems, setSelectedItems] = useState<any[]>(batch.items || []);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isOpen, setIsOpen] = useState(batch.status !== "completed");
+  const [isOpen, setIsOpen] = useState(true);
 
   const addItem = (skuCode: string) => {
     const sku = availableSkus.find((s) => s.sku_code === skuCode);
@@ -553,10 +576,27 @@ function BatchWorksheet({ batch, availableSkus, onDelete, onRefresh }: any) {
               {batch.created_by_name &&
                 ` • WORKER: ${batch.created_by_name.toUpperCase()}`}
             </p>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h4 className="font-black text-xl uppercase tracking-tight text-slate-900 dark:text-slate-100">
                 {batch.batch_no}
               </h4>
+              {batch.status === "completed" && (
+                batch.is_received_by_owner ? (
+                  <span
+                    className="text-[10px] font-bold text-emerald-700 bg-emerald-100 border border-emerald-300 px-2.5 py-0.5 rounded-full cursor-help dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                    title={`Receipt confirmed by owner${batch.is_received_by_owner_at ? ` on ${new Date(batch.is_received_by_owner_at).toLocaleString()}` : ""}`}
+                  >
+                    ✓ Owner Confirmed
+                  </span>
+                ) : (
+                  <span
+                    className="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-0.5 rounded-full animate-pulse cursor-help dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
+                    title="Waiting for Warehouse Owner to approve this batch from the mail link"
+                  >
+                    🕒 Awaiting Owner Approval
+                  </span>
+                )
+              )}
               <ChevronDown
                 size={18}
                 className={`text-slate-400 transition-transform ${

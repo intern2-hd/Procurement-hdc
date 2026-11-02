@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import useStore from "@/stores/authStore";
 import { ProductsService, UsersService } from "@/middleware";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,39 @@ export default function JobWorkPlanPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const queryClient = useQueryClient();
 
+  const user = useStore((state) => state.user);
+  const isDelhiUser = Boolean(
+    user?.location && user.location.toLowerCase().includes("delhi")
+  );
+
+  const [selectedLocation, setSelectedLocation] = useState<string>("All");
+
+  useEffect(() => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+      return;
+    }
+    if (typeof window !== "undefined") {
+      const stored = localStorage.getItem("job_work_plan_location");
+      if (stored && ["All", "Ahmedabad", "Delhi"].includes(stored)) {
+        setSelectedLocation(stored);
+      }
+    }
+  }, [isDelhiUser]);
+
+  const handleLocationChange = useCallback((loc: string) => {
+    if (isDelhiUser) {
+      setSelectedLocation("Delhi");
+      return;
+    }
+    setSelectedLocation(loc);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("job_work_plan_location", loc);
+    }
+  }, [isDelhiUser]);
+
+  const effectiveLocation = isDelhiUser ? "Delhi" : selectedLocation;
+
   // ── 1. Fetch All SKUs (Cached) ──────────────────────────────
   const {
     data: products = [],
@@ -54,8 +88,8 @@ export default function JobWorkPlanPage() {
     isLoading: isLoadingPlans,
     isError: isPlansError,
   } = useQuery({
-    queryKey: ["job-work-plans"],
-    queryFn: () => JobWorkPlanService.getAllPlans(),
+    queryKey: ["job-work-plans", effectiveLocation],
+    queryFn: () => JobWorkPlanService.getAllPlans(undefined, effectiveLocation),
     staleTime: 1000 * 30, // 30 sec cache
     refetchInterval: 30000, // Poll every 30s to keep approval states live without hammering the server
     refetchOnWindowFocus: true,
@@ -80,6 +114,14 @@ export default function JobWorkPlanPage() {
     setIsSubmitting(false);
   };
 
+  const isPlanCompleted = (p: JobWorkPlanResponse) =>
+    p.status === "Completed" ||
+    Boolean(p.is_completed) ||
+    Boolean(p.closed_at) ||
+    Boolean((p.gate_entries_count ?? 0) > 0 && p.is_po_closed);
+
+  const activePlansCount = plans.filter((p) => !isPlanCompleted(p)).length;
+  const completedPlansCount = plans.filter((p) => isPlanCompleted(p)).length;
   const totalSKUsCount = plans.reduce((acc, p) => acc + p.items.length, 0);
 
   return (
@@ -150,7 +192,7 @@ export default function JobWorkPlanPage() {
           <div className="flex items-center gap-3">
             <ClipboardList className="w-5 h-5 text-indigo-600" />
             <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
-              Active Job Work Plans ({plans.length})
+              Job Work Plans ({plans.length} Total • {activePlansCount} Active • {completedPlansCount} Completed)
             </h2>
           </div>
 
@@ -180,6 +222,9 @@ export default function JobWorkPlanPage() {
             vendors={vendors}
             isLoadingProducts={isLoadingProducts || isFetchingProducts}
             isLoadingVendors={isLoadingVendors}
+            selectedLocation={effectiveLocation}
+            onLocationChange={handleLocationChange}
+            isDelhiUser={isDelhiUser}
             onRefresh={() => queryClient.invalidateQueries({ queryKey: ["job-work-plans"] })}
           />
         )}

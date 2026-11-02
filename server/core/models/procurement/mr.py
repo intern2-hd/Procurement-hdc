@@ -45,6 +45,7 @@ class MR(db.Model):
     revised_po_due_date = db.Column(db.Date(), nullable=True)
 
     type = db.Column(db.Integer, db.ForeignKey(MRType.id), nullable=False, index=True)
+    type_rel = db.relationship("MRType", foreign_keys=[type])
     department = db.Column(
         db.Integer, db.ForeignKey(MRDepartment.id), nullable=False, index=True
     )
@@ -57,6 +58,15 @@ class MR(db.Model):
 
     mr_review_date = db.Column(db.DateTime(), nullable=True)
     mr_review_by = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
+
+    vendor_coordinator = db.Column(
+        db.Integer, db.ForeignKey(User.id), nullable=True, index=True
+    )
+    vendor_coordinator_rel = db.relationship("User", foreign_keys=[vendor_coordinator])
+    vendor_coordinator_review_date = db.Column(db.DateTime(), nullable=True, index=True)
+    vendor_coordinator_review_by = db.Column(
         db.Integer, db.ForeignKey(User.id), nullable=True, index=True
     )
 
@@ -125,6 +135,7 @@ class MR(db.Model):
                 selectinload(cls.delivery_timeline),
                 selectinload(cls.payment_timeline),
                 selectinload(cls.vendor),
+                selectinload(cls.vendor_coordinator_rel),
             )
             .filter(cls.id == id)
             .first()
@@ -342,7 +353,12 @@ class MR(db.Model):
             .outerjoin(VendorAlias, VendorAlias.id == cls.vendor_code)
             .outerjoin(OwnerAlias, OwnerAlias.id == cls.owner)
             .outerjoin(MRType, MRType.id == cls.type)
-            .options(selectinload(cls.quality_return_terms))
+            .options(
+                selectinload(cls.quality_return_terms),
+                selectinload(cls.delivery_timeline),
+                selectinload(cls.payment_timeline),
+                selectinload(cls.vendor_coordinator_rel),
+            )
         )
 
         if only_new:

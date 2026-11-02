@@ -50,6 +50,8 @@ class MRPaymentTimelineSchema(ma.SQLAlchemyAutoSchema):
         load_instance = True
         include_fk = True
 
+    credit_days = ma.auto_field()
+    linked_delivery_label = ma.auto_field()
     payment_date_formatted = fields.Method("get_payment_date_formatted")
 
     def get_payment_date_formatted(self, obj):
@@ -167,6 +169,24 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
     def get_mr_review_date_formatted(self, obj):
         return get_view_timestamp(obj.mr_review_date)
 
+    vendor_coordinator = ma.auto_field()
+    vendor_coordinator_review_date = ma.auto_field()
+    vendor_coordinator_review_by = ma.auto_field()
+    vendor_coordinator_review_date_formatted = fields.Method("get_vendor_coordinator_review_date_formatted")
+    vendor_coordinator_name = fields.Method("get_vendor_coordinator_name")
+
+    def get_vendor_coordinator_review_date_formatted(self, obj):
+        return get_view_timestamp(getattr(obj, "vendor_coordinator_review_date", None))
+
+    def get_vendor_coordinator_name(self, obj):
+        if getattr(obj, "vendor_coordinator_rel", None):
+            return obj.vendor_coordinator_rel.name or obj.vendor_coordinator_rel.email
+        if getattr(obj, "vendor_coordinator", None):
+            from core.models.user.user import User
+            u = User.get_by_id(obj.vendor_coordinator)
+            return u.name or u.email if u else None
+        return None
+
     def get_po_released_date_formatted(self, obj):
         return get_view_timestamp(obj.po_released_date)
 
@@ -233,11 +253,78 @@ class MRSchema(ma.SQLAlchemyAutoSchema):
         except Exception:
             return True
 
+    jobwork_plans = fields.Method("get_jobwork_plans")
+
+    def get_jobwork_plans(self, obj):
+        try:
+            from core.models.procurement.mr_type import MRType
+            job_work_type = MRType.get_by_name("Job Work")
+            if not job_work_type or obj.type != job_work_type.id:
+                return []
+
+            from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+            from core.models.Worker.JobWorkPlan import JobWorkPlan
+            from core import db
+
+            pr_links = (
+                db.session.query(SkuPRBifurcation.prid)
+                .filter(SkuPRBifurcation.mrid == obj.id)
+                .distinct()
+                .all()
+            )
+            pr_ids = [row.prid for row in pr_links if row.prid]
+            if not pr_ids:
+                return []
+
+            plans = JobWorkPlan.query.filter(JobWorkPlan.pr_id.in_(pr_ids)).all()
+            res = []
+            for plan in plans:
+                items_data = []
+                all_final = True
+                for item in plan.items:
+                    status = getattr(item, "material_issue_status", None)
+                    status_str = (
+                        status.value if hasattr(status, "value") else str(status or "Pending")
+                    )
+                    if status_str not in ["Final Issued", "Final_Issued"]:
+                        all_final = False
+                    items_data.append({
+                        "id": item.id,
+                        "sku_id": item.sku_id,
+                        "sku": item.product.sku if item.product else None,
+                        "product_name": item.product.name if item.product else None,
+                        "qty": item.qty,
+                        "material_issue_status": status_str,
+                    })
+                if not plan.items:
+                    all_final = False
+
+                res.append({
+                    "id": plan.id,
+                    "plan_name": plan.plan_name,
+                    "pr_id": plan.pr_id,
+                    "location": plan.location,
+                    "status": (
+                        plan.status.value if hasattr(plan.status, "value") else str(plan.status)
+                    ),
+                    "all_material_final_issued": all_final,
+                    "items": items_data,
+                })
+            return res
+        except Exception:
+            return []
+
     advances = ma.Nested("POAdvanceSchema", many=True)
     amount_bifurcations = ma.Nested("AmountBifurcationSchema", many=True)
 
 
+# Sentinel used by MRLightSchema to detect when _jw_status_prefetched has been set
+# (distinguishes between "not set" and "set to None")
+_SENTINEL = object()
+
+
 class MRLightSchema(ma.SQLAlchemyAutoSchema):
+
     class Meta:
         model = MR
         load_instance = True
@@ -275,6 +362,24 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
     material_out_challan_no = ma.auto_field()
     po_created_date = ma.auto_field()
     po_created_by = ma.auto_field()
+    vendor_coordinator = ma.auto_field()
+    vendor_coordinator_review_date = ma.auto_field()
+    vendor_coordinator_review_by = ma.auto_field()
+    vendor_coordinator_review_date_formatted = fields.Method("get_vendor_coordinator_review_date_formatted")
+    vendor_coordinator_name = fields.Method("get_vendor_coordinator_name")
+
+    def get_vendor_coordinator_review_date_formatted(self, obj):
+        return get_view_timestamp(getattr(obj, "vendor_coordinator_review_date", None))
+
+    def get_vendor_coordinator_name(self, obj):
+        if getattr(obj, "vendor_coordinator_rel", None):
+            return obj.vendor_coordinator_rel.name or obj.vendor_coordinator_rel.email
+        if getattr(obj, "vendor_coordinator", None):
+            from core.models.user.user import User
+            u = User.get_by_id(obj.vendor_coordinator)
+            return u.name or u.email if u else None
+        return None
+
     po_review_date = ma.auto_field()
     po_review_by = ma.auto_field()
     po_approved_date = ma.auto_field()
@@ -330,17 +435,38 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
 
     is_jobwork_material_final_issued = fields.Method("get_is_jobwork_material_final_issued")
 
+    # Cache the Job Work MRType ID so we don't re-query the DB once per row per request
+    _job_work_type_id_cache = None
+    _job_work_type_id_checked = False
+
+    @classmethod
+    def _get_job_work_type_id(cls):
+        if not cls._job_work_type_id_checked:
+            from core.models.procurement.mr_type import MRType
+            jw = MRType.get_by_name("Job Work")
+            cls._job_work_type_id_cache = jw.id if jw else None
+            cls._job_work_type_id_checked = True
+        return cls._job_work_type_id_cache
+
     def get_is_jobwork_material_final_issued(self, obj):
         """
         Returns:
           True  — all JobWorkPlan items are Final Issued (safe to upload PO)
           False — a plan exists but ≥1 item is NOT Final Issued (block upload)
           None  — no JobWorkPlan linked (legacy MR); upload gate is N/A
+
+        Fast path: if _jw_status_prefetched is set by _batch_compute_jobwork_status
+        in the API route, return it directly to avoid any DB queries.
         """
+        # Fast path: use pre-computed batch result (set by API route before dump)
+        prefetched = getattr(obj, "_jw_status_prefetched", _SENTINEL)
+        if prefetched is not _SENTINEL:
+            return prefetched
+
+        # Fallback (e.g. single-record GET via MRSchema): compute per-row
         try:
-            from core.models.procurement.mr_type import MRType
-            job_work_type = MRType.get_by_name("Job Work")
-            if not job_work_type or obj.type != job_work_type.id:
+            job_work_type_id = self.__class__._get_job_work_type_id()
+            if not job_work_type_id or obj.type != job_work_type_id:
                 return True  # Not a Job Work MR — no restriction
 
             from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
@@ -375,6 +501,8 @@ class MRLightSchema(ma.SQLAlchemyAutoSchema):
             return True
         except Exception:
             return True
+
+
 
 
 mr_light_schema = MRLightSchema(many=True)

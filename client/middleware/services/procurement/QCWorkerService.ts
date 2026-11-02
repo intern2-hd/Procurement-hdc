@@ -27,11 +27,13 @@ export class QCWorkerService {
   }
 
   public static pauseSession(
-    sessionId: number
+    sessionId: number,
+    payload?: UpdateQtyPayload
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: `/procurement/gate-entry/qc/worker/pause-session/${sessionId}`,
+      body: payload,
       errors: {
         500: "Internal Server Error",
       },

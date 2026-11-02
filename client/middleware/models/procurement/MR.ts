@@ -48,10 +48,26 @@ export type MR = {
     vendor_response_at?: string;
     vendor_rejection_reason?: string;
     vendor_remarks?: string;
+    mode_of_transportation?: string;
   };
+
+  // Logistic Details (First Delivery Transportation)
+  logistic_cost_bearer?: "VENDOR" | "COMPANY" | "SPLIT" | string;
+  logistic_vendor_percentage?: number;
+  logistic_company_percentage?: number;
+  logistic_mode_of_transport?: string;
+
+  vendor_phone?: string;
 
   mr_review_date: string;
   mr_review_by: number;
+
+  // Vendor Coordinator Review Stage
+  vendor_coordinator?: number;
+  vendor_coordinator_name?: string;
+  vendor_coordinator_review_date?: string;
+  vendor_coordinator_review_by?: number;
+  vendor_coordinator_review_date_formatted?: string;
 
   po_number: string;
   po_created_date: string;
@@ -91,4 +107,21 @@ export type MR = {
 
   // Job Work Material Issue Status
   is_jobwork_material_final_issued?: boolean;
+  jobwork_plans?: Array<{
+    id: number;
+    plan_name: string;
+    pr_id: number;
+    status: string;
+    location?: string;
+    all_material_final_issued: boolean;
+    items: Array<{
+      id: number;
+      sku_id: number;
+      sku: string;
+      product_name?: string;
+      qty: number;
+      material_issue_status: string;
+    }>;
+  }>;
 };
+

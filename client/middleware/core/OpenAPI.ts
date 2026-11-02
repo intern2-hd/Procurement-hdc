@@ -19,8 +19,29 @@ export type OpenAPIConfig = {
   ENCODE_PATH?: ((path: string) => string) | undefined;
 };
 
+const getDynamicBaseUrl = (): string => {
+  const envUrl = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  if (typeof window !== "undefined") {
+    const hostname = window.location.hostname;
+    // When accessing from mobile phone or other devices on LAN (e.g. 192.168.x.x)
+    if (hostname && hostname !== "localhost" && hostname !== "127.0.0.1") {
+      if (envUrl.includes("localhost") || envUrl.includes("127.0.0.1")) {
+        return envUrl.replace(/localhost|127\.0\.0\.1/, hostname);
+      }
+    }
+  }
+  return envUrl;
+};
+
+let _customBase: string | undefined = undefined;
+
 export const OpenAPI: OpenAPIConfig = {
-  BASE: process.env.NEXT_PUBLIC_API_BASE_URL,
+  get BASE(): string {
+    return _customBase !== undefined ? _customBase : getDynamicBaseUrl();
+  },
+  set BASE(val: string | undefined) {
+    _customBase = val;
+  },
   VERSION: "0.0.1",
   WITH_CREDENTIALS: false,
   CREDENTIALS: "include",

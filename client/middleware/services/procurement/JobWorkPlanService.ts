@@ -32,6 +32,7 @@ export interface JobWorkPlanItemResponse {
   plan_id: number;
   sku_id: number;
   sku_code: string;
+  image_url?: string | null;
   qty: number;
   vendor_id: number | null;
   vendor_name: string | null;
@@ -74,12 +75,25 @@ export interface JobWorkPlanResponse {
   mr_id?: number | null;
   po_number?: string | null;
   released_pos?: ReleasedPOInfo[];
+  gate_entries_count?: number;
+  inward_action_label?: string;
+  inward_action_badge?: string;
+  is_returns_confirmed?: boolean;
+  returns_confirmed_at?: string | null;
+  returns_confirmed_by?: number | null;
+  returns_notes?: string | null;
+  closed_at?: string | null;
+  closed_by?: number | null;
+  closure_notes?: string | null;
+  is_po_closed?: boolean;
+  is_completed?: boolean;
 }
 
 export interface MaterialAllocationItem {
   component_id: number;
   component_sku: string;
   component_name: string | null;
+  image_url?: string | null;
   uom: string;
   unit_bom_qty: number;
   total_required_qty: number;
@@ -89,6 +103,7 @@ export interface MaterialAllocationItem {
   allocations: {
     sku_id: number;
     sku_code: string | null;
+    image_url?: string | null;
     plan_qty: number;
     vendor_id: number | null;
     vendor_name: string | null;
@@ -143,16 +158,21 @@ export class JobWorkPlanService {
    * GET /worker/job-work-plan/all?search=<query>
    */
   public static getAllPlans(
-    search?: string
+    search?: string,
+    location?: string
   ): CancelablePromise<{
     data: JobWorkPlanResponse[];
     total: number;
     message: string;
   }> {
+    const query: Record<string, any> = {};
+    if (search) query.search = search;
+    if (location && location !== "All") query.location = location;
+
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/all",
-      query: search ? { search } : undefined,
+      query: Object.keys(query).length > 0 ? query : undefined,
       errors: {
         500: "Internal Server Error",
       },
@@ -328,10 +348,11 @@ export class JobWorkPlanService {
    * Used for the Job Work Tally Issue Voucher Dashboard.
    * GET /worker/job-work-plan/tally-issue-dashboard
    */
-  public static getTallyIssueDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+  public static getTallyIssueDashboard(location?: string): CancelablePromise<Array<JobWorkTallyComponentRow>> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/tally-issue-dashboard",
+      query: location ? { location } : undefined,
       errors: {
         500: "Internal Server Error",
       },
@@ -343,10 +364,11 @@ export class JobWorkPlanService {
    * Used for the Job Work Tally Return Voucher Dashboard.
    * GET /worker/job-work-plan/tally-return-dashboard
    */
-  public static getTallyReturnDashboard(): CancelablePromise<Array<JobWorkTallyComponentRow>> {
+  public static getTallyReturnDashboard(location?: string): CancelablePromise<Array<JobWorkTallyComponentRow>> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/worker/job-work-plan/tally-return-dashboard",
+      query: location ? { location } : undefined,
       errors: {
         500: "Internal Server Error",
       },
@@ -509,6 +531,70 @@ export class JobWorkPlanService {
       query: { delete_from_master: deleteFromMaster },
       errors: {
         404: "Plan or item not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Confirm raw material returns reconciliation (Prahlad).
+   * POST /worker/job-work-plan/<plan_id>/confirm-returns
+   */
+  public static confirmReturns(
+    planId: number,
+    data: { note?: string; issues?: MaterialIssueUpsert[] }
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/confirm-returns`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Formally close a Job Work Plan.
+   * POST /worker/job-work-plan/<plan_id>/close
+   */
+  public static closePlan(
+    planId: number,
+    data: { closure_note?: string; settle_shortages?: boolean; force?: boolean }
+  ): CancelablePromise<{ data: JobWorkPlanResponse; message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/close`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan not found",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Trigger an email reminder from Bhuvi to Prahlad requesting Return Material entry.
+   * POST /worker/job-work-plan/<plan_id>/gate-entry/<gate_entry_id>/request-return-email
+   */
+  public static requestReturnMaterialEmail(
+    planId: number,
+    gateEntryId: number,
+    data: { note?: string; sku_code?: string } = {}
+  ): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/worker/job-work-plan/${planId}/gate-entry/${gateEntryId}/request-return-email`,
+      body: data,
+      mediaType: "application/json",
+      errors: {
+        400: "Bad Request",
+        404: "Plan or Gate Entry not found",
         500: "Internal Server Error",
       },
     });

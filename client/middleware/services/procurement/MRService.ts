@@ -123,6 +123,24 @@ export class MRService {
     });
   }
 
+  // Edit MR
+  public static patchEditMR(body: any): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: body,
+      url: "/procurement/mr/edit",
+      errors: {
+        400: "Validation failed.",
+        403: "You are not authorized to edit this MR.",
+        500: "Internal Server Error",
+        204: "MR does not exist",
+      },
+    });
+  }
+
   // Review an existing MR
   public static patchReviewMR(id: number): CancelablePromise<Array<MR>> {
     return __request(OpenAPI, {
@@ -294,4 +312,133 @@ export class MRService {
       },
     });
   }
+
+  /**
+   * Fetch SKUs available for delivery timeline (Job Work SKUs or PR/MR bifurcated SKUs).
+   */
+  public static getTimelineSkus(
+    mrid: number,
+  ): CancelablePromise<{
+    mrid: number;
+    is_job_work: boolean;
+    skus: Array<{
+      skuid: number;
+      sku: string;
+      name: string;
+      qty: number;
+      rate?: number;
+      tax?: number;
+      process_type?: string | null;
+      image_url?: string | null;
+      source?: string;
+    }>;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${mrid}/timeline-skus`,
+      errors: {
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  /**
+   * Submit Vendor Coordinator Review: Quality Terms, Delivery Timeline, Payment Timeline.
+   */
+  public static patchVendorCoordinatorReview(
+    mrid: number,
+    body: {
+      vendor_coordinator?: number;
+      apply_quality_return_terms: boolean;
+      quality_return_terms?: any;
+      delivery_timeline: Array<{
+        delivery_label: string;
+        delivery_date: string;
+        skuid: number;
+        quantity: number;
+      }>;
+      payment_timeline: Array<{
+        payment_label: string;
+        payment_date: string;
+        amount: number;
+        credit_days?: number;
+        linked_delivery_label?: string;
+      }>;
+      logistic_details?: {
+        logistic_mode_of_transport?: string | null;
+        logistic_cost_bearer?: string | null;
+        logistic_vendor_percentage?: number | null;
+        logistic_company_percentage?: number | null;
+      };
+      logistic_mode_of_transport?: string | null;
+      logistic_cost_bearer?: string | null;
+      logistic_vendor_percentage?: number | null;
+      logistic_company_percentage?: number | null;
+    },
+  ): CancelablePromise<MR> {
+    return __request(OpenAPI, {
+      method: "PATCH",
+      url: `/procurement/mr/vendor-coordinator-review/${mrid}`,
+      body: body,
+      errors: {
+        400: "Invalid review data",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Approve Terms on Behalf of Vendor (Bhavin Solanki / Abhishek Chawda / Dev)
+  public static approveTermsOnBehalf(
+    mrid: number,
+    remarks?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/approve-terms-on-behalf/${mrid}`,
+      body: { remarks },
+      errors: {
+        403: "Permission denied. Only Bhavin Solanki, Abhishek Chawda, or Dev can approve terms on behalf of vendor.",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Get Job Work Material Issue Status for MR
+  public static getJobWorkMaterialStatus(mrid: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${mrid}/jobwork-material-status`,
+      errors: {
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Send Job Work Material Issue Reminder Email (Abhishek -> Prahlad, inv.ahmd, Bhuvi)
+  public static sendJobWorkMaterialReminderEmail(
+    mrid: number,
+    body?: {
+      note?: string;
+      custom_note?: string;
+      recipients?: string[];
+      cc?: string[];
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/${mrid}/request-jobwork-material-email`,
+      body: body || {},
+      errors: {
+        400: "Failed to send reminder email",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
+
+
