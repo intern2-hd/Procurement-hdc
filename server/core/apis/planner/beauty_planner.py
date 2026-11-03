@@ -758,7 +758,49 @@ def get_planner_sku_details(user_id, user_role):
 
     from core.models.product.bombing import ProductBOM, ProductBombing
     from core.models.product.BOMMaterial import BOMMaterial
+    from core.models.Project.Ticket import Ticket
+    from core.models.Project.Ticket_sku import TicketSku
+    from core.models.procurement.godown_inventory import GodownInventory
     from core.apis.dashboard.inventory import get_direct_components, safe_image_url
+    from sqlalchemy import func
+
+    # 1. Fetch in-assembly process qty from open Assembling tickets (requested_qty - completion_qty)
+    open_assembling_skus = (
+        db.session.query(
+            TicketSku.sku_id,
+            func.sum(TicketSku.qty).label("requested_qty"),
+            func.sum(func.coalesce(TicketSku.completion_qty, 0)).label(
+                "completion_qty"
+            ),
+        )
+        .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+        .filter(Ticket.ticket_type.ilike("%assembling%"))
+        .filter(
+            Ticket.status.notin_(
+                ["Completed", "Cancelled", "completed", "cancelled", "Closed", "closed"]
+            )
+        )
+        .group_by(TicketSku.sku_id)
+        .all()
+    )
+    in_assembly_by_product_id = {
+        r.sku_id: max(0, int((r.requested_qty or 0) - (r.completion_qty or 0)))
+        for r in open_assembling_skus
+    }
+
+    # 2. Fetch godown inventory for "Assembly Unit Ahmedabad"
+    godown_assembly_query = (
+        db.session.query(
+            GodownInventory.product_id,
+            func.sum(GodownInventory.qty).label("godown_qty"),
+        )
+        .filter(GodownInventory.location.ilike("%Assembly Unit%Ahmedabad%"))
+        .group_by(GodownInventory.product_id)
+        .all()
+    )
+    godown_assembly_by_product_id = {
+        r.product_id: float(r.godown_qty or 0) for r in godown_assembly_query
+    }
 
     product_by_id = {p.id: p for p in products}
 
@@ -808,6 +850,7 @@ def get_planner_sku_details(user_id, user_role):
                     "name": p.name,
                     "image_url": safe_image_url(p.image_url),
                     "available_qty": p.available_stock or 0,
+                    "in_assembly_qty": 0,
                     "calculated_available_qty": p.available_stock or 0,
                     "bom_components": [
                         {
@@ -815,6 +858,9 @@ def get_planner_sku_details(user_id, user_role):
                             "component_name": p.name,
                             "required_qty": 1,
                             "available_qty": p.available_stock or 0,
+                            "in_assembly_actual_qty": 0,
+                            "in_assembly_system_qty": 0,
+                            "is_bundle_component": False,
                             "image_url": safe_image_url(p.image_url),
                         }
                     ],
@@ -832,6 +878,7 @@ def get_planner_sku_details(user_id, user_role):
             old_bom_map,
         )
 
+        bundle_in_assembly = in_assembly_by_product_id.get(p.id, 0)
         bom_components = []
         calc_qty = 99999999
         for comp in direct:
@@ -839,12 +886,16 @@ def get_planner_sku_details(user_id, user_role):
             if cp:
                 avail = cp.available_stock or 0
                 req = comp["qty_per_unit"]
+                sys_qty = godown_assembly_by_product_id.get(cp.id, 0.0)
                 bom_components.append(
                     {
                         "component_sku": cp.sku,
                         "component_name": cp.name,
                         "required_qty": req,
                         "available_qty": avail,
+                        "in_assembly_actual_qty": req * bundle_in_assembly,
+                        "in_assembly_system_qty": sys_qty,
+                        "is_bundle_component": True,
                         "image_url": safe_image_url(cp.image_url),
                     }
                 )
@@ -863,6 +914,7 @@ def get_planner_sku_details(user_id, user_role):
                 "name": p.name,
                 "image_url": safe_image_url(p.image_url),
                 "available_qty": p.available_stock or 0,
+                "in_assembly_qty": bundle_in_assembly,
                 "calculated_available_qty": calc_qty,
                 "bom_components": bom_components,
                 "is_bundle": True,

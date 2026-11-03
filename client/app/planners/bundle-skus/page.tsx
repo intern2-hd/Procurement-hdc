@@ -433,6 +433,75 @@ const ReceiptInput = React.memo(function ReceiptInput({
   );
 });
 
+const renderInAssemblyCell = (
+  actual: number,
+  system: number,
+  isBundleComponent: boolean,
+  breakdown?: Array<{
+    bundleSku: string;
+    bundleName: string;
+    bomQty: number;
+    inAssemblyQty: number;
+    componentTotal: number;
+  }>,
+) => {
+  if (!isBundleComponent) {
+    return (
+      <span className="text-muted-foreground/35 font-mono text-xs select-none">
+        —
+      </span>
+    );
+  }
+
+  const diff = actual - system;
+  const bdLines = (breakdown || []).map(
+    (b) =>
+      `  • ${b.bundleSku}: ${b.bomQty} BOM × ${b.inAssemblyQty} in assembly = ${b.componentTotal} pcs`,
+  );
+  const tooltipText = [
+    `In Assembly Area:`,
+    `• Actual (from Open Assembling Tickets): ${actual.toLocaleString()} pcs`,
+    ...(bdLines.length > 0 ? [`  Breakdown:`, ...bdLines] : []),
+    `• System (Godown Ahmedabad): ${system.toLocaleString()} pcs`,
+    diff === 0
+      ? `• Status: Actual & System match in sync (${actual.toLocaleString()} pcs)`
+      : `• Status: Discrepancy of ${
+          diff > 0 ? `+${diff.toLocaleString()}` : diff.toLocaleString()
+        } pcs`,
+  ].join("\n");
+
+  if (actual === system) {
+    return (
+      <div
+        className="text-center font-semibold text-foreground text-xs select-none py-1 cursor-help"
+        title={tooltipText}
+      >
+        {actual.toLocaleString()}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-col items-center justify-center py-0.5 select-none cursor-help leading-tight"
+      title={tooltipText}
+    >
+      <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
+        {actual.toLocaleString()}
+        <span className="text-[8px] font-semibold text-amber-700/70 dark:text-amber-300/70 uppercase">
+          act
+        </span>
+      </span>
+      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-0.5">
+        {system.toLocaleString()}
+        <span className="text-[8px] font-normal text-muted-foreground uppercase">
+          sys
+        </span>
+      </span>
+    </div>
+  );
+};
+
 interface ComponentRowProps {
   comp: BomComponent;
   displayedDrops: PlannerDrop[];
@@ -440,6 +509,18 @@ interface ComponentRowProps {
   calendarColumns: CalendarColumn[];
   receiptsForComp: Record<number, number>;
   receiptMetaForComp?: Record<number, PlannerReceipt>;
+  inAssemblyData?: {
+    actualQty: number;
+    systemQty: number;
+    isBundleComponent: boolean;
+    breakdown: Array<{
+      bundleSku: string;
+      bundleName: string;
+      bomQty: number;
+      inAssemblyQty: number;
+      componentTotal: number;
+    }>;
+  };
 }
 
 const ComponentRow = React.memo(
@@ -450,17 +531,29 @@ const ComponentRow = React.memo(
     calendarColumns,
     receiptsForComp,
     receiptMetaForComp,
+    inAssemblyData,
   }: ComponentRowProps) {
     return (
       <TableRow className="hover:bg-muted/20">
         <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
           <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
         </TableCell>
-        <TableCell className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b">
+        <TableCell
+          className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+          title={comp.component_name || ""}
+        >
           {comp.component_name}
         </TableCell>
-        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b">
           {comp.available_qty}
+        </TableCell>
+        <TableCell className="text-center sticky left-[450px] bg-card z-20 min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+          {renderInAssemblyCell(
+            inAssemblyData?.actualQty || 0,
+            inAssemblyData?.systemQty || 0,
+            inAssemblyData?.isBundleComponent ?? true,
+            inAssemblyData?.breakdown,
+          )}
         </TableCell>
         {isCalendarView ? (
           calendarColumns.map((col) => {
@@ -517,7 +610,8 @@ const ComponentRow = React.memo(
       prev.displayedDrops !== next.displayedDrops ||
       prev.calendarColumns !== next.calendarColumns ||
       prev.receiptsForComp !== next.receiptsForComp ||
-      prev.receiptMetaForComp !== next.receiptMetaForComp
+      prev.receiptMetaForComp !== next.receiptMetaForComp ||
+      prev.inAssemblyData !== next.inAssemblyData
     ) {
       return false;
     }
@@ -746,6 +840,17 @@ const BundlePlanCard = React.memo(
               {bundle.available_qty ?? 0}
             </span>
 
+            {/* In Assembly Process Pill (Derived from open assembling tickets) */}
+            {bundle.is_bundle && (
+              <span
+                className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-800 shadow-sm flex items-center gap-1.5"
+                title="Units currently in assembly process (requested - completed from open assembly tickets)"
+              >
+                <Layers className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>In Assembly: {bundle.in_assembly_qty ?? 0}</span>
+              </span>
+            )}
+
             {/* Total Targeted Inventory Qty Badge + HoverCard + Click to open detailed Dialog */}
             <HoverCard openDelay={150} closeDelay={150}>
               <HoverCardTrigger asChild>
@@ -883,8 +988,11 @@ const BundlePlanCard = React.memo(
                 <TableHead className="text-center min-w-[60px] max-w-[60px] sticky left-[360px] z-30 bg-muted/95 border-b">
                   BOM
                 </TableHead>
-                <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b">
                   Live Stock
+                </TableHead>
+                <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-1">
+                  In Assembly
                 </TableHead>
                 {relevantDrops.map((drop) => (
                   <TableHead
@@ -938,8 +1046,15 @@ const BundlePlanCard = React.memo(
                     <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
                       {comp.required_qty}
                     </TableCell>
-                    <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                    <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b">
                       {comp.available_qty}
+                    </TableCell>
+                    <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
+                      {renderInAssemblyCell(
+                        comp.in_assembly_actual_qty,
+                        comp.in_assembly_system_qty,
+                        comp.is_bundle_component !== false,
+                      )}
                     </TableCell>
                     {relevantDrops.map((drop) => {
                       const dd = calculatedData[drop.id]?.bundles[s.sku];
@@ -1021,8 +1136,8 @@ const BundlePlanCard = React.memo(
               {/* Max Produceable row */}
               <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2">
                 <TableCell
-                  colSpan={4}
-                  className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[510px]"
+                  colSpan={5}
+                  className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
                 >
                   Max Produceable
                 </TableCell>
@@ -1046,8 +1161,8 @@ const BundlePlanCard = React.memo(
               {/* Assemble Plan row */}
               <TableRow className="bg-primary/5 border-t">
                 <TableCell
-                  colSpan={4}
-                  className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[510px]"
+                  colSpan={5}
+                  className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
                 >
                   Assemble Plan
                 </TableCell>
@@ -1187,7 +1302,9 @@ const BeautySkuPlanner = () => {
   } | null>(null);
 
   // Sorting state for the component receiving table
-  const [compSortKey, setCompSortKey] = useState<"sku" | "live_stock">("sku");
+  const [compSortKey, setCompSortKey] = useState<
+    "sku" | "live_stock" | "in_assembly"
+  >("sku");
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   // --- Fast Data Loading (Uses dedicated /planner/skus/details, loads in <300ms) ---
@@ -1456,18 +1573,79 @@ const BeautySkuPlanner = () => {
     return Object.values(compMap);
   }, [filteredSavedSkus, bundleDetails]);
 
+  // --- Aggregated In Assembly data across all saved bundles ---
+  const componentInAssemblyMap = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        actualQty: number;
+        systemQty: number;
+        isBundleComponent: boolean;
+        breakdown?: Array<{
+          bundleSku: string;
+          bomQty: number;
+          inAssemblyQty: number;
+          componentTotal: number;
+        }>;
+      }
+    > = {};
+
+    savedSkus.forEach((s) => {
+      const bundle = bundleDetails[s.sku];
+      if (!bundle?.bom_components) return;
+      const bundleInAssembly = bundle.in_assembly_qty ?? 0;
+      const isBundle = bundle.is_bundle !== false;
+
+      bundle.bom_components.forEach((c) => {
+        if (!map[c.component_sku]) {
+          map[c.component_sku] = {
+            actualQty: 0,
+            systemQty: c.in_assembly_system_qty ?? 0,
+            isBundleComponent: false,
+            breakdown: [],
+          };
+        }
+
+        if (isBundle && c.is_bundle_component !== false) {
+          map[c.component_sku].isBundleComponent = true;
+          const bomQty = c.required_qty || 0;
+          const compTotal = bomQty * bundleInAssembly;
+          map[c.component_sku].actualQty += compTotal;
+          if (bundleInAssembly > 0) {
+            map[c.component_sku].breakdown?.push({
+              bundleSku: bundle.sku,
+              bomQty,
+              inAssemblyQty: bundleInAssembly,
+              componentTotal: compTotal,
+            });
+          }
+        }
+
+        if (c.in_assembly_system_qty !== undefined) {
+          map[c.component_sku].systemQty = c.in_assembly_system_qty;
+        }
+      });
+    });
+
+    return map;
+  }, [savedSkus, bundleDetails]);
+
   // --- Sorted view of visible unique components ---
   const sortedUniqueComponents = useMemo(() => {
     return [...visibleUniqueComponents].sort((a, b) => {
       let cmp = 0;
       if (compSortKey === "sku") {
         cmp = a.component_sku.localeCompare(b.component_sku);
+      } else if (compSortKey === "in_assembly") {
+        const aVal = componentInAssemblyMap[a.component_sku]?.actualQty ?? 0;
+        const bVal = componentInAssemblyMap[b.component_sku]?.actualQty ?? 0;
+        cmp = aVal - bVal;
       } else {
         cmp = a.available_qty - b.available_qty;
       }
       return compSortDir === "asc" ? cmp : -cmp;
     });
-  }, [visibleUniqueComponents, compSortKey, compSortDir]);
+  }, [visibleUniqueComponents, compSortKey, compSortDir, componentInAssemblyMap]);
 
   // --- Search, Month & Status filtered components ---
   const filteredUniqueComponents = useMemo(() => {
@@ -1599,7 +1777,7 @@ const BeautySkuPlanner = () => {
     return counts;
   }, [visibleUniqueComponents, receiptMeta, selectedMonth, monthDropIdSet]);
 
-  const handleCompSort = (key: "sku" | "live_stock") => {
+  const handleCompSort = (key: "sku" | "live_stock" | "in_assembly") => {
     if (compSortKey === key) {
       setCompSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -2368,7 +2546,7 @@ const BeautySkuPlanner = () => {
                   <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] top-0 bg-muted z-30 border-b">
                     Name
                   </TableHead>
-                  <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                  <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b">
                     <button
                       onClick={() => handleCompSort("live_stock")}
                       className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
@@ -2376,6 +2554,26 @@ const BeautySkuPlanner = () => {
                       Live Stock
                       <span className="text-[10px] text-muted-foreground">
                         {compSortKey === "live_stock" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
+                        ) : (
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
+                  </TableHead>
+                  <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[450px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                    <button
+                      onClick={() => handleCompSort("in_assembly")}
+                      className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-bold text-xs"
+                      title="Units currently in assembly process (open assembly tickets) vs godown system inventory"
+                    >
+                      In Assembly
+                      <span className="text-[10px] text-muted-foreground">
+                        {compSortKey === "in_assembly" ? (
                           compSortDir === "asc" ? (
                             "↑"
                           ) : (
@@ -2456,7 +2654,7 @@ const BeautySkuPlanner = () => {
                       colSpan={
                         (isCalendarView
                           ? calendarColumns.length
-                          : Math.max(1, monthDrops.length)) + 3
+                          : Math.max(1, monthDrops.length)) + 4
                       }
                       className="text-center py-8 text-muted-foreground text-sm"
                     >
@@ -2485,6 +2683,7 @@ const BeautySkuPlanner = () => {
                         receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
                       }
                       receiptMetaForComp={receiptMeta[comp.component_sku]}
+                      inAssemblyData={componentInAssemblyMap[comp.component_sku]}
                     />
                   ))
                 )}
