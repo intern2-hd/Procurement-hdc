@@ -1872,6 +1872,22 @@ function InwardFlowDashboard({
     }
   };
 
+  // ✉ State & trigger for notifying Preksha, Bhuvi & Utsav about this parcel
+  const [isSendingInwardEmail, setIsSendingInwardEmail] = useState(false);
+
+  const handleSendInwardEmail = async () => {
+    if (!activeGateEntry?.id) return;
+    setIsSendingInwardEmail(true);
+    try {
+      const res = await GateEntryPointService.notifyJobWorkInward(activeGateEntry.id);
+      toast.success(res?.message || "Notification email sent to Preksha, Bhuvi & Utsav!");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send notification email");
+    } finally {
+      setIsSendingInwardEmail(false);
+    }
+  };
+
   const getGateEntryActionInfo = (entry: InwardGateEntry) => {
     const invoiceVerified = Boolean(
       entry.is_physical_invoice_checked || entry.physical_invoice_checked_at
@@ -2978,15 +2994,32 @@ function InwardFlowDashboard({
                         </p>
                       </div>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setIsEditingRouting(true)}
-                      className="bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300 font-bold text-xs h-8 px-3 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>Change Routing</span>
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isSendingInwardEmail}
+                        onClick={handleSendInwardEmail}
+                        className="bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300 font-bold text-xs h-8 px-3 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+                        title="Send or resend email alert to Preksha, Bhuvi & Utsav with this parcel's SKUs"
+                      >
+                        {isSendingInwardEmail ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Mail className="w-3.5 h-3.5 text-emerald-700" />
+                        )}
+                        <span>Notify Team</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsEditingRouting(true)}
+                        className="bg-white hover:bg-emerald-50 text-emerald-900 border-emerald-300 font-bold text-xs h-8 px-3 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Change Routing</span>
+                      </Button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div className="bg-white/80 p-3 rounded-xl border border-emerald-200/80">
@@ -3060,6 +3093,21 @@ function InwardFlowDashboard({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isSendingInwardEmail}
+                      onClick={handleSendInwardEmail}
+                      className="bg-white hover:bg-indigo-50 text-indigo-700 border-indigo-200 font-bold text-xs h-9 px-3.5 rounded-xl shadow-xs shrink-0 flex items-center gap-1.5"
+                      title="Send email alert to Preksha, Bhuvi & Utsav with this parcel's SKUs and QC routing prompt"
+                    >
+                      {isSendingInwardEmail ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="w-3.5 h-3.5 text-indigo-600" />
+                      )}
+                      <span>Email Preksha &amp; Bhuvi</span>
+                    </Button>
                     {isRoutingDone && (
                       <Button
                         size="sm"

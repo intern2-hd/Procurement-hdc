@@ -4,12 +4,22 @@ import { Label } from "@/components/ui/label";
 import { Input } from "./ui/input";
 import { 
   Loader2, CheckCircle, Search, ReceiptText, 
-  ExternalLink, Hash, AlertTriangle, XCircle 
+  ExternalLink, Hash, AlertTriangle, XCircle, X 
 } from "lucide-react";
 import { toast } from "sonner";
 import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/procurement/po_processing_invoice";
 
-export default function PurchaseBookingComponent({ invoiceData, onPBSubmitSuccess }) {
+interface PurchaseBookingComponentProps {
+  invoiceData: any;
+  onPBSubmitSuccess: (pbNumber: string) => void;
+  onClose?: () => void;
+}
+
+export default function PurchaseBookingComponent({ 
+  invoiceData, 
+  onPBSubmitSuccess,
+  onClose
+}: PurchaseBookingComponentProps) {
   const [pbNumber, setPbNumber] = useState("");
   const [debitNoteNumber, setDebitNoteNumber] = useState("");
   const [isDebitNoteRequired, setIsDebitNoteRequired] = useState<boolean | null>(null);
@@ -76,14 +86,28 @@ export default function PurchaseBookingComponent({ invoiceData, onPBSubmitSucces
       
       {/* HEADER SECTION */}
       <div className="p-5 border-b border-zinc-100 dark:border-zinc-800 bg-indigo-50/30 dark:bg-indigo-950/20">
-        <div className="flex items-center gap-3 mb-3">
-          <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg">
-            <ReceiptText className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg">
+              <ReceiptText className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 leading-none">Purchase Booking</h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Final accounting step for this invoice</p>
+            </div>
           </div>
-          <div>
-            <h3 className="text-lg font-bold text-zinc-900 dark:text-zinc-100 leading-none">Purchase Booking</h3>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">Final accounting step for this invoice</p>
-          </div>
+          {onClose && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-full"
+              onClick={onClose}
+              title="Close section"
+            >
+              <X className="w-4 h-4" />
+            </Button>
+          )}
         </div>
         
         <div className="bg-white dark:bg-zinc-900 rounded-lg border border-zinc-200 dark:border-zinc-800 p-2 flex items-center justify-between gap-3 group">

@@ -156,6 +156,12 @@ export function VendorCoordinatorReviewDialog({
   const [companyTransportPct, setCompanyTransportPct] = useState<number | undefined>(50);
   const [modeOfTransport, setModeOfTransport] = useState<string>("Road");
 
+  // Logistic Details State (Image 1)
+  const [logisticMode, setLogisticMode] = useState<string>("");
+  const [logisticCostBearer, setLogisticCostBearer] = useState<string>("");
+  const [logisticVendorPct, setLogisticVendorPct] = useState<number | undefined>(undefined);
+  const [logisticCompanyPct, setLogisticCompanyPct] = useState<number | undefined>(undefined);
+
   // 2. Delivery Timeline State (grouped by delivery label)
   const [deliveryGroups, setDeliveryGroups] = useState<DeliveryGroup[]>([]);
   const [selectedSkuToAdd, setSelectedSkuToAdd] = useState<Record<string, string>>({});
@@ -177,7 +183,49 @@ export function VendorCoordinatorReviewDialog({
       setTransportResponsibility(mr.quality_return_terms.transport_cost_responsibility ?? "VENDOR");
       setVendorTransportPct(mr.quality_return_terms.vendor_transport_percentage ?? 50);
       setCompanyTransportPct(mr.quality_return_terms.company_transport_percentage ?? 50);
+      if (mr.quality_return_terms.mode_of_transportation) {
+        setModeOfTransport(mr.quality_return_terms.mode_of_transportation);
+      }
     }
+
+    // Logistic details prefill
+    const initMode = mr.logistic_mode_of_transport || mr.quality_return_terms?.mode_of_transportation || "";
+    setLogisticMode(initMode);
+    if (initMode) setModeOfTransport(initMode);
+
+    const initBearer = (mr.logistic_cost_bearer || mr.quality_return_terms?.transport_cost_responsibility || "").toUpperCase();
+    setLogisticCostBearer(initBearer);
+    if (initBearer && ["VENDOR", "COMPANY", "SPLIT"].includes(initBearer)) {
+      setTransportResponsibility(initBearer as any);
+    }
+
+    let initVPct = mr.logistic_vendor_percentage !== null && mr.logistic_vendor_percentage !== undefined
+      ? Number(mr.logistic_vendor_percentage)
+      : mr.quality_return_terms?.vendor_transport_percentage !== null && mr.quality_return_terms?.vendor_transport_percentage !== undefined
+      ? Number(mr.quality_return_terms.vendor_transport_percentage)
+      : undefined;
+
+    let initCPct = mr.logistic_company_percentage !== null && mr.logistic_company_percentage !== undefined
+      ? Number(mr.logistic_company_percentage)
+      : mr.quality_return_terms?.company_transport_percentage !== null && mr.quality_return_terms?.company_transport_percentage !== undefined
+      ? Number(mr.quality_return_terms.company_transport_percentage)
+      : undefined;
+
+    if (initBearer === "VENDOR" && initVPct === undefined) {
+      initVPct = 100;
+      initCPct = 0;
+    } else if (initBearer === "COMPANY" && initCPct === undefined) {
+      initVPct = 0;
+      initCPct = 100;
+    } else if (initBearer === "SPLIT" && initVPct === undefined) {
+      initVPct = 50;
+      initCPct = 50;
+    }
+
+    setLogisticVendorPct(initVPct);
+    setLogisticCompanyPct(initCPct);
+    if (initVPct !== undefined) setVendorTransportPct(initVPct);
+    if (initCPct !== undefined) setCompanyTransportPct(initCPct);
 
     // Fetch candidate SKUs (Job work or standard)
     setLoadingSkus(true);
@@ -808,17 +856,22 @@ export function VendorCoordinatorReviewDialog({
       };
     });
 
-    // 3. Prepare Quality Terms
+    // 3. Prepare Quality Terms & Logistics
+    const effectiveCostBearer = logisticCostBearer || transportResponsibility;
+    const effectiveMode = logisticMode || modeOfTransport;
+    const effectiveVendorPct = effectiveCostBearer === "SPLIT" ? (logisticVendorPct ?? vendorTransportPct) : undefined;
+    const effectiveCompanyPct = effectiveCostBearer === "SPLIT" ? (logisticCompanyPct ?? companyTransportPct) : undefined;
+
     const qualityPayload = applyQualityTerms
       ? {
           return_allowed: returnAllowed,
           replacement_allowed: replacementAllowed,
           replacement_days_limit: replacementDaysLimit,
           fault_tolerance_percentage: faultTolerancePercentage,
-          transport_cost_responsibility: transportResponsibility,
-          vendor_transport_percentage: transportResponsibility === "SPLIT" ? vendorTransportPct : undefined,
-          company_transport_percentage: transportResponsibility === "SPLIT" ? companyTransportPct : undefined,
-          mode_of_transportation: modeOfTransport,
+          transport_cost_responsibility: effectiveCostBearer,
+          vendor_transport_percentage: effectiveVendorPct,
+          company_transport_percentage: effectiveCompanyPct,
+          mode_of_transportation: effectiveMode,
         }
       : undefined;
 
@@ -836,6 +889,16 @@ export function VendorCoordinatorReviewDialog({
         quality_return_terms: qualityPayload,
         delivery_timeline: flatDeliveryItems,
         payment_timeline: flatPaymentItems,
+        logistic_details: {
+          logistic_mode_of_transport: logisticMode || null,
+          logistic_cost_bearer: logisticCostBearer || null,
+          logistic_vendor_percentage: logisticCostBearer ? (logisticVendorPct ?? null) : null,
+          logistic_company_percentage: logisticCostBearer ? (logisticCompanyPct ?? null) : null,
+        },
+        logistic_mode_of_transport: logisticMode || null,
+        logistic_cost_bearer: logisticCostBearer || null,
+        logistic_vendor_percentage: logisticCostBearer ? (logisticVendorPct ?? null) : null,
+        logistic_company_percentage: logisticCostBearer ? (logisticCompanyPct ?? null) : null,
       });
 
       toast.success(`Vendor Coordinator Review completed for MR #${mr.id}! PO creation is now unblocked.`);
@@ -961,6 +1024,157 @@ export function VendorCoordinatorReviewDialog({
           <div className="flex-1 overflow-y-auto p-6 space-y-6">
             {/* TAB 1: QUALITY & RETURN TERMS */}
             <TabsContent value="quality" className="mt-0 space-y-5">
+              {/* Logistic Details Section (Image 1) */}
+              <div className="space-y-4 p-4 border border-gray-200 dark:border-gray-800 rounded-lg bg-card shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-base font-semibold text-foreground">Logistic Details</h3>
+                    <p className="text-xs text-muted-foreground">Mode of transport and transport cost bearer</p>
+                  </div>
+                  {(logisticMode || logisticCostBearer) && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 text-xs text-muted-foreground hover:text-destructive"
+                      onClick={() => {
+                        setLogisticMode("");
+                        setLogisticCostBearer("");
+                        setLogisticVendorPct(undefined);
+                        setLogisticCompanyPct(undefined);
+                      }}
+                    >
+                      Clear
+                    </Button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+                  {/* Mode of Transport */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Mode of Transport</Label>
+                    <Select
+                      value={logisticMode || "none"}
+                      onValueChange={(val) => {
+                        const finalVal = val === "none" ? "" : val;
+                        setLogisticMode(finalVal);
+                        if (finalVal) setModeOfTransport(finalVal);
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select mode" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Not specified</SelectItem>
+                        <SelectItem value="Road">Road</SelectItem>
+                        <SelectItem value="Rail">Rail</SelectItem>
+                        <SelectItem value="Air">Air</SelectItem>
+                        <SelectItem value="Sea">Sea</SelectItem>
+                        <SelectItem value="Courier">Courier</SelectItem>
+                        <SelectItem value="Other">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Transport Cost Bearer */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Transport Cost Bearer</Label>
+                    <Select
+                      value={logisticCostBearer || "none"}
+                      onValueChange={(val) => {
+                        if (val === "none" || !val) {
+                          setLogisticCostBearer("");
+                          setLogisticVendorPct(undefined);
+                          setLogisticCompanyPct(undefined);
+                        } else {
+                          setLogisticCostBearer(val);
+                          setTransportResponsibility(val as any);
+                          if (val === "VENDOR") {
+                            setLogisticVendorPct(100);
+                            setLogisticCompanyPct(0);
+                            setVendorTransportPct(100);
+                            setCompanyTransportPct(0);
+                          } else if (val === "COMPANY") {
+                            setLogisticVendorPct(0);
+                            setLogisticCompanyPct(100);
+                            setVendorTransportPct(0);
+                            setCompanyTransportPct(100);
+                          } else if (val === "SPLIT") {
+                            const v = logisticVendorPct !== undefined ? logisticVendorPct : 50;
+                            const c = 100 - v;
+                            setLogisticVendorPct(v);
+                            setLogisticCompanyPct(c);
+                            setVendorTransportPct(v);
+                            setCompanyTransportPct(c);
+                          }
+                        }
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Who bears cost?" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Not specified</SelectItem>
+                        <SelectItem value="VENDOR">Vendor</SelectItem>
+                        <SelectItem value="COMPANY">Company</SelectItem>
+                        <SelectItem value="SPLIT">Split</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Vendor % */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Vendor %</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      placeholder="e.g. 50"
+                      disabled={logisticCostBearer !== "SPLIT"}
+                      value={logisticVendorPct !== undefined && logisticVendorPct !== null ? logisticVendorPct : ""}
+                      onChange={(e) => {
+                        const valStr = e.target.value;
+                        const val = valStr === "" ? undefined : Number(valStr);
+                        setLogisticVendorPct(val);
+                        if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                          const compVal = parseFloat((100 - val).toFixed(2));
+                          setLogisticCompanyPct(compVal);
+                          setVendorTransportPct(val);
+                          setCompanyTransportPct(compVal);
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {/* Company % */}
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold">Company %</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="any"
+                      placeholder="e.g. 50"
+                      disabled={logisticCostBearer !== "SPLIT"}
+                      value={logisticCompanyPct !== undefined && logisticCompanyPct !== null ? logisticCompanyPct : ""}
+                      onChange={(e) => {
+                        const valStr = e.target.value;
+                        const val = valStr === "" ? undefined : Number(valStr);
+                        setLogisticCompanyPct(val);
+                        if (val !== undefined && !isNaN(val) && val >= 0 && val <= 100) {
+                          const venVal = parseFloat((100 - val).toFixed(2));
+                          setLogisticVendorPct(venVal);
+                          setVendorTransportPct(venVal);
+                          setCompanyTransportPct(val);
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Quality Terms Toggle */}
               <div className="flex items-center justify-between p-4 rounded-lg border bg-rose-50/50 dark:bg-rose-950/20 border-rose-200">
                 <div className="space-y-0.5">
                   <Label className="text-base font-semibold text-rose-950 dark:text-rose-100">

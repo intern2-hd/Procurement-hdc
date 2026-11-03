@@ -216,6 +216,7 @@ export class ProductsService {
     is_bundle?: boolean;
     main_product_type_id?: number;
     npd_project_id?: number;
+    npd_ticket_id?: number;
   }): CancelablePromise<{
     id?: number;
     name?: string;
@@ -386,6 +387,7 @@ export class ProductsService {
     is_bundle?: boolean;
     main_product_type_id?: number;
     npd_project_id?: number;
+    npd_ticket_id?: number;
   }): CancelablePromise<{
     message?: string;
   }> {

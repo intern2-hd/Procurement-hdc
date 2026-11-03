@@ -362,7 +362,19 @@ export class MRService {
         payment_label: string;
         payment_date: string;
         amount: number;
+        credit_days?: number;
+        linked_delivery_label?: string;
       }>;
+      logistic_details?: {
+        logistic_mode_of_transport?: string | null;
+        logistic_cost_bearer?: string | null;
+        logistic_vendor_percentage?: number | null;
+        logistic_company_percentage?: number | null;
+      };
+      logistic_mode_of_transport?: string | null;
+      logistic_cost_bearer?: string | null;
+      logistic_vendor_percentage?: number | null;
+      logistic_company_percentage?: number | null;
     },
   ): CancelablePromise<MR> {
     return __request(OpenAPI, {
@@ -376,4 +388,57 @@ export class MRService {
       },
     });
   }
+
+  // Approve Terms on Behalf of Vendor (Bhavin Solanki / Abhishek Chawda / Dev)
+  public static approveTermsOnBehalf(
+    mrid: number,
+    remarks?: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/approve-terms-on-behalf/${mrid}`,
+      body: { remarks },
+      errors: {
+        403: "Permission denied. Only Bhavin Solanki, Abhishek Chawda, or Dev can approve terms on behalf of vendor.",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Get Job Work Material Issue Status for MR
+  public static getJobWorkMaterialStatus(mrid: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/mr/${mrid}/jobwork-material-status`,
+      errors: {
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+  // Send Job Work Material Issue Reminder Email (Abhishek -> Prahlad, inv.ahmd, Bhuvi)
+  public static sendJobWorkMaterialReminderEmail(
+    mrid: number,
+    body?: {
+      note?: string;
+      custom_note?: string;
+      recipients?: string[];
+      cc?: string[];
+    },
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/mr/${mrid}/request-jobwork-material-email`,
+      body: body || {},
+      errors: {
+        400: "Failed to send reminder email",
+        404: `MR with ID ${mrid} does not exist`,
+        500: "Internal Server Error",
+      },
+    });
+  }
 }
+
+

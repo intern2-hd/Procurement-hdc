@@ -87,7 +87,12 @@ from core.models.Project.MyntraSjit_file import (
 )
 from core.models.Project.SwiggyVinculumInvoice import SwiggyVinculumInvoice
 from core.models.Project.Swiggy_eway_bill import SwiggyEWayBill, SwiggyEWayBillData
-from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage
+from core.models.Project.NPD_ticket import (
+    NPDTicket,
+    NPDTicketImage,
+    NPDTask,
+    NPDTaskRemark,
+)
 from core.models.Project.Creative_Brief import CreativeBrief
 from core.models.Project.NPD_project import NPDProject
 

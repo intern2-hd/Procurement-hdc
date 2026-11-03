@@ -19,6 +19,13 @@ export default function RmCycleCountPage() {
     "PENDING",
   );
   const [lastUploadTime, setLastUploadTime] = useState<string | null>(null);
+  const [locationTallyStatus, setLocationTallyStatus] = useState<{
+    location: string;
+    godown_name: string;
+    is_today: boolean;
+    last_tally_updated_at: string | null;
+    last_tally_formatted: string;
+  } | null>(null);
 
   const fetchBatches = async () => {
     setLoadingBatches(true);
@@ -31,6 +38,19 @@ export default function RmCycleCountPage() {
       toast.error(error.message || "Error fetching batches");
     } finally {
       setLoadingBatches(false);
+    }
+  };
+
+  const fetchTallySyncStatus = async () => {
+    try {
+      const loc = selectedLocation || "Ahmedabad";
+      const status = await CycleCountService.getRmLocationTallyStatus(loc);
+      setLocationTallyStatus(status);
+      if (status?.last_tally_updated_at) {
+        setLastUploadTime(status.last_tally_updated_at);
+      }
+    } catch (error) {
+      console.error("Error fetching location tally status:", error);
     }
   };
 
@@ -47,8 +67,10 @@ export default function RmCycleCountPage() {
 
   useEffect(() => {
     fetchBatches();
+    fetchTallySyncStatus();
     fetchLastUploadTime();
   }, [selectedLocation]);
+
 
   const handleSelectBatch = async (id: number) => {
     setLoadingDetails(true);
@@ -80,6 +102,7 @@ export default function RmCycleCountPage() {
     lookback_days?: number;
     fallback_all_rm?: boolean;
     location?: string;
+    force_sync?: boolean;
   }) => {
     try {
       const targetLoc = options?.location || selectedLocation || "Ahmedabad";
@@ -90,10 +113,12 @@ export default function RmCycleCountPage() {
       });
       toast.success(res.message || `Today's ${targetLoc} RM batch synchronized!`);
       fetchBatches();
+      fetchTallySyncStatus();
     } catch (error: any) {
       toast.error(error.message || "Failed to sync today's batch");
     }
   };
+
 
   const handleVerifySku = async (sku: string, physicalQty: number) => {
     if (!selectedBatch) return;
@@ -222,6 +247,7 @@ export default function RmCycleCountPage() {
         onTabChange={setActiveTab}
         lastUploadTime={lastUploadTime}
         currentLocation={selectedLocation || "Ahmedabad"}
+        locationTallyStatus={locationTallyStatus}
       />
     </div>
   );

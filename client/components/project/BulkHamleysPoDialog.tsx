@@ -40,6 +40,7 @@ import {
   Sparkles,
   Camera,
   FileSpreadsheet,
+  Mail,
 } from "lucide-react";
 import { HamleysServices } from "@/middleware/services/project-house/HamleysServices";
 import { User } from "@/middleware/models/User";
@@ -417,12 +418,44 @@ export default function BulkHamleysPoDialog({
         ticket_id: details?.ticket_id || f.result?.ticket_id,
         po_number: details?.po_number || f.result?.po_number,
         is_new: !!f.result?.is_new_store,
+        needs_customer_code:
+          !details?.store_code ||
+          details.store_code === "N/A" ||
+          !details.store_code.startsWith("1000"),
       };
     })
     .filter((st, index, self) => index === self.findIndex((s) => s.store_name === st.store_name));
 
   const newlyAddedStores = allBatchStores.filter((st) => st.is_new);
   const activeStoresList = storeViewMode === "new" && newlyAddedStores.length > 0 ? newlyAddedStores : allBatchStores;
+  const storesNeedingCode = allBatchStores.filter((st) => st.needs_customer_code);
+
+  const handleEmailNagji = (st: {
+    store_name: string;
+    store_code?: string;
+    site_code?: string;
+    gst_no?: string;
+    city?: string;
+    state?: string;
+    po_number?: string;
+    ticket_id?: number;
+  }) => {
+    const subject = encodeURIComponent(
+      `Action Required: Create Vinculum Customer Code for ${st.store_name} (${st.state || "New State"})`
+    );
+    const body = encodeURIComponent(
+      `Hello Nagji Bhai,\n\nA new Hamleys store has been received that requires a Reliance Customer Code configured in Vinculum WMS for dispatch invoicing:\n\n` +
+        `• Store Name: ${st.store_name}\n` +
+        `• State: ${st.state || "N/A"}\n` +
+        `• City: ${st.city || "N/A"}\n` +
+        `• GSTIN: ${st.gst_no || "N/A"}\n` +
+        `• Site Code: ${st.site_code || "N/A"}\n` +
+        `• PO Number: ${st.po_number || "N/A"}\n` +
+        `• Ticket ID: #${st.ticket_id || "N/A"}\n\n` +
+        `Please create and link the Customer Code in Vinculum and update the system.\n\nThank you!`
+    );
+    window.open(`mailto:nagji@hairdramacompany.com?subject=${subject}&body=${body}`, "_blank");
+  };
 
   const handleCopyWarehouseStores = () => {
     if (activeStoresList.length === 0) return;
@@ -804,6 +837,37 @@ export default function BulkHamleysPoDialog({
               </div>
             </div>
 
+            {/* Banner for stores needing customer code in Vinculum */}
+            {storesNeedingCode.length > 0 && (
+              <div className="mt-2 p-2 bg-amber-50 dark:bg-amber-950/70 border border-amber-300 dark:border-amber-800 rounded-lg text-xs flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    <strong>{storesNeedingCode.length} store(s)</strong> need Customer Code configured in Vinculum WMS ({storesNeedingCode.map((s) => s.state || s.store_name).slice(0, 3).join(", ")}{storesNeedingCode.length > 3 ? "..." : ""}).
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const storesText = storesNeedingCode
+                      .map((s, i) => `${i + 1}. ${s.store_name} | State: ${s.state || "N/A"} | GSTIN: ${s.gst_no || "N/A"} | Site Code: ${s.site_code || "N/A"} | PO: ${s.po_number || "N/A"}`)
+                      .join("\n");
+                    const subject = encodeURIComponent(`Action Required: Create Vinculum Customer Codes for ${storesNeedingCode.length} Hamleys Store(s)`);
+                    const body = encodeURIComponent(
+                      `Hello Nagji Bhai,\n\nThe following Hamleys store(s) have been received in POs and require Reliance Customer Codes in Vinculum WMS:\n\n${storesText}\n\nPlease create these in Vinculum WMS and update the system.\n\nThank you!`
+                    );
+                    window.open(`mailto:nagji@hairdramacompany.com?subject=${subject}&body=${body}`, "_blank");
+                  }}
+                  className="h-6 text-[11px] bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 dark:bg-amber-900 dark:text-amber-100 font-medium"
+                >
+                  <Mail className="w-3 h-3 mr-1" />
+                  Email Nagji Bhai for All
+                </Button>
+              </div>
+            )}
+
             {/* High-Contrast Screenshot-Friendly Table */}
             <div className="mt-2.5 overflow-x-auto rounded-lg border border-indigo-200/80 dark:border-indigo-900 bg-white dark:bg-gray-950 shadow-2xs max-h-48 overflow-y-auto">
               <table className="w-full text-left text-xs border-collapse">
@@ -816,6 +880,7 @@ export default function BulkHamleysPoDialog({
                     <th className="py-2 px-3">Location</th>
                     <th className="py-2 px-3">Ticket / PO</th>
                     <th className="py-2 px-3 text-center">Status</th>
+                    <th className="py-2 px-3 text-center">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100 dark:divide-gray-800/80 text-[11px]">
@@ -828,7 +893,11 @@ export default function BulkHamleysPoDialog({
                         {st.store_name}
                       </td>
                       <td className="py-2 px-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded font-mono font-bold text-xs bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-800 shadow-2xs">
+                        <span className={`inline-flex items-center px-2 py-0.5 rounded font-mono font-bold text-xs ${
+                          st.needs_customer_code
+                            ? "bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-200 border border-amber-300"
+                            : "bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-800"
+                        } shadow-2xs`}>
                           {st.store_code || "N/A"}
                         </span>
                       </td>
@@ -853,6 +922,23 @@ export default function BulkHamleysPoDialog({
                         ) : (
                           <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400">
                             Existing
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        {st.needs_customer_code ? (
+                          <button
+                            type="button"
+                            onClick={() => handleEmailNagji(st)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300 border border-rose-300 dark:border-rose-800 transition-colors"
+                            title="Request customer code from Nagji Bhai via email"
+                          >
+                            <Mail className="w-3 h-3 text-rose-600" />
+                            Email Nagji
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-green-600 dark:text-green-400 font-semibold inline-flex items-center gap-0.5">
+                            <Check className="w-3 h-3" /> Ready
                           </span>
                         )}
                       </td>

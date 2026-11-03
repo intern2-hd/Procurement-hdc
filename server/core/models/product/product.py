@@ -234,6 +234,13 @@ class Product(db.Model):
         index=True,
     )
 
+    npd_ticket_id = db.Column(
+        db.Integer,
+        db.ForeignKey("npd_tickets.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
     sub_category = db.Column(
         db.Integer,
         db.ForeignKey(productSubCategory.id, ondelete="SET NULL"),

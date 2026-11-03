@@ -88,7 +88,7 @@ def send_production_completed_email_async(app, link_id, task_id=None):
                 link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)
             )
             completed_qty = link.completed_qty or 0
-            completed_time = helpers.get_ist_now().strftime("%d %b %Y, %I:%M %p")
+            completed_time = helpers.get_ist_now_datetime().strftime("%d %b %Y, %I:%M %p")
 
             subject = f"Production Completed: Plan #{plan_id} - {plan_name} | {product_name} ({sku_code}) - Batch: {batch_identifier}"
 
@@ -668,10 +668,11 @@ def get_my_tasks(user_id, user_role):
                         task.created_at.isoformat() if task.created_at else None
                     ),
                     "current_session_start": (
-                        active_session.start_time.isoformat()
-                        if active_session
+                        f"{active_session.start_time.isoformat()}Z"
+                        if active_session and active_session.start_time
                         else None
                     ),
+                    "accumulated_effort_seconds": accumulated_seconds,
                     "total_effort_seconds": total_seconds,
                     "total_effort_formatted": helpers.format_seconds_to_hms(
                         total_seconds
@@ -688,6 +689,50 @@ def get_my_tasks(user_id, user_role):
         db.session.rollback()
 
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+def _is_sample_or_exempt_task(task):
+    """
+    Checks if a task is a sample, customization, rework, or maintenance task
+    which does not require raw material store issuance.
+    """
+    if not task:
+        return False
+
+    # 1. Non-production / exempted work types
+    exempt_work_types = {
+        "qc_rework",
+        "repair_maintenance",
+        "repair-maintenance",
+        "maintenance",
+        "sampling",
+        "sample",
+        "customization",
+    }
+    if (task.work_type or "").strip().lower() in exempt_work_types:
+        return True
+
+    # 2. Legacy sample SKU (ID 11820)
+    if task.sku_id == 11820:
+        return True
+
+    # 3. Check SKU attributes
+    sku = task.sku or db.session.get(Product, task.sku_id)
+    if sku:
+        # main_product_type_id == 7 is Sample, 3 is Customization
+        if sku.main_product_type_id in [3, 7]:
+            return True
+
+        sku_code = (sku.sku or "").strip().upper()
+        sku_name = (sku.name or "").strip().upper()
+
+        if "SAMPLE" in sku_code or "SAMPLE" in sku_name:
+            return True
+
+        if sku_code.startswith("SMP") or sku_code.startswith("S-") or sku_code.startswith("SAM-"):
+            return True
+
+    return False
 
 
 @Production_Task_Routes.route(
@@ -707,11 +752,22 @@ def update_task_status(user_id, user_role, task_id):
 
         task = db.session.get(ProductionTask, task_id)
         if not task or task.worker_id != user_id:
-            return APIResponse.respond({"error": "Unauthorized"}, 404)
+            return APIResponse.respond({"error": "Unauthorized or task not found"}, 404)
+
+        batch_completion_link_id = None
 
         if new_status == "in_progress":
-            # 🚀 NEW LOCK: Prevent starting newly assigned production tasks if RM is not issued
-            if task.status == "assigned" and task.work_type not in ["qc_rework", "repair_maintenance", "Repair-Maintenance"] and task.sku_id != 11820:
+            # 🚀 Auto-heal mfg_link_id if missing
+            if not task.mfg_link_id and task.ticket_id and task.sku_id:
+                matched_link = ManufacturingTicketLink.query.filter_by(
+                    ticket_id=task.ticket_id, sku_id=task.sku_id
+                ).first()
+                if matched_link:
+                    task.mfg_link_id = matched_link.id
+
+            # 🚀 NEW LOCK: Prevent starting or resuming production tasks if RM is not issued
+            # Sample SKUs, sampling work, and maintenance/rework do NOT require material to be issued
+            if not _is_sample_or_exempt_task(task):
                 if task.mfg_link_id:
                     link = db.session.get(ManufacturingTicketLink, task.mfg_link_id)
                     if link and not link.is_material_issued:
@@ -738,8 +794,11 @@ def update_task_status(user_id, user_role, task_id):
                                 ).update({"mfg_link_id": issued_link.id}, synchronize_session=False)
                             link = issued_link
                         else:
+                            action_name = "resume" if task.status == "paused" else "start"
                             return APIResponse.respond({
-                                "error": "Raw Material Issue is pending. You cannot start this newly assigned task until materials are issued by the store."
+                                "error": f"Raw material not issued. Please tell Prahlad to issue material before you can {action_name} this task.",
+                                "error_type": "RAW_MATERIAL_NOT_ISSUED",
+                                "material_pending": True,
                             }, 403)
 
             # 🛠️ FIX: Instead of a bulk update, find the active session to calculate time
@@ -750,8 +809,10 @@ def update_task_status(user_id, user_role, task_id):
                 old_session.status = "paused"
                 old_session.end_time = now
                 # Calculate duration before pausing
-                duration = now - old_session.start_time
-                old_session.total_seconds = int(duration.total_seconds())
+                if old_session.start_time:
+                    st = old_session.start_time.replace(tzinfo=None) if hasattr(old_session.start_time, 'tzinfo') and old_session.start_time.tzinfo else old_session.start_time
+                    duration = now - st
+                    old_session.total_seconds = max(int(duration.total_seconds()), 0)
 
             # Start new session
             db.session.add(
@@ -774,10 +835,10 @@ def update_task_status(user_id, user_role, task_id):
                 session.worker_remarks = remarks
 
                 # Calculate duration
-                duration = now - session.start_time
-                session.total_seconds = int(duration.total_seconds())
-
-            batch_completion_link_id = None
+                if session.start_time:
+                    st = session.start_time.replace(tzinfo=None) if hasattr(session.start_time, 'tzinfo') and session.start_time.tzinfo else session.start_time
+                    duration = now - st
+                    session.total_seconds = max(int(duration.total_seconds()), 0)
             if new_status == "completed":
                 # Ensure the quantity is transferred
                 task.completed_qty = task.assigned_qty

@@ -1383,6 +1383,7 @@ export default function SubProjectDetails({
             ticketId={mainTicket.project_id}
             allSkus={allSkus}
             ticketDeadline={mainTicket.deadline_date}
+            onRefresh={onRefresh}
           />
           <CartonPackagingSection
             ticketId={mainTicket.project_id}

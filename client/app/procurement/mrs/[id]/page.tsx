@@ -34,6 +34,8 @@ import { withAuth } from "@/components/auth/withAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { VendorCoordinatorReviewDialog } from "@/components/VendorCoordinatorReviewDialog";
+import { JobWorkMaterialEmailDialog } from "@/components/JobWorkMaterialEmailDialog";
+import { Mail } from "lucide-react";
 
 function MRViewPage() {
   const validationToken = useStore((state) => state.validationToken);
@@ -44,6 +46,7 @@ function MRViewPage() {
 
   const [mrData, setMrData] = useState<any>();
   const [isCoordinatorReviewOpen, setIsCoordinatorReviewOpen] = useState(false);
+  const [isJobWorkEmailOpen, setIsJobWorkEmailOpen] = useState(false);
   const [allUsers, setAllUsers] = useState<Array<User>>([]);
   const [allVendors, setAllVendors] = useState<Array<User>>([]);
   const [allSkus, setAllSkus] = useState<Array<Product>>([]);
@@ -387,6 +390,64 @@ function MRViewPage() {
         />
       )}
 
+      {mrData && (mrData.type === "Job Work" || mrData.type === 3 || mrData.type === "3") && (
+        <div className="mx-6 mt-3 p-4 rounded-lg bg-gradient-to-r from-amber-50 to-orange-50 dark:from-slate-900 dark:to-slate-800 border border-amber-200 dark:border-amber-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+          <div>
+            <h3 className="text-sm font-bold text-amber-950 dark:text-amber-100 flex items-center gap-2">
+              <span>🧵</span> Job Work Material Issue Status
+              {mrData.po_released_date || mrData.po_drive_id ? (
+                <Badge className="bg-emerald-600 text-white text-[10px]">PO Released ✓</Badge>
+              ) : mrData.is_jobwork_material_final_issued === true ? (
+                <Badge className="bg-emerald-600 text-white text-[10px]">
+                  All Materials Final Issued ✓
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="border-amber-500 text-amber-900 bg-amber-100/70 font-semibold text-[10px]">
+                  Material Issue Required for PO Release
+                </Badge>
+              )}
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {mrData.jobwork_plans && mrData.jobwork_plans.length > 0 ? (
+                <span>
+                  Linked Plan:{" "}
+                  <strong>
+                    {mrData.jobwork_plans.map((p: any) => p.plan_name).join(", ")}
+                  </strong>
+                  {" • "}
+                  {mrData.is_jobwork_material_final_issued === true
+                    ? "All materials have been issued. PO can be released."
+                    : "Prahlad (Inventory) & Bhuvi (Production) must mark all materials as 'Final Issued' before PO can be uploaded/released."}
+                </span>
+              ) : (
+                <span>
+                  Job Work Requisition • PO Release is restricted until all raw materials in the Job Work Plan are marked as &apos;Final Issued&apos;.
+                </span>
+              )}
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={() => setIsJobWorkEmailOpen(true)}
+            className="bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs h-9 gap-1.5 whitespace-nowrap"
+          >
+            <Mail className="w-3.5 h-3.5" />
+            Send Material Issue Request
+          </Button>
+        </div>
+      )}
+
+      {mrData && (
+        <JobWorkMaterialEmailDialog
+          mrid={mrid}
+          poNumber={mrData.po_number}
+          vendorName={mrData.vendor_code}
+          open={isJobWorkEmailOpen}
+          onOpenChange={setIsJobWorkEmailOpen}
+          onSuccess={() => loadAllData()}
+        />
+      )}
+
       {mrData && (
         <EditMRForm
           allVendors={allVendors}
@@ -412,4 +473,4 @@ function MRViewPage() {
   );
 }
 
-export default withAuth(MRViewPage, [1, 2, 7], [270, 294]);
+export default withAuth(MRViewPage, [1, 2, 7], [270, 294, 16]);

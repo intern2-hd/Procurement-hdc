@@ -27,6 +27,7 @@ import { ProcurementPoProcessingInvoiceService } from "@/middleware/services/pro
 import { PurchaseListService } from "@/middleware/services/procurement/PurchaseListService";
 import { MRService } from "@/middleware/services/procurement/MRService";
 import { Combobox } from "./ui/combobox";
+import Link from "next/link";
 import {
   Loader2,
   Search,
@@ -41,7 +42,13 @@ import {
   Mail,
   Clock,
   CheckCircle2,
+  Edit,
+  AlertTriangle,
+  ExternalLink,
+  Package,
+  Truck,
 } from "lucide-react";
+import useStore from "@/stores/authStore";
 import {
   Tooltip,
   TooltipTrigger,
@@ -417,6 +424,20 @@ const InvoiceListSection = ({
               </div>
             )}
 
+            {/* 🚚 Extra Charges Badge & Remarks */}
+            {inv.extra_charges !== undefined && inv.extra_charges !== null && Number(inv.extra_charges) > 0 ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="font-semibold text-purple-700 dark:text-purple-300 bg-purple-100 dark:bg-purple-900/50 px-2 py-0.5 rounded-sm">
+                  Extra Charges: ₹{Number(inv.extra_charges).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                </span>
+                {inv.extra_charges_remarks && (
+                  <span className="text-gray-600 dark:text-gray-400 italic text-[11px] truncate max-w-xs" title={inv.extra_charges_remarks}>
+                    ({inv.extra_charges_remarks})
+                  </span>
+                )}
+              </div>
+            ) : null}
+
             {/* Add a pending status if GRN is missing but PB is not yet available (optional) */}
             {!inv.grn_number && !inv.purchase_booking_number && (
               <div className="text-xs font-medium text-yellow-700 dark:text-yellow-400 bg-yellow-100 dark:bg-yellow-900/50 p-1 rounded-sm inline-block">
@@ -460,7 +481,9 @@ const InvoiceManagementSection = ({
   gateEntryNo,
   gateEntryId,
   invoiceData = [], // Default to empty array
-}) => {
+  poNumber,
+  logisticDetails,
+}: any) => {
   const currentInvoices = [...newlyUploaded];
 
   // Filter invoices belonging to this PO but DIFFERENT gate entries
@@ -557,6 +580,8 @@ const InvoiceManagementSection = ({
         onUpload={handleInvoiceUpload}
         gateEntryId={gateEntryId}
         gateEntryNo={gateEntryNo}
+        poNumber={poNumber}
+        logisticDetails={logisticDetails}
       />
     </section>
   );
@@ -676,6 +701,14 @@ export default function GateEntryBifurcation({
   const [otherChargeReason, setOtherChargeReason] = useState("");
   const [otherChargeAmount, setOtherChargeAmount] = useState("");
 
+  // 🆕 Delivery Milestone states (Connecting mr_delivery_timeline to gate entry)
+  const [deliveryOptions, setDeliveryOptions] = useState<any[]>([]);
+  const [selectedDeliveryLabel, setSelectedDeliveryLabel] = useState<string>(
+    initSnapshot?.delivery_label || "",
+  );
+  const [isFetchingDeliveries, setIsFetchingDeliveries] = useState(false);
+  const [reloadDefaultTrigger, setReloadDefaultTrigger] = useState(0);
+
   // 🆕 Imprest fields
   const [isImprestPaid, setIsImprestPaid] = useState<boolean>(
     entry?.is_imprest_paid || false,
@@ -737,6 +770,26 @@ export default function GateEntryBifurcation({
       po_number: string;
     };
   }>(null);
+
+  // 👤 User authorization for editing Bill No (Abhishek Chawda 294, Veerendra Kumar 16, Bhavin Solanki 270, Dev 7)
+  const currentUser = useStore((state) => state.user);
+  const canEditBillNo =
+    currentUser?.id === 270 ||
+    currentUser?.id === 294 ||
+    currentUser?.id === 16 ||
+    currentUser?.role === 7;
+
+  // ✏️ Mini Edit Bill No State
+  const [currentBillNo, setCurrentBillNo] = useState(entry?.bill_no || "");
+  const [isEditingBillNo, setIsEditingBillNo] = useState(false);
+  const [editBillNoValue, setEditBillNoValue] = useState("");
+  const [savingBillNo, setSavingBillNo] = useState(false);
+  const [editBillDuplicateInfo, setEditBillDuplicateInfo] = useState<any>(null);
+  const [checkingEditBillDup, setCheckingEditBillDup] = useState(false);
+
+  useEffect(() => {
+    setCurrentBillNo(entry?.bill_no || "");
+  }, [entry?.bill_no]);
 
   const approverDisplay = useMemo(() => getApproverInfo(entry), [entry]);
   const isWaitingApproval =
@@ -846,8 +899,14 @@ export default function GateEntryBifurcation({
     }
   }, []);
 
-  // UPLOAD INVOICE (Unchanged)
-  const handleInvoiceUpload = async (file, isChallan, gateEntryId) => {
+  // UPLOAD INVOICE
+  const handleInvoiceUpload = async (
+    file,
+    isChallan,
+    gateEntryId,
+    extraCharges?: number | null,
+    extraChargesRemarks?: string | null
+  ) => {
     if (!file || !form.po_number) {
       toast.error("Please select PO first and upload a file.");
       return;
@@ -859,6 +918,8 @@ export default function GateEntryBifurcation({
         file,
         isChallan,
         gateEntryId,
+        extraCharges,
+        extraChargesRemarks,
       );
 
       toast.success("Invoice uploaded!");
@@ -1043,7 +1104,82 @@ export default function GateEntryBifurcation({
       }
     };
     fetchInwardSkus();
-  }, [processType, form.po_number, isLocked, entry]);
+  }, [processType, form.po_number, isLocked, entry, reloadDefaultTrigger]);
+
+  // Helper to load items from a specific delivery milestone
+  const loadDeliveryItems = useCallback((delLabel: string, optionsList?: any[]) => {
+    const list = optionsList || deliveryOptions;
+    const selDel = list.find((d: any) => d.delivery_label === delLabel);
+    if (!selDel) return;
+
+    const mapped = selDel.items.map((it: any) => ({
+      skuid: it.skuid,
+      sku: it.sku,
+      product_name: it.product_name,
+      image_url: it.image_url,
+      qty: it.planned_qty,
+      received_qty: it.planned_qty, // prefill with planned quantity as requested!
+      expected_qty: it.planned_qty,
+      balance_qty: it.planned_qty,
+      uom: it.uom || "PCS",
+      rate: it.rate || 0,
+      total_amount: (it.planned_qty || 0) * (it.rate || 0),
+      is_job_work: it.is_job_work,
+      parent_sku: it.parent_sku,
+      timeline_id: it.timeline_id,
+      delivery_label: selDel.delivery_label,
+    }));
+
+    setVerifiedItems(mapped);
+
+    const delTotalAmt = mapped.reduce(
+      (sum: number, i: any) => sum + (i.received_qty * (i.rate || 0)),
+      0,
+    );
+    setTotalPoAmount(delTotalAmt);
+    setPoBalanceAmount(delTotalAmt);
+  }, [deliveryOptions]);
+
+  // Fetch delivery milestones whenever PO is selected
+  useEffect(() => {
+    const fetchDeliveries = async () => {
+      if (!form.po_number || (processType !== "purchase_goods" && processType !== "job_work")) {
+        setDeliveryOptions([]);
+        setSelectedDeliveryLabel("");
+        return;
+      }
+      try {
+        setIsFetchingDeliveries(true);
+        const res: any = await GateEntryPointService.getPoDeliveriesForInward(form.po_number);
+        if (res && res.has_deliveries && res.deliveries && res.deliveries.length > 0) {
+          setDeliveryOptions(res.deliveries);
+          const savedLabel = entry?.identified_items?.find((i: any) => i.__snapshot__)?.__snapshot__?.delivery_label;
+          if (savedLabel) {
+            setSelectedDeliveryLabel(savedLabel);
+          }
+        } else {
+          setDeliveryOptions([]);
+        }
+      } catch (err) {
+        console.error("Failed to fetch deliveries for PO:", err);
+        setDeliveryOptions([]);
+      } finally {
+        setIsFetchingDeliveries(false);
+      }
+    };
+
+    fetchDeliveries();
+  }, [form.po_number, processType, entry]);
+
+  const handleSelectDeliveryPart = (delLabel: string) => {
+    setSelectedDeliveryLabel(delLabel);
+    if (!delLabel) {
+      // Default Flow: reload all open PO SKUs
+      setReloadDefaultTrigger((prev) => prev + 1);
+    } else {
+      loadDeliveryItems(delLabel);
+    }
+  };
 
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
@@ -1061,10 +1197,44 @@ export default function GateEntryBifurcation({
     }
   }, [processType, fetchPOs]);
 
-  // LOAD INVOICES when PO changes (Unchanged)
+  const [poLogisticDetails, setPoLogisticDetails] = useState<any>(null);
+
+  const fetchPoLogisticDetails = useCallback(async (orderNumber: string) => {
+    if (!orderNumber) {
+      setPoLogisticDetails(null);
+      return;
+    }
+    try {
+      const res = await MRService.getAllMRs(1, 10, orderNumber);
+      const matchingMR = res?.data?.find((mr: any) => mr.po_number === orderNumber);
+      if (matchingMR) {
+        if (matchingMR.owner && !form.owner) {
+          updateField("owner", String(matchingMR.owner));
+        }
+        if (matchingMR.logistic_cost_bearer) {
+          setPoLogisticDetails({
+            cost_bearer: matchingMR.logistic_cost_bearer,
+            vendor_percentage: matchingMR.logistic_vendor_percentage,
+            company_percentage: matchingMR.logistic_company_percentage,
+            mode_of_transport: matchingMR.logistic_mode_of_transport,
+          });
+        } else {
+          setPoLogisticDetails(null);
+        }
+      } else {
+        setPoLogisticDetails(null);
+      }
+    } catch (err) {
+      console.error("Failed to fetch MR logistic details:", err);
+      setPoLogisticDetails(null);
+    }
+  }, [form.owner]);
+
+  // LOAD INVOICES & LOGISTICS when PO changes
   useEffect(() => {
     if (form.po_number) {
       fetchInvoice(form.po_number);
+      fetchPoLogisticDetails(form.po_number);
       // Try to set the selected vendor based on the PO's party_name from poList, if available
       const po = poList.find((p) => p.order_number === form.po_number);
       if (po && po.party_name) {
@@ -1072,8 +1242,9 @@ export default function GateEntryBifurcation({
       }
     } else {
       setInvoiceData([]);
+      setPoLogisticDetails(null);
     }
-  }, [form.po_number, fetchInvoice, poList]);
+  }, [form.po_number, fetchInvoice, fetchPoLogisticDetails, poList]);
 
   useEffect(() => {
     // 1. Only sync if we have invoices and a PO is selected
@@ -1112,8 +1283,8 @@ export default function GateEntryBifurcation({
   useEffect(() => {
     let isMounted = true;
     const checkDuplicate = async () => {
-      const vendor = (selectedVendor || "").trim();
-      const bill = (entry?.bill_no || "").trim();
+      const vendor = (selectedVendor || entry?.vendor_name || "").trim();
+      const bill = (currentBillNo || entry?.bill_no || "").trim();
       if (!vendor || !bill) {
         if (isMounted) setDuplicateBillInfo(null);
         return;
@@ -1144,7 +1315,97 @@ export default function GateEntryBifurcation({
     return () => {
       isMounted = false;
     };
-  }, [selectedVendor, entry?.bill_no, entry?.id]);
+  }, [selectedVendor, currentBillNo, entry?.bill_no, entry?.vendor_name, entry?.id]);
+
+  // Real-time check while typing in mini edit Bill No
+  useEffect(() => {
+    if (!isEditingBillNo) {
+      setEditBillDuplicateInfo(null);
+      setCheckingEditBillDup(false);
+      return;
+    }
+    let isMounted = true;
+    const checkEditBillDup = async () => {
+      const trimmed = (editBillNoValue || "").trim();
+      const vendor = (selectedVendor || entry?.vendor_name || "").trim();
+      if (!trimmed || !vendor) {
+        if (isMounted) {
+          setEditBillDuplicateInfo(null);
+          setCheckingEditBillDup(false);
+        }
+        return;
+      }
+      setCheckingEditBillDup(true);
+      try {
+        const res = await GateEntryPointService.checkDuplicateBill(
+          vendor,
+          trimmed,
+          entry?.id,
+        );
+        if (isMounted) {
+          if (res?.is_duplicate && res.duplicate_gate_entry) {
+            setEditBillDuplicateInfo(res.duplicate_gate_entry);
+          } else {
+            setEditBillDuplicateInfo(null);
+          }
+        }
+      } catch (err) {
+        console.error("Failed to check duplicate bill in edit mode:", err);
+      } finally {
+        if (isMounted) setCheckingEditBillDup(false);
+      }
+    };
+    const timer = setTimeout(checkEditBillDup, 350);
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, [editBillNoValue, isEditingBillNo, selectedVendor, entry?.vendor_name, entry?.id]);
+
+  const handleSaveBillNo = async () => {
+    const trimmed = (editBillNoValue || "").trim();
+    if (!trimmed) {
+      toast.error("Please enter a valid bill number.");
+      return;
+    }
+    if (!entry?.id) {
+      toast.error("Gate Entry ID not found.");
+      return;
+    }
+
+    try {
+      setSavingBillNo(true);
+      const res = await GateEntryPointService.updateGateEntryBillNo(entry.id, {
+        bill_no: trimmed,
+      });
+
+      toast.success(
+        res?.message || `Bill number updated to '${trimmed}' successfully!`
+      );
+      setCurrentBillNo(trimmed);
+      if (entry) {
+        entry.bill_no = trimmed;
+      }
+      setIsEditingBillNo(false);
+
+      // Re-evaluate duplicate bill status from backend response
+      if (res?.is_duplicate_bill && res?.duplicate_gate_entry) {
+        setDuplicateBillInfo({
+          message: "Duplicate bill no detected",
+          duplicate_gate_entry: res.duplicate_gate_entry,
+        });
+      } else {
+        setDuplicateBillInfo(null);
+      }
+    } catch (err: any) {
+      console.error("Failed to update bill number:", err);
+      toast.error(
+        err?.body?.message || err?.message || "Failed to update bill number."
+      );
+    } finally {
+      setSavingBillNo(false);
+    }
+  };
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
@@ -1194,6 +1455,9 @@ export default function GateEntryBifurcation({
           ? form.remarks
           : form.document_remarks,
 
+      // 🆕 Delivery Milestone linkage
+      delivery_label: selectedDeliveryLabel || undefined,
+
       // 🆕 New fields for cash purchase
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
@@ -1206,6 +1470,7 @@ export default function GateEntryBifurcation({
             advancePaid,
             previouslyReceivedAmount,
             poBalanceAmount,
+            delivery_label: selectedDeliveryLabel || undefined,
           },
         },
       ],
@@ -1229,7 +1494,15 @@ export default function GateEntryBifurcation({
       await GateEntryPointService.updateGateEntry(entry.id, payload);
       console.log("Process submitted/updated successfully", payload);
 
-      toast.success(isLocked ? "Process updated" : "Process submitted");
+      if (processType === "job_work" && isPhysicalVerified) {
+        toast.success(
+          isLocked
+            ? "Process updated & notification sent to Preksha, Bhuvi & Utsav"
+            : "Parcel identified & notification sent to Preksha, Bhuvi & Utsav"
+        );
+      } else {
+        toast.success(isLocked ? "Process updated" : "Process submitted");
+      }
 
       setIsLocked(true);
 
@@ -1566,16 +1839,114 @@ export default function GateEntryBifurcation({
           <p>
             <strong>Total GRN QTY:</strong> {entry?.total_grn_qty}
           </p>
-          <p className="flex items-center gap-1.5 flex-wrap">
-            <strong>Bill No:</strong>{" "}
-            <span className="font-semibold text-gray-900 dark:text-gray-100">
-              {entry?.bill_no || "—"}
-            </span>
-            {duplicateBillInfo && (
-              <Badge variant="destructive" className="text-[10px] py-0 px-1.5 animate-pulse">
-                ⚠️ Duplicate Bill No!
-              </Badge>
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <strong>Bill No:</strong>{" "}
+              <span className="font-semibold text-gray-900 dark:text-gray-100">
+                {currentBillNo || entry?.bill_no || "—"}
+              </span>
+              {duplicateBillInfo && (
+                <Badge variant="destructive" className="text-[10px] py-0 px-1.5 animate-pulse">
+                  ⚠️ Duplicate Bill No!
+                </Badge>
+              )}
+              {canEditBillNo && !isEditingBillNo && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditBillNoValue(currentBillNo || entry?.bill_no || "");
+                    setIsEditingBillNo(true);
+                  }}
+                  className={`h-5 px-1.5 text-[10px] ${
+                    duplicateBillInfo
+                      ? "bg-red-50 text-red-700 border-red-300 hover:bg-red-100 dark:bg-red-950 dark:text-red-300 font-semibold"
+                      : "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300"
+                  }`}
+                >
+                  <Edit className="w-3 h-3 mr-0.5" />
+                  {duplicateBillInfo ? "Fix Duplicate Bill No" : "Edit Bill No"}
+                </Button>
+              )}
+            </div>
+
+            {/* ✏️ MINI EDIT BILL NO SECTION (Authorized users only) */}
+            {isEditingBillNo && canEditBillNo && (
+              <div className="mt-2 p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/30 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-red-900 dark:text-red-200">
+                  <span className="flex items-center gap-1">
+                    <Edit className="w-3.5 h-3.5 text-red-600" />
+                    Edit Bill Number (Abhishek, Veerendra, Bhavin, Dev)
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-5 w-5 text-gray-400 hover:text-gray-600"
+                    onClick={() => setIsEditingBillNo(false)}
+                  >
+                    <X className="w-3 h-3" />
+                  </Button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={editBillNoValue}
+                    onChange={(e) => setEditBillNoValue(e.target.value)}
+                    placeholder="Enter Bill Number (e.g. INV-1001)"
+                    className="h-8 text-xs bg-white dark:bg-zinc-900 border-red-300 dark:border-red-700"
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleSaveBillNo}
+                    disabled={savingBillNo || !editBillNoValue.trim()}
+                    className="h-8 px-3 text-xs bg-red-600 hover:bg-red-700 text-white shrink-0 font-medium"
+                  >
+                    {savingBillNo ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      "💾 Save Bill No"
+                    )}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsEditingBillNo(false)}
+                    disabled={savingBillNo}
+                    className="h-8 px-2 text-xs shrink-0"
+                  >
+                    Cancel
+                  </Button>
+                </div>
+
+                {checkingEditBillDup && (
+                  <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    Checking if bill number is duplicate...
+                  </div>
+                )}
+
+                {editBillDuplicateInfo && (
+                  <div className="text-[11px] text-red-600 dark:text-red-400 font-medium flex items-center gap-1">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Warning: Bill No "{editBillNoValue}" is already used in Gate Entry #{editBillDuplicateInfo.gate_entry_no} ({editBillDuplicateInfo.vendor_name || 'N/A'}, Status: {editBillDuplicateInfo.status}).
+                    </span>
+                  </div>
+                )}
+                {!editBillDuplicateInfo && editBillNoValue.trim() && editBillNoValue.trim().toLowerCase() !== (currentBillNo || "").trim().toLowerCase() && !checkingEditBillDup && (
+                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Bill No "{editBillNoValue.trim()}" is unique and available.</span>
+                  </div>
+                )}
+              </div>
             )}
+          </div>
+          <p>
+            <strong>PO Number:</strong>{" "}
+            <span className="font-semibold text-gray-900 dark:text-gray-100">
+              {form.po_number || entry?.po_number || "—"}
+            </span>
           </p>
           <p>
             <strong>Process Flow:</strong>{" "}
@@ -1801,32 +2172,120 @@ export default function GateEntryBifurcation({
 
             {/* Selected PO Display */}
             {form.po_number ? (
-              <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex justify-between items-center border border-green-200 dark:border-green-800">
-                <p className="text-xs text-green-600 dark:text-green-400 font-medium">
-                  Selected PO:
-                </p>
-                <a
-                  href={`/procurement/po-processing/${form.po_number}`}
-                  target="_blank"
-                  className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
-                >
-                  {form.po_number}
-                </a>
-                {isLocked ? (
-                  <Button variant="outline" size="sm" disabled>
-                    Locked
-                  </Button>
-                ) : (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    onClick={() => {
-                      updateField("po_number", "");
-                      setInvoiceData([]);
-                    }}
-                  >
-                    Change
-                  </Button>
+              <div className="space-y-2.5">
+                <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex flex-wrap justify-between items-center gap-2 border border-green-200 dark:border-green-800">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs text-green-600 dark:text-green-400 font-medium">
+                      Selected PO:
+                    </p>
+                    <a
+                      href={`/procurement/po-processing/${form.po_number}`}
+                      target="_blank"
+                      className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
+                    >
+                      {form.po_number}
+                    </a>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {isLocked ? (
+                      <Button variant="outline" size="sm" disabled>
+                        Locked
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => {
+                          updateField("po_number", "");
+                          setInvoiceData([]);
+                        }}
+                      >
+                        Change
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Delivery Part Selection (Connect to mr_delivery_timeline) */}
+                {deliveryOptions.length > 0 && (
+                  <div className="p-3 rounded-lg border border-pink-200 dark:border-pink-900/50 bg-gradient-to-r from-pink-50/60 to-rose-50/40 dark:from-pink-950/20 dark:to-rose-950/20 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-pink-900 dark:text-pink-300">
+                        <Package className="w-3.5 h-3.5 text-pink-600" />
+                        Delivery Milestone Part (mr_delivery_timeline)
+                      </div>
+                      {selectedDeliveryLabel ? (
+                        <span className="text-[10px] font-semibold text-pink-700 bg-pink-100 dark:bg-pink-900/50 dark:text-pink-300 px-2 py-0.5 rounded-full border border-pink-300 dark:border-pink-800">
+                          Milestone: {selectedDeliveryLabel}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-zinc-500 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full">
+                          Default Flow (All PO SKUs)
+                        </span>
+                      )}
+                    </div>
+
+                    <Select
+                      value={selectedDeliveryLabel || "DEFAULT_ALL"}
+                      onValueChange={(val) => handleSelectDeliveryPart(val === "DEFAULT_ALL" ? "" : val)}
+                      disabled={isLocked}
+                    >
+                      <SelectTrigger className="w-full bg-white dark:bg-zinc-900 border-pink-200 dark:border-pink-800 text-xs h-9">
+                        <SelectValue placeholder="Select Delivery Milestone (Optional)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="DEFAULT_ALL">
+                          Default Flow (All Open PO SKUs &amp; Balances)
+                        </SelectItem>
+                        {deliveryOptions.map((del: any) => (
+                          <SelectItem key={del.delivery_label} value={del.delivery_label}>
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">{del.delivery_label}</span>
+                              <span className="text-zinc-500">
+                                (Planned: {del.delivery_date || del.revised_delivery_date}, {del.items.length} SKUs)
+                              </span>
+                              {del.actual_dispatch_date ? (
+                                <span className="text-blue-600 dark:text-blue-400 font-medium">
+                                  🚚 Dispatched: {del.actual_dispatch_date}
+                                </span>
+                              ) : del.is_dispatched ? (
+                                <span className="text-blue-600 dark:text-blue-400 font-medium">🚚 Dispatched</span>
+                              ) : null}
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {/* Highlight prompt when vendor has dispatched milestone */}
+                    {deliveryOptions.some((d: any) => d.actual_dispatch_date || d.is_dispatched) && !selectedDeliveryLabel && (
+                      <div className="text-[11px] text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 p-2 rounded border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>
+                            Vendor dispatched milestone detected:{" "}
+                            <strong>{deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.delivery_label}</strong>
+                            {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date && (
+                              <> on {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date}</>
+                            )}. Select it to auto-populate planned items.
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const disp = deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched);
+                            if (disp) handleSelectDeliveryPart(disp.delivery_label);
+                          }}
+                          className="h-6 px-2 text-[10px] bg-white dark:bg-zinc-900 border-blue-300 text-blue-700 hover:bg-blue-100 shrink-0 font-semibold"
+                        >
+                          Select Dispatched Part
+                        </Button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             ) : selectedVendor ? (
@@ -2264,16 +2723,52 @@ export default function GateEntryBifurcation({
                       <Boxes className="w-4 h-4" />
                     </div>
                     <div>
-                      <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
-                        Job Work Inward Verification
-                      </h4>
-                      <p className="text-[11px] text-slate-500 font-medium">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-bold text-xs uppercase text-indigo-950 dark:text-indigo-200">
+                          Job Work Plan #{entry?.job_work_plan_id || ""}
+                        </h4>
+                        {entry?.job_work_plan_name && (
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            • {entry.job_work_plan_name}
+                          </span>
+                        )}
+                        {entry?.job_work_plan_id && (
+                          <Link
+                            href={`/worker-task-master/job-work-plan/${entry.job_work_plan_id}`}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline ml-1"
+                          >
+                            Open Plan
+                            <ExternalLink className="w-3 h-3" />
+                          </Link>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 font-medium mt-0.5">
                         GRN upload is automatically bypassed. QC routing and Tally Production Entry will be completed in the Job Work Plan details view.
                       </p>
                     </div>
                   </div>
                   <Badge className="bg-indigo-100 text-indigo-800 border-indigo-300 font-bold text-xs px-2.5 py-1 shrink-0">
                     Total Inward Qty: {totalJobWorkQty} Units
+                  </Badge>
+                </div>
+              )}
+              {processType === "job_work" && !hasJobWorkPlan && (
+                <div className="bg-amber-50/80 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-amber-500 text-white rounded-xl shadow-xs shrink-0">
+                      <AlertTriangle className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h4 className="font-bold text-xs uppercase text-amber-950 dark:text-amber-200">
+                        Legacy Job Work Gate Entry
+                      </h4>
+                      <p className="text-[11px] text-amber-800 dark:text-amber-300 font-medium mt-0.5">
+                        This gate entry is not assigned to any Job Work Plan (Legacy Data). It functions as a standalone inward with standard QC and GRN processing.
+                      </p>
+                    </div>
+                  </div>
+                  <Badge className="bg-amber-100 text-amber-800 border-amber-300 font-bold text-xs px-2.5 py-1 shrink-0">
+                    Legacy / Standalone QC
                   </Badge>
                 </div>
               )}
@@ -2838,11 +3333,22 @@ export default function GateEntryBifurcation({
 
                     {/* --- PURCHASE BOOKING BLOCK --- */}
                     <div className="bg-blue-50 dark:bg-blue-950/40 p-5 rounded-2xl border-2 border-blue-200 dark:border-blue-800 shadow-sm">
-                      <div className="flex items-center gap-2 mb-4">
-                        <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
-                        <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
-                          Step 3: Purchase Booking Required
-                        </h4>
+                      <div className="flex justify-between items-center mb-4">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 w-2 rounded-full bg-blue-500 animate-pulse" />
+                          <h4 className="font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                            Step 3: Purchase Booking Required
+                          </h4>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowPbUI(false)}
+                          className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:text-blue-900 bg-blue-100/70 hover:bg-blue-200/80 dark:bg-blue-900/40 dark:text-blue-300 dark:hover:bg-blue-900/70 rounded-full transition-colors border border-blue-300 dark:border-blue-700 shadow-xs"
+                          title="Close Purchase Booking section"
+                        >
+                          <X className="w-4 h-4" />
+                          <span>Close Section</span>
+                        </button>
                       </div>
 
                       <div className="bg-white dark:bg-black/20 p-3 rounded-lg mb-4 border border-blue-100">
@@ -2857,6 +3363,7 @@ export default function GateEntryBifurcation({
                       <PurchaseBookingComponent
                         invoiceData={targetInvoiceForPB}
                         onPBSubmitSuccess={handlePbSucess}
+                        onClose={() => setShowPbUI(false)}
                       />
                     </div>
                   </div>
@@ -2875,6 +3382,7 @@ export default function GateEntryBifurcation({
                       <button
                         onClick={() => setShowGrnUI(false)}
                         className="p-1 hover:bg-yellow-100 dark:hover:bg-yellow-900 rounded-full transition-colors"
+                        title="Close GRN section"
                       >
                         <X className="w-5 h-5 text-yellow-600" />
                       </button>
@@ -2898,6 +3406,56 @@ export default function GateEntryBifurcation({
                 )}
               </div>
 
+              {/* 📘 Re-open Banner if Purchase Booking was closed */}
+              {!showPbUI && targetInvoiceForPB && isQcValidForBooking && !isLocked && (
+                <div className="mb-4 p-3.5 bg-blue-50/90 dark:bg-blue-950/40 border-2 border-blue-200 dark:border-blue-800 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-2.5 w-2.5 rounded-full bg-blue-500 animate-pulse shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-blue-900 dark:text-blue-200 uppercase tracking-tight">
+                        Step 3: Purchase Booking Required (Section Closed)
+                      </p>
+                      <p className="text-[11px] text-blue-700 dark:text-blue-300 truncate">
+                        Target Invoice: <span className="font-semibold">{targetInvoiceForPB?.file_name}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowPbUI(true)}
+                    className="shrink-0 h-8 px-3 text-xs bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-xs"
+                  >
+                    Open Purchase Booking
+                  </Button>
+                </div>
+              )}
+
+              {/* 🟡 Re-open Banner if GRN Entry was closed */}
+              {!showGrnUI && targetInvoiceForGrn && !isLocked && (
+                <div className="mb-4 p-3.5 bg-yellow-50/90 dark:bg-yellow-950/40 border-2 border-yellow-200 dark:border-yellow-800 rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-2.5 w-2.5 rounded-full bg-yellow-500 animate-pulse shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-yellow-900 dark:text-yellow-200 uppercase tracking-tight">
+                        Step 2: GRN Entry Required (Section Closed)
+                      </p>
+                      <p className="text-[11px] text-yellow-700 dark:text-yellow-300 truncate">
+                        Target Invoice: <span className="font-semibold">{targetInvoiceForGrn?.file_name}</span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setShowGrnUI(true)}
+                    className="shrink-0 h-8 px-3 text-xs bg-yellow-600 hover:bg-yellow-700 text-white font-semibold rounded-lg shadow-xs"
+                  >
+                    Open GRN Entry
+                  </Button>
+                </div>
+              )}
+
               {/* --- INVOICE LIST SECTION --- */}
               {/* We show this only if we aren't "forced" into an upload UI,
             or you can show it always below the upload boxes for clarity */}
@@ -2920,6 +3478,8 @@ export default function GateEntryBifurcation({
                     gateEntryId={entry?.id}
                     gateEntryNo={entry?.gate_entry_no}
                     invoiceData={invoiceData}
+                    poNumber={form.po_number}
+                    logisticDetails={poLogisticDetails}
                   />
                 </div>
               ) : null}
@@ -2945,6 +3505,8 @@ export default function GateEntryBifurcation({
                 gateEntryId={entry?.id}
                 gateEntryNo={entry?.gate_entry_no}
                 invoiceData={invoiceData}
+                poNumber={form.po_number}
+                logisticDetails={poLogisticDetails}
               />
             </div>
           )}
@@ -2968,15 +3530,30 @@ export default function GateEntryBifurcation({
 
               {/* ─── 🔴 DUPLICATE BILL NO BANNER ─── */}
               {duplicateBillInfo && (
-                <div className="rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/40 p-4 space-y-2">
-                  <div className="flex items-center gap-2 text-red-700 dark:text-red-300 font-bold text-sm">
-                    <span className="text-lg">⚠️</span>
-                    Duplicate Bill No Detected for this Vendor!
+                <div className="rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/40 p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 text-red-700 dark:text-red-300 font-bold text-sm">
+                      <span className="text-lg">⚠️</span>
+                      Duplicate Bill No Detected for this Vendor!
+                    </div>
+                    {canEditBillNo && !isEditingBillNo && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setEditBillNoValue(currentBillNo || entry?.bill_no || "");
+                          setIsEditingBillNo(true);
+                        }}
+                        className="h-7 px-2.5 text-xs bg-red-600 hover:bg-red-700 text-white shadow-sm flex items-center gap-1 font-medium"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                        Edit Bill No
+                      </Button>
+                    )}
                   </div>
                   <p className="text-xs text-red-600 dark:text-red-400 leading-relaxed">
-                    Bill No <span className="font-bold">"{entry?.bill_no}"</span> for vendor{" "}
+                    Bill No <span className="font-bold">"{currentBillNo || entry?.bill_no}"</span> for vendor{" "}
                     <span className="font-bold">"{duplicateBillInfo.duplicate_gate_entry.vendor_name}"</span>{" "}
-                    is already linked to another gate entry. Please verify with accounts before proceeding.
+                    is already linked to another gate entry. Please verify with accounts or edit the bill number below.
                   </p>
                   <div className="mt-2 rounded-lg bg-white dark:bg-red-900/30 border border-red-200 dark:border-red-700 p-3 text-xs space-y-1.5">
                     <div className="flex justify-between items-center">
@@ -3002,6 +3579,79 @@ export default function GateEntryBifurcation({
                       <span className="font-semibold capitalize">{duplicateBillInfo.duplicate_gate_entry.status}</span>
                     </div>
                   </div>
+
+                  {/* Inline Edit Bill No Form in duplicate banner */}
+                  {isEditingBillNo && canEditBillNo && (
+                    <div className="mt-3 p-3 rounded-lg border-2 border-red-400 bg-white dark:bg-zinc-900 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-semibold text-red-900 dark:text-red-200">
+                        <span className="flex items-center gap-1">
+                          <Edit className="w-3.5 h-3.5 text-red-600" />
+                          Fix Bill Number (Abhishek, Veerendra, Bhavin, Dev)
+                        </span>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-5 w-5 text-gray-400 hover:text-gray-600"
+                          onClick={() => setIsEditingBillNo(false)}
+                        >
+                          <X className="w-3 h-3" />
+                        </Button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={editBillNoValue}
+                          onChange={(e) => setEditBillNoValue(e.target.value)}
+                          placeholder="Enter Correct Bill Number"
+                          className="h-8 text-xs bg-white dark:bg-zinc-900 border-red-300 dark:border-red-700"
+                        />
+                        <Button
+                          size="sm"
+                          onClick={handleSaveBillNo}
+                          disabled={savingBillNo || !editBillNoValue.trim()}
+                          className="h-8 px-3 text-xs bg-red-600 hover:bg-red-700 text-white shrink-0 font-medium"
+                        >
+                          {savingBillNo ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            "💾 Save Bill No"
+                          )}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setIsEditingBillNo(false)}
+                          disabled={savingBillNo}
+                          className="h-8 px-2 text-xs shrink-0"
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+
+                      {checkingEditBillDup && (
+                        <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          Checking if bill number is duplicate...
+                        </div>
+                      )}
+
+                      {editBillDuplicateInfo && (
+                        <div className="text-[11px] text-red-600 dark:text-red-400 font-medium flex items-center gap-1">
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Still duplicate: Bill No "{editBillNoValue}" is used in Gate Entry #{editBillDuplicateInfo.gate_entry_no}.
+                          </span>
+                        </div>
+                      )}
+                      {!editBillDuplicateInfo && editBillNoValue.trim() && editBillNoValue.trim().toLowerCase() !== (currentBillNo || "").trim().toLowerCase() && !checkingEditBillDup && (
+                        <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Bill No "{editBillNoValue.trim()}" is unique and available.</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <p className="text-[11px] text-red-500 dark:text-red-400 font-medium italic">
                     If this is intentional (e.g. partial delivery), you may still submit after confirming.
                   </p>
@@ -3024,9 +3674,9 @@ export default function GateEntryBifurcation({
                         ? `Invoice number is DUPLICATE (Found in GE #${duplicateBillInfo.duplicate_gate_entry.gate_entry_no})`
                         : "Invoice number is not duplicate",
                       desc: duplicateBillInfo
-                        ? `Gate Entry #${duplicateBillInfo.duplicate_gate_entry.gate_entry_no} already has bill no "${entry?.bill_no}" for vendor "${duplicateBillInfo.duplicate_gate_entry.vendor_name}". Please check before accepting.`
-                        : selectedVendor && entry?.bill_no
-                        ? `Verified: Bill No "${entry.bill_no}" has not been used before by vendor "${selectedVendor}".`
+                        ? `Gate Entry #${duplicateBillInfo.duplicate_gate_entry.gate_entry_no} already has bill no "${currentBillNo || entry?.bill_no}" for vendor "${duplicateBillInfo.duplicate_gate_entry.vendor_name}". Please check before accepting.`
+                        : selectedVendor && (currentBillNo || entry?.bill_no)
+                        ? `Verified: Bill No "${currentBillNo || entry?.bill_no}" has not been used before by vendor "${selectedVendor}".`
                         : "Verify this bill no hasn't been entered before for this vendor",
                       highlight: Boolean(duplicateBillInfo),
                     },
@@ -3155,7 +3805,7 @@ export default function GateEntryBifurcation({
                   <Info className="h-5 w-5 text-blue-600 mt-0.5 flex-shrink-0" />
                   <div>
                     <span className="text-sm font-bold text-blue-900 dark:text-blue-200 uppercase">
-                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id})` : ""}
+                      Job Work Plan Linked {entry?.job_work_plan_id ? `(Plan #${entry.job_work_plan_id}${entry?.job_work_plan_name ? `: ${entry.job_work_plan_name}` : ""})` : ""}
                     </span>
                     <p className="text-xs text-blue-700 dark:text-blue-400 mt-1 leading-relaxed">
                       GRN is managed via Job Work Plan production flow. Routing (QC Required &amp; Material Type) will be configured in the Job Work Plan dashboard by the production team.
