@@ -25,7 +25,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-import { DailyWagerService, DailyWorker, WorkerAttendanceRecord } from "@/middleware/services/security/dailyWagerService";
+import { DailyWagerService, DailyWorker, WorkerAttendanceRecord, BatchAttendancePayload } from "@/middleware/services/security/dailyWagerService";
 import {
   Loader2,
   Plus,
@@ -170,11 +170,13 @@ export default function DailyWagerPage() {
   const [isAddWorkerOpen, setIsAddWorkerOpen] = useState(false);
   const [newWorkerName, setNewWorkerName] = useState("");
   const [newWorkerPhone, setNewWorkerPhone] = useState("");
+  const [newWorkerType, setNewWorkerType] = useState<string>("HDC");
 
   const [editWorkerObj, setEditWorkerObj] = useState<DailyWorker | null>(null);
   const [isEditWorkerOpen, setIsEditWorkerOpen] = useState(false);
   const [editWorkerName, setEditWorkerName] = useState("");
   const [editWorkerPhone, setEditWorkerPhone] = useState("");
+  const [editWorkerType, setEditWorkerType] = useState<string>("HDC");
 
   // Delete Confirm Dialog state
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
@@ -207,6 +209,13 @@ export default function DailyWagerPage() {
   const [exportYear, setExportYear] = useState<string>(currentYearNum);
   const [exportWorkerId, setExportWorkerId] = useState<string>("all");
   const [exportLoading, setExportLoading] = useState(false);
+
+  // Monthly Summary (OT & Half Days) Dialog state
+  const [isSummaryExportOpen, setIsSummaryExportOpen] = useState(false);
+  const [summaryMonth, setSummaryMonth] = useState<string>(currentMonthNum);
+  const [summaryYear, setSummaryYear] = useState<string>(currentYearNum);
+  const [summaryWorkerId, setSummaryWorkerId] = useState<string>("all");
+  const [summaryLoading, setSummaryLoading] = useState(false);
 
 
   const fetchData = async (showLoader = false) => {
@@ -295,7 +304,8 @@ export default function DailyWagerPage() {
     try {
       await DailyWagerService.clockIn({
         name: newWorkerName,
-        mobile_number: newWorkerPhone
+        mobile_number: newWorkerPhone,
+        worker_type: newWorkerType,
       });
       toast.success("Clocked in successfully.");
       fetchData(false); // background sync
@@ -310,7 +320,13 @@ export default function DailyWagerPage() {
   const handleAddToDaily = async () => {
     if (!validateForm(newWorkerName, newWorkerPhone)) return;
     if (submitting) return;
-    const tempWorker: DailyWorker = { id: -Date.now(), name: newWorkerName, mobile_number: newWorkerPhone, is_daily: true };
+    const tempWorker: DailyWorker = {
+      id: -Date.now(),
+      name: newWorkerName,
+      mobile_number: newWorkerPhone,
+      is_daily: true,
+      worker_type: newWorkerType,
+    };
     // Optimistic: add card immediately
     setDailyWorkers(prev => [...prev, tempWorker]);
     setIsAddWorkerOpen(false);
@@ -320,7 +336,8 @@ export default function DailyWagerPage() {
       const res = await DailyWagerService.addWorker({
         name: newWorkerName,
         mobile_number: newWorkerPhone,
-        add_to_daily: true
+        add_to_daily: true,
+        worker_type: newWorkerType,
       });
       toast.success("Added to Daily Workers.");
       fetchData(false); // reconcile with real ID from server
@@ -427,7 +444,8 @@ export default function DailyWagerPage() {
     try {
       await DailyWagerService.editWorker(editWorkerObj.id, {
         name: editWorkerName,
-        mobile_number: editWorkerPhone
+        mobile_number: editWorkerPhone,
+        worker_type: editWorkerType,
       });
       toast.success("Worker updated.");
       setIsEditWorkerOpen(false);
@@ -516,12 +534,15 @@ export default function DailyWagerPage() {
   const resetForm = () => {
     setNewWorkerName("");
     setNewWorkerPhone("");
+    setNewWorkerType("HDC");
   };
 
-  const openEditWorker = (id: number, name: string, phone: string) => {
-    setEditWorkerObj({ id, name, mobile_number: phone, is_daily: false });
+  const openEditWorker = (id: number, name: string, phone: string, worker_type?: string) => {
+    const wType = worker_type || "HDC";
+    setEditWorkerObj({ id, name, mobile_number: phone, is_daily: false, worker_type: wType });
     setEditWorkerName(name);
     setEditWorkerPhone(phone);
+    setEditWorkerType(wType);
     setIsEditWorkerOpen(true);
   };
 
@@ -980,6 +1001,105 @@ export default function DailyWagerPage() {
     }
   };
 
+  const handleExportMonthlySummary = async () => {
+    if (summaryLoading) return;
+    setSummaryLoading(true);
+    try {
+      const monthNum = parseInt(summaryMonth);
+      const yearNum = parseInt(summaryYear);
+      const workerIdParam = summaryWorkerId !== "all" ? parseInt(summaryWorkerId) : undefined;
+      const monthLabel = MONTHS.find((m) => m.value === summaryMonth)?.label || summaryMonth;
+
+      // 1. Try backend styled Excel download first (has green headers, yellow worker names, cream half days, light green overtime)
+      try {
+        const blob = await DailyWagerService.getDownloadMonthlySummaryExcel(monthNum, yearNum, workerIdParam);
+        const downloadUrl = window.URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = downloadUrl;
+        link.download = `Monthly_Worker_Summary_${monthLabel}_${yearNum}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(downloadUrl);
+        toast.success(`Downloaded Monthly_Worker_Summary_${monthLabel}_${yearNum}.xlsx successfully!`);
+        setIsSummaryExportOpen(false);
+        return;
+      } catch (err) {
+        console.warn("Backend summary download failed, falling back to client-side generation...", err);
+      }
+
+      // 2. Client-side fallback using getMonthlyReport
+      const res = await DailyWagerService.getMonthlyReport(monthNum, yearNum, workerIdParam);
+      if (!res.entries || res.entries.length === 0) {
+        toast.error(`No attendance records found for ${monthLabel} ${yearNum}.`);
+        return;
+      }
+
+      // Group by worker and compute:
+      // Half Days (<4:30 Hrs): count of days where 0 < hours < 4.5
+      // Full Days: count of days where hours >= 4.5
+      // Total Days Present: Full Days + (Half Days * 0.5)
+      // Extra Hours (>8 Hrs): sum of (hours - 8.0) for hours > 8.0
+      const workerMap: Record<string, {
+        name: string;
+        halfDays: number;
+        fullDays: number;
+        extraHours: number;
+      }> = {};
+
+      res.entries.forEach((e) => {
+        const key = String(e.worker_id);
+        if (!workerMap[key]) {
+          workerMap[key] = {
+            name: e.worker_name,
+            halfDays: 0,
+            fullDays: 0,
+            extraHours: 0,
+          };
+        }
+        const h = e.total_hours || 0;
+        if (h > 0) {
+          if (h < 4.5) {
+            workerMap[key].halfDays += 1;
+          } else {
+            workerMap[key].fullDays += 1;
+          }
+          if (h > 8.0) {
+            workerMap[key].extraHours += (h - 8.0);
+          }
+        }
+      });
+
+      const sortedWorkers = Object.values(workerMap).sort((a, b) => a.name.localeCompare(b.name));
+      const summaryRows = sortedWorkers.map((w, idx) => ({
+        "Sr No": idx + 1,
+        "Worker Name": w.name,
+        "Total Days Present": Number((w.fullDays + w.halfDays * 0.5).toFixed(1)),
+        "Half Days (<4:30 Hrs)": w.halfDays,
+        "Extra Hours (>8 Hrs)": Number(w.extraHours.toFixed(2)),
+      }));
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.json_to_sheet(summaryRows);
+      ws["!cols"] = [
+        { wch: 8 },
+        { wch: 28 },
+        { wch: 22 },
+        { wch: 24 },
+        { wch: 24 },
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, "Monthly Summary");
+      const fileName = `Monthly_Worker_Summary_${monthLabel}_${yearNum}.xlsx`;
+      XLSX.writeFile(wb, fileName);
+      toast.success(`Downloaded ${fileName} successfully!`);
+      setIsSummaryExportOpen(false);
+    } catch (error: any) {
+      toast.error(error?.message || "Failed to generate monthly summary Excel.");
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-background p-6">
       <div className="max-w-7xl mx-auto space-y-6">
@@ -992,6 +1112,15 @@ export default function DailyWagerPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              className="border-emerald-700 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500 dark:bg-emerald-950/40 dark:text-emerald-300 font-medium"
+              onClick={() => setIsSummaryExportOpen(true)}
+              disabled={submitting}
+            >
+              <FileSpreadsheet className="w-4 h-4 mr-2 text-emerald-700 dark:text-emerald-400" /> Export Monthly Summary
+            </Button>
+
             <Button
               variant="outline"
               className="border-emerald-600 text-emerald-700 hover:bg-emerald-50 dark:border-emerald-500 dark:text-emerald-400 font-medium"
@@ -1040,6 +1169,18 @@ export default function DailyWagerPage() {
                     onChange={(e) => handlePhoneChange(e, setNewWorkerPhone)}
                     maxLength={10}
                   />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Worker Type</label>
+                  <Select value={newWorkerType} onValueChange={setNewWorkerType}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Select worker type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="HDC">HDC (Internal - Yellow in Excel)</SelectItem>
+                      <SelectItem value="Contract">Contract (Agency / Third-party)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   If this phone number already exists, the existing worker profile will be used.
@@ -1091,6 +1232,18 @@ export default function DailyWagerPage() {
                     onChange={(e) => handlePhoneChange(e, setEditWorkerPhone)}
                     maxLength={10}
                   />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-sm font-medium">Worker Type</label>
+                  <Select value={editWorkerType} onValueChange={setEditWorkerType}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue placeholder="Select worker type" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="HDC">HDC (Internal - Yellow in Excel)</SelectItem>
+                      <SelectItem value="Contract">Contract (Agency / Third-party)</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </div>
               <DialogFooter>
@@ -1155,7 +1308,7 @@ export default function DailyWagerPage() {
                           <SelectItem value="new">+ New / Other Worker</SelectItem>
                           {sortedAllWorkers.map((w) => (
                             <SelectItem key={w.id} value={String(w.id)}>
-                              {w.name} {w.mobile_number ? `(${w.mobile_number})` : ""}
+                              {w.name} [{w.worker_type || "HDC"}] {w.mobile_number ? `(${w.mobile_number})` : ""}
                             </SelectItem>
                           ))}
                         </SelectContent>
@@ -1452,6 +1605,99 @@ export default function DailyWagerPage() {
             </DialogContent>
           </Dialog>
 
+          {/* Export Monthly Summary Dialog (OT & Half Days format) */}
+          <Dialog open={isSummaryExportOpen} onOpenChange={setIsSummaryExportOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-emerald-800 dark:text-emerald-400">
+                  <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                  Export Monthly Summary (OT & Half Days)
+                </DialogTitle>
+                <DialogDescription>
+                  Download the formatted Monthly Worker Summary Excel with Total Days Present, Half Days (&lt;4:30 Hrs), and Extra Hours (&gt;8 Hrs).
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4 py-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium">Select Month</label>
+                    <Select value={summaryMonth} onValueChange={setSummaryMonth}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Month" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MONTHS.map((m) => (
+                          <SelectItem key={m.value} value={m.value}>
+                            {m.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-medium">Select Year</label>
+                    <Select value={summaryYear} onValueChange={setSummaryYear}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Year" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {YEARS.map((y) => (
+                          <SelectItem key={y} value={y}>
+                            {y}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Worker Filter</label>
+                  <Select value={summaryWorkerId} onValueChange={setSummaryWorkerId}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="All Workers" />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-60">
+                      <SelectItem value="all">All Workers (Row by Row)</SelectItem>
+                      {sortedAllWorkers.map((w) => (
+                        <SelectItem key={w.id} value={String(w.id)}>
+                          {w.name} {w.mobile_number ? `(${w.mobile_number})` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="bg-emerald-50/80 border border-emerald-200 rounded-lg p-3 text-xs text-emerald-900 space-y-2 dark:bg-emerald-950/40 dark:border-emerald-800 dark:text-emerald-300">
+                  <p className="font-semibold flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300">
+                    <Download className="w-3.5 h-3.5" /> Calculation & Colors Exported:
+                  </p>
+                  <ul className="space-y-1 text-emerald-800 dark:text-emerald-400">
+                    <li>• <strong>Worker Name:</strong> Yellow highlighted</li>
+                    <li>• <strong>Total Days Present:</strong> Full days (1.0) + Half days (0.5)</li>
+                    <li>• <strong>Half Days (&lt;4:30 Hrs):</strong> Days with &lt; 4h 30m worked (highlighted)</li>
+                    <li>• <strong>Extra Hours (&gt;8 Hrs):</strong> Overtime accumulated beyond 8 hours/day (green)</li>
+                  </ul>
+                </div>
+              </div>
+
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setIsSummaryExportOpen(false)} disabled={summaryLoading}>
+                  Cancel
+                </Button>
+                <Button
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
+                  onClick={handleExportMonthlySummary}
+                  disabled={summaryLoading}
+                >
+                  {summaryLoading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />} Download Summary Excel (.xlsx)
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
           <TabsList className="mb-4">
             <TabsTrigger value="gate-entry" disabled={submitting}>Today</TabsTrigger>
@@ -1526,7 +1772,7 @@ export default function DailyWagerPage() {
                           <Button variant="ghost" size="icon" className="h-6 w-6 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/40" onClick={() => openBackfillDialog(worker)} title="Book / Backfill Record" disabled={submitting}>
                             <BookOpen className="h-3 w-3" />
                           </Button>
-                          <Button variant="ghost" size="icon" className="h-6 w-6 text-indigo-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40" onClick={() => openEditWorker(worker.id, worker.name, worker.mobile_number)} title="Edit Worker" disabled={submitting}>
+                          <Button variant="ghost" size="icon" className="h-6 w-6 text-indigo-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40" onClick={() => openEditWorker(worker.id, worker.name, worker.mobile_number, worker.worker_type)} title="Edit Worker" disabled={submitting}>
                             <Edit className="h-3 w-3" />
                           </Button>
                           <Button variant="ghost" size="icon" className="h-6 w-6 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40" onClick={() => handleDeleteWorker(worker.id)} title="Remove from Daily" disabled={submitting}>
@@ -1541,7 +1787,19 @@ export default function DailyWagerPage() {
                                 {worker.name.substring(0, 2)}
                               </div>
                               <div>
-                                <div className="font-semibold text-sm truncate w-24" title={worker.name}>{worker.name}</div>
+                                <div className="flex items-center gap-1.5">
+                                  <div className="font-semibold text-sm truncate max-w-[110px]" title={worker.name}>{worker.name}</div>
+                                  <Badge
+                                    variant="outline"
+                                    className={
+                                      (worker.worker_type || "HDC") === "HDC"
+                                        ? "text-[9px] bg-amber-50 text-amber-800 border-amber-300 font-semibold px-1 py-0 h-4"
+                                        : "text-[9px] bg-slate-100 text-slate-700 border-slate-300 font-semibold px-1 py-0 h-4"
+                                    }
+                                  >
+                                    {worker.worker_type || "HDC"}
+                                  </Badge>
+                                </div>
                                 <div className="text-xs text-muted-foreground">{worker.mobile_number}</div>
                               </div>
                             </div>
@@ -1636,6 +1894,16 @@ export default function DailyWagerPage() {
                                 {entry.worker_name.substring(0, 2)}
                               </div>
                               <span className="font-medium text-sm">{entry.worker_name}</span>
+                              <Badge
+                                variant="outline"
+                                className={
+                                  (entry.worker_type || "HDC") === "HDC"
+                                    ? "text-[10px] bg-amber-50 text-amber-800 border-amber-300 font-medium px-1.5 py-0 h-4"
+                                    : "text-[10px] bg-slate-100 text-slate-700 border-slate-300 font-medium px-1.5 py-0 h-4"
+                                }
+                              >
+                                {entry.worker_type || "HDC"}
+                              </Badge>
                               {entry.is_daily && (
                                 <Badge variant="secondary" className="text-[10px] bg-indigo-50 text-indigo-600 border-indigo-100 px-1 py-0 h-4">DAILY</Badge>
                               )}
@@ -1765,6 +2033,16 @@ export default function DailyWagerPage() {
                             <TableCell>
                               <div className="flex items-center gap-2">
                                 <span className="font-medium text-sm">{entry.worker_name}</span>
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    (entry.worker_type || "HDC") === "HDC"
+                                      ? "text-[10px] bg-amber-50 text-amber-800 border-amber-300 font-medium px-1.5 py-0 h-4"
+                                      : "text-[10px] bg-slate-100 text-slate-700 border-slate-300 font-medium px-1.5 py-0 h-4"
+                                  }
+                                >
+                                  {entry.worker_type || "HDC"}
+                                </Badge>
                                 {entry.is_daily && (
                                   <Badge variant="secondary" className="text-[10px] bg-indigo-50 text-indigo-600 border-indigo-100 px-1 py-0 h-4">DAILY</Badge>
                                 )}

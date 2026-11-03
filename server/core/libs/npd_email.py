@@ -1,0 +1,475 @@
+import os
+import logging
+import threading
+from flask import current_app
+from flask_mail import Mail, Message
+from core import db
+from core.models.user.user import User
+from core.models.Project.Notification_ticket import TicketNotification
+
+logger = logging.getLogger(__name__)
+
+# Email Configuration
+NPD_MAIL_MODE = os.getenv("NPD_MAIL_MODE", "TEST").upper()
+TEST_RECIPIENT = "utsav@hairdramacompany.com"
+PORTAL_BASE_URL = os.getenv("PORTAL_URL", "https://procure.hairdrama.in").rstrip("/")
+
+
+def get_mail_client():
+    current_app.config["MAIL_SERVER"] = "smtp.gmail.com"
+    current_app.config["MAIL_PORT"] = int(os.getenv("MAIL_PORT", 465))
+    current_app.config["MAIL_USE_TLS"] = False
+    current_app.config["MAIL_USE_SSL"] = True
+    current_app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
+    current_app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
+    current_app.config["MAIL_DEFAULT_SENDER"] = os.getenv("MAIL_DEFAULT_SENDER")
+    current_app.config["MAIL_DEBUG"] = False
+    return Mail(current_app)
+
+
+def _resolve_recipients(intended_recipients):
+    """
+    If NPD_MAIL_MODE is 'TEST', redirect all emails to utsav@hairdramacompany.com
+    and annotate the subject/body with the intended recipients.
+    """
+    clean_list = [r.strip() for r in intended_recipients if r and str(r).strip()]
+    clean_list = list(set(clean_list))
+
+    if NPD_MAIL_MODE == "TEST":
+        logger.info(
+            f"[NPD EMAIL - TEST MODE] Redirecting email intended for {clean_list} to {TEST_RECIPIENT}"
+        )
+        return [TEST_RECIPIENT], True, ", ".join(clean_list)
+    return clean_list, False, ", ".join(clean_list)
+
+
+def _send_email_async(app, subject, html_body, recipients):
+    """Executes mail.send within the background thread with app context."""
+    with app.app_context():
+        try:
+            final_recipients, is_test, original_str = _resolve_recipients(recipients)
+            if not final_recipients:
+                logger.warning("[NPD EMAIL] No valid recipients to send email.")
+                return
+
+            if is_test:
+                subject = f"[TEST MODE - To: {original_str}] {subject}"
+                test_banner = f"""
+                <div style="background-color: #fff3cd; border: 1px solid #ffeeba; color: #856404; padding: 12px; margin-bottom: 20px; border-radius: 8px; font-size: 13px;">
+                    <strong>[NPD EMAIL TEST MODE ACTIVE]</strong><br>
+                    Original Intended Recipients: <strong>{original_str}</strong><br>
+                    This email was redirected for test verification to <strong>{TEST_RECIPIENT}</strong>.
+                </div>
+                """
+                html_body = test_banner + html_body
+
+            mail = get_mail_client()
+            msg = Message(
+                subject=subject,
+                recipients=final_recipients,
+                html=html_body,
+            )
+            mail.send(msg)
+            logger.info(f"[NPD EMAIL] Successfully sent '{subject}' to {final_recipients}")
+        except Exception as e:
+            logger.error(f"[NPD EMAIL ERROR] Failed to send email '{subject}': {str(e)}", exc_info=True)
+
+
+def dispatch_email(subject, html_body, recipients):
+    """Dispatches email safely in a background daemon thread."""
+    app = current_app._get_current_object()
+    thread = threading.Thread(
+        target=_send_email_async,
+        args=(app, subject, html_body, recipients),
+        daemon=True,
+    )
+    thread.start()
+
+
+def create_in_app_notification(recipient_id, sender_id, event_type, title, message, npd_ticket_id):
+    """Creates a persistent TicketNotification in database for a user."""
+    try:
+        notification = TicketNotification(
+            recipient_id=recipient_id,
+            sender_id=sender_id,
+            event_type=event_type,
+            title=title,
+            message=message,
+            ticket_type="NPD-Ticket",
+            npd_ticket_id=npd_ticket_id,
+            is_read=False,
+        )
+        db.session.add(notification)
+    except Exception as e:
+        logger.error(f"[NPD NOTIFICATION ERROR] Failed to create in-app notification: {e}")
+
+
+def _render_email_template(header_title, badge_text, badge_color, intro_text, details_dict, action_url, action_label):
+    details_html = ""
+    for label, val in details_dict.items():
+        if val is not None:
+            details_html += f"""
+            <tr>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #f1f5f9; color: #64748b; font-weight: 600; width: 35%; font-size: 13px;">{label}</td>
+                <td style="padding: 10px 14px; border-bottom: 1px solid #f1f5f9; color: #0f172a; font-weight: 500; font-size: 13px;">{val}</td>
+            </tr>
+            """
+
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; }}
+            .container {{ max-width: 620px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+            .header {{ background: #0f172a; padding: 24px 32px; color: #ffffff; }}
+            .header h1 {{ margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }}
+            .badge {{ display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-top: 8px; background-color: {badge_color}; color: #ffffff; }}
+            .body-content {{ padding: 32px; }}
+            .intro {{ font-size: 15px; color: #334155; line-height: 1.6; margin-top: 0; margin-bottom: 24px; }}
+            .table-box {{ width: 100%; border-collapse: collapse; border: 1px solid #f1f5f9; border-radius: 12px; overflow: hidden; margin-bottom: 28px; background-color: #ffffff; }}
+            .btn {{ display: inline-block; background-color: #2563eb; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 10px rgba(37, 99, 235, 0.25); }}
+            .footer {{ background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 32px; font-size: 12px; color: #94a3b8; text-align: center; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>{header_title}</h1>
+                <div class="badge">{badge_text}</div>
+            </div>
+            <div class="body-content">
+                <p class="intro">{intro_text}</p>
+                <table class="table-box">
+                    <tbody>
+                        {details_html}
+                    </tbody>
+                </table>
+                <div style="text-align: center; margin-top: 30px; margin-bottom: 10px;">
+                    <a href="{action_url}" class="btn" target="_blank">{action_label}</a>
+                </div>
+            </div>
+            <div class="footer">
+                HairDrama Internal Enterprise Portal &bull; New Product Development Lifecycle Management
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+
+# -------------------------------------------------------------
+# STAGE 1: TICKET CREATION & APPROVAL
+# -------------------------------------------------------------
+
+def notify_stage1_ticket_created(ticket, approver_emails):
+    """Notifies approvers when a new NPD ticket is created and awaits Stage 1 approval."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    owner_name = (ticket.owner.name or ticket.owner.email) if ticket.owner else "Ticket Owner"
+
+    # In-App Notifications
+    for email in approver_emails:
+        u = User.query.filter_by(email=email).first()
+        if u:
+            create_in_app_notification(
+                recipient_id=u.id,
+                sender_id=ticket.created_by,
+                event_type="NPD_STAGE1_APPROVAL_REQUIRED",
+                title=f"NPD Ticket #{ticket.id} Needs Approval",
+                message=f"New NPD Ticket '{ticket.project_name}' created by {owner_name}. Please review and approve.",
+                npd_ticket_id=ticket.id,
+            )
+
+    # Email
+    subject = f"Action Required: NPD Ticket #{ticket.id} Pending Approval - {ticket.project_name}"
+    html = _render_email_template(
+        header_title=f"NPD Ticket #{ticket.id}",
+        badge_text="Stage 1: Pending Approval",
+        badge_color="#d97706",
+        intro_text=f"A new product development ticket has been raised by <strong>{owner_name}</strong> and is currently awaiting your review and approval.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Owner": f"{owner_name} ({ticket.owner.email if ticket.owner else ''})",
+            "Deadline": ticket.deadline.strftime("%Y-%m-%d") if ticket.deadline else "N/A",
+            "Remarks": ticket.remarks or "None provided",
+        },
+        action_url=ticket_url,
+        action_label="Review & Approve Ticket",
+    )
+    dispatch_email(subject, html, approver_emails)
+
+
+def notify_stage1_ticket_approved(ticket, approver):
+    """Notifies ticket owner that Stage 1 has been approved and they should upload the moodboard."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    # In-App Notification
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_STAGE1_APPROVED",
+        title=f"NPD Ticket #{ticket.id} Approved (Stage 1)",
+        message=f"Ticket '{ticket.project_name}' has been approved by {approver_name}. You can now upload the Moodboard.",
+        npd_ticket_id=ticket.id,
+    )
+
+    # Email
+    if ticket.owner and ticket.owner.email:
+        subject = f"Approved: NPD Ticket #{ticket.id} (Stage 1) - Upload Moodboard"
+        html = _render_email_template(
+            header_title=f"NPD Ticket #{ticket.id} Approved",
+            badge_text="Stage 1 Approved: Raised",
+            badge_color="#2563eb",
+            intro_text=f"Great news! Your NPD ticket has been approved by <strong>{approver_name}</strong>. Please proceed to upload moodboard reference images/videos for Stage 2 review.",
+            details_dict={
+                "Ticket ID": f"#{ticket.id}",
+                "Product / Project": ticket.project_name,
+                "Approved By": f"{approver_name} ({approver.email if approver else ''})",
+                "Next Step": "Upload Moodboard Images & Design References",
+            },
+            action_url=ticket_url,
+            action_label="Upload Moodboard Now",
+        )
+        dispatch_email(subject, html, [ticket.owner.email])
+
+
+def notify_stage1_ticket_rejected(ticket, approver):
+    """Notifies ticket owner that Stage 1 ticket was rejected."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_STAGE1_REJECTED",
+        title=f"NPD Ticket #{ticket.id} Rejected",
+        message=f"Ticket '{ticket.project_name}' was rejected by {approver_name}.",
+        npd_ticket_id=ticket.id,
+    )
+
+    if ticket.owner and ticket.owner.email:
+        subject = f"Rejected: NPD Ticket #{ticket.id} - {ticket.project_name}"
+        html = _render_email_template(
+            header_title=f"NPD Ticket #{ticket.id} Rejected",
+            badge_text="Ticket Rejected",
+            badge_color="#dc2626",
+            intro_text=f"Your NPD ticket has been reviewed and rejected by <strong>{approver_name}</strong>.",
+            details_dict={
+                "Ticket ID": f"#{ticket.id}",
+                "Product / Project": ticket.project_name,
+                "Status": "Rejected",
+            },
+            action_url=ticket_url,
+            action_label="View Ticket Details",
+        )
+        dispatch_email(subject, html, [ticket.owner.email])
+
+
+# -------------------------------------------------------------
+# STAGE 2: MOODBOARD UPLOAD & APPROVAL
+# -------------------------------------------------------------
+
+def notify_stage2_moodboard_uploaded(ticket, uploader, file_name, approver_emails):
+    """Notifies approvers when moodboard attachments are uploaded."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    uploader_name = (uploader.name or uploader.email) if uploader else "Ticket Owner"
+
+    for email in approver_emails:
+        u = User.query.filter_by(email=email).first()
+        if u:
+            create_in_app_notification(
+                recipient_id=u.id,
+                sender_id=uploader.id if uploader else None,
+                event_type="NPD_MOODBOARD_APPROVAL_REQUIRED",
+                title=f"Moodboard Awaiting Approval: Ticket #{ticket.id}",
+                message=f"Moodboard file '{file_name}' uploaded for '{ticket.project_name}'. Stage 2 approval needed.",
+                npd_ticket_id=ticket.id,
+            )
+
+    subject = f"Review Required: Moodboard Uploaded for NPD Ticket #{ticket.id}"
+    html = _render_email_template(
+        header_title=f"NPD Ticket #{ticket.id} Moodboard",
+        badge_text="Stage 2: Moodboard Review",
+        badge_color="#4f46e5",
+        intro_text=f"Moodboard design assets have been uploaded by <strong>{uploader_name}</strong> for <strong>{ticket.project_name}</strong>. Please review and approve the moodboard.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Latest Attachment": file_name,
+            "Uploaded By": f"{uploader_name} ({uploader.email if uploader else ''})",
+        },
+        action_url=ticket_url,
+        action_label="Review Moodboard",
+    )
+    dispatch_email(subject, html, approver_emails)
+
+
+def notify_stage2_moodboard_approved(ticket, approver):
+    """Notifies ticket owner that Stage 2 (moodboard) is approved and they can proceed to Creative Brief & Tasks."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MOODBOARD_APPROVED",
+        title=f"Moodboard Approved for Ticket #{ticket.id}",
+        message=f"Moodboard for '{ticket.project_name}' approved by {approver_name}. Proceed to Creative Brief & Track Progress.",
+        npd_ticket_id=ticket.id,
+    )
+
+    if ticket.owner and ticket.owner.email:
+        subject = f"Approved: Moodboard for NPD Ticket #{ticket.id} - Proceed to Stage 3"
+        html = _render_email_template(
+            header_title=f"Moodboard Approved (Stage 2)",
+            badge_text="Stage 2 Approved: In-Progress",
+            badge_color="#10b981",
+            intro_text=f"The moodboard for <strong>{ticket.project_name}</strong> has been approved by <strong>{approver_name}</strong>. You may now complete the Creative Brief and track milestone tasks.",
+            details_dict={
+                "Ticket ID": f"#{ticket.id}",
+                "Product / Project": ticket.project_name,
+                "Approved By": f"{approver_name} ({approver.email if approver else ''})",
+                "Next Steps": "1. Fill Creative Brief &bull; 2. Track NPD Tasks Progress",
+            },
+            action_url=ticket_url,
+            action_label="Open Stage 3 Workspace",
+        )
+        dispatch_email(subject, html, [ticket.owner.email])
+
+
+def notify_stage2_moodboard_rejected(ticket, approver):
+    """Notifies ticket owner that moodboard was rejected and needs revision."""
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MOODBOARD_REJECTED",
+        title=f"Moodboard Rejected: Ticket #{ticket.id}",
+        message=f"Moodboard for '{ticket.project_name}' was rejected by {approver_name}. Please re-upload revised references.",
+        npd_ticket_id=ticket.id,
+    )
+
+    if ticket.owner and ticket.owner.email:
+        subject = f"Revision Needed: Moodboard Rejected for NPD Ticket #{ticket.id}"
+        html = _render_email_template(
+            header_title=f"Moodboard Revision Required",
+            badge_text="Moodboard Rejected",
+            badge_color="#dc2626",
+            intro_text=f"The uploaded moodboard for <strong>{ticket.project_name}</strong> was rejected by <strong>{approver_name}</strong>. Please upload updated references.",
+            details_dict={
+                "Ticket ID": f"#{ticket.id}",
+                "Product / Project": ticket.project_name,
+                "Action Needed": "Re-upload Moodboard Assets",
+            },
+            action_url=ticket_url,
+            action_label="Upload Revised Moodboard",
+        )
+        dispatch_email(subject, html, [ticket.owner.email])
+
+
+# -------------------------------------------------------------
+# STAGE 3: TASK ASSIGNMENT & ESCALATION NOTIFICATIONS
+# -------------------------------------------------------------
+
+def notify_task_assigned(task, assigner):
+    """Notifies the assignee of a new or updated NPD task."""
+    ticket = task.ticket
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{task.npd_ticket_id}"
+    assigner_name = (assigner.name or assigner.email) if assigner else "Manager"
+
+    create_in_app_notification(
+        recipient_id=task.owner_id,
+        sender_id=assigner.id if assigner else None,
+        event_type="NPD_TASK_ASSIGNED",
+        title=f"New Task Assigned: NPD Ticket #{task.npd_ticket_id}",
+        message=f"You have been assigned: '{task.task_details}'. Due: {task.deadline}.",
+        npd_ticket_id=task.npd_ticket_id,
+    )
+
+    if task.owner and task.owner.email:
+        subject = f"New NPD Task Assigned: '{task.task_details}' (Ticket #{task.npd_ticket_id})"
+        html = _render_email_template(
+            header_title=f"NPD Task Assigned",
+            badge_text="Task: Pending",
+            badge_color="#2563eb",
+            intro_text=f"You have been assigned a task for NPD Project <strong>{ticket.project_name if ticket else ''}</strong> by <strong>{assigner_name}</strong>.",
+            details_dict={
+                "NPD Ticket": f"#{task.npd_ticket_id} - {ticket.project_name if ticket else ''}",
+                "Task": task.task_details,
+                "Target Deadline": task.deadline.strftime("%Y-%m-%d") if task.deadline else "N/A",
+                "Designated Escalation Manager": (
+                    task.designated_manager.name or task.designated_manager.email
+                ) if task.designated_manager else "Default Escalation Matrix",
+            },
+            action_url=ticket_url,
+            action_label="View & Update Task",
+        )
+        dispatch_email(subject, html, [task.owner.email])
+
+
+def notify_task_escalated(task, escalated_by=None):
+    """
+    Sends escalation notice when a task deadline passes or is manually escalated.
+    Recipients: BOTH the Task Owner and the Designated Escalation Manager.
+    """
+    ticket = task.ticket
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{task.npd_ticket_id}"
+    owner_name = (task.owner.name or task.owner.email) if task.owner else "Task Owner"
+    manager_name = (
+        (task.designated_manager.name or task.designated_manager.email)
+        if task.designated_manager
+        else "Manager"
+    )
+
+    recipients = []
+    if task.owner and task.owner.email:
+        recipients.append(task.owner.email)
+        create_in_app_notification(
+            recipient_id=task.owner_id,
+            sender_id=escalated_by.id if escalated_by else None,
+            event_type="NPD_TASK_ESCALATED",
+            title=f"⚠️ TASK ESCALATED: NPD Ticket #{task.npd_ticket_id}",
+            message=f"Task '{task.task_details}' is overdue and has been escalated to {manager_name}.",
+            npd_ticket_id=task.npd_ticket_id,
+        )
+
+    if task.designated_manager and task.designated_manager.email:
+        recipients.append(task.designated_manager.email)
+        create_in_app_notification(
+            recipient_id=task.designated_manager_id,
+            sender_id=escalated_by.id if escalated_by else None,
+            event_type="NPD_TASK_ESCALATED_MANAGER",
+            title=f"⚠️ ESCALATION ALERT: Overdue Task for Ticket #{task.npd_ticket_id}",
+            message=f"Task '{task.task_details}' assigned to {owner_name} is overdue/escalated.",
+            npd_ticket_id=task.npd_ticket_id,
+        )
+
+    if recipients:
+        subject = f"⚠️ [ESCALATION] NPD Task Overdue: '{task.task_details}' (Ticket #{task.npd_ticket_id})"
+        html = _render_email_template(
+            header_title="Task Escalation Alert",
+            badge_text="Status: ESCALATED / OVERDUE",
+            badge_color="#dc2626",
+            intro_text=f"This task is pending past its deadline and has been escalated to management for intervention.",
+            details_dict={
+                "NPD Ticket": f"#{task.npd_ticket_id} - {ticket.project_name if ticket else ''}",
+                "Task Details": task.task_details,
+                "Assigned Task Owner": f"{owner_name} ({task.owner.email if task.owner else ''})",
+                "Designated Manager": f"{manager_name} ({task.designated_manager.email if task.designated_manager else ''})",
+                "Original Deadline": task.deadline.strftime("%Y-%m-%d") if task.deadline else "N/A",
+                "Revised Deadline": (
+                    task.revised_deadline.strftime("%Y-%m-%d")
+                    if task.revised_deadline
+                    else "None"
+                ),
+                "Status": task.status,
+            },
+            action_url=ticket_url,
+            action_label="Resolve Task Now",
+        )
+        dispatch_email(subject, html, recipients)

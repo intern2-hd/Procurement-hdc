@@ -99,6 +99,13 @@ interface DashboardContentProps {
   onTabChange: (tab: "PENDING" | "COMPLETED" | "CLOSED") => void;
   lastUploadTime?: string | null;
   currentLocation?: string;
+  locationTallyStatus?: {
+    location: string;
+    godown_name: string;
+    is_today: boolean;
+    last_tally_updated_at: string | null;
+    last_tally_formatted: string;
+  } | null;
 }
 
 export default function RmCycleCountDashboardContent({
@@ -120,6 +127,7 @@ export default function RmCycleCountDashboardContent({
   onTabChange,
   lastUploadTime,
   currentLocation = "Ahmedabad",
+  locationTallyStatus,
 }: DashboardContentProps) {
   const [showStockModal, setShowStockModal] = useState(false);
   const [inventoryFile, setInventoryFile] = useState<File | null>(null);
@@ -253,7 +261,7 @@ export default function RmCycleCountDashboardContent({
       {/* Top Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl md:text-3xl font-black tracking-tight text-slate-900 dark:text-white flex items-center gap-3">
               <ClipboardList className="text-orange-600 dark:text-orange-500 h-8 w-8" />
               RAW MATERIAL CYCLE COUNT
@@ -266,9 +274,27 @@ export default function RmCycleCountDashboardContent({
               <MapPin size={11} />
               {currentLocation || "Ahmedabad"}
             </span>
+
+            {/* Godown Indicator */}
+            <span className="px-2.5 py-0.5 rounded-full text-xs font-bold tracking-wide border bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700">
+              Godown: {locationTallyStatus?.godown_name || ((currentLocation || "").toLowerCase().includes("delhi") ? "Delhi Production Unit" : "Manufacturing Unit Ahmedabad")}
+            </span>
+
+            {/* Today's Tally Sync Status Pill */}
+            {locationTallyStatus && (
+              locationTallyStatus.is_today ? (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-300 flex items-center gap-1">
+                  <Check size={12} /> Tally Synced Today ({locationTallyStatus.last_tally_formatted})
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold border bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-300 flex items-center gap-1">
+                  <AlertCircle size={12} /> Tally Sync Pending (Last: {locationTallyStatus.last_tally_formatted})
+                </span>
+              )
+            )}
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1 uppercase tracking-wider">
-            Auto-rectified cycle count for raw materials issued in {currentLocation || "Ahmedabad"} in the last 15 days
+            Auto-rectified cycle count comparing physical count with <strong className="text-slate-700 dark:text-slate-300">{locationTallyStatus?.godown_name || ((currentLocation || "").toLowerCase().includes("delhi") ? "Delhi Production Unit" : "Manufacturing Unit Ahmedabad")}</strong> stock
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -290,6 +316,13 @@ export default function RmCycleCountDashboardContent({
               >
                 Dev Fallback (All RM)
               </button>
+              <button
+                onClick={() => onSyncTodayBatch({ lookback_days: 15, fallback_all_rm: true, location: currentLocation, force_sync: true } as any)}
+                className="px-2 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 font-medium text-xs transition"
+                title={`Dev Force Sync (Bypass today's Tally sync check)`}
+              >
+                Force Sync
+              </button>
             </div>
           )}
           <div className="flex flex-col items-end">
@@ -309,6 +342,22 @@ export default function RmCycleCountDashboardContent({
           </div>
         </div>
       </div>
+
+      {/* Tally Sync Pending Warning Banner */}
+      {locationTallyStatus && !locationTallyStatus.is_today && (
+        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 rounded-2xl p-4 flex items-start gap-3.5 shadow-sm">
+          <AlertCircle className="text-amber-600 dark:text-amber-400 h-5 w-5 mt-0.5 flex-shrink-0" />
+          <div className="text-sm">
+            <p className="font-black text-amber-900 dark:text-amber-200 tracking-wide">
+              Tally Inventory Sync Required for Today ({locationTallyStatus.godown_name})
+            </p>
+            <p className="text-amber-800/80 dark:text-amber-300/80 mt-0.5">
+              Tally inventory for <strong>{locationTallyStatus.godown_name}</strong> has not updated today yet (Last updated: <strong>{locationTallyStatus.last_tally_formatted}</strong>). Batch creation will ask to wait until today's Tally sync completes, or you may use <em>Force Sync</em> for testing.
+            </p>
+          </div>
+        </div>
+      )}
+
 
       {/* Grid Stats Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

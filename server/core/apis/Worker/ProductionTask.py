@@ -88,7 +88,7 @@ def send_production_completed_email_async(app, link_id, task_id=None):
                 link.qty if link.qty is not None else (link.Adjusted_batch_qty or 0)
             )
             completed_qty = link.completed_qty or 0
-            completed_time = helpers.get_ist_now().strftime("%d %b %Y, %I:%M %p")
+            completed_time = helpers.get_ist_now_datetime().strftime("%d %b %Y, %I:%M %p")
 
             subject = f"Production Completed: Plan #{plan_id} - {plan_name} | {product_name} ({sku_code}) - Batch: {batch_identifier}"
 

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { BlinkitServices } from "@/middleware/services/project-house/BlinkitServices";
 import BlinkitPrintLabelDialog from "@/components/ui/blinkitPrintLabelDialog";
 import BlinkitMrpMismatchDialog from "./BlinkitMrpMismatchDialog";
+import BlinkitSkuValidationDialog, { InvalidSkuItem } from "./BlinkitSkuValidationDialog";
 import BlinkitCheckList from "./BlinkitCheckList";
 import { toast } from "sonner";
 
@@ -11,11 +12,13 @@ import { toast } from "sonner";
 export default function BlinkitSection({
   ticketId,
   allSkus,
-  ticketDeadline
+  ticketDeadline,
+  onRefresh,
 }: {
   ticketId: number;
   allSkus: any[];
-  ticketDeadline:string | Date
+  ticketDeadline: string | Date;
+  onRefresh?: () => Promise<void> | void;
 }) {
   const [fileData, setFileData] = useState<any>(null);
   const [generatedExcel, setGeneratedExcel] = useState<any>(null);
@@ -28,6 +31,11 @@ export default function BlinkitSection({
 
   const [showPrintDialog, setShowPrintDialog] = useState(false);
   const [showMismatchDialog, setShowMismatchDialog] = useState(false);
+  const [showValidationDialog, setShowValidationDialog] = useState(false);
+  const [validationErrors, setValidationErrors] = useState<{
+    message?: string;
+    invalid_skus: InvalidSkuItem[];
+  } | null>(null);
   const [mismatches, setMismatches] = useState<any[]>([]);
   const [dbSyncedCount, setDbSyncedCount] = useState(0);
 
@@ -71,14 +79,38 @@ export default function BlinkitSection({
 
     setUploadingExcel(true);
     try {
-      await BlinkitServices.uploadBlinkitFile(ticketId.toString(), file);
-      toast.success("Blinkit file uploaded successfully");
+      const res: any = await BlinkitServices.uploadBlinkitFile(ticketId.toString(), file);
+      const skusAdded = res?.skus_added;
+      if (typeof skusAdded === "number" && skusAdded > 0) {
+        toast.success(`Blinkit file uploaded & ${skusAdded} SKU(s) added to ticket!`);
+      } else {
+        toast.success("Blinkit file uploaded successfully");
+      }
       await loadBlinkitFile();
+      if (onRefresh) {
+        await onRefresh();
+      }
     } catch (err: any) {
       console.error("Excel upload failed:", err);
-      toast.error(
-        err?.body?.message || err?.message || "Excel upload failed"
-      );
+      const backendData =
+        err?.body?.data || err?.body || err?.response?.data?.data || err?.response?.data || null;
+
+      if (
+        backendData?.invalid_skus &&
+        Array.isArray(backendData.invalid_skus) &&
+        backendData.invalid_skus.length > 0
+      ) {
+        setValidationErrors({
+          message: backendData.message || "Some SKUs failed validation for Blinkit channel",
+          invalid_skus: backendData.invalid_skus,
+        });
+        setShowValidationDialog(true);
+        toast.error("SKU validation failed. Please check required Blinkit fields.");
+      } else {
+        toast.error(
+          backendData?.message || err?.body?.message || err?.message || "Excel upload failed"
+        );
+      }
     } finally {
       setUploadingExcel(false);
       if (e.target) {
@@ -416,6 +448,14 @@ export default function BlinkitSection({
 
         </div>
       )}
+
+      {/* SKU VALIDATION MODAL (rendered outside fileData check so it works on fresh upload) */}
+      <BlinkitSkuValidationDialog
+        open={showValidationDialog}
+        onClose={() => setShowValidationDialog(false)}
+        message={validationErrors?.message}
+        invalidSkus={validationErrors?.invalid_skus || []}
+      />
     </div>
   );
 }

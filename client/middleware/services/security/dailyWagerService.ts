@@ -7,6 +7,7 @@ export type DailyWorker = {
   name: string;
   mobile_number: string;
   is_daily: boolean;
+  worker_type?: string;
 };
 
 export type WorkerAttendanceRecord = {
@@ -15,6 +16,7 @@ export type WorkerAttendanceRecord = {
   worker_name: string;
   mobile_number: string;
   is_daily: boolean;
+  worker_type?: string;
   date: string | null;
   clock_in: string | null;
   clock_out: string | null;
@@ -24,7 +26,7 @@ export type WorkerAttendanceRecord = {
 export type BatchAttendanceEntry = {
   date: string; // YYYY-MM-DD
   clock_in_time: string; // HH:MM (24h)
-  clock_out_time: string; // HH:MM (24h)
+  clock_out_time?: string; // HH:MM (24h)
   is_night_shift?: boolean;
 };
 
@@ -32,6 +34,7 @@ export type BatchAttendancePayload = {
   worker_id?: number;
   name?: string;
   mobile_number?: string;
+  worker_type?: string;
   entries: BatchAttendanceEntry[];
 };
 
@@ -111,7 +114,7 @@ export class DailyWagerService {
     });
   }
 
-  public static editWorker(workerId: number, data: { name?: string; mobile_number?: string }): CancelablePromise<any> {
+  public static editWorker(workerId: number, data: { name?: string; mobile_number?: string; worker_type?: string }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "PUT",
       url: `/security/daily-wager/worker/${workerId}`,
@@ -141,7 +144,7 @@ export class DailyWagerService {
     });
   }
 
-  public static addWorker(data: { name: string; mobile_number: string; add_to_daily: boolean }): CancelablePromise<any> {
+  public static addWorker(data: { name: string; mobile_number: string; add_to_daily: boolean; worker_type?: string }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/security/daily-wager/add-worker",
@@ -149,7 +152,7 @@ export class DailyWagerService {
     });
   }
 
-  public static clockIn(data: { worker_id?: number; name?: string; mobile_number?: string }): CancelablePromise<any> {
+  public static clockIn(data: { worker_id?: number; name?: string; mobile_number?: string; worker_type?: string }): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/security/daily-wager/clock-in",
@@ -190,5 +193,25 @@ export class DailyWagerService {
       query,
     });
   }
+
+  public static getDownloadMonthlySummaryExcel(
+    month: number,
+    year: number,
+    workerId?: number
+  ): CancelablePromise<Blob> {
+    const query: Record<string, any> = { month, year };
+    if (workerId) query.worker_id = workerId;
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/security/daily-wager/export-monthly-summary-excel",
+      query,
+      responseType: "blob",
+      errors: {
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    } as any);
+  }
 }
+
 

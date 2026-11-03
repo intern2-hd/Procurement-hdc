@@ -102,7 +102,7 @@ export function Combobox({
       </PopoverTrigger>
       {!disabled && (
         <PopoverContent
-          className="p-0 shadow-md"
+          className="p-0 shadow-md z-[100]"
           style={{ width: triggerWidth ? `${triggerWidth}px` : undefined }}
           align="start"
           sideOffset={4}

@@ -576,4 +576,19 @@ export class GateEntryPointService {
       },
     });
   }
+
+  public static getPoDeliveriesForInward(
+    poNumber: string,
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/monitoring/po-deliveries`,
+      query: {
+        po_number: poNumber,
+      },
+      errors: {
+        500: "Internal Server Error",
+      },
+    });
+  }
 }

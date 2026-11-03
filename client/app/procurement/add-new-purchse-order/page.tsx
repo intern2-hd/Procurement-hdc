@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { convertDateFormat } from "@/middleware/functions/dataUpdate";
 import { Button } from "@/components/ui/button";
+import { Zap, Loader2 } from "lucide-react";
 import { UploadFileDialog } from "@/components/ui/bulk-upload";
 import { InventoryService } from "@/middleware/services/procurement/InventoryService";
 import { toast } from "sonner";
@@ -89,7 +90,42 @@ function OpenPurchaseOrderPage() {
   const { globalPoLocation, globalPoRemarks, setDropdowns } =
     useProcurementDropdownStore();
   const [isExporting, setIsExporting] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const isDev = Number(user?.role) === 7;
   const invalidateCache = useTimestampStore((state) => state.invalidateCache);
+
+  const handleSyncActiveDeliveries = async () => {
+    if (isSyncing) return;
+    setIsSyncing(true);
+    const tid = toast.loading("Syncing open/overdue POs to Active Deliveries...");
+    try {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const token = useStore.getState().token || localStorage.getItem("jwt_token") || localStorage.getItem("token") || "";
+      const res = await fetch(`${apiBase}/procurement/monitoring/sync-open-pos-to-deliveries`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      });
+      const json = await res.json();
+      toast.dismiss(tid);
+      if (res.ok) {
+        toast.success(
+          json.data?.message || "Successfully synced POs to Active Deliveries!",
+          { duration: 6000 }
+        );
+        loadAllData();
+      } else {
+        toast.error(json.message || "Failed to sync POs to Active Deliveries");
+      }
+    } catch (error: any) {
+      toast.dismiss(tid);
+      toast.error(error.message || "Failed to sync POs to Active Deliveries");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
 
   const toggleStatusFilter = (column: string, value: string) => {
     // If the user clicks "Reset" or clicks the exact same filter again, clear it
@@ -656,6 +692,26 @@ function OpenPurchaseOrderPage() {
               <Button onClick={handleExportOverdue} disabled={isExporting}>
                 {isExporting ? "Exporting..." : "Export Overdue CSV"}
               </Button>
+              {isDev && (
+                <Button
+                  onClick={handleSyncActiveDeliveries}
+                  disabled={isSyncing}
+                  className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium shadow-sm transition-all flex items-center gap-1.5"
+                  title="Dev only: Sync Open & Overdue POs of types Raw Material, Finished Goods, Job Work, Packaging Material into Active Deliveries"
+                >
+                  {isSyncing ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Syncing...
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="h-4 w-4 fill-amber-300 text-amber-300" />
+                      Sync Active Deliveries
+                    </>
+                  )}
+                </Button>
+              )}
               <UploadFileDialog
                 onUpload={handleFileUpload}
                 open={uploadDialogOpen}

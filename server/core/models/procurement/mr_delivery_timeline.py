@@ -26,6 +26,10 @@ class MRDeliveryTimeline(db.Model):
     revised_delivery_date = db.Column(db.Date(), nullable=True)
     split_from_label = db.Column(db.String(100), nullable=True)
 
+    # Gate Entry linkage fields
+    gate_entry_no = db.Column(db.String(50), nullable=True)
+    gate_entry_id = db.Column(db.Integer, nullable=True)
+
     created_at = db.Column(db.DateTime(), default=helpers.get_ist_now, nullable=False)
     updated_at = db.Column(
         db.DateTime(),

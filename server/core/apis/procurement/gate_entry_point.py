@@ -196,6 +196,24 @@ def sync_gate_entry_status(entry, user_id):
         else:
             entry.status = "pending_verification"
 
+    # --- SYNC STATUS TO LINKED MR_DELIVERY_TIMELINE ---
+    try:
+        from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+        linked_dts = MRDeliveryTimeline.query.filter(
+            (MRDeliveryTimeline.gate_entry_id == entry.id) |
+            ((MRDeliveryTimeline.gate_entry_no == entry.gate_entry_no) & (MRDeliveryTimeline.gate_entry_no.isnot(None)))
+        ).all()
+        for l_dt in linked_dts:
+            if entry.status == "closed" or entry.purchase_booking_number:
+                l_dt.status = "Closed"
+            elif entry.status in ["qc_review_pending", "qc_receipient_pending"]:
+                l_dt.status = "QC Pending"
+            elif entry.status in ["received", "pending_verification", "pending_grn", "pending_pb", "grn_done", "processed"]:
+                if l_dt.status != "Closed":
+                    l_dt.status = "Inward Received"
+    except Exception as e:
+        print(f"Error syncing gate entry status to delivery timeline: {e}")
+
     # --- EMAIL TRIGGER LOGIC ---
     if entry.status != old_status:
         procurement_types = [
@@ -2130,6 +2148,36 @@ def update_gate_entry_status(user_id, user_role, id):
         # Common updates
         entry.updated_by = user_id
         sync_gate_entry_status(entry, user_id)
+
+        # Link delivery milestone in MRDeliveryTimeline if delivery_label is provided
+        delivery_label = gate_data.get("delivery_label")
+        if not delivery_label and gate_data.get("identified_items"):
+            for it in gate_data.get("identified_items", []):
+                if isinstance(it, dict) and it.get("__snapshot__") and it["__snapshot__"].get("delivery_label"):
+                    delivery_label = it["__snapshot__"]["delivery_label"]
+                    break
+
+        if delivery_label and entry.po_number:
+            try:
+                from core.models.procurement.mr import MR
+                from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+                mr_rec = MR.query.filter(MR.po_number == entry.po_number).first()
+                if mr_rec:
+                    del_timelines = MRDeliveryTimeline.query.filter(
+                        MRDeliveryTimeline.mrid == mr_rec.id,
+                        MRDeliveryTimeline.delivery_label == delivery_label,
+                    ).all()
+                    for dt_row in del_timelines:
+                        dt_row.gate_entry_no = entry.gate_entry_no
+                        dt_row.gate_entry_id = entry.id
+                        if entry.status == "closed" or entry.purchase_booking_number:
+                            dt_row.status = "Closed"
+                        elif entry.status in ["qc_review_pending", "qc_receipient_pending"]:
+                            dt_row.status = "QC Pending"
+                        else:
+                            dt_row.status = "Inward Received"
+            except Exception as e:
+                print(f"Error linking delivery milestone in update_gate_entry_status: {e}")
 
         # 🆕 IMPREST PAYMENT CREATION
         if is_imprest_paid:
