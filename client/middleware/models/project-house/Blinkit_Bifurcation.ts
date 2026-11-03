@@ -35,6 +35,7 @@ export interface BlinkitFileExportType {
     
     total_qty?: number | null;
     charge_per_qty?: number | null;
+    skus_added?: number;
     
     // Relationships (if serialized and included)
     // user?: UserExportType;

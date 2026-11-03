@@ -4821,7 +4821,7 @@ def send_matrix_snapshot_whatsapp(user_id, user_role):
                 items_to_send.append({
                     "b64": data["summary_image_base64"],
                     "caption": data.get("summary_caption") or (
-                        f"@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        f"@all 📊 *Warehouse SKU Planning Matrix — Executive Summary* - {helpers.get_ist_now_datetime().strftime('%d %b %Y %I:%M %p')}\n\n"
                         "Thank you,\nThe Hair Drama Company"
                     ),
                 })
@@ -4829,7 +4829,7 @@ def send_matrix_snapshot_whatsapp(user_id, user_role):
                 items_to_send.append({
                     "b64": data["image_base64"],
                     "caption": data.get("caption") or (
-                        f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now().strftime('%d %b %Y %I:%M %p')}\n\n"
+                        f"@all 📊 *Warehouse SKU Planning Matrix Snapshot* - {helpers.get_ist_now_datetime().strftime('%d %b %Y %I:%M %p')}\n\n"
                         "Thank you,\nThe Hair Drama Company"
                     ),
                 })

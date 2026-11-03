@@ -164,4 +164,123 @@ export class NpdTicketServices {
       },
     });
   }
+
+  // -------------------------------------------------------------
+  // TASK TRACKING & PROGRESS
+  // -------------------------------------------------------------
+
+  public static getTasks(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/tasks/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static createTask(
+    ticketId: number,
+    data: {
+      task_details: string;
+      owner_id: number;
+      deadline: string;
+      designated_manager_id?: number;
+      stage_order?: number;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/create`,
+      body: data,
+      errors: {
+        400: "Invalid input or missing fields",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static updateTask(
+    taskId: number,
+    data: {
+      task_details?: string;
+      owner_id?: number;
+      designated_manager_id?: number;
+      deadline?: string;
+      revised_deadline?: string;
+      status?: string;
+      stage_order?: number;
+    }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "PUT",
+      url: `/project/npd-ticket/tasks/${taskId}/update`,
+      body: data,
+      errors: {
+        404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static deleteTask(taskId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/project/npd-ticket/tasks/${taskId}`,
+      errors: {
+        403: "Unauthorized",
+        404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static addTaskRemark(taskId: number, remark: string): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${taskId}/remarks`,
+      body: { remark },
+      errors: {
+        400: "Remark text is required",
+        404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static escalateTask(taskId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${taskId}/escalate`,
+      errors: {
+        404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static prefillStandardTasks(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/prefill-standard`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static getTicketProducts(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/products/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
+

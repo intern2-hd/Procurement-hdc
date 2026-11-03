@@ -46,6 +46,7 @@ import {
   ProductBombingSku,
 } from "@/middleware/services/product-master/ProductBomingService";
 import { NpdProjectServices } from "@/middleware/services/product-master/NpdProjectServices";
+import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Pagination,
@@ -343,6 +344,7 @@ function TypeProductsView({
   const [procurementTypes, setProcurementTypes] = useState<any[]>([]);
   const [rawMaterialCategories, setRawMaterialCategories] = useState<any[]>([]);
   const [npdProjects, setNpdProjects] = useState<any[]>([]);
+  const [npdTickets, setNpdTickets] = useState<any[]>([]);
 
   // Bombing states
   const [bomingSkus, setBombingSkus] = useState<any[]>([]);
@@ -563,6 +565,14 @@ function TypeProductsView({
         })
         .catch((err) => {
           console.error("Failed to load NPD projects:", err);
+        });
+
+      NpdTicketServices.getAllNpdTickets()
+        .then((res: any) => {
+          setNpdTickets(res?.data || res || []);
+        })
+        .catch((err: any) => {
+          console.error("Failed to load NPD tickets:", err);
         });
     }
   }, [createOpen, formState.is_bundle]);
@@ -1043,6 +1053,7 @@ function TypeProductsView({
             hideTrigger={mainType.id === -1}
             mainType={mainType}
             npdProjects={npdProjects}
+            npdTickets={npdTickets}
           />
         </div>
       </div>

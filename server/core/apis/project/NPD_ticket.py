@@ -11,14 +11,26 @@ def safe_image_url(url):
 
 from flask import Blueprint, request
 from core import db
-from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage
+from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark
 from core.models.Project.Creative_Brief import CreativeBrief
+from core.models.product.product import Product
+from core.apis.product.schemas import products_schema
 from core.models.user.user import User
 from core.libs.response import APIResponse
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
 from core.libs import helpers
+from core.libs.npd_email import (
+    notify_stage1_ticket_created,
+    notify_stage1_ticket_approved,
+    notify_stage1_ticket_rejected,
+    notify_stage2_moodboard_uploaded,
+    notify_stage2_moodboard_approved,
+    notify_stage2_moodboard_rejected,
+    notify_task_assigned,
+    notify_task_escalated,
+)
 from core.libs.one_drive import (
     ensure_nested_folder,
     get_public_link,
@@ -31,7 +43,7 @@ npd_ticket_resources = Blueprint("npd_ticket_resources", __name__)
 ALLOWED_APPROVERS = {
     "vivek.pawar@hairdramacompany.com",
     "aarti@hairdramacompany.com",
-    "priyanka@hairdramacompany.com",
+    "manas@hairdramacompany.com",
     "admin@admin.com",
 }
 
@@ -88,6 +100,11 @@ def create_npd_ticket(user_id, user_role):
         )
         db.session.add(new_ticket)
         db.session.commit()
+
+        try:
+            notify_stage1_ticket_created(new_ticket, list(ALLOWED_APPROVERS))
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Failed to send stage 1 created notification: {notify_err}")
 
         return APIResponse.respond(
             {"message": "NPD Ticket created successfully", "ticket_id": new_ticket.id},
@@ -216,10 +233,56 @@ def approve_npd_ticket(user_id, user_role, ticket_id):
         t.approved_at = helpers.get_ist_now()
         db.session.commit()
 
+        try:
+            notify_stage1_ticket_approved(t, user)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Stage 1 approval notification failed: {notify_err}")
+
         return APIResponse.respond({"message": "NPD Ticket approved successfully"}, 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+def _create_default_tasks_if_empty(ticket, creator_user_id):
+    """Auto-generates standard NPD milestone tasks if ticket doesn't have any yet."""
+    if ticket.tasks.count() > 0:
+        return
+
+    mgr = User.query.filter(User.email.in_(ALLOWED_APPROVERS)).first()
+    mgr_id = mgr.id if mgr else ticket.owner_id
+
+    STANDARD_TASKS = [
+        ("1. Creative Brief Completion & Submission", 2, 1),
+        ("2. Moodboard Review & Final Design Signoff", 4, 2),
+        ("3. Sample Sourcing & Raw Material Procurement", 8, 3),
+        ("4. Sample Development & Formulation of BOM", 13, 4),
+        ("5. Quality Review & Sample Management Signoff", 16, 5),
+        ("6. Costing (COP/MRP) & Commercial Pricing Approval", 19, 6),
+        ("7. Master SKU & Barcode Generation in System", 22, 7),
+        ("8. Packaging Artwork, Labels & Insert Approval", 25, 8),
+        ("9. Product Photography, PDP Images & Cataloging", 28, 9),
+    ]
+
+    from datetime import date, timedelta
+    base_date = date.today()
+    for task_title, days_offset, order in STANDARD_TASKS:
+        t_deadline = base_date + timedelta(days=days_offset)
+        if ticket.deadline and t_deadline > ticket.deadline:
+            t_deadline = ticket.deadline
+
+        task = NPDTask(
+            npd_ticket_id=ticket.id,
+            task_details=task_title,
+            owner_id=ticket.owner_id,
+            designated_manager_id=mgr_id,
+            deadline=t_deadline,
+            status="Pending",
+            stage_order=order,
+            is_standard=True,
+            created_by=creator_user_id,
+        )
+        db.session.add(task)
 
 
 @npd_ticket_resources.route(
@@ -247,7 +310,16 @@ def approve_moodboard_npd_ticket(user_id, user_role, ticket_id):
         t.status = "In-Progress"
         t.moodboard_approved_by = user_id
         t.moodboard_approved_at = helpers.get_ist_now()
+
+        # Auto-prefill standard milestone tasks for Stage 3
+        _create_default_tasks_if_empty(t, user_id)
+
         db.session.commit()
+
+        try:
+            notify_stage2_moodboard_approved(t, user)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Stage 2 approval notification failed: {notify_err}")
 
         return APIResponse.respond({"message": "Moodboard approved successfully"}, 200)
 
@@ -279,6 +351,11 @@ def reject_npd_ticket(user_id, user_role, ticket_id):
 
         t.status = "Rejected"
         db.session.commit()
+
+        try:
+            notify_stage1_ticket_rejected(t, user)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Stage 1 rejection notification failed: {notify_err}")
 
         return APIResponse.respond({"message": "NPD Ticket rejected successfully"}, 200)
 
@@ -315,6 +392,11 @@ def reject_moodboard_npd_ticket(user_id, user_role, ticket_id):
             db.session.delete(img)
 
         db.session.commit()
+
+        try:
+            notify_stage2_moodboard_rejected(t, user)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Moodboard rejection notification failed: {notify_err}")
 
         return APIResponse.respond({"message": "Moodboard rejected successfully"}, 200)
 
@@ -446,11 +528,17 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
             image_url=image_url,
             video_url=video_url,
             image_name=file.filename,
-            onedrive_id=item_id,
+            onedrive_id=None,
             uploaded_by=user_id,
         )
         db.session.add(new_image)
         db.session.commit()
+
+        try:
+            uploader = User.query.get(user_id)
+            notify_stage2_moodboard_uploaded(t, uploader, file.filename, list(ALLOWED_APPROVERS))
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Moodboard uploaded notification failed: {notify_err}")
 
         return APIResponse.respond(
             {
@@ -667,3 +755,281 @@ def create_or_update_creative_brief(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+# ---------------------------------------------------------------------------
+# STAGE 3: TASK TRACKING & PROGRESS ENDPOINTS
+# ---------------------------------------------------------------------------
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_npd_ticket_tasks(user_id, user_role, ticket_id):
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        tasks = t.tasks.order_by(NPDTask.stage_order.asc(), NPDTask.id.asc()).all()
+        return APIResponse.respond([task.to_dict() for task in tasks], 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/create", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def create_npd_task(user_id, user_role, ticket_id):
+    data = request.json or {}
+    task_details = data.get("task_details")
+    owner_id = data.get("owner_id")
+    deadline_str = data.get("deadline")
+    designated_manager_id = data.get("designated_manager_id")
+    stage_order = data.get("stage_order")
+
+    if not task_details or not str(task_details).strip():
+        return APIResponse.respond({"message": "Task details are required"}, 400)
+    if not owner_id:
+        return APIResponse.respond({"message": "Task owner is required"}, 400)
+    if not deadline_str:
+        return APIResponse.respond({"message": "Task deadline is required"}, 400)
+
+    try:
+        deadline = datetime.strptime(deadline_str, "%Y-%m-%d").date()
+    except ValueError:
+        return APIResponse.respond({"message": "Invalid deadline format (YYYY-MM-DD)"}, 400)
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        new_task = NPDTask(
+            npd_ticket_id=ticket_id,
+            task_details=str(task_details).strip(),
+            owner_id=int(owner_id),
+            designated_manager_id=int(designated_manager_id) if designated_manager_id else t.owner_id,
+            deadline=deadline,
+            status="Pending",
+            stage_order=int(stage_order) if stage_order else (t.tasks.count() + 1),
+            is_standard=False,
+            created_by=user_id,
+        )
+        db.session.add(new_task)
+        db.session.commit()
+
+        try:
+            assigner = User.query.get(user_id)
+            notify_task_assigned(new_task, assigner)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Task assigned notification failed: {notify_err}")
+
+        return APIResponse.respond(
+            {"message": "Task created successfully", "task": new_task.to_dict()},
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>/update", methods=["PUT"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def update_npd_task(user_id, user_role, task_id):
+    data = request.json or {}
+    try:
+        task = NPDTask.query.get(task_id)
+        if not task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        old_owner_id = task.owner_id
+        old_status = task.status
+
+        if "task_details" in data and str(data["task_details"]).strip():
+            task.task_details = str(data["task_details"]).strip()
+
+        if "owner_id" in data and data["owner_id"]:
+            task.owner_id = int(data["owner_id"])
+
+        if "designated_manager_id" in data:
+            val = data["designated_manager_id"]
+            task.designated_manager_id = int(val) if val else None
+
+        if "deadline" in data and data["deadline"]:
+            task.deadline = datetime.strptime(data["deadline"], "%Y-%m-%d").date()
+
+        if "revised_deadline" in data:
+            rev_str = data["revised_deadline"]
+            task.revised_deadline = (
+                datetime.strptime(rev_str, "%Y-%m-%d").date() if rev_str else None
+            )
+
+        if "stage_order" in data and data["stage_order"]:
+            task.stage_order = int(data["stage_order"])
+
+        if "status" in data:
+            new_status = data["status"]
+            task.status = new_status
+            if new_status == "Completed" and old_status != "Completed":
+                task.completed_at = helpers.get_ist_now()
+                task.completed_by = user_id
+            elif new_status != "Completed":
+                task.completed_at = None
+                task.completed_by = None
+
+        task.updated_by = user_id
+        task.updated_at = helpers.get_ist_now()
+        db.session.commit()
+
+        updater = User.query.get(user_id)
+        if task.owner_id != old_owner_id:
+            try:
+                notify_task_assigned(task, updater)
+            except Exception as e:
+                logging.error(f"[NPD Notification] Task reassigned notification failed: {e}")
+
+        if task.status in ["Overdue", "Escalated"] and old_status not in ["Overdue", "Escalated"]:
+            try:
+                notify_task_escalated(task, updater)
+            except Exception as e:
+                logging.error(f"[NPD Notification] Task escalation notification failed: {e}")
+
+        return APIResponse.respond(
+            {"message": "Task updated successfully", "task": task.to_dict()},
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def delete_npd_task(user_id, user_role, task_id):
+    try:
+        task = NPDTask.query.get(task_id)
+        if not task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        t = NPDTicket.query.get(task.npd_ticket_id)
+        is_owner = t and t.owner_id == user_id
+        is_creator = task.created_by == user_id
+        is_admin = user_role in [1, 7]
+
+        if not (is_owner or is_creator or is_admin):
+            return APIResponse.respond({"message": "Unauthorized to delete this task"}, 403)
+
+        db.session.delete(task)
+        db.session.commit()
+        return APIResponse.respond({"message": "Task deleted successfully"}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>/remarks", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def add_npd_task_remark(user_id, user_role, task_id):
+    data = request.json or {}
+    remark_text = data.get("remark")
+    if not remark_text or not str(remark_text).strip():
+        return APIResponse.respond({"message": "Remark text is required"}, 400)
+
+    try:
+        task = NPDTask.query.get(task_id)
+        if not task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        new_remark = NPDTaskRemark(
+            task_id=task_id,
+            user_id=user_id,
+            remark=str(remark_text).strip(),
+        )
+        db.session.add(new_remark)
+        task.updated_by = user_id
+        task.updated_at = helpers.get_ist_now()
+        db.session.commit()
+
+        return APIResponse.respond(
+            {"message": "Remark added successfully", "remark": new_remark.to_dict()},
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:task_id>/escalate", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def escalate_npd_task(user_id, user_role, task_id):
+    try:
+        task = NPDTask.query.get(task_id)
+        if not task:
+            return APIResponse.respond({"message": "Task not found"}, 404)
+
+        task.status = "Overdue"
+        task.escalated_at = helpers.get_ist_now()
+        task.updated_by = user_id
+        task.updated_at = helpers.get_ist_now()
+        db.session.commit()
+
+        escalator = User.query.get(user_id)
+        try:
+            notify_task_escalated(task, escalator)
+        except Exception as notify_err:
+            logging.error(f"[NPD Notification] Task escalation notification failed: {notify_err}")
+
+        return APIResponse.respond(
+            {"message": "Task escalated successfully to management", "task": task.to_dict()},
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/prefill-standard", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def prefill_standard_tasks(user_id, user_role, ticket_id):
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        _create_default_tasks_if_empty(t, user_id)
+        db.session.commit()
+
+        tasks = t.tasks.order_by(NPDTask.stage_order.asc(), NPDTask.id.asc()).all()
+        return APIResponse.respond(
+            {
+                "message": "Standard milestones pre-filled successfully",
+                "tasks": [tk.to_dict() for tk in tasks],
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/products/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_npd_ticket_products(user_id, user_role, ticket_id):
+    try:
+        products = (
+            Product.query.filter_by(npd_ticket_id=ticket_id)
+            .order_by(Product.id.desc())
+            .all()
+        )
+        return APIResponse.respond(products_schema.dump(products), 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+

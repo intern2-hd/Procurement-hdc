@@ -1,4 +1,8 @@
-from flask import Blueprint, request
+from flask import Blueprint, request, send_file
+import io
+import calendar
+import openpyxl
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from core.libs.response import APIResponse
 from core.libs.jwt import check_jwt
 from core.libs.user_helper import role_required
@@ -23,7 +27,8 @@ def get_daily_workers(user_id, user_role):
                 "id": w.id,
                 "name": w.name,
                 "mobile_number": w.mobile_number,
-                "is_daily": w.is_daily
+                "is_daily": w.is_daily,
+                "worker_type": w.worker_type or "HDC"
             })
         return APIResponse.respond({"workers": result}, 200)
     except Exception as e:
@@ -51,6 +56,7 @@ def get_today_entries(user_id, user_role):
                 "worker_name": w.name,
                 "mobile_number": w.mobile_number,
                 "is_daily": w.is_daily,
+                "worker_type": w.worker_type or "HDC",
                 "date": a.date.isoformat() if a.date else (a.clock_in.date().isoformat() if a.clock_in else None),
                 "clock_in": a.clock_in.isoformat() if a.clock_in else None,
                 "clock_out": a.clock_out.isoformat() if a.clock_out else None,
@@ -68,6 +74,7 @@ def add_worker(user_id, user_role):
         name = data.get("name")
         mobile = data.get("mobile_number")
         add_to_daily = data.get("add_to_daily", False)
+        worker_type = (data.get("worker_type") or "HDC").strip()
 
         if not name or not mobile:
             return APIResponse.respond({"message": "Name and mobile number are required"}, 400)
@@ -75,10 +82,11 @@ def add_worker(user_id, user_role):
         worker = Worker.query.filter_by(mobile_number=mobile).first()
         if worker:
             worker.name = name
+            worker.worker_type = worker_type
             if add_to_daily:
                 worker.is_daily = True
         else:
-            worker = Worker(name=name, mobile_number=mobile, is_daily=add_to_daily)
+            worker = Worker(name=name, mobile_number=mobile, is_daily=add_to_daily, worker_type=worker_type)
             db.session.add(worker)
             
         db.session.commit()
@@ -88,7 +96,8 @@ def add_worker(user_id, user_role):
                 "id": worker.id,
                 "name": worker.name,
                 "mobile_number": worker.mobile_number,
-                "is_daily": worker.is_daily
+                "is_daily": worker.is_daily,
+                "worker_type": worker.worker_type
             }
         }, 200)
     except Exception as e:
@@ -107,16 +116,19 @@ def clock_in(user_id, user_role):
         if not worker_id:
             name = data.get("name")
             mobile = data.get("mobile_number")
+            worker_type = (data.get("worker_type") or "HDC").strip()
             if not name or not mobile:
                 return APIResponse.respond({"message": "worker_id or name/mobile is required"}, 400)
                 
             worker = Worker.query.filter_by(mobile_number=mobile).first()
             if not worker:
-                worker = Worker(name=name, mobile_number=mobile, is_daily=False)
+                worker = Worker(name=name, mobile_number=mobile, is_daily=False, worker_type=worker_type)
                 db.session.add(worker)
                 db.session.flush() # get ID
             else:
                 worker.name = name
+                if "worker_type" in data:
+                    worker.worker_type = worker_type
             worker_id = worker.id
 
         # Check if already clocked in today without clock out
@@ -322,9 +334,20 @@ def edit_worker(user_id, user_role, worker_id):
             worker.name = data["name"]
         if "mobile_number" in data:
             worker.mobile_number = data["mobile_number"]
+        if "worker_type" in data:
+            worker.worker_type = (data["worker_type"] or "HDC").strip()
             
         db.session.commit()
-        return APIResponse.respond({"message": "Worker updated successfully"}, 200)
+        return APIResponse.respond({
+            "message": "Worker updated successfully",
+            "worker": {
+                "id": worker.id,
+                "name": worker.name,
+                "mobile_number": worker.mobile_number,
+                "is_daily": worker.is_daily,
+                "worker_type": worker.worker_type
+            }
+        }, 200)
     except Exception as e:
         db.session.rollback()
         return APIResponse.respond({"error": str(e)}, 500)
@@ -415,7 +438,8 @@ def get_all_workers(user_id, user_role):
                 "id": w.id,
                 "name": w.name,
                 "mobile_number": w.mobile_number,
-                "is_daily": w.is_daily
+                "is_daily": w.is_daily,
+                "worker_type": w.worker_type or "HDC"
             }
             for w in workers
         ]
@@ -601,10 +625,23 @@ def get_monthly_report(user_id, user_role):
                     "mobile_number": w.mobile_number,
                     "is_daily": w.is_daily,
                     "total_days": 0,
+                    "full_days": 0,
+                    "half_days": 0,
+                    "credited_days": 0.0,
+                    "extra_hours": 0.0,
                     "total_hours": 0.0,
                 }
             worker_summary[w.id]["total_days"] += 1
             worker_summary[w.id]["total_hours"] = round(worker_summary[w.id]["total_hours"] + hours_worked, 2)
+            if hours_worked > 0:
+                if hours_worked < 4.5:
+                    worker_summary[w.id]["half_days"] += 1
+                    worker_summary[w.id]["credited_days"] = round(worker_summary[w.id]["credited_days"] + 0.5, 1)
+                else:
+                    worker_summary[w.id]["full_days"] += 1
+                    worker_summary[w.id]["credited_days"] = round(worker_summary[w.id]["credited_days"] + 1.0, 1)
+                if hours_worked > 8.0:
+                    worker_summary[w.id]["extra_hours"] = round(worker_summary[w.id]["extra_hours"] + (hours_worked - 8.0), 2)
 
         summary_list = list(worker_summary.values())
         for s in summary_list:
@@ -619,4 +656,184 @@ def get_monthly_report(user_id, user_role):
         }, 200)
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
+
+
+@daily_wager_resources.route("/export-monthly-summary-excel", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 7, 10, 12])
+def export_monthly_summary_excel(user_id, user_role):
+    """
+    Generate and download the formatted Monthly Worker Summary Excel spreadsheet with:
+    - Sr No
+    - Worker Name (Yellow Highlighted #FFFF00)
+    - Total Days Present (full days + half days * 0.5)
+    - Half Days (<4:30 Hrs) (highlighted #FFF2CC when > 0)
+    - Extra Hours (>8 Hrs) (highlighted #E2EFDA)
+    """
+    try:
+        now_dt = helpers.get_ist_now_datetime()
+        month = int(request.args.get("month", now_dt.month))
+        year = int(request.args.get("year", now_dt.year))
+        worker_id = request.args.get("worker_id")
+
+        date_col = func.coalesce(WorkerAttendance.date, func.cast(WorkerAttendance.clock_in, db.Date))
+
+        query = (
+            WorkerAttendance.query
+            .join(Worker)
+            .options(joinedload(WorkerAttendance.worker))
+            .filter(
+                func.extract("month", date_col) == month,
+                func.extract("year", date_col) == year
+            )
+        )
+
+        if worker_id and worker_id.isdigit():
+            query = query.filter(WorkerAttendance.worker_id == int(worker_id))
+
+        query = query.order_by(Worker.name.asc(), date_col.asc(), WorkerAttendance.clock_in.asc())
+        attendances = query.all()
+
+        from collections import defaultdict
+        worker_groups = defaultdict(list)
+        worker_type_map = {}
+        for a in attendances:
+            worker_groups[(a.worker_id, a.worker.name)].append(a)
+            worker_type_map[a.worker_id] = (a.worker.worker_type or "HDC").strip().upper()
+
+        # Build summary records sorted alphabetically by worker name
+        summary_rows = []
+        for (wid, wname), att_list in sorted(worker_groups.items(), key=lambda x: x[0][1].lower()):
+            half_days = 0
+            full_days = 0
+            extra_hrs = 0.0
+
+            for a in att_list:
+                if not (a.clock_in and a.clock_out):
+                    continue
+                diff_sec = (a.clock_out - a.clock_in).total_seconds()
+                if diff_sec < 0 and diff_sec > -86400:
+                    diff_sec += 86400
+                hrs = round(max(0.0, diff_sec / 3600.0), 2)
+                if hrs <= 0:
+                    continue
+
+                if hrs < 4.5:
+                    half_days += 1
+                else:
+                    full_days += 1
+
+                if hrs > 8.0:
+                    extra_hrs += (hrs - 8.0)
+
+            total_days_present = full_days + (half_days * 0.5)
+            extra_hrs = round(extra_hrs, 2)
+            summary_rows.append({
+                "worker_name": wname,
+                "worker_type": worker_type_map.get(wid, "HDC"),
+                "total_days_present": total_days_present,
+                "half_days": half_days,
+                "extra_hours": extra_hrs,
+            })
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Monthly Summary"
+        ws.views.sheetView[0].showGridLines = True
+
+        headers = [
+            "Sr No",
+            "Worker Name",
+            "Total Days Present",
+            "Half Days (<4:30 Hrs)",
+            "Extra Hours (>8 Hrs)"
+        ]
+        ws.append(headers)
+        ws.row_dimensions[1].height = 26
+
+        header_fill = PatternFill(start_color="1E4D2B", end_color="1E4D2B", fill_type="solid")
+        header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+        border_thin = Border(
+            left=Side(style='thin', color='D9D9D9'),
+            right=Side(style='thin', color='D9D9D9'),
+            top=Side(style='thin', color='D9D9D9'),
+            bottom=Side(style='thin', color='D9D9D9')
+        )
+
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = border_thin
+
+        yellow_fill = PatternFill(start_color="FFFF00", end_color="FFFF00", fill_type="solid")
+        half_day_fill = PatternFill(start_color="FFF2CC", end_color="FFF2CC", fill_type="solid")
+        extra_hrs_fill = PatternFill(start_color="E2EFDA", end_color="E2EFDA", fill_type="solid")
+        data_font = Font(name="Calibri", size=11)
+
+        for idx, item in enumerate(summary_rows, start=1):
+            row_idx = idx + 1
+            ws.row_dimensions[row_idx].height = 20
+
+            # 1: Sr No
+            c1 = ws.cell(row=row_idx, column=1, value=idx)
+            c1.alignment = Alignment(horizontal="center", vertical="center")
+            c1.font = data_font
+            c1.border = border_thin
+
+            # 2: Worker Name (Yellow only for HDC worker_type)
+            c2 = ws.cell(row=row_idx, column=2, value=item["worker_name"])
+            c2.alignment = Alignment(horizontal="left", vertical="center")
+            c2.font = data_font
+            if (item.get("worker_type") or "").strip().upper() == "HDC":
+                c2.fill = yellow_fill
+            c2.border = border_thin
+
+            # 3: Total Days Present
+            c3 = ws.cell(row=row_idx, column=3, value=round(item["total_days_present"], 1))
+            c3.alignment = Alignment(horizontal="center", vertical="center")
+            c3.font = data_font
+            c3.number_format = "0.0"
+            c3.border = border_thin
+
+            # 4: Half Days (<4:30 Hrs)
+            c4 = ws.cell(row=row_idx, column=4, value=int(item["half_days"]))
+            c4.alignment = Alignment(horizontal="center", vertical="center")
+            c4.font = data_font
+            c4.number_format = "0"
+            if item["half_days"] > 0:
+                c4.fill = half_day_fill
+            c4.border = border_thin
+
+            # 5: Extra Hours (>8 Hrs)
+            c5 = ws.cell(row=row_idx, column=5, value=round(item["extra_hours"], 2))
+            c5.alignment = Alignment(horizontal="center", vertical="center")
+            c5.font = data_font
+            c5.number_format = "0.00"
+            c5.fill = extra_hrs_fill
+            c5.border = border_thin
+
+        ws.column_dimensions['A'].width = 8
+        ws.column_dimensions['B'].width = 28
+        ws.column_dimensions['C'].width = 22
+        ws.column_dimensions['D'].width = 24
+        ws.column_dimensions['E'].width = 24
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+
+        month_name = calendar.month_name[month] if (1 <= month <= 12) else str(month)
+        filename = f"Monthly_Worker_Summary_{month_name}_{year}.xlsx"
+
+        return send_file(
+            output,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            as_attachment=True,
+            download_name=filename
+        )
+    except Exception as e:
+        return APIResponse.respond({"error": str(e)}, 500)
+
 
