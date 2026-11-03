@@ -708,6 +708,19 @@ def list_delivery_schedules():
                 )
             )
 
+            # Gate Entry mapping
+            po_clean = (mr.po_number or "").strip()
+            ge_list = ge_list_map.get(po_clean, [])
+            ge_sku_rec = ge_sku_map.get(po_clean, {}).get(dt.skuid, 0.0)
+            final_received_qty = max(info["received_qty"], ge_sku_rec)
+
+            ge_nos = getattr(dt, "gate_entry_no", None) or ", ".join(filter(None, [g.get("gate_entry_no") for g in ge_list]))
+            ge_statuses = ", ".join(filter(None, list(set(g.get("status") for g in ge_list if g.get("status")))))
+            if getattr(dt, "status", None) in ["Inward Received", "Closed", "QC Pending"]:
+                ge_statuses = dt.status
+            ge_dates = ", ".join(filter(None, [g.get("in_time") for g in ge_list if g.get("in_time")]))
+            grn_nos = ", ".join(filter(None, [g.get("grn_number") for g in ge_list if g.get("grn_number")]))
+
             # Check direct columns on dt, fallback to audit agg
             dt_act_disp = (
                 dt.actual_dispatch_date.strftime("%d-%m-%Y")
