@@ -68,6 +68,12 @@ import {
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -637,11 +643,11 @@ const BundlePlanCard = React.memo(
         style={{ contentVisibility: "auto", containIntrinsicSize: "0 450px" }}
       >
         {/* Bundle Header - NOT INSIDE horizontal scroll so it stays permanently pinned */}
-        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center flex-wrap gap-2">
-          <div className="flex items-center gap-3">
+        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center gap-3 min-w-0 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <HoverCard openDelay={100} closeDelay={100}>
               <HoverCardTrigger asChild>
-                <div className="h-8 w-8 rounded border bg-white overflow-hidden flex-shrink-0 cursor-zoom-in">
+                <div className="h-8 w-8 rounded border bg-white overflow-hidden shrink-0 cursor-zoom-in">
                   <img
                     src={bundle.image_url || "https://placehold.co/100x100?text=NA"}
                     alt={s.sku}
@@ -671,25 +677,44 @@ const BundlePlanCard = React.memo(
                 </div>
               </HoverCardContent>
             </HoverCard>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-primary text-base">{s.sku}</span>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="font-bold text-primary text-base shrink-0">
+                {s.sku}
+              </span>
               <SkuPriorityBadge priority={s.priority} />
               {bundle.is_bundle ? (
-                <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
                   Bundle
                 </span>
               ) : (
-                <span className="text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
                   SKU
                 </span>
               )}
-              <span className="text-sm font-medium text-foreground ml-1">
-                {s.name}
-              </span>
+              <TooltipProvider delayDuration={150}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="text-sm font-medium text-foreground ml-1 truncate min-w-0 cursor-default"
+                      title={s.name || ""}
+                    >
+                      {s.name}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="bottom"
+                    align="start"
+                    className="max-w-md break-words shadow-xl z-[100]"
+                  >
+                    <p className="font-bold text-xs text-primary">{s.sku}</p>
+                    <p className="text-xs text-foreground mt-0.5">{s.name}</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Smart Filter Toggle */}
             <Button
               variant="outline"
@@ -904,7 +929,10 @@ const BundlePlanCard = React.memo(
                         imageUrl={comp.image_url}
                       />
                     </TableCell>
-                    <TableCell className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b">
+                    <TableCell
+                      className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+                      title={comp.component_name || ""}
+                    >
                       {comp.component_name}
                     </TableCell>
                     <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
@@ -1269,6 +1297,12 @@ const BeautySkuPlanner = () => {
     });
   }, [sortedDrops, selectedMonth]);
 
+  // Set of drop IDs present in the currently selected month (null if "ALL")
+  const monthDropIdSet = useMemo(() => {
+    if (selectedMonth === "ALL") return null;
+    return new Set(monthDrops.map((d) => d.id));
+  }, [selectedMonth, monthDrops]);
+
   // Calendar columns for calendar view mode (generates all days in selected month or active drop range)
   const calendarColumns = useMemo<CalendarColumn[]>(() => {
     if (!isCalendarView) return [];
@@ -1435,16 +1469,28 @@ const BeautySkuPlanner = () => {
     });
   }, [visibleUniqueComponents, compSortKey, compSortDir]);
 
-  // --- Search & Status filtered components ---
+  // --- Search, Month & Status filtered components ---
   const filteredUniqueComponents = useMemo(() => {
     let list = sortedUniqueComponents;
 
-    // Filter by component delivery status
+    // 1. When a specific month is selected, only show components that have active drops in that month
+    if (selectedMonth !== "ALL" && monthDropIdSet) {
+      list = list.filter((comp) => {
+        const compReceipts = receiptMeta[comp.component_sku] || {};
+        return Object.values(compReceipts).some(
+          (r) => (r.quantity || 0) > 0 && monthDropIdSet.has(r.drop_id),
+        );
+      });
+    }
+
+    // 2. Filter by component delivery status (scoped to the selected month)
     if (componentStatusFilter !== "ALL") {
       list = list.filter((comp) => {
         const compReceipts = receiptMeta[comp.component_sku] || {};
         return Object.values(compReceipts).some((r) => {
           if ((r.quantity || 0) <= 0) return false;
+          if (monthDropIdSet && !monthDropIdSet.has(r.drop_id)) return false;
+
           if (componentStatusFilter === "RECEIVED")
             return r.status === "RECEIVED" || r.is_received;
           if (componentStatusFilter === "DELIVERY_DELAYED")
@@ -1461,6 +1507,7 @@ const BeautySkuPlanner = () => {
       });
     }
 
+    // 3. Filter by search term
     const q = (searchTerm ?? "").toLowerCase().trim();
     if (!q) return list;
 
@@ -1489,6 +1536,8 @@ const BeautySkuPlanner = () => {
     });
   }, [
     sortedUniqueComponents,
+    selectedMonth,
+    monthDropIdSet,
     componentStatusFilter,
     receiptMeta,
     searchTerm,
@@ -1496,10 +1545,10 @@ const BeautySkuPlanner = () => {
     bundleDetails,
   ]);
 
-  // Pre-calculate status counts for filter pills
+  // Pre-calculate status counts for filter pills (dynamically scoped to selectedMonth)
   const statusCounts = useMemo(() => {
     const counts = {
-      ALL: visibleUniqueComponents.length,
+      ALL: 0,
       PROMISED: 0,
       PROMISED_DELAYED: 0,
       DISPATCHED: 0,
@@ -1509,6 +1558,7 @@ const BeautySkuPlanner = () => {
 
     visibleUniqueComponents.forEach((comp) => {
       const compReceipts = receiptMeta[comp.component_sku] || {};
+      let hasAnyInMonth = false;
       let hasPromised = false;
       let hasPromisedDelayed = false;
       let hasDispatched = false;
@@ -1516,7 +1566,11 @@ const BeautySkuPlanner = () => {
       let hasReceived = false;
 
       Object.values(compReceipts).forEach((r) => {
-        if ((r.quantity || 0) > 0) {
+        if (
+          (r.quantity || 0) > 0 &&
+          (!monthDropIdSet || monthDropIdSet.has(r.drop_id))
+        ) {
+          hasAnyInMonth = true;
           if (r.status === "RECEIVED" || r.is_received) hasReceived = true;
           else if (
             r.status === "DELIVERY_DELAYED" ||
@@ -1529,6 +1583,12 @@ const BeautySkuPlanner = () => {
         }
       });
 
+      if (selectedMonth === "ALL") {
+        counts.ALL++;
+      } else if (hasAnyInMonth) {
+        counts.ALL++;
+      }
+
       if (hasPromised) counts.PROMISED++;
       if (hasPromisedDelayed) counts.PROMISED_DELAYED++;
       if (hasDispatched) counts.DISPATCHED++;
@@ -1537,7 +1597,7 @@ const BeautySkuPlanner = () => {
     });
 
     return counts;
-  }, [visibleUniqueComponents, receiptMeta]);
+  }, [visibleUniqueComponents, receiptMeta, selectedMonth, monthDropIdSet]);
 
   const handleCompSort = (key: "sku" | "live_stock") => {
     if (compSortKey === key) {
@@ -2400,7 +2460,17 @@ const BeautySkuPlanner = () => {
                       }
                       className="text-center py-8 text-muted-foreground text-sm"
                     >
-                      No components match &ldquo;{searchTerm}&rdquo;
+                      {searchTerm
+                        ? `No components match "${searchTerm}"`
+                        : componentStatusFilter !== "ALL"
+                          ? `No components with "${componentStatusFilter
+                              .replace("_", " ")
+                              .toLowerCase()}" status in ${
+                              selectedMonth === "ALL" ? "any month" : "this month"
+                            }`
+                          : selectedMonth !== "ALL"
+                            ? "No components with scheduled drops in this month"
+                            : "No components found"}
                     </TableCell>
                   </TableRow>
                 ) : (
