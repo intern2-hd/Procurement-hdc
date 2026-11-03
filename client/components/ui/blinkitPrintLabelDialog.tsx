@@ -46,6 +46,7 @@ export default function BlinkitPrintLabelDialog({
   const [skipped, setSkipped] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [productMap, setProductMap] = useState<Record<string, any>>({});
+  const [barcodeMap, setBarcodeMap] = useState<Record<string, any>>({});
   const [categoryMap, setCategoryMap] = useState<Record<number, string>>({});
   const [isPrinting, setIsPrinting] = useState(false);
 
@@ -64,10 +65,14 @@ export default function BlinkitPrintLabelDialog({
 
   // reload row mapping once categories finish loading
   useEffect(() => {
-    if (open && Object.keys(productMap).length > 0 && Object.keys(categoryMap).length > 0) {
-      processRows(items, productMap, categoryMap);
+    if (
+      open &&
+      (Object.keys(productMap).length > 0 || Object.keys(barcodeMap).length > 0) &&
+      Object.keys(categoryMap).length > 0
+    ) {
+      processRows(items, productMap, categoryMap, barcodeMap);
     }
-  }, [categoryMap, productMap]);
+  }, [categoryMap, productMap, barcodeMap]);
 
   // -------------------------------------------------------------
   // Load category map
@@ -93,13 +98,18 @@ export default function BlinkitPrintLabelDialog({
 
     try {
       const pmap: Record<string, any> = {};
+      const bmap: Record<string, any> = {};
       allSkus.forEach((p: any) => {
         if (p.blinkit_item_code) {
           pmap[String(p.blinkit_item_code).trim()] = p;
         }
+        if (p.barcode) {
+          bmap[String(p.barcode).trim()] = p;
+        }
       });
 
       setProductMap(pmap);
+      setBarcodeMap(bmap);
     } catch (err) {
       console.error("Blinkit dialog load error:", err);
       toast.error("Failed loading product data");
@@ -112,23 +122,23 @@ export default function BlinkitPrintLabelDialog({
   // Map blinkit rows → valid rows with category lookup
   // -------------------------------------------------------------
   const processRows = (
-
-    
     blinkitRows: any[],
     pmap: Record<string, any>,
-    cmap: Record<number, string>
+    cmap: Record<number, string>,
+    bmap: Record<string, any> = barcodeMap
   ) => {
     const valid: any[] = [];
     const skippedRows: any[] = [];
 
     blinkitRows.forEach((item) => {
-      const itemCode = String(item.item_code).trim();
-      const product = pmap[itemCode];
+      const itemCode = String(item.item_code || "").trim();
+      const barcode = item.barcode ? String(item.barcode).trim() : "";
+      const product = (barcode && bmap[barcode]) || pmap[itemCode];
 
       if (!product) {
         skippedRows.push({
           itemCode: item.item_code,
-          reason: "No matching product.blinkit_item_code",
+          reason: "No matching product barcode or blinkit_item_code",
         });
         return;
       }

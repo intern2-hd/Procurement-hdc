@@ -45,6 +45,8 @@ import {
   Edit,
   AlertTriangle,
   ExternalLink,
+  Package,
+  Truck,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import {
@@ -699,6 +701,14 @@ export default function GateEntryBifurcation({
   const [otherChargeReason, setOtherChargeReason] = useState("");
   const [otherChargeAmount, setOtherChargeAmount] = useState("");
 
+  // 🆕 Delivery Milestone states (Connecting mr_delivery_timeline to gate entry)
+  const [deliveryOptions, setDeliveryOptions] = useState<any[]>([]);
+  const [selectedDeliveryLabel, setSelectedDeliveryLabel] = useState<string>(
+    initSnapshot?.delivery_label || "",
+  );
+  const [isFetchingDeliveries, setIsFetchingDeliveries] = useState(false);
+  const [reloadDefaultTrigger, setReloadDefaultTrigger] = useState(0);
+
   // 🆕 Imprest fields
   const [isImprestPaid, setIsImprestPaid] = useState<boolean>(
     entry?.is_imprest_paid || false,
@@ -1094,7 +1104,82 @@ export default function GateEntryBifurcation({
       }
     };
     fetchInwardSkus();
-  }, [processType, form.po_number, isLocked, entry]);
+  }, [processType, form.po_number, isLocked, entry, reloadDefaultTrigger]);
+
+  // Helper to load items from a specific delivery milestone
+  const loadDeliveryItems = useCallback((delLabel: string, optionsList?: any[]) => {
+    const list = optionsList || deliveryOptions;
+    const selDel = list.find((d: any) => d.delivery_label === delLabel);
+    if (!selDel) return;
+
+    const mapped = selDel.items.map((it: any) => ({
+      skuid: it.skuid,
+      sku: it.sku,
+      product_name: it.product_name,
+      image_url: it.image_url,
+      qty: it.planned_qty,
+      received_qty: it.planned_qty, // prefill with planned quantity as requested!
+      expected_qty: it.planned_qty,
+      balance_qty: it.planned_qty,
+      uom: it.uom || "PCS",
+      rate: it.rate || 0,
+      total_amount: (it.planned_qty || 0) * (it.rate || 0),
+      is_job_work: it.is_job_work,
+      parent_sku: it.parent_sku,
+      timeline_id: it.timeline_id,
+      delivery_label: selDel.delivery_label,
+    }));
+
+    setVerifiedItems(mapped);
+
+    const delTotalAmt = mapped.reduce(
+      (sum: number, i: any) => sum + (i.received_qty * (i.rate || 0)),
+      0,
+    );
+    setTotalPoAmount(delTotalAmt);
+    setPoBalanceAmount(delTotalAmt);
+  }, [deliveryOptions]);
+
+  // Fetch delivery milestones whenever PO is selected
+  useEffect(() => {
+    const fetchDeliveries = async () => {
+      if (!form.po_number || (processType !== "purchase_goods" && processType !== "job_work")) {
+        setDeliveryOptions([]);
+        setSelectedDeliveryLabel("");
+        return;
+      }
+      try {
+        setIsFetchingDeliveries(true);
+        const res: any = await GateEntryPointService.getPoDeliveriesForInward(form.po_number);
+        if (res && res.has_deliveries && res.deliveries && res.deliveries.length > 0) {
+          setDeliveryOptions(res.deliveries);
+          const savedLabel = entry?.identified_items?.find((i: any) => i.__snapshot__)?.__snapshot__?.delivery_label;
+          if (savedLabel) {
+            setSelectedDeliveryLabel(savedLabel);
+          }
+        } else {
+          setDeliveryOptions([]);
+        }
+      } catch (err) {
+        console.error("Failed to fetch deliveries for PO:", err);
+        setDeliveryOptions([]);
+      } finally {
+        setIsFetchingDeliveries(false);
+      }
+    };
+
+    fetchDeliveries();
+  }, [form.po_number, processType, entry]);
+
+  const handleSelectDeliveryPart = (delLabel: string) => {
+    setSelectedDeliveryLabel(delLabel);
+    if (!delLabel) {
+      // Default Flow: reload all open PO SKUs
+      setReloadDefaultTrigger((prev) => prev + 1);
+    } else {
+      loadDeliveryItems(delLabel);
+    }
+  };
 
   // LOAD POS ON TYPE CHANGE (Unchanged)
   useEffect(() => {
@@ -1370,6 +1455,9 @@ export default function GateEntryBifurcation({
           ? form.remarks
           : form.document_remarks,
 
+      // 🆕 Delivery Milestone linkage
+      delivery_label: selectedDeliveryLabel || undefined,
+
       // 🆕 New fields for cash purchase
       provisional_vendor_id: selectedProVendorId,
       purchase_list_id: selectedPurchaseListId,
@@ -1382,6 +1470,7 @@ export default function GateEntryBifurcation({
             advancePaid,
             previouslyReceivedAmount,
             poBalanceAmount,
+            delivery_label: selectedDeliveryLabel || undefined,
           },
         },
       ],
@@ -2083,38 +2172,121 @@ export default function GateEntryBifurcation({
 
             {/* Selected PO Display */}
             {form.po_number ? (
-              <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex flex-wrap justify-between items-center gap-2 border border-green-200 dark:border-green-800">
-                <div className="flex items-center gap-2">
-                  <p className="text-xs text-green-600 dark:text-green-400 font-medium">
-                    Selected PO:
-                  </p>
-                  <a
-                    href={`/procurement/po-processing/${form.po_number}`}
-                    target="_blank"
-                    className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
-                  >
-                    {form.po_number}
-                  </a>
+              <div className="space-y-2.5">
+                <div className="p-3 rounded-md bg-green-50 dark:bg-green-950/50 flex flex-wrap justify-between items-center gap-2 border border-green-200 dark:border-green-800">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs text-green-600 dark:text-green-400 font-medium">
+                      Selected PO:
+                    </p>
+                    <a
+                      href={`/procurement/po-processing/${form.po_number}`}
+                      target="_blank"
+                      className="font-semibold text-green-800 dark:text-green-300 underline hover:text-green-900 dark:hover:text-green-100 truncate"
+                    >
+                      {form.po_number}
+                    </a>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {isLocked ? (
+                      <Button variant="outline" size="sm" disabled>
+                        Locked
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={() => {
+                          updateField("po_number", "");
+                          setInvoiceData([]);
+                        }}
+                      >
+                        Change
+                      </Button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {isLocked ? (
-                    <Button variant="outline" size="sm" disabled>
-                      Locked
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      onClick={() => {
-                        updateField("po_number", "");
-                        setInvoiceData([]);
-                      }}
+                {/* Delivery Part Selection (Connect to mr_delivery_timeline) */}
+                {deliveryOptions.length > 0 && (
+                  <div className="p-3 rounded-lg border border-pink-200 dark:border-pink-900/50 bg-gradient-to-r from-pink-50/60 to-rose-50/40 dark:from-pink-950/20 dark:to-rose-950/20 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-pink-900 dark:text-pink-300">
+                        <Package className="w-3.5 h-3.5 text-pink-600" />
+                        Delivery Milestone Part (mr_delivery_timeline)
+                      </div>
+                      {selectedDeliveryLabel ? (
+                        <span className="text-[10px] font-semibold text-pink-700 bg-pink-100 dark:bg-pink-900/50 dark:text-pink-300 px-2 py-0.5 rounded-full border border-pink-300 dark:border-pink-800">
+                          Milestone: {selectedDeliveryLabel}
+                        </span>
+                      ) : (
+                        <span className="text-[10px] text-zinc-500 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full">
+                          Default Flow (All PO SKUs)
+                        </span>
+                      )}
+                    </div>
+
+                    <Select
+                      value={selectedDeliveryLabel || "DEFAULT_ALL"}
+                      onValueChange={(val) => handleSelectDeliveryPart(val === "DEFAULT_ALL" ? "" : val)}
+                      disabled={isLocked}
                     >
-                      Change
-                    </Button>
-                  )}
-                </div>
+                      <SelectTrigger className="w-full bg-white dark:bg-zinc-900 border-pink-200 dark:border-pink-800 text-xs h-9">
+                        <SelectValue placeholder="Select Delivery Milestone (Optional)" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="DEFAULT_ALL">
+                          Default Flow (All Open PO SKUs &amp; Balances)
+                        </SelectItem>
+                        {deliveryOptions.map((del: any) => (
+                          <SelectItem key={del.delivery_label} value={del.delivery_label}>
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">{del.delivery_label}</span>
+                              <span className="text-zinc-500">
+                                (Planned: {del.delivery_date || del.revised_delivery_date}, {del.items.length} SKUs)
+                              </span>
+                              {del.actual_dispatch_date ? (
+                                <span className="text-blue-600 dark:text-blue-400 font-medium">
+                                  🚚 Dispatched: {del.actual_dispatch_date}
+                                </span>
+                              ) : del.is_dispatched ? (
+                                <span className="text-blue-600 dark:text-blue-400 font-medium">🚚 Dispatched</span>
+                              ) : null}
+                            </div>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {/* Highlight prompt when vendor has dispatched milestone */}
+                    {deliveryOptions.some((d: any) => d.actual_dispatch_date || d.is_dispatched) && !selectedDeliveryLabel && (
+                      <div className="text-[11px] text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 p-2 rounded border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                          <span>
+                            Vendor dispatched milestone detected:{" "}
+                            <strong>{deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.delivery_label}</strong>
+                            {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date && (
+                              <> on {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date}</>
+                            )}. Select it to auto-populate planned items.
+                          </span>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const disp = deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched);
+                            if (disp) handleSelectDeliveryPart(disp.delivery_label);
+                          }}
+                          className="h-6 px-2 text-[10px] bg-white dark:bg-zinc-900 border-blue-300 text-blue-700 hover:bg-blue-100 shrink-0 font-semibold"
+                        >
+                          Select Dispatched Part
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : selectedVendor ? (
               // PO Selection

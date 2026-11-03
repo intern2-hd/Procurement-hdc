@@ -153,6 +153,7 @@ interface ProductFormDialogProps {
   hideTrigger?: boolean;
   mainType?: any;
   npdProjects?: { id: number; project_name: string }[];
+  npdTickets?: { id: number; project_name: string }[];
 }
 
 const MessageAlert = ({ message }: { message: MessageState | null }) => {
@@ -208,6 +209,7 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
   hideTrigger,
   mainType,
   npdProjects,
+  npdTickets,
 }) => {
   const role = useStore((state) => state.user?.role);
   const isFG = formState.type === "finished_goods";
@@ -582,6 +584,47 @@ export const ProductFormDialog: FC<ProductFormDialogProps> = ({
                         )
                       }
                       placeholder="Select NPD Project (ID & Name)"
+                      widthClass="w-full"
+                    />
+                  </div>
+                )}
+
+                {/* NPD Ticket Dropdown at the top */}
+                {npdTickets && npdTickets.length > 0 && (
+                  <div className="sm:col-span-2 space-y-2 pb-2 border-b border-border/40">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-muted-foreground">
+                        NPD Ticket (Optional)
+                      </Label>
+                      {formState.npd_ticket_id && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleFormChange("npd_ticket_id", undefined)
+                          }
+                          className="text-[11px] text-destructive hover:underline font-medium"
+                        >
+                          Clear Selection
+                        </button>
+                      )}
+                    </div>
+                    <Combobox
+                      options={npdTickets.map((t) => ({
+                        value: String(t.id),
+                        label: `#${t.id} - ${t.project_name}`,
+                      }))}
+                      value={
+                        formState.npd_ticket_id
+                          ? String(formState.npd_ticket_id)
+                          : ""
+                      }
+                      onChange={(val) =>
+                        handleFormChange(
+                          "npd_ticket_id",
+                          val ? Number(val) : undefined,
+                        )
+                      }
+                      placeholder="Select NPD Ticket (ID & Name)"
                       widthClass="w-full"
                     />
                   </div>

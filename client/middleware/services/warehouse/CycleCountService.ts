@@ -328,6 +328,7 @@ export class CycleCountService {
     lookback_days?: number;
     fallback_all_rm?: boolean;
     location?: string;
+    force_sync?: boolean;
   }): CancelablePromise<any> {
     const payload = {
       ...(options || {}),
@@ -345,6 +346,31 @@ export class CycleCountService {
   }
 
   /**
+   * Check if GodownInventory for this location has been updated today by Tally.
+   * @param location "Ahmedabad" or "Delhi"
+   */
+  public static getRmLocationTallyStatus(
+    location: string = "Ahmedabad"
+  ): CancelablePromise<{
+    location: string;
+    godown_name: string;
+    is_today: boolean;
+    last_tally_updated_at: string | null;
+    last_tally_formatted: string;
+  }> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/warehouse/rm-cycle-count/tally-sync-status",
+      query: { location },
+      errors: {
+        401: "Unauthorized",
+        500: "Internal Server Error",
+      },
+    });
+  }
+
+
+  /**
    * Download Excel template for a specific RM cycle count batch.
    * The Excel has SKU, Product Name, UOM, System Stock, Physical Count columns.
    * Prahlad fills in Physical Count and uploads it back.
@@ -360,7 +386,7 @@ export class CycleCountService {
         401: "Unauthorized",
         500: "Internal Server Error",
       },
-    });
+    } as any);
   }
 
   /**
@@ -403,7 +429,7 @@ export class CycleCountService {
         401: "Unauthorized",
         500: "Internal Server Error",
       },
-    });
+    } as any);
   }
 
   /**

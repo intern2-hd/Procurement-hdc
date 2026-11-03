@@ -23,10 +23,91 @@ from core.models.Worker.ProductionDailyPlan import (
 from core.models.Worker.ManufacturingPlan import ManufacturingPlan
 from core.models.product.product import Product, TypeEnum
 from core.models.user.user import User
+from core.models.procurement.godown_inventory import GodownInventory
+from sqlalchemy import func
 
 raw_material_cycle_count_resources = Blueprint(
     "raw_material_cycle_count_resources", __name__
 )
+
+
+# ---------------------------------------------------------------------------
+# HELPERS: Location to Godown mapping & Tally sync verification
+# ---------------------------------------------------------------------------
+def get_godown_location_names(location: str):
+    """
+    Map operational location to GodownInventory location names.
+    - Ahmedabad: 'Manufacturing Unit Ahmedabad' (and 'Manufacturing Unit  Ahmedabad')
+    - Delhi: 'Delhi Production Unit'
+    """
+    loc_clean = (location or "Ahmedabad").strip().lower()
+    if "delhi" in loc_clean:
+        return ["Delhi Production Unit"]
+    elif "ahmedabad" in loc_clean:
+        return ["Manufacturing Unit Ahmedabad", "Manufacturing Unit  Ahmedabad"]
+    else:
+        return [location]
+
+
+def check_tally_sync_today(location: str):
+    """
+    Check if GodownInventory for this location has been updated today (in IST).
+    Returns (is_synced: bool, last_sync_dt: datetime | None, godown_name: str).
+    """
+    godown_names = get_godown_location_names(location)
+    primary_godown = godown_names[0]
+
+    latest_sync = (
+        db.session.query(func.max(GodownInventory.last_tally_updated_at))
+        .filter(GodownInventory.location.in_(godown_names))
+        .scalar()
+    )
+
+    if not latest_sync:
+        return False, None, primary_godown
+
+    # Convert to IST date for comparison
+    if latest_sync.tzinfo is None:
+        latest_sync_ist = pytz.timezone("Asia/Kolkata").localize(latest_sync)
+    else:
+        latest_sync_ist = latest_sync.astimezone(pytz.timezone("Asia/Kolkata"))
+
+    today_ist = helpers.get_ist_now_datetime().date()
+    is_today = latest_sync_ist.date() == today_ist
+    return is_today, latest_sync_ist, primary_godown
+
+
+def _sync_rectified_stock_to_godown(batch_location, product_id, product, physical_qty, now):
+    """
+    Update or insert stock into GodownInventory for the location's godown.
+    Also update Product.available_stock and Product.stock_updated_at.
+    """
+    if product:
+        product.available_stock = physical_qty
+        product.stock_updated_at = now
+
+    godown_names = get_godown_location_names(batch_location)
+    primary_godown = godown_names[0]
+
+    godown_inv = GodownInventory.query.filter(
+        GodownInventory.product_id == product_id,
+        GodownInventory.location.in_(godown_names),
+    ).first()
+
+    if godown_inv:
+        godown_inv.qty = float(physical_qty)
+        godown_inv.last_tally_updated_at = now
+    else:
+        uom = getattr(product, "unit_of_measure", "Nos") if product else "Nos"
+        godown_inv = GodownInventory(
+            product_id=product_id,
+            location=primary_godown,
+            qty=float(physical_qty),
+            uom=uom,
+            last_tally_updated_at=now,
+        )
+        db.session.add(godown_inv)
+
 
 
 # ---------------------------------------------------------------------------
@@ -90,15 +171,30 @@ def _get_recently_counted_ids(days: int = 15, location: str = "Ahmedabad") -> se
     return {row.product_id for row in rows}
 
 
-def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location="Ahmedabad"):
+def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location="Ahmedabad", force_sync=False):
     """
     Finds materials issued in the last `lookback_days` days in Ahmedabad (or specified location)
     from MaterialIssueLine joined with DispatchManifest -> ProductionDispatch -> ManufacturingPlan,
     and creates/updates today's CycleCountBatch (batch_type='RawMaterial', location=location).
 
+    Requires GodownInventory for this location to have been updated today by Tally sync,
+    unless force_sync=True is specified.
+
     SKUs already counted (Matched or Closed) in any batch for this location
     within the last 15 days are excluded — they don't need to be recounted.
     """
+    # 1. Enforce Today's Tally Sync Check on GodownInventory
+    if not force_sync:
+        is_synced, last_sync_dt, godown_name = check_tally_sync_today(location)
+        if not is_synced:
+            formatted_sync = (
+                last_sync_dt.strftime("%Y-%m-%d %I:%M %p IST") if last_sync_dt else "Never"
+            )
+            raise HDCoError(
+                400,
+                f"Just wait, updating tally inventory. Tally inventory for {godown_name} has not been updated today (Last updated: {formatted_sync}).",
+            )
+
     now_datetime = helpers.get_ist_now_datetime()
     threshold = now_datetime - timedelta(days=lookback_days)
     today = now_datetime.date()
@@ -199,6 +295,23 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location=
         ).delete(synchronize_session=False)
         db.session.flush()
 
+    # Pre-fetch system stock from GodownInventory for this location's godown
+    godown_names = get_godown_location_names(location)
+    prod_ids = [p.id for p in issued_products]
+    godown_stocks = (
+        db.session.query(
+            GodownInventory.product_id,
+            func.sum(GodownInventory.qty).label("total_godown_qty"),
+        )
+        .filter(
+            GodownInventory.product_id.in_(prod_ids),
+            GodownInventory.location.in_(godown_names),
+        )
+        .group_by(GodownInventory.product_id)
+        .all()
+    )
+    godown_stock_map = {r.product_id: int(r.total_godown_qty or 0) for r in godown_stocks}
+
     # Fetch all existing items for this batch
     existing_items = CycleCountBatchItem.query.filter_by(batch_id=batch.id).all()
     existing_item_map = {item.product_id: item for item in existing_items}
@@ -214,14 +327,15 @@ def sync_rm_cycle_count_batch(lookback_days=15, fallback_all_rm=False, location=
             continue
 
         item = existing_item_map.get(p.id)
-        system_qty = p.available_stock or 0
+        system_qty = godown_stock_map.get(p.id, 0)
 
-        if location and location.lower() == "ahmedabad":
-            bin_name = p.rm_bin or "RM Factory Floor (Ahmedabad)"
-        elif location:
-            bin_name = f"RM Factory Floor ({location})"
+        loc_lower = (location or "").lower()
+        if "delhi" in loc_lower:
+            bin_name = p.rm_delhi_bin or "Delhi Production Unit"
+        elif "ahmedabad" in loc_lower:
+            bin_name = p.rm_bin or "Manufacturing Unit Ahmedabad"
         else:
-            bin_name = p.rm_bin or "RM Factory Floor"
+            bin_name = p.rm_bin or f"RM Factory Floor ({location})"
 
         if not item:
             new_item = CycleCountBatchItem(
@@ -262,6 +376,7 @@ def sync_today_batch(user_id, user_role):
         data = request.get_json(silent=True) or {}
         lookback_days = int(data.get("lookback_days", 15))
         fallback_all_rm = bool(data.get("fallback_all_rm", False))
+        force_sync = bool(data.get("force_sync", False))
         location = str(data.get("location", "")).strip()
         if not location:
             req_user = User.get_by_id(user_id)
@@ -271,6 +386,7 @@ def sync_today_batch(user_id, user_role):
             lookback_days=lookback_days,
             fallback_all_rm=fallback_all_rm,
             location=location,
+            force_sync=force_sync,
         )
         if not res:
             return APIResponse.respond(
@@ -289,6 +405,9 @@ def sync_today_batch(user_id, user_role):
             },
             200,
         )
+    except HDCoError as e:
+        db.session.rollback()
+        return APIResponse.respond({"message": e.message}, e.status_code)
     except Exception as e:
         db.session.rollback()
         import traceback
@@ -508,18 +627,37 @@ def upload_rm_inventory_batch(user_id, user_role):
             ).delete(synchronize_session=False)
             db.session.flush()
 
+        # Pre-fetch godown stock for baseline fallback if not in uploaded file
+        godown_names = get_godown_location_names(location)
+        prod_ids = [p.id for p in issued_skus.values()]
+        godown_stocks = (
+            db.session.query(
+                GodownInventory.product_id,
+                func.sum(GodownInventory.qty).label("total_godown_qty"),
+            )
+            .filter(
+                GodownInventory.product_id.in_(prod_ids),
+                GodownInventory.location.in_(godown_names),
+            )
+            .group_by(GodownInventory.product_id)
+            .all()
+        )
+        godown_stock_map = {r.product_id: int(r.total_godown_qty or 0) for r in godown_stocks}
+
         items_processed = 0
 
         for sku_key, p in issued_skus.items():
-            # Use uploaded stock if available, else product's current available stock
-            system_qty = int(stock_updates.get(sku_key, p.available_stock or 0))
+            # Use uploaded stock if available, else godown inventory for this location
+            fallback_stock = godown_stock_map.get(p.id, 0)
+            system_qty = int(stock_updates.get(sku_key, fallback_stock))
 
-            if location and location.lower() == "ahmedabad":
-                bin_name = p.rm_bin or "RM Factory Floor (Ahmedabad)"
-            elif location:
-                bin_name = f"RM Factory Floor ({location})"
+            loc_lower = (location or "").lower()
+            if "delhi" in loc_lower:
+                bin_name = p.rm_delhi_bin or "Delhi Production Unit"
+            elif "ahmedabad" in loc_lower:
+                bin_name = p.rm_bin or "Manufacturing Unit Ahmedabad"
             else:
-                bin_name = p.rm_bin or "RM Factory Floor"
+                bin_name = p.rm_bin or f"RM Factory Floor ({location})"
 
             # Check if item already exists in today's batch
             item = CycleCountBatchItem.query.filter_by(
@@ -828,10 +966,10 @@ def verify_rm_sku(user_id, user_role):
                 item.rectified_at = now
                 item.rectified_by = user_id
 
-                # Update product available stock directly in the database
-                if item.product:
-                    item.product.available_stock = physical_qty
-                    item.product.stock_updated_at = now
+                # Update product available stock and godown inventory directly in the database
+                _sync_rectified_stock_to_godown(
+                    batch.location, item.product_id, item.product, physical_qty, now
+                )
 
         db.session.flush()
 
@@ -1341,9 +1479,10 @@ def upload_rm_batch_counts(user_id, user_role):
                     item.rectified_at = now
                     item.rectified_by = user_id
 
-                    if item.product:
-                        item.product.available_stock = physical_qty
-                        item.product.stock_updated_at = now
+                    # Update product available stock and godown inventory directly in the database
+                    _sync_rectified_stock_to_godown(
+                        batch.location, item.product_id, item.product, physical_qty, now
+                    )
 
             processed.append(sku_val)
 
@@ -1380,3 +1519,33 @@ def upload_rm_batch_counts(user_id, user_role):
 
         traceback.print_exc()
         return HDCoError.server_error(error=str(e))
+
+
+@raw_material_cycle_count_resources.route(
+    "/tally-sync-status", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_rm_tally_sync_status(user_id, user_role):
+    """
+    Check if GodownInventory for a specific location has been updated today by Tally.
+    """
+    try:
+        location = request.args.get("location", "Ahmedabad").strip() or "Ahmedabad"
+        is_synced, last_sync_dt, godown_name = check_tally_sync_today(location)
+        return APIResponse.respond(
+            {
+                "location": location,
+                "godown_name": godown_name,
+                "is_today": is_synced,
+                "last_tally_updated_at": (
+                    last_sync_dt.strftime("%Y-%m-%d %H:%M:%S") if last_sync_dt else None
+                ),
+                "last_tally_formatted": (
+                    last_sync_dt.strftime("%d %b %Y, %I:%M %p") if last_sync_dt else "Never"
+                ),
+            },
+            200,
+        )
+    except Exception as e:
+        return HDCoError.server_error(error=str(e))
+
