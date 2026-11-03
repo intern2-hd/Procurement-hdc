@@ -7,7 +7,21 @@ export interface PlannerDrop {
   drop_number: number;
   vendor_dispatch_date: string | null;
   expected_date: string | null;
-  dispatch_date: string | null;
+}
+
+export interface ReadyDateItem {
+  month: string;
+  channel_name: string;
+  ready_by_date: string | null;
+  qty: number;
+}
+
+export interface ChannelTargetItem {
+  month: string;
+  channel_name: string;
+  inventory_qty: number;
+  sales_qty: number;
+  priority: "DIAMOND" | "HERO" | "NORMAL";
 }
 
 export interface PlannerSavedSku {
@@ -15,13 +29,34 @@ export interface PlannerSavedSku {
   product_id: number;
   sku: string;
   name: string;
-  order_index: number;
+  is_bundle: boolean;
+  priority?: "DIAMOND" | "HERO" | "NORMAL";
+  target_inventory_qty?: number;
+  ready_dates?: ReadyDateItem[];
+  channel_targets?: ChannelTargetItem[];
 }
 
+export type ComponentDeliveryStatus =
+  | "PROMISED"
+  | "PROMISED_DELAYED"
+  | "DISPATCHED"
+  | "DELIVERY_DELAYED"
+  | "DISPATCHED_DELAYED"
+  | "RECEIVED"
+  | "QC_DONE";
+
 export interface PlannerReceipt {
+  id?: number;
   component_sku: string;
   drop_id: number;
   quantity: number;
+  original_quantity?: number;
+  qc_passed_qty?: number;
+  vendor_dispatch_date?: string | null;
+  status?: ComponentDeliveryStatus;
+  po_number?: string | null;
+  awb?: string | null;
+  is_received?: boolean;
 }
 
 export interface PlannerDispatch {
@@ -41,12 +76,12 @@ export class PlannerService {
 
   public static createDrop(
     expected_date: string,
-    dispatch_date?: string,
+    vendor_dispatch_date?: string,
   ): CancelablePromise<PlannerDrop> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/planner/drops",
-      body: { expected_date, dispatch_date },
+      body: { expected_date, vendor_dispatch_date },
     });
   }
 
@@ -62,31 +97,12 @@ export class PlannerService {
     data: {
       expected_date?: string;
       vendor_dispatch_date?: string;
-      dispatch_date?: string;
     },
   ): CancelablePromise<PlannerDrop> {
     return __request(OpenAPI, {
       method: "PATCH",
       url: `/planner/drops/${dropId}`,
       body: data,
-    });
-  }
-
-  public static exportTemplate(): CancelablePromise<Blob> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/planner/export-template",
-      responseType: "blob",
-    });
-  }
-
-  public static uploadTemplate(
-    formData: FormData,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/planner/upload-template",
-      body: formData,
     });
   }
 
@@ -102,25 +118,6 @@ export class PlannerService {
     return __request(OpenAPI, {
       method: "GET",
       url: "/planner/skus/details",
-    });
-  }
-
-  public static addSkuToPlanner(
-    sku: string,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/planner/skus",
-      body: { sku },
-    });
-  }
-
-  public static removeSkuFromPlanner(
-    id: number,
-  ): CancelablePromise<{ message: string }> {
-    return __request(OpenAPI, {
-      method: "DELETE",
-      url: `/planner/skus/${id}`,
     });
   }
 
