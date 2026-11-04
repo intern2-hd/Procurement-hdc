@@ -37,6 +37,7 @@ export default function AmazonFBASection({
   const [uploadingLabelPdf, setUploadingLabelPdf] = useState(false);
   const [generatingExcel, setGeneratingExcel] = useState(false);
   const [deletingPo, setDeletingPo] = useState(false);
+  const [excelError, setExcelError] = useState<string | null>(null);
 
   // -------------------------------------------------------------
   // Load All Amazon FBA files for this ticket
@@ -185,13 +186,20 @@ export default function AmazonFBASection({
     if (!activeFile?.file_id) return;
 
     setGeneratingExcel(true);
+    setExcelError(null);
     try {
       await AmazonFbaServices.generateAmazonExcel(String(activeFile.file_id));
       toast.success("Amazon Excel Generated successfully");
       await loadAmazonFiles(activeFile.file_id);
-    } catch (error) {
-      console.error(error);
-      toast.error("Generation failed");
+    } catch (error: any) {
+      console.error("Generate Amazon Excel error:", error);
+      const errMsg =
+        error?.body?.message ||
+        error?.response?.data?.message ||
+        error?.message ||
+        "Generation failed";
+      setExcelError(errMsg);
+      toast.error(errMsg, { duration: 6000 });
     } finally {
       setGeneratingExcel(false);
     }
@@ -356,6 +364,7 @@ export default function AmazonFBASection({
                   onClick={() => {
                     setSelectedFileId(f.file_id);
                     setIsAddingNewPo(false);
+                    setExcelError(null);
                   }}
                   className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium transition-all shrink-0 border ${
                     isActive
@@ -492,34 +501,46 @@ export default function AmazonFBASection({
 
               {/* GENERATE / DOWNLOAD AMAZON EXCEL */}
               {activeFile.uploaded_pdf_url && (
-                <div className="p-4 border bg-white dark:bg-gray-800 rounded-xl flex flex-wrap items-center justify-between gap-4">
-                  <div>
-                    <h4 className="font-semibold text-sm">Vinculum Amazon Processed Excel</h4>
-                    <p className="text-xs text-gray-500">
-                      Generate the formatted export Excel with Challan metadata and order details.
-                    </p>
+                <div className="p-4 border bg-white dark:bg-gray-800 rounded-xl space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <h4 className="font-semibold text-sm">Vinculum Amazon Processed Excel</h4>
+                      <p className="text-xs text-gray-500">
+                        Generate the formatted export Excel with Challan metadata and order details.
+                      </p>
+                    </div>
+                    <div>
+                      {!activeFile.generated_excel_url ? (
+                        <Button
+                          onClick={handleGenerateAmazonExcel}
+                          disabled={generatingExcel || activeFile.ticket_status === "Closed"}
+                          className="bg-orange-600 hover:bg-orange-700 text-white"
+                          size="sm"
+                        >
+                          {generatingExcel ? (
+                            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                          ) : null}
+                          Generate Amazon Excel
+                        </Button>
+                      ) : (
+                        <Button asChild variant="outline" size="sm" className="border-orange-500 text-orange-600">
+                          <a href={activeFile.generated_excel_url} target="_blank" rel="noreferrer">
+                            Download Amazon Excel
+                          </a>
+                        </Button>
+                      )}
+                    </div>
                   </div>
-                  <div>
-                    {!activeFile.generated_excel_url ? (
-                      <Button
-                        onClick={handleGenerateAmazonExcel}
-                        disabled={generatingExcel || activeFile.ticket_status === "Closed"}
-                        className="bg-orange-600 hover:bg-orange-700 text-white"
-                        size="sm"
-                      >
-                        {generatingExcel ? (
-                          <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                        ) : null}
-                        Generate Amazon Excel
-                      </Button>
-                    ) : (
-                      <Button asChild variant="outline" size="sm" className="border-orange-500 text-orange-600">
-                        <a href={activeFile.generated_excel_url} target="_blank" rel="noreferrer">
-                          Download Amazon Excel
-                        </a>
-                      </Button>
-                    )}
-                  </div>
+
+                  {excelError && (
+                    <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg text-xs text-red-700 dark:text-red-300 whitespace-pre-line flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                      <div className="space-y-1">
+                        <span className="font-semibold">Missing Required Information:</span>
+                        <div>{excelError}</div>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
