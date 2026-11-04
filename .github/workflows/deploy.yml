@@ -109,7 +109,7 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           echo "BACKEND_IMAGE=ghcr.io/${owner}/procure-backend:${IMAGE_TAG}" >> "$GITHUB_ENV"
           echo "FRONTEND_IMAGE=ghcr.io/${owner}/procure-frontend:${IMAGE_TAG}" >> "$GITHUB_ENV"
-          for app in ca-procure-api-prod ca-procure-web-prod; do
+          for app in ca-procure-api-prod-v2 ca-procure-web-prod; do
             previous=$(az containerapp show -g "$RESOURCE_GROUP" -n "$app" \
               --query 'properties.template.containers[].{container:name,image:image}' -o json)
             printf '%s\n' "Previous images for ${app}:" '```json' "$previous" '```' >> "$GITHUB_STEP_SUMMARY"
@@ -117,7 +117,7 @@ jobs:
           echo "New image tag: ${IMAGE_TAG}" >> "$GITHUB_STEP_SUMMARY"
       - name: Deploy backend
         run: |
-          az containerapp update -g "$RESOURCE_GROUP" -n ca-procure-api-prod \
+          az containerapp update -g "$RESOURCE_GROUP" -n ca-procure-api-prod-v2 \
             --image "$BACKEND_IMAGE" --output none
       - name: Check backend revision and endpoint
         env:
@@ -125,7 +125,7 @@ jobs:
         run: |
           ready=false
           for attempt in {1..60}; do
-            latest=$(az containerapp show -g "$RESOURCE_GROUP" -n ca-procure-api-prod \
+            latest=$(az containerapp show -g "$RESOURCE_GROUP" -n ca-procure-api-prod-v2 \
               --query '{latest:properties.latestRevisionName,ready:properties.latestReadyRevisionName}' -o tsv)
             read -r revision ready_revision <<< "$latest"
             if [ -n "$revision" ] && [ "$revision" = "$ready_revision" ]; then ready=true; break; fi
