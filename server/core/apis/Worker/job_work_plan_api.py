@@ -1087,6 +1087,10 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                     if not isinstance(b, dict):
                         continue
                     sku = (b.get("sku") or b.get("component_sku") or b.get("sku_code") or "").strip()
+                    if not sku and b.get("component_id"):
+                        comp_p = Product.query.get(b.get("component_id"))
+                        if comp_p:
+                            sku = comp_p.sku
                     if sku:
                         valid_entries.append({
                             "component_id": b.get("component_id") or b.get("id"),
@@ -1094,11 +1098,11 @@ def get_job_work_plan_materials(user_id, user_role, plan_id):
                             "quantity": float(b.get("quantity") or b.get("qty") or 1.0),
                             "unit_of_measure": b.get("unit_of_measure") or b.get("uom") or "Nos",
                         })
-                if valid_entries or isinstance(jw.bom_data, list):
+                if valid_entries:
                     bom_entries = valid_entries
 
-            # Primary DB Source: BOMMaterial (the approved BOM table - only if jw.bom_data not configured)
-            if (jw is None or jw.bom_data is None) and not bom_entries:
+            # Primary DB Source: BOMMaterial (the approved BOM table - fallback if bom_entries not found)
+            if not bom_entries:
                 try:
                     from core.models.product.BOMMaterial import BOMMaterial
                     boms = BOMMaterial.query.filter_by(parent_id=item.sku_id).all()
@@ -1637,6 +1641,11 @@ def _get_item_bom_requirements(item, received_qty, plan):
                     if not isinstance(b, dict):
                         continue
                     sku = (b.get("sku") or b.get("component_sku") or b.get("sku_code") or "").strip()
+                    if not sku and b.get("component_id"):
+                        from core.models.product.product import Product as _Prod
+                        comp_p = _Prod.query.get(b.get("component_id"))
+                        if comp_p:
+                            sku = comp_p.sku
                     if sku:
                         unit_qty = float(b.get("quantity") or b.get("qty") or 1.0)
                         uom = b.get("unit_of_measure") or b.get("uom") or "Nos"
@@ -1651,8 +1660,8 @@ def _get_item_bom_requirements(item, received_qty, plan):
         except Exception:
             pass
 
-    # 2. Fallback to BOMMaterial (only if jw.bom_data was not configured)
-    if (jw is None or jw.bom_data is None) and not bom_entries:
+    # 2. Fallback to BOMMaterial (fallback if bom_entries not found from job_work)
+    if not bom_entries:
         try:
             from core.models.product.BOMMaterial import BOMMaterial
             from core.models.product.product import Product

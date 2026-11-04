@@ -26,6 +26,10 @@ from core.models.procurement.po_delivery_monitoring import (
 
 po_monitoring_bp = Blueprint("po_monitoring_bp", __name__)
 
+# Allowed PO/MR Types for PO Delivery Timeline Monitoring
+# 1: Raw Material, 2: Finished Goods, 3: Job Work, 4: Packaging Material
+ALLOWED_MR_TYPE_IDS = [1, 2, 3, 4]
+
 
 def parse_strict_dmy(date_str):
     """Strictly parse dd-mm-yyyy or yyyy-mm-dd format. Returns date object or None."""
@@ -238,6 +242,7 @@ def get_control_tower_metrics():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )
@@ -427,12 +432,14 @@ def get_control_tower_metrics():
         unscheduled_pos_count = (
             db.session.query(MR.id)
             .filter(MR.po_number.in_(open_opr_pos_subquery))
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
             .count()
         )
         all_unscheduled_pos_count = (
             db.session.query(MR.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
             .count()
         )
@@ -487,6 +494,7 @@ def list_delivery_schedules():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
         )
 
         if vendor_filter and vendor_filter.lower() != "all":
@@ -1322,6 +1330,7 @@ def export_csv():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .order_by(MRDeliveryTimeline.delivery_date.asc())
             .all()
         )
@@ -1446,6 +1455,7 @@ def list_unscheduled_pos():
             .outerjoin(User, MR.vendor_code == User.id)
             .outerjoin(MRType, MR.type == MRType.id)
             .filter(get_released_or_completed_mr_filter())
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .filter(~MR.id.in_(timelines_mrid_subquery))
         )
 
@@ -1547,6 +1557,7 @@ def get_po_timeline_status_map():
                 MR.id,
             )
             .join(MRDeliveryTimeline, MR.id == MRDeliveryTimeline.mrid)
+            .filter(MR.type.in_(ALLOWED_MR_TYPE_IDS))
             .group_by(MR.po_number, MR.id)
             .all()
         )

@@ -43,3 +43,11 @@ Dockerfile.*
 # OS files
 .DS_Store
 Thumbs.db
+
+# Data exports
+exports/*.xlsx
+exports/*.csv
+exports/*.json
+exports/validation_report*.md
+export_gate_entry_*.py
+server/scripts/export_gate_entry_*.py

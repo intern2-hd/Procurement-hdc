@@ -1117,3 +1117,103 @@ def upload_myntra_sjit_vinculum_file(user_id, user_role, file_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@MyntraSjit_file_processing_resources.route(
+    "/carton-labels/view-all/<int:file_id>", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+def view_all_myntra_sjit_carton_labels(user_id, user_role, file_id):
+    try:
+        from pypdf import PdfReader, PdfWriter
+        from PIL import Image
+        import requests
+        from core.libs.azure_blob import download_blob_bytes
+
+        file_rec = MyntraSjitFile.query.get(file_id)
+        if not file_rec:
+            return APIResponse.respond({"message": "File record not found"}, 404)
+
+        labels = []
+        if file_rec.cartoon_label_path:
+            labels.append({
+                "path": file_rec.cartoon_label_path,
+                "filename": file_rec.cartoon_label_filename or "carton_label_1.pdf"
+            })
+        for cl in file_rec.carton_labels.all():
+            if cl.cartoon_label_path:
+                labels.append({
+                    "path": cl.cartoon_label_path,
+                    "filename": cl.cartoon_label_filename or f"carton_label_{cl.id}.pdf"
+                })
+
+        if not labels:
+            return APIResponse.respond({"message": "No carton labels found"}, 404)
+
+        writer = PdfWriter()
+        total_pages = 0
+
+        for label in labels:
+            path = label["path"]
+            file_bytes = None
+
+            # 1. Try Azure Blob download
+            try:
+                file_bytes = download_blob_bytes(path)
+            except Exception:
+                pass
+
+            # 2. Try HTTP download via requests
+            if not file_bytes:
+                try:
+                    target_url = get_sas_url(path) if not path.startswith("http") else path
+                    if not target_url.startswith("http"):
+                        target_url = get_sas_url(path)
+                    resp = requests.get(target_url, timeout=15)
+                    if resp.status_code == 200:
+                        file_bytes = resp.content
+                except Exception as req_err:
+                    print(f"Failed to fetch carton label {label['filename']}: {req_err}")
+
+            if not file_bytes:
+                continue
+
+            # Check if PDF or Image
+            try:
+                reader = PdfReader(io.BytesIO(file_bytes))
+                for page in reader.pages:
+                    writer.add_page(page)
+                    total_pages += 1
+            except Exception:
+                try:
+                    img = Image.open(io.BytesIO(file_bytes))
+                    if img.mode in ("RGBA", "P"):
+                        img = img.convert("RGB")
+                    img_pdf_io = io.BytesIO()
+                    img.save(img_pdf_io, format="PDF")
+                    img_pdf_io.seek(0)
+                    img_reader = PdfReader(img_pdf_io)
+                    for page in img_reader.pages:
+                        writer.add_page(page)
+                        total_pages += 1
+                except Exception as img_err:
+                    print(f"Failed to process {label['filename']} as image/pdf: {img_err}")
+
+        if total_pages == 0:
+            return APIResponse.respond({"message": "Failed to compile carton labels into PDF"}, 500)
+
+        output = io.BytesIO()
+        writer.write(output)
+        output.seek(0)
+
+        order_no = file_rec.external_order_number or f"PO_{file_rec.id}"
+        return send_file(
+            output,
+            mimetype="application/pdf",
+            as_attachment=False,
+            download_name=f"Carton_Labels_{order_no}.pdf"
+        )
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+
