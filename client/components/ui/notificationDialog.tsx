@@ -43,6 +43,7 @@ type NotificationItem = {
   eventType?: string;
   ticketId?: number | string;
   socialTicketId?: number | string;
+  npdTicketId?: number | string;
 };
 
 export function NotificationDialog() {
@@ -73,6 +74,7 @@ export function NotificationDialog() {
         eventType: n.event_type,
         ticketId: n.ticket_id,
         socialTicketId: n.social_ticket_id,
+        npdTicketId: n.npd_ticket_id,
       }));
       setNotifications(parsed);
       setSystemStatus("STABLE");
@@ -96,7 +98,9 @@ export function NotificationDialog() {
       await TicketNotificationServices.markNotificationAsRead(Number(n.id));
     }
 
-    if (n.socialTicketId || n.eventType?.includes("SOCIAL_REMARK_ADDED")) {
+    if (n.npdTicketId || n.eventType?.includes("NPD")) {
+      router.push(`/project-house/npd-tickets/${n.npdTicketId}`);
+    } else if (n.socialTicketId || n.eventType?.includes("SOCIAL_REMARK_ADDED")) {
       router.push(`/project-house/Social-Ticket/${n.socialTicketId}`);
     } else if (n.ticketId) {
       router.push(`/project-house/sub_project/${n.ticketId}`);

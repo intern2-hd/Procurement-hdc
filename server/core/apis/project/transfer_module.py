@@ -55,7 +55,7 @@ def send_transfer_sent_email(transfer_id, items, updater_email):
         html_body = f"""
         <p>Hello,</p>
         <p>A new transfer (Transfer ID: <b>{transfer_id}</b>) has been dispatched from Production to Warehouse by <b>{updater_email}</b>.</p>
-        <p><b>Dispatch Date:</b> {helpers.get_ist_now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+        <p><b>Dispatch Date:</b> {helpers.get_ist_now()}</p>
 
         <table style="width:100%; border-collapse: collapse; border: 1px solid #ddd;">
             <thead>

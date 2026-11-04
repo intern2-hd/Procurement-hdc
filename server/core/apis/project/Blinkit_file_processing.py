@@ -23,6 +23,9 @@ from flask import Blueprint, current_app, request, jsonify
 from werkzeug.utils import secure_filename
 
 from core.models.Project.Blinkit_file import BlinkitFile, BlinkitFileItem
+from core.models.Project.Ticket_sku import TicketSku
+from core.apis.project.Ticket import validate_product_requirements
+from core.libs.azure_blob import get_sas_url
 
 
 from datetime import datetime, timedelta, timezone
@@ -159,7 +162,13 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # Extract Excel Rows LOCALLY & Validate SKU Mapping
         # ---------------------------------------------------
         rows = []
-        product_map = {}
+        row_product_map = {}
+
+        ticket = db.session.get(Ticket, ticket_id)
+        if not ticket:
+            if temp_path and os.path.exists(temp_path):
+                os.remove(temp_path)
+            return APIResponse.respond({"message": f"Ticket {ticket_id} not found"}, 404)
 
         if ext in ["xlsx", "xls"]:
 
@@ -174,38 +183,122 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
                     {"message": "No valid rows found in the uploaded Excel file"}, 400
                 )
 
+            # 1. Collect unique barcodes and item codes
+            barcodes = list(
+                {
+                    str(r.get("barcode")).replace(".0", "").strip()
+                    for r in rows
+                    if r.get("barcode")
+                    and str(r.get("barcode")).replace(".0", "").strip()
+                    not in ["", "None", "nan"]
+                }
+            )
             item_codes = list(
-                set([row.get("item_code") for row in rows if row.get("item_code")])
+                {
+                    str(r.get("item_code")).replace(".0", "").strip()
+                    for r in rows
+                    if r.get("item_code")
+                    and str(r.get("item_code")).replace(".0", "").strip()
+                    not in ["", "None", "nan"]
+                }
             )
 
-            if not item_codes:
+            if not barcodes and not item_codes:
                 if temp_path and os.path.exists(temp_path):
                     os.remove(temp_path)
                 return APIResponse.respond(
-                    {"message": "No item codes found in the uploaded Excel file"}, 400
+                    {"message": "No barcodes or item codes found in the uploaded Excel file"},
+                    400,
                 )
 
-            products = Product.query.filter(
-                Product.blinkit_item_code.in_(item_codes)
-            ).all()
-            product_map = {p.blinkit_item_code: p.id for p in products}
+            # 2. Query products by barcode and by blinkit_item_code
+            products_by_barcode = {}
+            if barcodes:
+                found_by_barcode = Product.query.filter(
+                    Product.barcode.in_(barcodes)
+                ).all()
+                for p in found_by_barcode:
+                    if p.barcode:
+                        b_key = str(p.barcode).replace(".0", "").strip()
+                        products_by_barcode[b_key] = p
 
-            unmapped_codes = [
-                code for code in item_codes if code not in product_map
-            ]
+            products_by_item_code = {}
+            if item_codes:
+                found_by_item_code = Product.query.filter(
+                    Product.blinkit_item_code.in_(item_codes)
+                ).all()
+                for p in found_by_item_code:
+                    if p.blinkit_item_code:
+                        i_key = str(p.blinkit_item_code).replace(".0", "").strip()
+                        products_by_item_code[i_key] = p
 
-            if unmapped_codes:
+            # 3. Map rows by barcode match (with fallback to blinkit_item_code)
+            #    and validate required fields (barcode, blinkit_item_code, category)
+            invalid_skus_dict = {}
+
+            for idx, row in enumerate(rows):
+                raw_b = row.get("barcode")
+                raw_i = row.get("item_code")
+                b_code = (
+                    str(raw_b).replace(".0", "").strip()
+                    if raw_b and str(raw_b).replace(".0", "").strip() not in ["", "None", "nan"]
+                    else None
+                )
+                i_code = (
+                    str(raw_i).replace(".0", "").strip()
+                    if raw_i and str(raw_i).replace(".0", "").strip() not in ["", "None", "nan"]
+                    else None
+                )
+
+                # Primary mapping: by barcode match!
+                product = None
+                if b_code:
+                    product = products_by_barcode.get(b_code)
+                # Fallback mapping: by blinkit_item_code if barcode not matched
+                if not product and i_code:
+                    product = products_by_item_code.get(i_code)
+
+                if not product:
+                    key = f"unmapped_{b_code}_{i_code}"
+                    if key not in invalid_skus_dict:
+                        label_parts = []
+                        if b_code:
+                            label_parts.append(f"Barcode: {b_code}")
+                        if i_code:
+                            label_parts.append(f"Item Code: {i_code}")
+                        if row.get("product_description"):
+                            label_parts.append(f"({row.get('product_description')})")
+                        label = " - ".join(label_parts) if label_parts else "Unknown Item"
+                        invalid_skus_dict[key] = {
+                            "sku": label,
+                            "reasons": [
+                                "Product not found in product table with this barcode or item code"
+                            ],
+                        }
+                else:
+                    row_product_map[idx] = product
+                    # Validate Blinkit required fields: barcode, blinkit_item_code, category
+                    missing_fields = validate_product_requirements(
+                        product, is_blinkit=True
+                    )
+                    if missing_fields:
+                        key = f"prod_{product.id}"
+                        if key not in invalid_skus_dict:
+                            sku_label = product.sku or product.name or f"SKU {product.id}"
+                            invalid_skus_dict[key] = {
+                                "sku": sku_label,
+                                "reasons": [
+                                    f"Missing required data: {', '.join(missing_fields)}"
+                                ],
+                            }
+
+            if invalid_skus_dict:
                 if temp_path and os.path.exists(temp_path):
                     os.remove(temp_path)
-                unmapped_str = ", ".join(str(c) for c in unmapped_codes)
                 return APIResponse.respond(
                     {
-                        "message": (
-                            f"This item code {unmapped_codes[0]} is not mapped with sku_id in product table"
-                            if len(unmapped_codes) == 1
-                            else f"This item code ({unmapped_str}) is not mapped with sku_id in product table"
-                        ),
-                        "unmapped_item_codes": unmapped_codes,
+                        "message": "Some SKUs failed validation for Blinkit channel",
+                        "invalid_skus": list(invalid_skus_dict.values()),
                     },
                     400,
                 )
@@ -227,6 +320,14 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         download_url = view_url + "?download=1"
 
         # ---------------------------------------------------
+        # Clean up existing BlinkitFile if any for this ticket
+        # ---------------------------------------------------
+        existing_file = BlinkitFile.query.filter_by(ticket_id=ticket_id).first()
+        if existing_file:
+            db.session.delete(existing_file)
+            db.session.flush()
+
+        # ---------------------------------------------------
         # Save File Record
         # ---------------------------------------------------
         file_record = BlinkitFile(
@@ -244,17 +345,15 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # Save Excel Rows (BULK OPTIMIZED)
         # ---------------------------------------------------
         items_to_add = []
-        for row in rows:
-            item_code = row.get("item_code")
-            sku_id = product_map.get(item_code)
-
+        for idx, row in enumerate(rows):
+            prod = row_product_map.get(idx)
             item = BlinkitFileItem(
                 file_id=file_record.id,
-                item_code=item_code,
-                sku_id=sku_id,
+                item_code=row.get("item_code") or (prod.blinkit_item_code if prod else ""),
+                sku_id=prod.id if prod else None,
                 qty=row.get("qty"),
                 mrp=row.get("mrp"),
-                barcode=row.get("barcode"),
+                barcode=row.get("barcode") or (prod.barcode if prod else None),
                 product_description=row.get("product_description"),
                 unit_cost=row.get("unit_cost"),
             )
@@ -262,6 +361,56 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
 
         if items_to_add:
             db.session.bulk_save_objects(items_to_add)
+
+        # ---------------------------------------------------
+        # Add SKUs to Ticket (TicketSku) without Duplication
+        # ---------------------------------------------------
+        current_skus = db.session.query(TicketSku).filter_by(ticket_id=ticket_id).all()
+        current_sku_map = {ts.sku_id: ts for ts in current_skus}
+
+        # Aggregate Excel quantities by product ID
+        excel_sku_quantities = {}
+        for idx, row in enumerate(rows):
+            prod = row_product_map.get(idx)
+            if not prod:
+                continue
+            qty = row.get("qty") or 0
+            if prod.id not in excel_sku_quantities:
+                excel_sku_quantities[prod.id] = {
+                    "product": prod,
+                    "qty": 0,
+                }
+            excel_sku_quantities[prod.id]["qty"] += qty
+
+        added_to_ticket_count = 0
+        for prod_id, info in excel_sku_quantities.items():
+            if prod_id not in current_sku_map:
+                new_ticket_sku = TicketSku(
+                    ticket_id=ticket_id,
+                    sku_id=prod_id,
+                    qty=info["qty"],
+                    uom=getattr(info["product"], "unit_of_measure", None) or "pcs",
+                )
+                db.session.add(new_ticket_sku)
+                current_sku_map[prod_id] = new_ticket_sku
+                added_to_ticket_count += 1
+            else:
+                # SKU is already in the ticket. Avoid duplication of SKU and qty.
+                existing_ts = current_sku_map[prod_id]
+                if not existing_ts.qty or existing_ts.qty == 0:
+                    existing_ts.qty = info["qty"]
+
+        # Audit log on Ticket
+        if ticket:
+            ticket.updated_by = user_id
+            ticket.updated_at = helpers.get_ist_now()
+            user_obj = db.session.get(User, user_id)
+            updater_email = user_obj.email if user_obj else f"User {user_id}"
+            if added_to_ticket_count > 0:
+                ticket.add_log(
+                    f"Blinkit Excel uploaded — {added_to_ticket_count} new SKU(s) added to ticket without duplication",
+                    updater_email,
+                )
 
         db.session.commit()
 
@@ -280,6 +429,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
                 "file_url": get_sas_url(view_url),
                 "download_url": get_sas_url(download_url),
                 "rows_inserted": len(rows),
+                "skus_added": added_to_ticket_count,
             },
             201,
         )

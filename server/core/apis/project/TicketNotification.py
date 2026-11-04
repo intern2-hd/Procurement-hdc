@@ -55,10 +55,11 @@ def get_ticket_notifications(user_id, user_role):
         "message": n.message,
         "is_read": n.is_read,
         "created_at": n.created_at.isoformat(),
-        # 🌟 ADD THESE FIELDS
         "event_type": n.event_type,
         "ticket_id": n.ticket_id,
-        "social_ticket_id": getattr(n, 'social_ticket_id', None) # Safely get if column exists
+        "social_ticket_id": getattr(n, 'social_ticket_id', None),
+        "npd_ticket_id": getattr(n, 'npd_ticket_id', None),
+        "ticket_type": getattr(n, 'ticket_type', None),
             }
             result.append(item)
             if not n.is_read:

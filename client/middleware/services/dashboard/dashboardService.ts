@@ -65,6 +65,9 @@ export interface BomComponent {
   component_name: string;
   required_qty: number; // Quantity needed for one bundle (from ProductBombing.quantity)
   available_qty: number; // Current component stock (from Product.available_stock)
+  in_assembly_actual_qty?: number;
+  in_assembly_system_qty?: number;
+  is_bundle_component?: boolean;
   image_url: string | null;
 }
 
@@ -74,6 +77,7 @@ export interface BundleProduct {
   name: string; // Product.name
   image_url: string | null;
   available_qty: number; // Available stock of the bundle itself (Product.available_stock)
+  in_assembly_qty?: number; // In assembly process qty (open Assembling tickets)
 
   // The calculated field is crucial
   calculated_available_qty: number; // Max number of bundles that can be assembled

@@ -28,9 +28,10 @@ class TicketNotification(db.Model):
     )
 
     social_ticket_id = db.Column(db.Integer, db.ForeignKey('social_tickets.id'), nullable=True)
+    npd_ticket_id = db.Column(db.Integer, db.ForeignKey('npd_tickets.id', ondelete='SET NULL'), nullable=True, index=True)
     
     # Helper to identify what type of ticket it is
-    ticket_type = db.Column(db.String(50), default="STANDARD-Ticket") # 'STANDARD' or 'SOCIAL'
+    ticket_type = db.Column(db.String(50), default="STANDARD-Ticket") # 'STANDARD', 'SOCIAL', or 'NPD-Ticket'
     
     # The user who should receive this notification
     recipient_id = db.Column(

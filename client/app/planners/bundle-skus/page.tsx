@@ -7,6 +7,8 @@ import {
   PlannerService,
   PlannerDrop,
   PlannerSavedSku,
+  PlannerReceipt,
+  ComponentDeliveryStatus,
 } from "@/middleware/services/planner/plannerService";
 import {
   DashboardService,
@@ -25,31 +27,38 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
-  Trash2,
-  Plus,
-  Calendar,
   Loader2,
   Search,
   Lock,
-  Upload,
-  ChevronDown,
-  ChevronUp,
-  FileDown,
-  FileUp,
   Save,
   Sparkles,
   AlertCircle,
+  Gem,
+  Star,
+  Target,
+  CalendarDays,
+  Layers,
+  Info,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
-import { format, formatDistanceToNow, parseISO } from "date-fns";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Calendar as CalendarComponent } from "@/components/ui/calendar";
+import {
+  format,
+  formatDistanceToNow,
+  parseISO,
+  eachDayOfInterval,
+  startOfMonth,
+  endOfMonth,
+  isValid,
+} from "date-fns";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -58,6 +67,19 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -213,104 +235,383 @@ function DispatchInput({
 
 const EMPTY_RECEIPTS_MAP: Record<number, number> = {};
 
+const isConfirmedReceipt = (
+  r?: PlannerReceipt | null,
+  fallbackDropDispatchDate?: string | null,
+) => {
+  if (!r) return Boolean(fallbackDropDispatchDate);
+  if (r.is_received || r.status === "RECEIVED" || r.status === "QC_DONE")
+    return true;
+  if (
+    r.status === "DISPATCHED" ||
+    r.status === "DELIVERY_DELAYED" ||
+    r.status === "DISPATCHED_DELAYED"
+  )
+    return true;
+  if (r.vendor_dispatch_date) return true;
+  return false;
+};
+
+const getStatusBadge = (
+  status?: ComponentDeliveryStatus | string,
+  isReceived?: boolean,
+) => {
+  if (isReceived || status === "RECEIVED") {
+    return {
+      dot: "bg-emerald-500 ring-emerald-200",
+      label: "Received",
+      textColor: "text-emerald-700 dark:text-emerald-300",
+    };
+  }
+  if (status === "DELIVERY_DELAYED" || status === "DISPATCHED_DELAYED") {
+    return {
+      dot: "bg-purple-600 ring-purple-200 animate-pulse",
+      label: "Delivery Delayed",
+      textColor: "text-purple-700 dark:text-purple-300",
+    };
+  }
+  if (status === "DISPATCHED") {
+    return {
+      dot: "bg-blue-500 ring-blue-200",
+      label: "Dispatched",
+      textColor: "text-blue-700 dark:text-blue-300",
+    };
+  }
+  if (status === "PROMISED_DELAYED") {
+    return {
+      dot: "bg-rose-500 ring-rose-200 animate-pulse",
+      label: "Promised (Delayed)",
+      textColor: "text-rose-700 dark:text-rose-300",
+    };
+  }
+  return {
+    dot: "bg-amber-400 ring-amber-200",
+    label: "Promised",
+    textColor: "text-amber-700 dark:text-amber-300",
+  };
+};
+
+const getStatusClasses = (
+  status?: ComponentDeliveryStatus | string,
+  hasValue: boolean = false,
+  isReceived?: boolean,
+) => {
+  if (!hasValue)
+    return "bg-background border-input text-muted-foreground hover:border-primary/40";
+
+  if (isReceived || status === "RECEIVED") {
+    return "bg-emerald-50/90 text-emerald-950 font-bold border-emerald-500 shadow-xs dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-600 focus:border-emerald-600 focus:ring-emerald-500/30";
+  }
+  if (status === "DELIVERY_DELAYED" || status === "DISPATCHED_DELAYED") {
+    return "bg-purple-50 text-purple-950 font-bold border-purple-500 shadow-xs dark:bg-purple-950/40 dark:text-purple-200 dark:border-purple-600 focus:border-purple-600 focus:ring-purple-500/30";
+  }
+  if (status === "DISPATCHED") {
+    return "bg-blue-50 text-blue-950 font-bold border-blue-500 shadow-xs dark:bg-blue-950/40 dark:text-blue-200 dark:border-blue-600 focus:border-blue-600 focus:ring-blue-500/30";
+  }
+  if (status === "PROMISED_DELAYED") {
+    return "bg-rose-50 text-rose-950 font-bold border-rose-500 shadow-xs dark:bg-rose-950/40 dark:text-rose-200 dark:border-rose-600 focus:border-rose-600 focus:ring-rose-500/30";
+  }
+  return "bg-amber-50/90 text-amber-950 font-semibold border-amber-400 shadow-xs dark:bg-amber-950/40 dark:text-amber-200 dark:border-amber-600 focus:border-amber-600 focus:ring-amber-500/30";
+};
+
+const buildTooltip = (
+  receipt?: PlannerReceipt | null,
+  drop?: PlannerDrop | null,
+  value: number = 0,
+) => {
+  if (!value || value <= 0) return "No incoming supply scheduled for this drop";
+
+  const st = receipt?.status || "PROMISED";
+  const stLabels: Record<string, string> = {
+    PROMISED: "🟡 Promised (Tentative On-Time)",
+    PROMISED_DELAYED: "🔴 Promised Delayed (Expected arrival passed - Not shipped)",
+    DISPATCHED: "🔵 Vendor Dispatched (Confirmed In-Transit)",
+    DELIVERY_DELAYED: "🟣 Delivery Delayed (Shipped - Overdue arrival)",
+    DISPATCHED_DELAYED: "🟣 Delivery Delayed (Shipped - Overdue arrival)",
+    RECEIVED: "🟢 Gate Entry Received (Completed at warehouse)",
+    QC_DONE: "✅ QC Completed (Added to live stock)",
+  };
+
+  const lines = [`Status: ${stLabels[st] || st}`];
+
+  if (receipt?.qc_passed_qty && receipt.qc_passed_qty > 0) {
+    const planned = receipt.original_quantity || value + receipt.qc_passed_qty;
+    lines.push(`Planned Drop: ${planned.toLocaleString()} Units`);
+    lines.push(
+      `QC done (Added to live stock): ${receipt.qc_passed_qty.toLocaleString()} Units`,
+    );
+    lines.push(`Pending in QC: ${value.toLocaleString()} Units`);
+  } else {
+    lines.push(`Quantity: ${value.toLocaleString()} Units`);
+  }
+
+  if (receipt?.po_number) {
+    lines.push(`PO Number(s): ${receipt.po_number}`);
+  }
+
+  if (drop?.expected_date) {
+    lines.push(
+      `Expected Arrival: ${format(parseISO(drop.expected_date), "dd-MMM-yyyy")}`,
+    );
+  }
+
+  const dispDate = receipt?.vendor_dispatch_date || drop?.vendor_dispatch_date;
+  if (dispDate) {
+    lines.push(`Vendor Dispatch: ${format(parseISO(dispDate), "dd-MMM-yyyy")}`);
+  } else {
+    lines.push(`Vendor Dispatch: Not Confirmed`);
+  }
+
+  if (receipt?.awb) {
+    lines.push(`AWB: ${receipt.awb}`);
+  }
+
+  if (receipt?.is_received || st === "RECEIVED") {
+    lines.push(`Gate Entry: Done`);
+  }
+
+  const isConfirmed = isConfirmedReceipt(receipt, drop?.vendor_dispatch_date);
+  if (isConfirmed) {
+    lines.push(`Bundle Producibles: Included in Producibles (SOH+Drop)`);
+  } else {
+    lines.push(`Bundle Producibles: Excluded until vendor dispatches`);
+  }
+
+  return lines.join("\n");
+};
+
+interface CalendarColumn {
+  dateStr: string;
+  dateObj: Date;
+  drop?: PlannerDrop;
+}
+
 interface ReceiptInputProps {
   value: number;
-  busy: boolean;
-  canEdit: boolean;
-  onChange: (qty: number) => void;
+  busy?: boolean;
+  canEdit?: boolean;
+  receipt?: PlannerReceipt | null;
+  drop: PlannerDrop;
+  onChange?: (qty: number) => void;
 }
 
 const ReceiptInput = React.memo(function ReceiptInput({
   value,
-  busy,
-  canEdit,
-  onChange,
+  receipt,
+  drop,
 }: ReceiptInputProps) {
-  const [localValue, setLocalValue] = useState<string>(
-    value > 0 ? String(value) : "",
-  );
-
-  useEffect(() => {
-    setLocalValue(value > 0 ? String(value) : "");
-  }, [value]);
-
-  const commitValue = () => {
-    let qty = parseInt(localValue, 10) || 0;
-    if (qty < 0) qty = 0;
-    setLocalValue(qty > 0 ? String(qty) : "");
-    if (qty !== value) {
-      onChange(qty);
-    }
-  };
+  const hasValue = value > 0;
+  const status = receipt?.status || "PROMISED";
+  const isReceived = Boolean(receipt?.is_received);
+  const badge = hasValue ? getStatusBadge(status, isReceived) : null;
+  const tooltipText = buildTooltip(receipt, drop, value);
 
   return (
-    <Input
-      type="number"
-      className="h-8 text-center w-[90px] mx-auto bg-background transition-colors"
-      value={localValue}
-      disabled={busy || !canEdit}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onBlur={commitValue}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commitValue();
-          e.currentTarget.blur();
-        }
-      }}
-    />
+    <div
+      className="relative inline-block cursor-default select-none"
+      title={tooltipText}
+    >
+      <div
+        className={cn(
+          "h-8 flex items-center justify-center w-[92px] mx-auto transition-all text-xs font-semibold rounded-md border shadow-2xs",
+          getStatusClasses(status, hasValue, isReceived),
+          !hasValue &&
+            "border-dashed border-border/40 text-muted-foreground/30 bg-muted/10 font-normal shadow-none",
+        )}
+      >
+        {hasValue ? value.toLocaleString() : "—"}
+      </div>
+      {badge && (
+        <span
+          className={cn(
+            "absolute top-1 right-1.5 h-2 w-2 rounded-full pointer-events-none ring-1 ring-background",
+            badge.dot,
+          )}
+        />
+      )}
+    </div>
   );
 });
 
+const renderInAssemblyCell = (
+  actual: number,
+  system: number,
+  isBundleComponent: boolean,
+  breakdown?: Array<{
+    bundleSku: string;
+    bundleName: string;
+    bomQty: number;
+    inAssemblyQty: number;
+    componentTotal: number;
+  }>,
+) => {
+  if (!isBundleComponent) {
+    return (
+      <span className="text-muted-foreground/35 font-mono text-xs select-none">
+        —
+      </span>
+    );
+  }
+
+  const diff = actual - system;
+  const bdLines = (breakdown || []).map(
+    (b) =>
+      `  • ${b.bundleSku}: ${b.bomQty} BOM × ${b.inAssemblyQty} in assembly = ${b.componentTotal} pcs`,
+  );
+  const tooltipText = [
+    `In Assembly Area:`,
+    `• Actual (from Open Assembling Tickets): ${actual.toLocaleString()} pcs`,
+    ...(bdLines.length > 0 ? [`  Breakdown:`, ...bdLines] : []),
+    `• System (Godown Ahmedabad): ${system.toLocaleString()} pcs`,
+    diff === 0
+      ? `• Status: Actual & System match in sync (${actual.toLocaleString()} pcs)`
+      : `• Status: Discrepancy of ${
+          diff > 0 ? `+${diff.toLocaleString()}` : diff.toLocaleString()
+        } pcs`,
+  ].join("\n");
+
+  if (actual === system) {
+    return (
+      <div
+        className="text-center font-semibold text-foreground text-xs select-none py-1 cursor-help"
+        title={tooltipText}
+      >
+        {actual.toLocaleString()}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-col items-center justify-center py-0.5 select-none cursor-help leading-tight"
+      title={tooltipText}
+    >
+      <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
+        {actual.toLocaleString()}
+        <span className="text-[8px] font-semibold text-amber-700/70 dark:text-amber-300/70 uppercase">
+          act
+        </span>
+      </span>
+      <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-0.5">
+        {system.toLocaleString()}
+        <span className="text-[8px] font-normal text-muted-foreground uppercase">
+          sys
+        </span>
+      </span>
+    </div>
+  );
+};
+
 interface ComponentRowProps {
   comp: BomComponent;
-  sortedDrops: PlannerDrop[];
+  displayedDrops: PlannerDrop[];
+  isCalendarView: boolean;
+  calendarColumns: CalendarColumn[];
   receiptsForComp: Record<number, number>;
-  busy: boolean;
-  canEdit: boolean;
-  onReceiptChange: (compSku: string, dropId: number, qty: number) => void;
+  receiptMetaForComp?: Record<number, PlannerReceipt>;
+  inAssemblyData?: {
+    actualQty: number;
+    systemQty: number;
+    isBundleComponent: boolean;
+    breakdown: Array<{
+      bundleSku: string;
+      bundleName: string;
+      bomQty: number;
+      inAssemblyQty: number;
+      componentTotal: number;
+    }>;
+  };
 }
 
 const ComponentRow = React.memo(
   function ComponentRow({
     comp,
-    sortedDrops,
+    displayedDrops,
+    isCalendarView,
+    calendarColumns,
     receiptsForComp,
-    busy,
-    canEdit,
-    onReceiptChange,
+    receiptMetaForComp,
+    inAssemblyData,
   }: ComponentRowProps) {
     return (
       <TableRow className="hover:bg-muted/20">
         <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
           <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
         </TableCell>
-        <TableCell className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b">
+        <TableCell
+          className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+          title={comp.component_name || ""}
+        >
           {comp.component_name}
         </TableCell>
-        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b">
           {comp.available_qty}
         </TableCell>
-        {sortedDrops.map((drop) => (
-          <TableCell key={drop.id} className="p-1 text-center">
-            <ReceiptInput
-              value={receiptsForComp[drop.id] || 0}
-              busy={busy}
-              canEdit={canEdit}
-              onChange={(qty) => onReceiptChange(comp.component_sku, drop.id, qty)}
-            />
+        <TableCell className="text-center sticky left-[450px] bg-card z-20 min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+          {renderInAssemblyCell(
+            inAssemblyData?.actualQty || 0,
+            inAssemblyData?.systemQty || 0,
+            inAssemblyData?.isBundleComponent ?? true,
+            inAssemblyData?.breakdown,
+          )}
+        </TableCell>
+        {isCalendarView ? (
+          calendarColumns.map((col) => {
+            const drop = col.drop;
+            if (drop) {
+              const receiptItem = receiptMetaForComp?.[drop.id];
+              const val = receiptsForComp[drop.id] || 0;
+              return (
+                <TableCell
+                  key={col.dateStr}
+                  className="p-1 text-center bg-primary/[0.03] border-l border-primary/20"
+                >
+                  <ReceiptInput value={val} receipt={receiptItem} drop={drop} />
+                </TableCell>
+              );
+            }
+            return (
+              <TableCell
+                key={col.dateStr}
+                className="p-1 text-center border-l border-border/20 text-muted-foreground/30 text-xs select-none"
+                title={`No drop scheduled on ${format(col.dateObj, "dd-MMM-yyyy")}`}
+              >
+                <div className="h-8 flex items-center justify-center text-muted-foreground/25 text-xs font-mono">
+                  —
+                </div>
+              </TableCell>
+            );
+          })
+        ) : displayedDrops.length === 0 ? (
+          <TableCell className="p-2 text-center text-xs text-muted-foreground/35 italic font-mono">
+            —
           </TableCell>
-        ))}
+        ) : (
+          displayedDrops.map((drop) => {
+            const receiptItem = receiptMetaForComp?.[drop.id];
+            return (
+              <TableCell key={drop.id} className="p-1 text-center">
+                <ReceiptInput
+                  value={receiptsForComp[drop.id] || 0}
+                  receipt={receiptItem}
+                  drop={drop}
+                />
+              </TableCell>
+            );
+          })
+        )}
       </TableRow>
     );
   },
   (prev, next) => {
     if (
       prev.comp !== next.comp ||
-      prev.sortedDrops !== next.sortedDrops ||
-      prev.busy !== next.busy ||
-      prev.canEdit !== next.canEdit ||
+      prev.isCalendarView !== next.isCalendarView ||
+      prev.displayedDrops !== next.displayedDrops ||
+      prev.calendarColumns !== next.calendarColumns ||
       prev.receiptsForComp !== next.receiptsForComp ||
-      prev.onReceiptChange !== next.onReceiptChange
+      prev.receiptMetaForComp !== next.receiptMetaForComp ||
+      prev.inAssemblyData !== next.inAssemblyData
     ) {
       return false;
     }
@@ -318,11 +619,51 @@ const ComponentRow = React.memo(
   },
 );
 
+const SkuPriorityBadge = ({
+  priority,
+  showNormal = false,
+}: {
+  priority?: string;
+  showNormal?: boolean;
+}) => {
+  if (priority === "DIAMOND") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 shadow-sm shrink-0"
+        title="Diamond Priority"
+      >
+        <Gem className="h-3 w-3 text-blue-500 fill-blue-500 shrink-0" />
+        Diamond
+      </span>
+    );
+  }
+  if (priority === "HERO") {
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 shadow-sm shrink-0"
+        title="Hero Priority"
+      >
+        <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />
+        Hero
+      </span>
+    );
+  }
+  if (showNormal) {
+    return (
+      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted/60 text-muted-foreground border shrink-0">
+        Normal
+      </span>
+    );
+  }
+  return null;
+};
+
 interface BundlePlanCardProps {
   s: PlannerSavedSku;
   bundle: BundleProduct;
   sortedDrops: PlannerDrop[];
   receipts: Record<string, Record<number, number>>;
+  receiptMeta?: Record<string, Record<number, PlannerReceipt>>;
   sharedBundleIds: string[];
   calculatedData: CalculatedData;
   dispatches: Record<string, Record<number, number>>;
@@ -331,7 +672,7 @@ interface BundlePlanCardProps {
   setDispatches: React.Dispatch<
     React.SetStateAction<Record<string, Record<number, number>>>
   >;
-  onRemove: (id: number, sku: string) => void;
+  onOpenTargetDetails: (sku: PlannerSavedSku) => void;
 }
 
 const BundlePlanCard = React.memo(
@@ -340,13 +681,14 @@ const BundlePlanCard = React.memo(
     bundle,
     sortedDrops,
     receipts,
+    receiptMeta,
     sharedBundleIds,
     calculatedData,
     dispatches,
     busy,
     canEdit,
     setDispatches,
-    onRemove,
+    onOpenTargetDetails,
   }: BundlePlanCardProps) {
     const [smartFilterActive, setSmartFilterActive] = useState<boolean>(true);
 
@@ -395,11 +737,11 @@ const BundlePlanCard = React.memo(
         style={{ contentVisibility: "auto", containIntrinsicSize: "0 450px" }}
       >
         {/* Bundle Header - NOT INSIDE horizontal scroll so it stays permanently pinned */}
-        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center flex-wrap gap-2">
-          <div className="flex items-center gap-3">
+        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center gap-3 min-w-0 flex-wrap sm:flex-nowrap">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <HoverCard openDelay={100} closeDelay={100}>
               <HoverCardTrigger asChild>
-                <div className="h-8 w-8 rounded border bg-white overflow-hidden flex-shrink-0 cursor-zoom-in">
+                <div className="h-8 w-8 rounded border bg-white overflow-hidden shrink-0 cursor-zoom-in">
                   <img
                     src={bundle.image_url || "https://placehold.co/100x100?text=NA"}
                     alt={s.sku}
@@ -429,24 +771,44 @@ const BundlePlanCard = React.memo(
                 </div>
               </HoverCardContent>
             </HoverCard>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-primary text-base">{s.sku}</span>
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <span className="font-bold text-primary text-base shrink-0">
+                {s.sku}
+              </span>
+              <SkuPriorityBadge priority={s.priority} />
               {bundle.is_bundle ? (
-                <span className="text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded border border-violet-200 dark:border-violet-800">
                   Bundle
                 </span>
               ) : (
-                <span className="text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700">
                   SKU
                 </span>
               )}
-              <span className="text-sm font-medium text-foreground ml-1">
-                {s.name}
-              </span>
+              <TooltipProvider delayDuration={150}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span
+                      className="text-sm font-medium text-foreground ml-1 truncate min-w-0 cursor-default"
+                      title={s.name || ""}
+                    >
+                      {s.name}
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="bottom"
+                    align="start"
+                    className="max-w-md break-words shadow-xl z-[100]"
+                  >
+                    <p className="font-bold text-xs text-primary">{s.sku}</p>
+                    <p className="text-xs text-foreground mt-0.5">{s.name}</p>
+                  </TooltipContent>
+                </Tooltip>
+              </TooltipProvider>
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 shrink-0">
             {/* Smart Filter Toggle */}
             <Button
               variant="outline"
@@ -472,20 +834,143 @@ const BundlePlanCard = React.memo(
               </span>
             </Button>
 
-            <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20">
-              Assembled Stock: {bundle.available_qty ?? 0}
+            {/* Dynamic Stock Pill (Assembled Stock if bundle, Available Stock if individual SKU) */}
+            <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20 shadow-sm">
+              {bundle.is_bundle ? "Assembled Stock" : "Available Stock"}:{" "}
+              {bundle.available_qty ?? 0}
             </span>
-            {canEdit && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-destructive hover:bg-destructive/10"
-                onClick={() => onRemove(s.id, s.sku)}
-                disabled={busy}
+
+            {/* In Assembly Process Pill (Derived from open assembling tickets) */}
+            {bundle.is_bundle && (
+              <span
+                className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-800 shadow-sm flex items-center gap-1.5"
+                title="Units currently in assembly process (requested - completed from open assembly tickets)"
               >
-                <Trash2 className="h-4 w-4" />
-              </Button>
+                <Layers className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>In Assembly: {bundle.in_assembly_qty ?? 0}</span>
+              </span>
             )}
+
+            {/* Total Targeted Inventory Qty Badge + HoverCard + Click to open detailed Dialog */}
+            <HoverCard openDelay={150} closeDelay={150}>
+              <HoverCardTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => onOpenTargetDetails(s)}
+                  className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                  title="Hover for ready schedule, click to view full target and date breakdown"
+                >
+                  <Target className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>
+                    Target Inventory:{" "}
+                    {(s.target_inventory_qty ?? 0).toLocaleString()}
+                  </span>
+                  {s.ready_dates && s.ready_dates.length > 0 && (
+                    <span className="flex items-center gap-0.5 text-[10px] bg-indigo-200/80 dark:bg-indigo-800 text-indigo-900 dark:text-indigo-200 px-1.5 py-0.5 rounded font-bold ml-0.5">
+                      <CalendarDays className="h-2.5 w-2.5" />
+                      {s.ready_dates.length}
+                    </span>
+                  )}
+                </button>
+              </HoverCardTrigger>
+              <HoverCardContent
+                className="w-80 p-3 shadow-xl border border-indigo-200 dark:border-indigo-800 bg-popover z-[100]"
+                align="end"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between border-b pb-2">
+                    <div className="flex items-center gap-1.5">
+                      <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      <span className="text-xs font-bold text-foreground">
+                        Target Inventory &amp; Schedule
+                      </span>
+                    </div>
+                    <SkuPriorityBadge priority={s.priority} />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="bg-muted/40 p-2 rounded border">
+                      <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                        Targeted Inventory
+                      </div>
+                      <div className="text-sm font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                        {(s.target_inventory_qty ?? 0).toLocaleString()}
+                      </div>
+                    </div>
+                    <div className="bg-muted/40 p-2 rounded border">
+                      <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                        Ready Date Drops
+                      </div>
+                      <div className="text-sm font-bold text-foreground mt-0.5">
+                        {s.ready_dates?.length ?? 0} scheduled
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
+                      <span>Ready By Dates</span>
+                      <button
+                        type="button"
+                        className="text-[10px] text-primary hover:underline cursor-pointer"
+                        onClick={() => onOpenTargetDetails(s)}
+                      >
+                        View all &rarr;
+                      </button>
+                    </div>
+                    {s.ready_dates && s.ready_dates.length > 0 ? (
+                      <div className="max-h-36 overflow-y-auto space-y-1 border rounded p-1.5 bg-background text-xs">
+                        {s.ready_dates.slice(0, 4).map((rd, idx) => (
+                          <div
+                            key={idx}
+                            className="flex items-center justify-between py-0.5 border-b last:border-b-0 text-[11px]"
+                          >
+                            <div className="flex items-center gap-1.5 truncate">
+                              <span className="font-semibold text-primary">
+                                {rd.channel_name}
+                              </span>
+                              <span className="text-muted-foreground text-[10px]">
+                                ({rd.month})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-muted-foreground text-[10px]">
+                                {rd.ready_by_date
+                                  ? format(parseISO(rd.ready_by_date), "dd-MMM-yy")
+                                  : "—"}
+                              </span>
+                              <span className="font-bold text-foreground">
+                                {rd.qty.toLocaleString()}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                        {s.ready_dates.length > 4 && (
+                          <div className="text-center text-[10px] text-muted-foreground pt-1">
+                            +{s.ready_dates.length - 4} more dates (click to view
+                            all)
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-muted-foreground italic py-1 px-2 border rounded bg-muted/20">
+                        No specific ready-by dates set in hero planner yet.
+                      </div>
+                    )}
+                  </div>
+
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full h-7 text-xs font-semibold gap-1.5 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
+                    onClick={() => onOpenTargetDetails(s)}
+                  >
+                    <CalendarDays className="h-3 w-3" />
+                    Open Full Target &amp; Schedule Dialog
+                  </Button>
+                </div>
+              </HoverCardContent>
+            </HoverCard>
           </div>
         </div>
 
@@ -503,8 +988,11 @@ const BundlePlanCard = React.memo(
                 <TableHead className="text-center min-w-[60px] max-w-[60px] sticky left-[360px] z-30 bg-muted/95 border-b">
                   BOM
                 </TableHead>
-                <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b">
                   Live Stock
+                </TableHead>
+                <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-1">
+                  In Assembly
                 </TableHead>
                 {relevantDrops.map((drop) => (
                   <TableHead
@@ -512,20 +1000,16 @@ const BundlePlanCard = React.memo(
                     colSpan={2}
                     className="text-center border-l-2 border-muted min-w-[180px] p-0"
                   >
-                    <div className="font-bold py-1 text-sm">
-                      Drop {drop.drop_number}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground pb-0.5">
-                      Recv:{" "}
-                      {drop.expected_date
-                        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                        : "—"}
-                    </div>
-                    <div className="text-[10px] text-muted-foreground pb-1">
-                      Assemble:{" "}
-                      {drop.dispatch_date
-                        ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
-                        : "—"}
+                    <div className="py-1 cursor-default">
+                      <div className="font-bold text-sm">
+                        Drop {drop.drop_number}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground pb-0.5">
+                        Recv:{" "}
+                        {drop.expected_date
+                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                          : "—"}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
                       <div className="py-1 text-slate-400 dark:text-slate-500">
@@ -553,14 +1037,24 @@ const BundlePlanCard = React.memo(
                         imageUrl={comp.image_url}
                       />
                     </TableCell>
-                    <TableCell className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b">
+                    <TableCell
+                      className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+                      title={comp.component_name || ""}
+                    >
                       {comp.component_name}
                     </TableCell>
                     <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
                       {comp.required_qty}
                     </TableCell>
-                    <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                    <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b">
                       {comp.available_qty}
+                    </TableCell>
+                    <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
+                      {renderInAssemblyCell(
+                        comp.in_assembly_actual_qty,
+                        comp.in_assembly_system_qty,
+                        comp.is_bundle_component !== false,
+                      )}
                     </TableCell>
                     {relevantDrops.map((drop) => {
                       const dd = calculatedData[drop.id]?.bundles[s.sku];
@@ -594,8 +1088,43 @@ const BundlePlanCard = React.memo(
                                 ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
                                 : "text-foreground",
                             )}
+                            title={(() => {
+                              const rMeta =
+                                receiptMeta?.[comp.component_sku]?.[drop.id];
+                              const rawIncoming =
+                                receipts[comp.component_sku]?.[drop.id] || 0;
+                              const isConf = isConfirmedReceipt(
+                                rMeta,
+                                drop.vendor_dispatch_date,
+                              );
+                              if (!isConf && rawIncoming > 0) {
+                                return `${eta} confirmed (+${rawIncoming} promised pending vendor dispatch)`;
+                              }
+                              return undefined;
+                            })()}
                           >
                             {eta}
+                            {(() => {
+                              const rMeta =
+                                receiptMeta?.[comp.component_sku]?.[drop.id];
+                              const rawIncoming =
+                                receipts[comp.component_sku]?.[drop.id] || 0;
+                              const isConf = isConfirmedReceipt(
+                                rMeta,
+                                drop.vendor_dispatch_date,
+                              );
+                              if (!isConf && rawIncoming > 0) {
+                                return (
+                                  <span
+                                    className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ml-0.5"
+                                    title={`${rawIncoming} pcs promised (pending vendor dispatch)`}
+                                  >
+                                    *
+                                  </span>
+                                );
+                              }
+                              return null;
+                            })()}
                           </TableCell>
                         </React.Fragment>
                       );
@@ -607,8 +1136,8 @@ const BundlePlanCard = React.memo(
               {/* Max Produceable row */}
               <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2">
                 <TableCell
-                  colSpan={4}
-                  className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[510px]"
+                  colSpan={5}
+                  className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
                 >
                   Max Produceable
                 </TableCell>
@@ -632,8 +1161,8 @@ const BundlePlanCard = React.memo(
               {/* Assemble Plan row */}
               <TableRow className="bg-primary/5 border-t">
                 <TableCell
-                  colSpan={4}
-                  className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[510px]"
+                  colSpan={5}
+                  className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
                 >
                   Assemble Plan
                 </TableCell>
@@ -680,7 +1209,8 @@ const BundlePlanCard = React.memo(
       prev.sortedDrops !== next.sortedDrops ||
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
-      prev.sharedBundleIds !== next.sharedBundleIds
+      prev.sharedBundleIds !== next.sharedBundleIds ||
+      prev.receiptMeta !== next.receiptMeta
     ) {
       return false;
     }
@@ -720,11 +1250,31 @@ const BeautySkuPlanner = () => {
   const [bundleDetails, setBundleDetails] = useState<Record<string, BundleProduct>>(
     {},
   );
-  const [allBundles, setAllBundles] = useState<BundleProduct[]>([]);
-  const [isLoadingBundles, setIsLoadingBundles] = useState(false);
+  const [selectedSkuTargets, setSelectedSkuTargets] =
+    useState<PlannerSavedSku | null>(null);
+  const [skuTypeFilter, setSkuTypeFilter] = useState<
+    "all" | "bundles" | "non-bundles"
+  >("all");
   const [receipts, setReceipts] = useState<Record<string, Record<number, number>>>(
     {},
   );
+  const [receiptMeta, setReceiptMeta] = useState<
+    Record<string, Record<number, PlannerReceipt>>
+  >({});
+  const [componentStatusFilter, setComponentStatusFilter] = useState<
+    | "ALL"
+    | "PROMISED"
+    | "PROMISED_DELAYED"
+    | "DISPATCHED"
+    | "DELIVERY_DELAYED"
+    | "RECEIVED"
+  >("ALL");
+  const [isComponentsFullscreen, setIsComponentsFullscreen] = useState(false);
+  const currentMonthKey = useMemo(() => format(new Date(), "yyyy-MM"), []);
+  const [selectedMonth, setSelectedMonth] = useState<string>(() =>
+    format(new Date(), "yyyy-MM"),
+  );
+  const [isCalendarView, setIsCalendarView] = useState<boolean>(false);
   const [dispatches, setDispatches] = useState<
     Record<string, Record<number, number>>
   >({});
@@ -732,15 +1282,8 @@ const BeautySkuPlanner = () => {
   const [busy, setBusy] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveVersion, setSaveVersion] = useState(0); // State counter to immediately refresh dirty state
-  const [addSkuOpen, setAddSkuOpen] = useState(false);
-  const [skuSearch, setSkuSearch] = useState("");
-  const [addDropOpen, setAddDropOpen] = useState(false);
-  const [deleteDropTarget, setDeleteDropTarget] = useState<PlannerDrop | null>(
-    null,
-  );
   const [lastTallySyncTime, setLastTallySyncTime] = useState<string | null>(null);
   const [lastStockSyncTime, setLastStockSyncTime] = useState<string | null>(null);
-  const [isTimelineCollapsed, setIsTimelineCollapsed] = useState(false);
 
   // Snapshot refs for initial baseline data (used for dirty tracking & discard)
   const initialReceiptsRef = useRef<Record<string, Record<number, number>>>({});
@@ -759,7 +1302,9 @@ const BeautySkuPlanner = () => {
   } | null>(null);
 
   // Sorting state for the component receiving table
-  const [compSortKey, setCompSortKey] = useState<"sku" | "live_stock">("sku");
+  const [compSortKey, setCompSortKey] = useState<
+    "sku" | "live_stock" | "in_assembly"
+  >("sku");
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   // --- Fast Data Loading (Uses dedicated /planner/skus/details, loads in <300ms) ---
@@ -793,11 +1338,15 @@ const BeautySkuPlanner = () => {
       setBundleDetails(bundleMap);
 
       const rMap: Record<string, Record<number, number>> = {};
+      const rMetaMap: Record<string, Record<number, PlannerReceipt>> = {};
       plannerData.receipts.forEach((r) => {
         if (!rMap[r.component_sku]) rMap[r.component_sku] = {};
         rMap[r.component_sku][r.drop_id] = r.quantity;
+        if (!rMetaMap[r.component_sku]) rMetaMap[r.component_sku] = {};
+        rMetaMap[r.component_sku][r.drop_id] = r;
       });
       setReceipts(rMap);
+      setReceiptMeta(rMetaMap);
       initialReceiptsRef.current = JSON.parse(JSON.stringify(rMap));
 
       const dMap: Record<string, Record<number, number>> = {};
@@ -820,25 +1369,6 @@ const BeautySkuPlanner = () => {
     loadData();
   }, [loadData]);
 
-  // Lazy-load all bundles catalog ONLY when user opens "Add SKU"
-  const handleOpenAddSku = async (open: boolean) => {
-    setAddSkuOpen(open);
-    if (open && allBundles.length === 0 && !isLoadingBundles) {
-      setIsLoadingBundles(true);
-      try {
-        const [bundleInvData, individualSkusData] = await Promise.all([
-          DashboardService.getBundleInventory(),
-          DashboardService.getIndividualSkus(),
-        ]);
-        setAllBundles([...bundleInvData, ...individualSkusData]);
-      } catch (err) {
-        console.error("Failed to load full bundles catalog:", err);
-      } finally {
-        setIsLoadingBundles(false);
-      }
-    }
-  };
-
   // --- Sorted drops (ascending by expected_date) ---
   const sortedDrops = useMemo(() => {
     return [...drops].sort((a, b) => {
@@ -851,6 +1381,100 @@ const BeautySkuPlanner = () => {
       );
     });
   }, [drops]);
+
+  // Extract all unique months (yyyy-MM) where drops are scheduled, ensuring current month is present
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>();
+    const currentKey = format(new Date(), "yyyy-MM");
+    set.add(currentKey);
+    sortedDrops.forEach((d) => {
+      if (d.expected_date) {
+        try {
+          const parsed = parseISO(d.expected_date);
+          if (isValid(parsed)) {
+            set.add(format(parsed, "yyyy-MM"));
+          }
+        } catch {}
+      }
+    });
+    return Array.from(set).sort();
+  }, [sortedDrops]);
+
+  // Filter drops based on selectedMonth
+  const monthDrops = useMemo(() => {
+    if (selectedMonth === "ALL") return sortedDrops;
+    return sortedDrops.filter((d) => {
+      if (!d.expected_date) return false;
+      try {
+        const parsed = parseISO(d.expected_date);
+        return isValid(parsed) && format(parsed, "yyyy-MM") === selectedMonth;
+      } catch {
+        return false;
+      }
+    });
+  }, [sortedDrops, selectedMonth]);
+
+  // Set of drop IDs present in the currently selected month (null if "ALL")
+  const monthDropIdSet = useMemo(() => {
+    if (selectedMonth === "ALL") return null;
+    return new Set(monthDrops.map((d) => d.id));
+  }, [selectedMonth, monthDrops]);
+
+  // Calendar columns for calendar view mode (generates all days in selected month or active drop range)
+  const calendarColumns = useMemo<CalendarColumn[]>(() => {
+    if (!isCalendarView) return [];
+
+    let start: Date;
+    let end: Date;
+
+    if (selectedMonth === "ALL") {
+      const validDates = sortedDrops
+        .map((d) => (d.expected_date ? parseISO(d.expected_date) : null))
+        .filter((d): d is Date => d !== null && isValid(d));
+
+      if (validDates.length > 0) {
+        const sortedDates = [...validDates].sort(
+          (a, b) => a.getTime() - b.getTime(),
+        );
+        start = startOfMonth(sortedDates[0]);
+        end = endOfMonth(sortedDates[sortedDates.length - 1]);
+      } else {
+        start = startOfMonth(new Date());
+        end = endOfMonth(new Date());
+      }
+    } else {
+      try {
+        const parsed = parseISO(`${selectedMonth}-01`);
+        if (isValid(parsed)) {
+          start = startOfMonth(parsed);
+          end = endOfMonth(parsed);
+        } else {
+          start = startOfMonth(new Date());
+          end = endOfMonth(new Date());
+        }
+      } catch {
+        start = startOfMonth(new Date());
+        end = endOfMonth(new Date());
+      }
+    }
+
+    const days = eachDayOfInterval({ start, end });
+    const dropByDateMap = new Map<string, PlannerDrop>();
+    sortedDrops.forEach((d) => {
+      if (d.expected_date) {
+        dropByDateMap.set(d.expected_date, d);
+      }
+    });
+
+    return days.map((day) => {
+      const dStr = format(day, "yyyy-MM-dd");
+      return {
+        dateStr: dStr,
+        dateObj: day,
+        drop: dropByDateMap.get(dStr),
+      };
+    });
+  }, [isCalendarView, selectedMonth, sortedDrops]);
 
   // Pre-calculate fast shared bundle map across saved planner SKUs: bundleId -> list of other bundleIds sharing components
   const sharedPlannerBundlesMap = useMemo(() => {
@@ -880,7 +1504,48 @@ const BeautySkuPlanner = () => {
     return map;
   }, [savedSkus, bundleDetails]);
 
-  // --- Unique components from all saved bundle SKUs ---
+  // --- Filtered Saved SKUs (By skuTypeFilter + searchTerm + Priority: Diamond > Hero > Normal) ---
+  const filteredSavedSkus = useMemo(() => {
+    let skus = savedSkus;
+    if (skuTypeFilter === "bundles") {
+      skus = skus.filter((s) => s.is_bundle);
+    } else if (skuTypeFilter === "non-bundles") {
+      skus = skus.filter((s) => !s.is_bundle);
+    }
+
+    const q = (searchTerm ?? "").toLowerCase().trim();
+    if (q) {
+      skus = skus.filter((s) => {
+        const bundle = bundleDetails[s.sku];
+        const matchesBundle =
+          s.sku.toLowerCase().includes(q) ||
+          (s.name ?? "").toLowerCase().includes(q) ||
+          (bundle?.name ?? "").toLowerCase().includes(q);
+        if (matchesBundle) return true;
+        return bundle?.bom_components?.some(
+          (c) =>
+            c.component_sku.toLowerCase().includes(q) ||
+            (c.component_name ?? "").toLowerCase().includes(q),
+        );
+      });
+    }
+
+    const priorityRank: Record<string, number> = {
+      DIAMOND: 0,
+      HERO: 1,
+      NORMAL: 2,
+    };
+
+    return [...skus].sort((a, b) => {
+      const pDiff =
+        (priorityRank[a.priority ?? "NORMAL"] ?? 2) -
+        (priorityRank[b.priority ?? "NORMAL"] ?? 2);
+      if (pDiff !== 0) return pDiff;
+      return a.sku.localeCompare(b.sku);
+    });
+  }, [savedSkus, skuTypeFilter, searchTerm, bundleDetails]);
+
+  // --- Unique components from all saved bundle SKUs (Used for full engine stock pool calculation) ---
   const uniqueComponents = useMemo(() => {
     const compMap: Record<string, BomComponent> = {};
     savedSkus.forEach((s) => {
@@ -894,26 +1559,138 @@ const BeautySkuPlanner = () => {
     return Object.values(compMap);
   }, [savedSkus, bundleDetails]);
 
-  // --- Sorted view of unique components ---
+  // --- Dynamic visible unique components: ONLY components for currently filtered SKUs ---
+  const visibleUniqueComponents = useMemo(() => {
+    const compMap: Record<string, BomComponent> = {};
+    filteredSavedSkus.forEach((s) => {
+      const bundle = bundleDetails[s.sku];
+      if (bundle?.bom_components) {
+        bundle.bom_components.forEach((c) => {
+          compMap[c.component_sku] = c;
+        });
+      }
+    });
+    return Object.values(compMap);
+  }, [filteredSavedSkus, bundleDetails]);
+
+  // --- Aggregated In Assembly data across all saved bundles ---
+  const componentInAssemblyMap = useMemo(() => {
+    const map: Record<
+      string,
+      {
+        actualQty: number;
+        systemQty: number;
+        isBundleComponent: boolean;
+        breakdown?: Array<{
+          bundleSku: string;
+          bomQty: number;
+          inAssemblyQty: number;
+          componentTotal: number;
+        }>;
+      }
+    > = {};
+
+    savedSkus.forEach((s) => {
+      const bundle = bundleDetails[s.sku];
+      if (!bundle?.bom_components) return;
+      const bundleInAssembly = bundle.in_assembly_qty ?? 0;
+      const isBundle = bundle.is_bundle !== false;
+
+      bundle.bom_components.forEach((c) => {
+        if (!map[c.component_sku]) {
+          map[c.component_sku] = {
+            actualQty: 0,
+            systemQty: c.in_assembly_system_qty ?? 0,
+            isBundleComponent: false,
+            breakdown: [],
+          };
+        }
+
+        if (isBundle && c.is_bundle_component !== false) {
+          map[c.component_sku].isBundleComponent = true;
+          const bomQty = c.required_qty || 0;
+          const compTotal = bomQty * bundleInAssembly;
+          map[c.component_sku].actualQty += compTotal;
+          if (bundleInAssembly > 0) {
+            map[c.component_sku].breakdown?.push({
+              bundleSku: bundle.sku,
+              bomQty,
+              inAssemblyQty: bundleInAssembly,
+              componentTotal: compTotal,
+            });
+          }
+        }
+
+        if (c.in_assembly_system_qty !== undefined) {
+          map[c.component_sku].systemQty = c.in_assembly_system_qty;
+        }
+      });
+    });
+
+    return map;
+  }, [savedSkus, bundleDetails]);
+
+  // --- Sorted view of visible unique components ---
   const sortedUniqueComponents = useMemo(() => {
-    return [...uniqueComponents].sort((a, b) => {
+    return [...visibleUniqueComponents].sort((a, b) => {
       let cmp = 0;
       if (compSortKey === "sku") {
         cmp = a.component_sku.localeCompare(b.component_sku);
+      } else if (compSortKey === "in_assembly") {
+        const aVal = componentInAssemblyMap[a.component_sku]?.actualQty ?? 0;
+        const bVal = componentInAssemblyMap[b.component_sku]?.actualQty ?? 0;
+        cmp = aVal - bVal;
       } else {
         cmp = a.available_qty - b.available_qty;
       }
       return compSortDir === "asc" ? cmp : -cmp;
     });
-  }, [uniqueComponents, compSortKey, compSortDir]);
+  }, [visibleUniqueComponents, compSortKey, compSortDir, componentInAssemblyMap]);
 
-  // --- Search filtered components (Matches component SKU/name OR belongs to matching bundle) ---
+  // --- Search, Month & Status filtered components ---
   const filteredUniqueComponents = useMemo(() => {
+    let list = sortedUniqueComponents;
+
+    // 1. When a specific month is selected, only show components that have active drops in that month
+    if (selectedMonth !== "ALL" && monthDropIdSet) {
+      list = list.filter((comp) => {
+        const compReceipts = receiptMeta[comp.component_sku] || {};
+        return Object.values(compReceipts).some(
+          (r) => (r.quantity || 0) > 0 && monthDropIdSet.has(r.drop_id),
+        );
+      });
+    }
+
+    // 2. Filter by component delivery status (scoped to the selected month)
+    if (componentStatusFilter !== "ALL") {
+      list = list.filter((comp) => {
+        const compReceipts = receiptMeta[comp.component_sku] || {};
+        return Object.values(compReceipts).some((r) => {
+          if ((r.quantity || 0) <= 0) return false;
+          if (monthDropIdSet && !monthDropIdSet.has(r.drop_id)) return false;
+
+          if (componentStatusFilter === "RECEIVED")
+            return r.status === "RECEIVED" || r.is_received;
+          if (componentStatusFilter === "DELIVERY_DELAYED")
+            return (
+              r.status === "DELIVERY_DELAYED" || r.status === "DISPATCHED_DELAYED"
+            );
+          if (componentStatusFilter === "DISPATCHED")
+            return r.status === "DISPATCHED";
+          if (componentStatusFilter === "PROMISED_DELAYED")
+            return r.status === "PROMISED_DELAYED";
+          if (componentStatusFilter === "PROMISED") return r.status === "PROMISED";
+          return false;
+        });
+      });
+    }
+
+    // 3. Filter by search term
     const q = (searchTerm ?? "").toLowerCase().trim();
-    if (!q) return sortedUniqueComponents;
+    if (!q) return list;
 
     const matchingBundleCompSkus = new Set<string>();
-    savedSkus.forEach((s) => {
+    filteredSavedSkus.forEach((s) => {
       const b = bundleDetails[s.sku];
       const matchesBundle =
         s.sku.toLowerCase().includes(q) ||
@@ -926,7 +1703,7 @@ const BeautySkuPlanner = () => {
       }
     });
 
-    return sortedUniqueComponents.filter((comp) => {
+    return list.filter((comp) => {
       const skuLower = comp.component_sku.toLowerCase();
       const nameLower = (comp.component_name ?? "").toLowerCase();
       return (
@@ -935,9 +1712,72 @@ const BeautySkuPlanner = () => {
         matchingBundleCompSkus.has(skuLower)
       );
     });
-  }, [sortedUniqueComponents, searchTerm, savedSkus, bundleDetails]);
+  }, [
+    sortedUniqueComponents,
+    selectedMonth,
+    monthDropIdSet,
+    componentStatusFilter,
+    receiptMeta,
+    searchTerm,
+    filteredSavedSkus,
+    bundleDetails,
+  ]);
 
-  const handleCompSort = (key: "sku" | "live_stock") => {
+  // Pre-calculate status counts for filter pills (dynamically scoped to selectedMonth)
+  const statusCounts = useMemo(() => {
+    const counts = {
+      ALL: 0,
+      PROMISED: 0,
+      PROMISED_DELAYED: 0,
+      DISPATCHED: 0,
+      DELIVERY_DELAYED: 0,
+      RECEIVED: 0,
+    };
+
+    visibleUniqueComponents.forEach((comp) => {
+      const compReceipts = receiptMeta[comp.component_sku] || {};
+      let hasAnyInMonth = false;
+      let hasPromised = false;
+      let hasPromisedDelayed = false;
+      let hasDispatched = false;
+      let hasDeliveryDelayed = false;
+      let hasReceived = false;
+
+      Object.values(compReceipts).forEach((r) => {
+        if (
+          (r.quantity || 0) > 0 &&
+          (!monthDropIdSet || monthDropIdSet.has(r.drop_id))
+        ) {
+          hasAnyInMonth = true;
+          if (r.status === "RECEIVED" || r.is_received) hasReceived = true;
+          else if (
+            r.status === "DELIVERY_DELAYED" ||
+            r.status === "DISPATCHED_DELAYED"
+          )
+            hasDeliveryDelayed = true;
+          else if (r.status === "DISPATCHED") hasDispatched = true;
+          else if (r.status === "PROMISED_DELAYED") hasPromisedDelayed = true;
+          else if (r.status === "PROMISED") hasPromised = true;
+        }
+      });
+
+      if (selectedMonth === "ALL") {
+        counts.ALL++;
+      } else if (hasAnyInMonth) {
+        counts.ALL++;
+      }
+
+      if (hasPromised) counts.PROMISED++;
+      if (hasPromisedDelayed) counts.PROMISED_DELAYED++;
+      if (hasDispatched) counts.DISPATCHED++;
+      if (hasDeliveryDelayed) counts.DELIVERY_DELAYED++;
+      if (hasReceived) counts.RECEIVED++;
+    });
+
+    return counts;
+  }, [visibleUniqueComponents, receiptMeta, selectedMonth, monthDropIdSet]);
+
+  const handleCompSort = (key: "sku" | "live_stock" | "in_assembly") => {
     if (compSortKey === key) {
       setCompSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -963,11 +1803,14 @@ const BeautySkuPlanner = () => {
     sortedDrops.forEach((drop) => {
       result[drop.id] = { dropStartSOH: {}, dropStartETA: {}, bundles: {} };
 
-      // 1. Calculate drop start state (after incoming receipts)
+      // 1. Calculate drop start state (only confirmed vendor dispatches / receipts add to producible pool)
       uniqueComponents.forEach((comp) => {
         const soh = pool[comp.component_sku] ?? 0;
         const incoming = receipts[comp.component_sku]?.[drop.id] || 0;
-        const eta = soh + incoming;
+        const meta = receiptMeta[comp.component_sku]?.[drop.id];
+        const isConfirmed = isConfirmedReceipt(meta, drop.vendor_dispatch_date);
+        const incomingConfirmed = isConfirmed ? incoming : 0;
+        const eta = soh + incomingConfirmed;
         result[drop.id].dropStartSOH[comp.component_sku] = soh;
         result[drop.id].dropStartETA[comp.component_sku] = eta;
         pool[comp.component_sku] = eta;
@@ -1059,6 +1902,7 @@ const BeautySkuPlanner = () => {
     savedSkus,
     bundleDetails,
     receipts,
+    receiptMeta,
     dispatches,
   ]);
 
@@ -1305,238 +2149,27 @@ const BeautySkuPlanner = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [dirtyChanges.isDirty, canEdit, isSaving, handleSave]);
 
-  // --- Drop actions ---
-  const handleAddDrop = async (date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.createDrop(format(date, "yyyy-MM-dd"));
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
-      setAddDropOpen(false);
-      toast.success("Drop added");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to add drop",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
+  // Fullscreen keyboard escape & body scroll lock
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isComponentsFullscreen) {
+        setIsComponentsFullscreen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isComponentsFullscreen]);
 
-  const handleDeleteDrop = async (drop: PlannerDrop) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.deleteDrop(drop.id);
-      const res = await PlannerService.getDrops();
-      setDrops(res.drops);
-      setDeleteDropTarget(null);
-      toast.success(`Drop deleted (renumbered)`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to delete drop",
-      );
-    } finally {
-      setBusy(false);
+  useEffect(() => {
+    if (isComponentsFullscreen) {
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
     }
-  };
-
-  const handleUpdateVendorDispatchDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        vendor_dispatch_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Vendor dispatch date updated");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to update date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleExportTemplate = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await PlannerService.exportTemplate();
-      const blob =
-        typeof res === "string"
-          ? new Blob([res], { type: "text/csv" })
-          : (res as Blob);
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "planner_receipts_template.csv";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to export template",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUploadTemplate = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (busy) return;
-    setBusy(true);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      await PlannerService.uploadTemplate(formData);
-      toast.success("Template uploaded successfully");
-      await loadData();
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error || err.body?.error || "Failed to upload template",
-      );
-    } finally {
-      setBusy(false);
-      e.target.value = "";
-    }
-  };
-
-  const handleUpdateReceiveDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        expected_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Receive date updated (renumbered)");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to update date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleUpdateDispatchDate = async (dropId: number, date: Date) => {
-    if (busy) return;
-    const drop = drops.find((d) => d.id === dropId);
-    if (drop?.expected_date && date < parseISO(drop.expected_date)) {
-      toast.error("Assemble deadline cannot be before the receive date");
-      return;
-    }
-    setBusy(true);
-    try {
-      await PlannerService.updateDrop(dropId, {
-        dispatch_date: format(date, "yyyy-MM-dd"),
-      });
-      await loadData();
-      toast.success("Assemble deadline updated");
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Assemble deadline cannot be before the receive date",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleAddSku = async (sku: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.addSkuToPlanner(sku);
-      await loadData();
-      setAddSkuOpen(false);
-      setSkuSearch("");
-      toast.success(`Bundle ${sku} added`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to add SKU",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRemoveSku = async (id: number, sku: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await PlannerService.removeSkuFromPlanner(id);
-      setSavedSkus((prev) => prev.filter((s) => s.id !== id));
-      toast.success(`${sku} removed`);
-    } catch (err: any) {
-      toast.error(
-        err.body?.data?.error ||
-          err.body?.error ||
-          err.body?.message ||
-          "Failed to remove SKU",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const availableBundles = useMemo(() => {
-    const saved = new Set(savedSkus.map((s) => s.sku));
-    return allBundles
-      .filter((b) => !saved.has(b.sku))
-      .filter((b) => {
-        if (!skuSearch) return true;
-        const q = skuSearch.toLowerCase();
-        return (
-          (b.sku || "").toLowerCase().includes(q) ||
-          (b.name || "").toLowerCase().includes(q)
-        );
-      });
-  }, [allBundles, savedSkus, skuSearch]);
-
-  const filteredSavedSkus = useMemo(() => {
-    const q = (searchTerm ?? "").toLowerCase().trim();
-    if (!q) return savedSkus;
-    return savedSkus.filter((s) => {
-      const bundle = bundleDetails[s.sku];
-      const matchesBundle =
-        s.sku.toLowerCase().includes(q) ||
-        (s.name ?? "").toLowerCase().includes(q) ||
-        (bundle?.name ?? "").toLowerCase().includes(q);
-      if (matchesBundle) return true;
-      return bundle?.bom_components?.some(
-        (c) =>
-          c.component_sku.toLowerCase().includes(q) ||
-          (c.component_name ?? "").toLowerCase().includes(q),
-      );
-    });
-  }, [savedSkus, bundleDetails, searchTerm]);
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isComponentsFullscreen]);
 
   if (isLoading) {
     return (
@@ -1595,324 +2228,63 @@ const BeautySkuPlanner = () => {
             </span>
           )}
 
-          {/* Upload Template Hidden Input */}
-          <input
-            type="file"
-            id="template-upload"
-            accept=".csv"
-            className="hidden"
-            onChange={handleUploadTemplate}
-          />
-
-          {/* Export/Upload Controls */}
-          {canEdit && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  className="gap-2 font-medium border-dashed hover:border-primary/50 transition-all shadow-sm"
-                >
-                  <Upload className="h-4 w-4 text-muted-foreground" />
-                  <span>Template</span>
-                  <ChevronDown className="h-3 w-3 text-muted-foreground/70" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                className="w-[180px] p-1.5 shadow-lg rounded-xl border"
-              >
-                <DropdownMenuItem
-                  onClick={handleExportTemplate}
-                  className="flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-colors"
-                >
-                  <FileDown className="h-4 w-4 text-primary shrink-0" />
-                  <span className="text-xs font-semibold">Download Template</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() =>
-                    document.getElementById("template-upload")?.click()
-                  }
-                  className="flex items-center gap-2 p-2 rounded-lg mt-1 cursor-pointer transition-colors"
-                >
-                  <FileUp className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span className="text-xs font-semibold">Upload CSV</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
-
-          {/* Add Drop */}
-          {canEdit && (
-            <Popover open={addDropOpen} onOpenChange={setAddDropOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={busy}
-                >
-                  <Calendar className="h-4 w-4" /> Add Drop
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0">
-                <CalendarComponent
-                  mode="single"
-                  onSelect={(d) => d && handleAddDrop(d)}
-                />
-              </PopoverContent>
-            </Popover>
-          )}
-
-          {/* Add Bundle */}
-          {canEdit && (
-            <Popover open={addSkuOpen} onOpenChange={handleOpenAddSku}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-2"
-                  disabled={busy}
-                >
-                  <Plus className="h-4 w-4" /> Add SKU
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[350px] p-0" align="end">
-                <div className="p-3 border-b">
-                  <div className="flex items-center gap-2 px-2 py-1 rounded-md border bg-muted/30">
-                    <Search className="h-4 w-4 text-muted-foreground" />
-                    <input
-                      className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                      placeholder="Search SKU or name..."
-                      value={skuSearch}
-                      onChange={(e) => setSkuSearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-                <ScrollArea className="max-h-[250px]">
-                  {isLoadingBundles ? (
-                    <div className="p-6 flex flex-col items-center justify-center gap-2 text-sm text-muted-foreground">
-                      <Loader2 className="h-5 w-5 animate-spin text-primary" />
-                      <span>Loading products catalog...</span>
-                    </div>
-                  ) : availableBundles.length === 0 ? (
-                    <div className="p-4 text-center text-sm text-muted-foreground">
-                      No bundles available
-                    </div>
-                  ) : (
-                    availableBundles.map((b) => (
-                      <button
-                        key={b.id}
-                        className="w-full text-left px-4 py-2.5 hover:bg-muted/50 transition-colors border-b last:border-0"
-                        onClick={() => handleAddSku(b.sku)}
-                      >
-                        <span className="font-mono text-xs text-primary font-semibold">
-                          {b.sku}
-                        </span>
-                        <span className="block text-xs text-muted-foreground truncate">
-                          {b.name}
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </ScrollArea>
-              </PopoverContent>
-            </Popover>
-          )}
+          {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
+          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
+            <button
+              onClick={() => setSkuTypeFilter("all")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "all"
+                  ? "bg-background text-foreground shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              All ({savedSkus.length})
+            </button>
+            <button
+              onClick={() => setSkuTypeFilter("bundles")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "bundles"
+                  ? "bg-background text-primary shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Bundles ({savedSkus.filter((s) => s.is_bundle).length})
+            </button>
+            <button
+              onClick={() => setSkuTypeFilter("non-bundles")}
+              className={cn(
+                "px-3 py-1.5 rounded-md font-medium transition-all",
+                skuTypeFilter === "non-bundles"
+                  ? "bg-background text-primary shadow-sm font-semibold"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Non-Bundles ({savedSkus.filter((s) => !s.is_bundle).length})
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* ====== DROP TIMELINE ====== */}
-      {sortedDrops.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm p-4">
-          <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-            <div className="flex items-center gap-2.5">
-              <h2 className="text-sm font-semibold text-foreground">
-                Drop Timeline
-              </h2>
-              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                {sortedDrops.length} Drops
-              </span>
-              {sortedDrops[0]?.expected_date && (
-                <span className="text-xs text-muted-foreground hidden sm:inline">
-                  ({format(parseISO(sortedDrops[0].expected_date), "dd-MMM-yy")}{" "}
-                  &rarr;{" "}
-                  {sortedDrops[sortedDrops.length - 1]?.expected_date
-                    ? format(
-                        parseISO(
-                          sortedDrops[sortedDrops.length - 1].expected_date!,
-                        ),
-                        "dd-MMM-yy",
-                      )
-                    : "Ongoing"}
-                  )
-                </span>
-              )}
-            </div>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs gap-1 text-muted-foreground hover:text-foreground"
-              onClick={() => setIsTimelineCollapsed(!isTimelineCollapsed)}
-            >
-              {isTimelineCollapsed ? (
-                <>
-                  <ChevronDown className="h-3.5 w-3.5" />
-                  <span>Expand Timeline</span>
-                </>
-              ) : (
-                <>
-                  <ChevronUp className="h-3.5 w-3.5" />
-                  <span>Collapse</span>
-                </>
-              )}
-            </Button>
-          </div>
-
-          {!isTimelineCollapsed && (
-            <div className="flex gap-3 overflow-x-auto pb-3 pt-1 scrollbar-thin">
-              {sortedDrops.map((drop) => (
-                <div
-                  key={drop.id}
-                  className="rounded-lg border border-primary/20 bg-primary/5 px-3.5 py-2.5 text-xs min-w-[185px] max-w-[185px] shrink-0 shadow-xs hover:border-primary/40 transition-colors"
-                >
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-bold text-sm text-foreground">
-                      Drop {drop.drop_number}
-                    </span>
-                    {canEdit && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-6 w-6 text-destructive/60 hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => setDeleteDropTarget(drop)}
-                        disabled={busy}
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Vendor Dispatch Date Picker */}
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[11px] text-muted-foreground">Vend:</span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.vendor_dispatch_date
-                            ? format(
-                                parseISO(drop.vendor_dispatch_date),
-                                "dd-MMM-yy",
-                              )
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.vendor_dispatch_date
-                              ? parseISO(drop.vendor_dispatch_date)
-                              : undefined
-                          }
-                          onSelect={(d) =>
-                            d && handleUpdateVendorDispatchDate(drop.id, d)
-                          }
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  {/* Receive Date */}
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-[11px] text-muted-foreground">
-                      Receive:
-                    </span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.expected_date
-                            ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.expected_date
-                              ? parseISO(drop.expected_date)
-                              : undefined
-                          }
-                          onSelect={(d) => d && handleUpdateReceiveDate(drop.id, d)}
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-
-                  {/* Assemble Deadline Date */}
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-muted-foreground">
-                      Assemble:
-                    </span>
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="h-5 text-[11px] gap-1 px-1.5 font-normal"
-                          disabled={busy || !canEdit}
-                        >
-                          <Calendar className="h-3 w-3 text-muted-foreground" />
-                          {drop.dispatch_date
-                            ? format(parseISO(drop.dispatch_date), "dd-MMM-yy")
-                            : "Set"}
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0">
-                        <CalendarComponent
-                          mode="single"
-                          selected={
-                            drop.dispatch_date
-                              ? parseISO(drop.dispatch_date)
-                              : undefined
-                          }
-                          onSelect={(d) =>
-                            d && handleUpdateDispatchDate(drop.id, d)
-                          }
-                          disabled={
-                            drop.expected_date
-                              ? { before: parseISO(drop.expected_date) }
-                              : undefined
-                          }
-                        />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+      {/* Fullscreen Backdrop */}
+      {isComponentsFullscreen && (
+        <div
+          className="fixed inset-0 bg-background/80 backdrop-blur-md z-40 transition-opacity animate-in fade-in duration-200"
+          onClick={() => setIsComponentsFullscreen(false)}
+        />
       )}
 
       {/* ====== SECTION 1: Component Incoming Supply (Filtered by Search term & bundle) ====== */}
       {uniqueComponents.length > 0 && (
-        <div className="rounded-xl border bg-card shadow-sm">
+        <div
+          className={cn(
+            "bg-card shadow-sm transition-all duration-300",
+            isComponentsFullscreen
+              ? "fixed inset-3 md:inset-5 z-50 flex flex-col rounded-2xl shadow-2xl border-2 border-primary/40 overflow-hidden animate-in zoom-in-95 fade-in duration-200"
+              : "rounded-xl border",
+          )}
+        >
           <div className="bg-muted/50 p-4 border-b flex justify-between items-center flex-wrap gap-2">
             <div>
               <div className="flex items-center gap-2">
@@ -1926,14 +2298,229 @@ const BeautySkuPlanner = () => {
                     : ""}{" "}
                   components
                 </span>
+                {isComponentsFullscreen && (
+                  <span className="text-[11px] font-semibold bg-primary/15 text-primary px-2 py-0.5 rounded-full border border-primary/30">
+                    Fullscreen Review
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Enter expected incoming quantities per component per drop (Changes
-                are saved when you click &ldquo;Save Changes&rdquo; below)
+                Color-coded PO timeline receipts (hover any cell to view PO #, AWB,
+                dispatch &amp; arrival dates)
               </p>
             </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Month Selector Dropdown */}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
+                  Month:
+                </span>
+                <Select
+                  value={selectedMonth}
+                  onValueChange={(val) => setSelectedMonth(val)}
+                >
+                  <SelectTrigger className="h-8 w-[140px] text-xs font-semibold bg-background shadow-2xs border-border/70 hover:border-primary/50 transition-colors">
+                    <CalendarDays className="h-3.5 w-3.5 text-primary shrink-0 mr-1" />
+                    <SelectValue placeholder="Select Month" />
+                  </SelectTrigger>
+                  <SelectContent className="text-xs">
+                    <SelectItem value="ALL" className="font-semibold text-xs">
+                      All Months
+                    </SelectItem>
+                    {availableMonths.map((mKey) => {
+                      let label = mKey;
+                      try {
+                        const parsed = parseISO(`${mKey}-01`);
+                        if (isValid(parsed)) {
+                          label = format(parsed, "MMM yyyy");
+                        }
+                      } catch {}
+                      const isCurrent = mKey === currentMonthKey;
+                      return (
+                        <SelectItem key={mKey} value={mKey} className="text-xs">
+                          <span className="font-medium">{label}</span>
+                          {isCurrent && (
+                            <span className="ml-1.5 text-[10px] text-primary/80 font-semibold">
+                              (Now)
+                            </span>
+                          )}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Calendar View Mode Toggle */}
+              <Button
+                variant={isCalendarView ? "default" : "outline"}
+                size="sm"
+                onClick={() => setIsCalendarView((prev) => !prev)}
+                className={cn(
+                  "h-8 gap-1.5 text-xs font-semibold transition-all shadow-2xs",
+                  isCalendarView
+                    ? "bg-primary text-primary-foreground font-bold shadow-sm"
+                    : "border-border/70 hover:bg-primary/10 hover:text-primary text-foreground",
+                )}
+                title={
+                  isCalendarView
+                    ? "Currently showing all calendar dates. Click to view only scheduled drops."
+                    : "Switch to calendar timeline view (shows all dates in the month)."
+                }
+              >
+                <CalendarDays className="h-3.5 w-3.5" />
+                <span>Calendar View</span>
+                {isCalendarView && (
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-500/30 animate-pulse ml-0.5" />
+                )}
+              </Button>
+
+              {/* Fullscreen Mode Toggle */}
+              <Button
+                variant={isComponentsFullscreen ? "secondary" : "outline"}
+                size="sm"
+                onClick={() => setIsComponentsFullscreen(!isComponentsFullscreen)}
+                className="h-8 gap-1.5 text-xs font-medium border-primary/20 hover:bg-primary/10 hover:text-primary transition-all shadow-sm"
+                title={
+                  isComponentsFullscreen
+                    ? "Exit Fullscreen (Esc)"
+                    : "Expand Components Section to Fullscreen"
+                }
+              >
+                {isComponentsFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Exit Fullscreen</span>
+                    <kbd className="hidden sm:inline-block text-[10px] bg-muted px-1.5 py-0.5 rounded border text-muted-foreground ml-1">
+                      Esc
+                    </kbd>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Fullscreen</span>
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
-          <div className="max-h-[480px] overflow-y-auto overflow-x-auto scrollbar-thin">
+
+          {/* Status Color Filter Bar & Producible Rule Legend */}
+          <div className="px-4 py-2.5 bg-muted/20 border-b flex items-center justify-between gap-3 flex-wrap text-xs">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[11px] font-semibold text-muted-foreground mr-1">
+                Filter Status:
+              </span>
+              <Button
+                variant={componentStatusFilter === "ALL" ? "default" : "outline"}
+                size="sm"
+                onClick={() => setComponentStatusFilter("ALL")}
+                className="h-6 text-[11px] px-2.5 rounded-full"
+              >
+                All ({statusCounts.ALL})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "PROMISED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("PROMISED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-amber-300 dark:border-amber-700/60 transition-colors",
+                  componentStatusFilter === "PROMISED"
+                    ? "bg-amber-500 hover:bg-amber-600 text-white"
+                    : "text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-amber-400 mr-1.5" />
+                Promised ({statusCounts.PROMISED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "PROMISED_DELAYED"
+                    ? "default"
+                    : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("PROMISED_DELAYED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-rose-300 dark:border-rose-700/60 transition-colors",
+                  componentStatusFilter === "PROMISED_DELAYED"
+                    ? "bg-rose-600 hover:bg-rose-700 text-white"
+                    : "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-rose-600 mr-1.5 animate-pulse" />
+                Promised Delayed ({statusCounts.PROMISED_DELAYED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "DISPATCHED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("DISPATCHED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-blue-300 dark:border-blue-700/60 transition-colors",
+                  componentStatusFilter === "DISPATCHED"
+                    ? "bg-blue-600 hover:bg-blue-700 text-white"
+                    : "text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-blue-500 mr-1.5" />
+                Dispatched ({statusCounts.DISPATCHED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "DELIVERY_DELAYED"
+                    ? "default"
+                    : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("DELIVERY_DELAYED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-purple-300 dark:border-purple-700/60 transition-colors",
+                  componentStatusFilter === "DELIVERY_DELAYED"
+                    ? "bg-purple-600 hover:bg-purple-700 text-white"
+                    : "text-purple-700 dark:text-purple-300 bg-purple-50/60 dark:bg-purple-950/20 hover:bg-purple-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-purple-600 mr-1.5 animate-pulse" />
+                Delivery Delayed ({statusCounts.DELIVERY_DELAYED})
+              </Button>
+              <Button
+                variant={
+                  componentStatusFilter === "RECEIVED" ? "default" : "outline"
+                }
+                size="sm"
+                onClick={() => setComponentStatusFilter("RECEIVED")}
+                className={cn(
+                  "h-6 text-[11px] px-2.5 rounded-full border-emerald-300 dark:border-emerald-700/60 transition-colors",
+                  componentStatusFilter === "RECEIVED"
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 hover:bg-emerald-100",
+                )}
+              >
+                <span className="h-2 w-2 rounded-full bg-emerald-500 mr-1.5" />
+                Received ({statusCounts.RECEIVED})
+              </Button>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-background/80 px-2.5 py-1 rounded-md border shadow-2xs">
+              <Info className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+              <span>
+                <strong className="font-semibold text-foreground">Rule:</strong>{" "}
+                Only <span className="text-blue-600 font-bold">Dispatched</span>{" "}
+                &amp; <span className="text-emerald-600 font-bold">Received</span>{" "}
+                quantities count towards Producible Bundles (SOH + Drop).
+              </span>
+            </div>
+          </div>
+          <div
+            className={cn(
+              "overflow-y-auto overflow-x-auto scrollbar-thin transition-all duration-300",
+              isComponentsFullscreen ? "flex-1 h-full max-h-none" : "max-h-[620px]",
+            )}
+          >
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/20">
@@ -1959,7 +2546,7 @@ const BeautySkuPlanner = () => {
                   <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] top-0 bg-muted z-30 border-b">
                     Name
                   </TableHead>
-                  <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                  <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b">
                     <button
                       onClick={() => handleCompSort("live_stock")}
                       className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
@@ -1978,29 +2565,110 @@ const BeautySkuPlanner = () => {
                       </span>
                     </button>
                   </TableHead>
-                  {sortedDrops.map((drop) => (
-                    <TableHead
-                      key={drop.id}
-                      className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b"
+                  <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[450px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                    <button
+                      onClick={() => handleCompSort("in_assembly")}
+                      className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-bold text-xs"
+                      title="Units currently in assembly process (open assembly tickets) vs godown system inventory"
                     >
-                      <div className="font-bold">Drop {drop.drop_number}</div>
-                      <div className="text-[10px] font-normal text-muted-foreground">
-                        {drop.expected_date
-                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                          : "—"}
-                      </div>
+                      In Assembly
+                      <span className="text-[10px] text-muted-foreground">
+                        {compSortKey === "in_assembly" ? (
+                          compSortDir === "asc" ? (
+                            "↑"
+                          ) : (
+                            "↓"
+                          )
+                        ) : (
+                          <span className="opacity-30">↕</span>
+                        )}
+                      </span>
+                    </button>
+                  </TableHead>
+                  {isCalendarView ? (
+                    calendarColumns.map((col) => {
+                      const hasDrop = Boolean(col.drop);
+                      const drop = col.drop;
+                      return (
+                        <TableHead
+                          key={col.dateStr}
+                          className={cn(
+                            "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 cursor-default transition-colors",
+                            hasDrop
+                              ? "bg-primary/10 border-l border-primary/30"
+                              : "bg-muted/60 text-muted-foreground/70 border-l border-border/30",
+                          )}
+                        >
+                          <div className="flex flex-col items-center justify-center">
+                            {hasDrop && drop ? (
+                              <span className="font-bold text-xs text-primary flex items-center gap-1">
+                                Drop {drop.drop_number}
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground/50 font-mono">
+                                —
+                              </span>
+                            )}
+                            <span
+                              className={cn(
+                                "text-[11px] font-semibold mt-0.5",
+                                hasDrop
+                                  ? "text-foreground"
+                                  : "text-muted-foreground",
+                              )}
+                            >
+                              {format(col.dateObj, "dd-MMM")}
+                            </span>
+                            <span className="text-[9px] text-muted-foreground/75 font-normal uppercase">
+                              {format(col.dateObj, "EEE")}
+                            </span>
+                          </div>
+                        </TableHead>
+                      );
+                    })
+                  ) : monthDrops.length === 0 ? (
+                    <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
+                      No drops scheduled in this month
                     </TableHead>
-                  ))}
+                  ) : (
+                    monthDrops.map((drop) => (
+                      <TableHead
+                        key={drop.id}
+                        className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
+                      >
+                        <div className="font-bold">Drop {drop.drop_number}</div>
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          {drop.expected_date
+                            ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                            : "—"}
+                        </div>
+                      </TableHead>
+                    ))
+                  )}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filteredUniqueComponents.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={sortedDrops.length + 3}
+                      colSpan={
+                        (isCalendarView
+                          ? calendarColumns.length
+                          : Math.max(1, monthDrops.length)) + 4
+                      }
                       className="text-center py-8 text-muted-foreground text-sm"
                     >
-                      No components match &ldquo;{searchTerm}&rdquo;
+                      {searchTerm
+                        ? `No components match "${searchTerm}"`
+                        : componentStatusFilter !== "ALL"
+                          ? `No components with "${componentStatusFilter
+                              .replace("_", " ")
+                              .toLowerCase()}" status in ${
+                              selectedMonth === "ALL" ? "any month" : "this month"
+                            }`
+                          : selectedMonth !== "ALL"
+                            ? "No components with scheduled drops in this month"
+                            : "No components found"}
                     </TableCell>
                   </TableRow>
                 ) : (
@@ -2008,13 +2676,14 @@ const BeautySkuPlanner = () => {
                     <ComponentRow
                       key={comp.component_sku}
                       comp={comp}
-                      sortedDrops={sortedDrops}
+                      displayedDrops={monthDrops}
+                      isCalendarView={isCalendarView}
+                      calendarColumns={calendarColumns}
                       receiptsForComp={
                         receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
                       }
-                      busy={busy}
-                      canEdit={canEdit}
-                      onReceiptChange={handleReceiptChange}
+                      receiptMetaForComp={receiptMeta[comp.component_sku]}
+                      inAssemblyData={componentInAssemblyMap[comp.component_sku]}
                     />
                   ))
                 )}
@@ -2024,15 +2693,17 @@ const BeautySkuPlanner = () => {
         </div>
       )}
 
-      {/* ====== SECTION 2: Per-Bundle SKU Planning Tables ====== */}
-      {searchTerm && filteredSavedSkus.length === 0 && (
+      {/* ====== SECTION 2: Per-SKU Planning Tables ====== */}
+      {filteredSavedSkus.length === 0 && savedSkus.length > 0 && (
         <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
           <p className="text-muted-foreground text-lg mb-1">
-            No results for &ldquo;{searchTerm}&rdquo;
+            No {skuTypeFilter !== "all" ? skuTypeFilter : "SKUs"} found
+            {searchTerm ? ` matching "${searchTerm}"` : ""}
           </p>
           <p className="text-sm text-muted-foreground">
-            Try searching by bundle SKU, bundle name, component SKU, or component
-            name.
+            {searchTerm
+              ? "Try searching by SKU, name, or component details."
+              : `No SKUs match the "${skuTypeFilter}" filter.`}
           </p>
         </div>
       )}
@@ -2048,25 +2719,27 @@ const BeautySkuPlanner = () => {
             bundle={bundle}
             sortedDrops={sortedDrops}
             receipts={receipts}
+            receiptMeta={receiptMeta}
             sharedBundleIds={sharedPlannerBundlesMap[bundle.id] || []}
             calculatedData={calculatedData}
             dispatches={dispatches}
             busy={busy}
             canEdit={canEdit}
             setDispatches={setDispatches}
-            onRemove={handleRemoveSku}
+            onOpenTargetDetails={setSelectedSkuTargets}
           />
         );
       })}
 
-      {/* Empty state */}
+      {/* Global empty state when hero_sku_targets has no SKUs */}
       {savedSkus.length === 0 && (
         <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
           <p className="text-muted-foreground text-lg mb-2">
-            No bundle SKUs added yet
+            No SKUs found in Hero SKU Targets
           </p>
           <p className="text-sm text-muted-foreground">
-            Click &quot;Add SKU&quot; to start planning
+            SKUs planned in Hero SKU Targets for current and future months will
+            automatically appear here.
           </p>
         </div>
       )}
@@ -2138,38 +2811,203 @@ const BeautySkuPlanner = () => {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Delete Drop Confirmation */}
-      <AlertDialog
-        open={!!deleteDropTarget}
-        onOpenChange={() => setDeleteDropTarget(null)}
+      {/* ── Target Inventory & Ready Dates Detail Dialog ── */}
+      <Dialog
+        open={!!selectedSkuTargets}
+        onOpenChange={(open) => {
+          if (!open) setSelectedSkuTargets(null);
+        }}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Delete Drop {deleteDropTarget?.drop_number}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently delete Drop {deleteDropTarget?.drop_number}
-              {deleteDropTarget?.expected_date &&
-                ` (${format(
-                  parseISO(deleteDropTarget.expected_date),
-                  "dd-MMM-yyyy",
-                )})`}{" "}
-              and all associated receipt and dispatch data. This cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-              onClick={() => deleteDropTarget && handleDeleteDrop(deleteDropTarget)}
-              disabled={busy}
-            >
-              Delete Drop
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        <DialogContent className="max-w-4xl max-h-[85vh] overflow-hidden flex flex-col p-0 gap-0 border-2 shadow-2xl">
+          {/* Header */}
+          <DialogHeader className="p-5 border-b bg-muted/20">
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <DialogTitle className="text-xl font-bold text-foreground">
+                    {selectedSkuTargets?.sku}
+                  </DialogTitle>
+                  <SkuPriorityBadge priority={selectedSkuTargets?.priority} />
+                  {selectedSkuTargets?.is_bundle ? (
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                      Bundle SKU
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                      Individual SKU
+                    </span>
+                  )}
+                </div>
+                <DialogDescription className="text-xs text-muted-foreground font-medium">
+                  {selectedSkuTargets?.name}
+                </DialogDescription>
+              </div>
+
+              {/* Quick Summary Badges */}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    Target Inventory
+                  </div>
+                  <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400">
+                    {(
+                      selectedSkuTargets?.target_inventory_qty ?? 0
+                    ).toLocaleString()}
+                  </div>
+                </div>
+                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                    {selectedSkuTargets?.is_bundle
+                      ? "Assembled Stock"
+                      : "Available Stock"}
+                  </div>
+                  <div className="text-base font-extrabold text-foreground">
+                    {(selectedSkuTargets?.sku
+                      ? bundleDetails[selectedSkuTargets.sku]?.available_qty ?? 0
+                      : 0
+                    ).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Modal Body with Scrollable Breakdown */}
+          <ScrollArea className="flex-1 overflow-y-auto p-5">
+            <div className="space-y-6">
+              {/* Ready By Dates Section */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <CalendarDays className="h-4 w-4 text-primary" />
+                    <h3 className="text-sm font-bold text-foreground">
+                      Ready By Dates &amp; Scheduled Drops
+                    </h3>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    {selectedSkuTargets?.ready_dates?.length ?? 0} scheduled drop(s)
+                  </span>
+                </div>
+
+                {selectedSkuTargets?.ready_dates &&
+                selectedSkuTargets.ready_dates.length > 0 ? (
+                  <div className="rounded-lg border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-muted/50 text-[11px] font-bold">
+                          <TableHead className="py-2">Month</TableHead>
+                          <TableHead className="py-2">Channel</TableHead>
+                          <TableHead className="py-2">Ready By Date</TableHead>
+                          <TableHead className="py-2 text-right">
+                            Scheduled Quantity
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedSkuTargets.ready_dates.map((rd, i) => (
+                          <TableRow key={i} className="text-xs hover:bg-muted/30">
+                            <TableCell className="font-semibold py-2">
+                              {rd.month}
+                            </TableCell>
+                            <TableCell className="font-medium py-2">
+                              <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold text-[11px]">
+                                {rd.channel_name}
+                              </span>
+                            </TableCell>
+                            <TableCell className="py-2 text-foreground">
+                              {rd.ready_by_date ? (
+                                <span className="font-mono text-xs">
+                                  {format(
+                                    parseISO(rd.ready_by_date),
+                                    "dd-MMM-yyyy",
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground italic">
+                                  No date
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                              {rd.qty.toLocaleString()}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                    No specific ready-by dates configured for this SKU in Hero
+                    Targets.
+                  </div>
+                )}
+              </div>
+
+              {/* Monthly Channel Targets Section */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                    <h3 className="text-sm font-bold text-foreground">
+                      Monthly Channel Targets &amp; Priorities
+                    </h3>
+                  </div>
+                  <span className="text-xs text-muted-foreground">
+                    Current &amp; future months (latest revision)
+                  </span>
+                </div>
+
+                {selectedSkuTargets?.channel_targets &&
+                selectedSkuTargets.channel_targets.length > 0 ? (
+                  <div className="rounded-lg border overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="bg-muted/50 text-[11px] font-bold">
+                          <TableHead className="py-2">Month</TableHead>
+                          <TableHead className="py-2">Channel</TableHead>
+                          <TableHead className="py-2">Channel Priority</TableHead>
+                          <TableHead className="py-2 text-right">
+                            Target Inventory Qty
+                          </TableHead>
+                          <TableHead className="py-2 text-right">
+                            Target Sales Qty
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedSkuTargets.channel_targets.map((ct, i) => (
+                          <TableRow key={i} className="text-xs hover:bg-muted/30">
+                            <TableCell className="font-semibold py-2">
+                              {ct.month}
+                            </TableCell>
+                            <TableCell className="font-medium py-2">
+                              {ct.channel_name}
+                            </TableCell>
+                            <TableCell className="py-2">
+                              <SkuPriorityBadge priority={ct.priority} showNormal />
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                              {ct.inventory_qty.toLocaleString()}
+                            </TableCell>
+                            <TableCell className="py-2 text-right font-semibold text-muted-foreground">
+                              {ct.sales_qty.toLocaleString()}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                    No channel target breakdown found for this SKU.
+                  </div>
+                )}
+              </div>
+            </div>
+          </ScrollArea>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Floating Save Bar ── visible when edits are pending in edit mode */}
       {canEdit && dirtyChanges.isDirty && (

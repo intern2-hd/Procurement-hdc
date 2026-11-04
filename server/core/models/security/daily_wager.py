@@ -8,6 +8,7 @@ class Worker(db.Model):
     name = db.Column(db.String(150), nullable=False)
     mobile_number = db.Column(db.String(20), nullable=True)
     is_daily = db.Column(db.Boolean, default=False)
+    worker_type = db.Column(db.String(50), default="HDC", nullable=True)
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now)
     updated_at = db.Column(db.DateTime, default=helpers.get_ist_now, onupdate=helpers.get_ist_now)
 
