@@ -45,10 +45,21 @@ from core.models.Worker.ProductionDailyPlan import (
 from core.models.procurement.po_invoice import PoInvoice
 from core.models.procurement.gate_entry_point import GateEntry
 from core.models.procurement.payment import POAdvance, Payment
-from core.models.procurement.QC_Batch import QCBatch, QCBatchItem, QCWorkerStatus, QCWorkerSession, QCReview, QCReviewImage
+from core.models.procurement.QC_Batch import (
+    QCBatch,
+    QCBatchItem,
+    QCWorkerStatus,
+    QCWorkerSession,
+    QCReview,
+    QCReviewImage,
+)
 from core.models.procurement.porter import Porter, PorterReceipt
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
-from core.models.warehouse.cycle_count import ProductBinStock, CycleCountBatch, CycleCountBatchItem
+from core.models.warehouse.cycle_count import (
+    ProductBinStock,
+    CycleCountBatch,
+    CycleCountBatchItem,
+)
 
 
 # Other Project & Integration Models
@@ -68,17 +79,25 @@ from core.models.Project.Hamleys_Vinculam import (
     HamleysVinculumInvoiceData,
 )
 from core.models.Project.Hamleys_eway_bill import HamleysEWayBill, HamleysEWayBillData
-from core.models.Project.Swiggy_file import SwiggyPOFile,SwiggyPOItem
-from core.models.Project.MyntraSjit_file import MyntraSjitFile, MyntraSjitFileItem , MyntraSjitCartonLabel
+from core.models.Project.Swiggy_file import SwiggyPOFile, SwiggyPOItem
+from core.models.Project.MyntraSjit_file import (
+    MyntraSjitFile,
+    MyntraSjitFileItem,
+    MyntraSjitCartonLabel,
+)
 from core.models.Project.SwiggyVinculumInvoice import SwiggyVinculumInvoice
 from core.models.Project.Swiggy_eway_bill import SwiggyEWayBill, SwiggyEWayBillData
-from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark
+from core.models.Project.NPD_ticket import (
+    NPDTicket,
+    NPDTicketImage,
+    NPDTask,
+    NPDTaskRemark,
+)
 from core.models.Project.Creative_Brief import CreativeBrief
 from core.models.Project.NPD_project import NPDProject
 
 # Planner Models
 from core.models.planner.beauty_planner import (
-    BeautyPlannerSKU,
     PlannerDrop,
     PlannerComponentReceipt,
     PlannerBundleDispatch,
@@ -123,27 +142,32 @@ import psutil
 
 process = psutil.Process(os.getpid())
 
+
 @app.before_request
 def before_request_logging():
     request.start_time = time.time()
     request.start_mem = process.memory_info().rss / 1024 / 1024
     # We no longer print 'Before' to avoid spamming the logs.
 
+
 @app.after_request
 def after_request_logging(response):
-    if hasattr(request, 'start_time'):
+    if hasattr(request, "start_time"):
         duration = time.time() - request.start_time
     else:
         duration = 0
-    
+
     end_mem = process.memory_info().rss / 1024 / 1024
-    start_mem = getattr(request, 'start_mem', end_mem)
+    start_mem = getattr(request, "start_mem", end_mem)
     mem_delta = end_mem - start_mem
-    
+
     # ONLY log if it took longer than 1.5 seconds OR consumed more than 5 MB of memory
     if duration >= 1.5 or mem_delta >= 5.0:
-        print(f"[BOTTLENECK DETECTED] {request.method} {request.path} | Duration: {duration:.2f}s | Memory Added: +{mem_delta:.2f} MB (Total: {end_mem:.2f} MB)", flush=True)
-    
+        print(
+            f"[BOTTLENECK DETECTED] {request.method} {request.path} | Duration: {duration:.2f}s | Memory Added: +{mem_delta:.2f} MB (Total: {end_mem:.2f} MB)",
+            flush=True,
+        )
+
     return response
 
 

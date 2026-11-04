@@ -199,16 +199,27 @@ def sync_gate_entry_status(entry, user_id):
     # --- SYNC STATUS TO LINKED MR_DELIVERY_TIMELINE ---
     try:
         from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+
         linked_dts = MRDeliveryTimeline.query.filter(
-            (MRDeliveryTimeline.gate_entry_id == entry.id) |
-            ((MRDeliveryTimeline.gate_entry_no == entry.gate_entry_no) & (MRDeliveryTimeline.gate_entry_no.isnot(None)))
+            (MRDeliveryTimeline.gate_entry_id == entry.id)
+            | (
+                (MRDeliveryTimeline.gate_entry_no == entry.gate_entry_no)
+                & (MRDeliveryTimeline.gate_entry_no.isnot(None))
+            )
         ).all()
         for l_dt in linked_dts:
             if entry.status == "closed" or entry.purchase_booking_number:
                 l_dt.status = "Closed"
             elif entry.status in ["qc_review_pending", "qc_receipient_pending"]:
                 l_dt.status = "QC Pending"
-            elif entry.status in ["received", "pending_verification", "pending_grn", "pending_pb", "grn_done", "processed"]:
+            elif entry.status in [
+                "received",
+                "pending_verification",
+                "pending_grn",
+                "pending_pb",
+                "grn_done",
+                "processed",
+            ]:
                 if l_dt.status != "Closed":
                     l_dt.status = "Inward Received"
     except Exception as e:
@@ -391,12 +402,15 @@ def get_pending_approval_details(entry):
         stage = "qc_batch"
         try:
             unapproved_batches = [
-                b.batch_no for b in (entry.qc_batches or [])
+                b.batch_no
+                for b in (entry.qc_batches or [])
                 if b.status == "completed" and not b.is_received_by_owner
             ]
         except Exception:
             unapproved_batches = []
-        batch_text = f" for {', '.join(unapproved_batches)}" if unapproved_batches else ""
+        batch_text = (
+            f" for {', '.join(unapproved_batches)}" if unapproved_batches else ""
+        )
         message = f"QC completed{batch_text}. Awaiting batch approval from {approver_name} ({approver_email}) via mail."
     elif entry.is_received_by_owner:
         approved_time = (
@@ -487,9 +501,11 @@ def get_job_work_plan_info(g):
                             "is_legacy_job_work": False,
                         }
     except Exception as e:
-        print(f"Error checking job work plan info for GE #{getattr(g, 'id', None)}: {e}")
+        print(
+            f"Error checking job work plan info for GE #{getattr(g, 'id', None)}: {e}"
+        )
 
-    is_legacy = (getattr(g, "process_type", None) == "job_work")
+    is_legacy = getattr(g, "process_type", None) == "job_work"
     return {
         "has_job_work_plan": False,
         "job_work_plan_id": None,
@@ -621,9 +637,7 @@ def serialize_gate_entry(g):
         "material_type": g.material_type,
         "is_received_by_owner": g.is_received_by_owner,
         "is_received_by_owner_at": (
-            g.is_received_by_owner_at.isoformat()
-            if g.is_received_by_owner_at
-            else None
+            g.is_received_by_owner_at.isoformat() if g.is_received_by_owner_at else None
         ),
         "pending_approval": get_pending_approval_details(g),
         "qc_stats": {
@@ -689,6 +703,15 @@ def create_gate_entry(user_id, user_role):
         )
         db.session.add(gate_entry)
         db.session.commit()
+        if po_number:
+            try:
+                from core.apis.planner.beauty_planner import (
+                    sync_po_deliveries_to_planner,
+                )
+
+                sync_po_deliveries_to_planner()
+            except Exception as pe:
+                print(f"Warning: Failed to sync planner after Gate Entry create: {pe}")
         print("Gate Entry created:", gate_entry)
 
         return APIResponse.respond(
@@ -1686,9 +1709,7 @@ def check_duplicate_bill(user_id, user_role):
         return {"is_duplicate": False, "error": str(e)}, 500
 
 
-@gate_entry_resource.route(
-    "/check-duplicate-po", methods=["GET"], strict_slashes=False
-)
+@gate_entry_resource.route("/check-duplicate-po", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def check_duplicate_po(user_id, user_role):
@@ -1745,9 +1766,7 @@ def check_duplicate_po(user_id, user_role):
         return {"is_duplicate": False, "error": str(e)}, 500
 
 
-@gate_entry_resource.route(
-    "/update-po/<int:id>", methods=["PUT"], strict_slashes=False
-)
+@gate_entry_resource.route("/update-po/<int:id>", methods=["PUT"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10, 12])
 def update_gate_entry_po(user_id, user_role, id):
@@ -1802,11 +1821,15 @@ def update_gate_entry_po(user_id, user_role, id):
         approver_name = (
             "Bhavin Solanki"
             if user_id == 270
-            else "Abhishek Chawda"
-            if user_id == 294
-            else "Veerendra Kumar"
-            if user_id == 16
-            else f"Dev/Admin (User #{user_id})"
+            else (
+                "Abhishek Chawda"
+                if user_id == 294
+                else (
+                    "Veerendra Kumar"
+                    if user_id == 16
+                    else f"Dev/Admin (User #{user_id})"
+                )
+            )
         )
 
         return APIResponse.respond(
@@ -1872,18 +1895,23 @@ def update_gate_entry_bill_no(user_id, user_role, id):
         if entry.vendor_name and new_bill_no:
             duplicate = GateEntry.query.filter(
                 GateEntry.id != entry.id,
-                func.lower(func.trim(GateEntry.vendor_name)) == func.lower(entry.vendor_name.strip()),
+                func.lower(func.trim(GateEntry.vendor_name))
+                == func.lower(entry.vendor_name.strip()),
                 func.lower(func.trim(GateEntry.bill_no)) == func.lower(new_bill_no),
             ).first()
 
         approver_name = (
             "Bhavin Solanki"
             if user_id == 270
-            else "Abhishek Chawda"
-            if user_id == 294
-            else "Veerendra Kumar"
-            if user_id == 16
-            else f"Dev/Admin (User #{user_id})"
+            else (
+                "Abhishek Chawda"
+                if user_id == 294
+                else (
+                    "Veerendra Kumar"
+                    if user_id == 16
+                    else f"Dev/Admin (User #{user_id})"
+                )
+            )
         )
 
         return APIResponse.respond(
@@ -2042,15 +2070,13 @@ def update_gate_entry_status(user_id, user_role, id):
             incoming_vendor = (vendor_name or "").strip()
             current_bill_no = (gate_data.get("bill_no") or entry.bill_no or "").strip()
             if current_bill_no and incoming_vendor:
-                duplicate = (
-                    GateEntry.query.filter(
-                        GateEntry.id != entry.id,
-                        func.lower(func.trim(GateEntry.vendor_name))
-                        == func.lower(incoming_vendor),
-                        func.lower(func.trim(GateEntry.bill_no))
-                        == func.lower(current_bill_no),
-                    ).first()
-                )
+                duplicate = GateEntry.query.filter(
+                    GateEntry.id != entry.id,
+                    func.lower(func.trim(GateEntry.vendor_name))
+                    == func.lower(incoming_vendor),
+                    func.lower(func.trim(GateEntry.bill_no))
+                    == func.lower(current_bill_no),
+                ).first()
                 if duplicate:
                     return {
                         "message": (
@@ -2112,8 +2138,15 @@ def update_gate_entry_status(user_id, user_role, id):
             if is_grn_required_val is False:
                 if entry.process_type == "job_work":
                     # Only populate grn_number if physical invoice is checked or explicitly provided
-                    if is_verified or entry.is_physical_invoice_checked or gate_data.get("grn_number"):
-                        entry.grn_number = gate_data.get("grn_number") or "grn-skipped production job work"
+                    if (
+                        is_verified
+                        or entry.is_physical_invoice_checked
+                        or gate_data.get("grn_number")
+                    ):
+                        entry.grn_number = (
+                            gate_data.get("grn_number")
+                            or "grn-skipped production job work"
+                        )
                         if is_qc_required_val is not None:
                             entry.is_qc_required = bool(is_qc_required_val)
                         linked_invoices = PoInvoice.query.filter_by(
@@ -2124,7 +2157,11 @@ def update_gate_entry_status(user_id, user_role, id):
                             inv.grn_date = helpers.get_ist_now()
                             inv.grn_uploaded_by = user_id
                 else:
-                    if is_verified or entry.is_physical_invoice_checked or gate_data.get("grn_number"):
+                    if (
+                        is_verified
+                        or entry.is_physical_invoice_checked
+                        or gate_data.get("grn_number")
+                    ):
                         entry.grn_number = "Not Required"
                         entry.is_qc_required = False
 
@@ -2153,14 +2190,21 @@ def update_gate_entry_status(user_id, user_role, id):
         delivery_label = gate_data.get("delivery_label")
         if not delivery_label and gate_data.get("identified_items"):
             for it in gate_data.get("identified_items", []):
-                if isinstance(it, dict) and it.get("__snapshot__") and it["__snapshot__"].get("delivery_label"):
+                if (
+                    isinstance(it, dict)
+                    and it.get("__snapshot__")
+                    and it["__snapshot__"].get("delivery_label")
+                ):
                     delivery_label = it["__snapshot__"]["delivery_label"]
                     break
 
         if delivery_label and entry.po_number:
             try:
                 from core.models.procurement.mr import MR
-                from core.models.procurement.mr_delivery_timeline import MRDeliveryTimeline
+                from core.models.procurement.mr_delivery_timeline import (
+                    MRDeliveryTimeline,
+                )
+
                 mr_rec = MR.query.filter(MR.po_number == entry.po_number).first()
                 if mr_rec:
                     del_timelines = MRDeliveryTimeline.query.filter(
@@ -2172,12 +2216,17 @@ def update_gate_entry_status(user_id, user_role, id):
                         dt_row.gate_entry_id = entry.id
                         if entry.status == "closed" or entry.purchase_booking_number:
                             dt_row.status = "Closed"
-                        elif entry.status in ["qc_review_pending", "qc_receipient_pending"]:
+                        elif entry.status in [
+                            "qc_review_pending",
+                            "qc_receipient_pending",
+                        ]:
                             dt_row.status = "QC Pending"
                         else:
                             dt_row.status = "Inward Received"
             except Exception as e:
-                print(f"Error linking delivery milestone in update_gate_entry_status: {e}")
+                print(
+                    f"Error linking delivery milestone in update_gate_entry_status: {e}"
+                )
 
         # 🆕 IMPREST PAYMENT CREATION
         if is_imprest_paid:
@@ -2242,7 +2291,10 @@ def update_gate_entry_status(user_id, user_role, id):
         # ---------------------------------------------------------
         if entry.process_type == "job_work" or process_type == "job_work":
             try:
-                from core.apis.Worker.job_work_plan_api import sync_jobwork_gate_receipts
+                from core.apis.Worker.job_work_plan_api import (
+                    sync_jobwork_gate_receipts,
+                )
+
                 sync_jobwork_gate_receipts(entry, user_id)
             except Exception as jw_err:
                 print(f"[JobWork Sync Error] Gate Entry #{entry.id}: {jw_err}")
@@ -2250,15 +2302,19 @@ def update_gate_entry_status(user_id, user_role, id):
             # ✉ Trigger Job Work Parcel Inward Email Notification
             # when parcel identification is freshly completed or explicitly requested
             should_send_jw_email = (
-                (is_verified and not was_physical_invoice_checked_before)
-                or bool(gate_data.get("send_inward_email"))
-            )
+                is_verified and not was_physical_invoice_checked_before
+            ) or bool(gate_data.get("send_inward_email"))
             if should_send_jw_email and entry.identified_items:
                 try:
                     from core.libs.mr_email import send_jobwork_parcel_inward_email
-                    send_jobwork_parcel_inward_email(gate_entry_id=entry.id, user_id=user_id)
+
+                    send_jobwork_parcel_inward_email(
+                        gate_entry_id=entry.id, user_id=user_id
+                    )
                 except Exception as mail_err:
-                    print(f"[JobWork Parcel Email Error] Gate Entry #{entry.id}: {mail_err}")
+                    print(
+                        f"[JobWork Parcel Email Error] Gate Entry #{entry.id}: {mail_err}"
+                    )
 
         db.session.commit()
         # --- EMAIL TRIGGER LOGIC END ---
@@ -2301,6 +2357,7 @@ def notify_jobwork_inward(user_id, user_role, id):
             return {"message": "Gate entry not found"}, 404
 
         from core.libs.mr_email import send_jobwork_parcel_inward_email
+
         res = send_jobwork_parcel_inward_email(gate_entry_id=entry.id, user_id=user_id)
         return {
             "message": f"Inward notification email sent for Gate Entry #{entry.gate_entry_no or entry.id}",
@@ -3288,12 +3345,17 @@ def get_po_skus_for_qc(user_id, user_role, po_number):
             except Exception:
                 pass
         if not gate_entry and po_number:
-            gate_entry = GateEntry.query.filter_by(po_number=po_number).order_by(GateEntry.id.desc()).first()
+            gate_entry = (
+                GateEntry.query.filter_by(po_number=po_number)
+                .order_by(GateEntry.id.desc())
+                .first()
+            )
 
         if gate_entry and gate_entry.identified_items:
             items = gate_entry.identified_items
             if isinstance(items, str):
                 import json
+
                 try:
                     items = json.loads(items)
                 except Exception:
@@ -3321,7 +3383,9 @@ def get_po_skus_for_qc(user_id, user_role, po_number):
                             "product_name": (prod.name if prod else None)
                             or it.get("product_name")
                             or sku_name,
-                            "image_url": safe_image_url(prod.image_url if prod else None),
+                            "image_url": safe_image_url(
+                                prod.image_url if prod else None
+                            ),
                             "expected_qty": qty,
                             "rate": it.get("rate") or 0,
                             "is_bom_item": False,
@@ -3968,6 +4032,15 @@ def save_batch_items(user_id, user_role):
             batch.status = "in_progress"
 
         db.session.commit()
+        if finalize_batch:
+            try:
+                from core.apis.planner.beauty_planner import (
+                    sync_po_deliveries_to_planner,
+                )
+
+                sync_po_deliveries_to_planner()
+            except Exception as pe:
+                print(f"Warning: Failed to sync planner after QC finalize: {pe}")
         return APIResponse.respond({"message": "Batch synced successfully"}, 200)
 
     except Exception as e:
@@ -3981,7 +4054,11 @@ def send_jobwork_vinculum_email(batch, entry):
     """Sends Vinculum Stock Inward Confirmation email for Job Work FG QC Batch."""
     try:
         from core.models.product import Product
-        from core.libs.helpers import send_warehouse_email, get_view_timestamp, get_ist_now
+        from core.libs.helpers import (
+            send_warehouse_email,
+            get_view_timestamp,
+            get_ist_now,
+        )
 
         vinculum_rows = ""
         total_passed_qty = 0
@@ -4047,8 +4124,8 @@ def send_jobwork_vinculum_email(batch, entry):
 
         v_recipients = [
             "sabina.shaikh@hairdramacompany.com",  # Drashty
-            "Preksha@hairdramacompany.com",        # Preksha Ma'am
-            "utsav@hairdramacompany.com",          # Utsav
+            "Preksha@hairdramacompany.com",  # Preksha Ma'am
+            "utsav@hairdramacompany.com",  # Utsav
         ]
 
         sent = send_warehouse_email(
@@ -4060,24 +4137,35 @@ def send_jobwork_vinculum_email(batch, entry):
         return sent
     except Exception as e:
         import traceback
+
         traceback.print_exc()
         print(f"Failed to send Vinculum confirmation email: {e}")
         return False
 
 
-@gate_entry_resource.route("/qc/batch/<int:batch_id>/send-vinculum-email", methods=["POST", "GET"])
+@gate_entry_resource.route(
+    "/qc/batch/<int:batch_id>/send-vinculum-email", methods=["POST", "GET"]
+)
 def trigger_vinculum_email(batch_id):
     try:
         from core.models.procurement.QC_Batch import QCBatch
+
         batch = QCBatch.query.get(batch_id)
         if not batch:
             return APIResponse.respond({"error": "Batch not found"}, 404)
         entry = GateEntry.query.get(batch.gate_entry_id)
         success = send_jobwork_vinculum_email(batch, entry)
         if success:
-            return APIResponse.respond({"message": "Vinculum Stock Inward Confirmation email sent successfully!"}, 200)
+            return APIResponse.respond(
+                {
+                    "message": "Vinculum Stock Inward Confirmation email sent successfully!"
+                },
+                200,
+            )
         else:
-            return APIResponse.respond({"error": "Failed to send email. Check logs."}, 500)
+            return APIResponse.respond(
+                {"error": "Failed to send email. Check logs."}, 500
+            )
     except Exception as e:
         return APIResponse.respond({"error": str(e)}, 500)
 
@@ -4099,7 +4187,8 @@ def mark_qc_batch_received(batch_id):
                 if batch.is_received_by_owner_at
                 else "previously"
             )
-            return f"""
+            return (
+                f"""
             <html>
             <body style="font-family: Arial, sans-serif; background-color: #f8fafc; padding: 40px; display: flex; justify-content: center; align-items: center;">
                 <div style="background: white; padding: 30px; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); max-width: 600px; width: 100%; border: 1px solid #e2e8f0; text-align: center;">
@@ -4110,7 +4199,9 @@ def mark_qc_batch_received(batch_id):
                 </div>
             </body>
             </html>
-            """, 200
+            """,
+                200,
+            )
 
         batch.is_received_by_owner = True
         batch.is_received_by_owner_at = helpers.get_ist_now()
@@ -4162,6 +4253,12 @@ def mark_qc_batch_received(batch_id):
                 entry.is_received_by_owner_at = helpers.get_ist_now()
 
         db.session.commit()
+        try:
+            from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+
+            sync_po_deliveries_to_planner()
+        except Exception as pe:
+            print(f"Warning: Failed to sync planner after QC batch receive: {pe}")
 
         styled_response = f"""
         <html>
@@ -4547,7 +4644,9 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
                 entry.is_challan_flow and not has_invoice
             )
             if is_challan:
-                entry.status = "invoice_pending"  # Move to Challan Pending (Invoice Pending)
+                entry.status = (
+                    "invoice_pending"  # Move to Challan Pending (Invoice Pending)
+                )
             else:
                 entry.status = "pending_pb"  # Move straight to Purchase Booking
             entry.is_received_by_owner = True
@@ -4558,7 +4657,7 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             return APIResponse.respond(
                 {
                     "message": "Cannot finalize: Waiting for owner to approve batch receipt.",
-                    "error": "Cannot finalize: Waiting for owner to approve batch receipt."
+                    "error": "Cannot finalize: Waiting for owner to approve batch receipt.",
                 },
                 400,
             )
@@ -4575,6 +4674,14 @@ def finalize_qc_for_gate_entry(user_id, user_role, gate_entry_id):
             print("Error calculating vendor lead time on QC finalization:", ex)
 
         db.session.commit()
+
+        try:
+            from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+
+            sync_po_deliveries_to_planner()
+        except Exception as pe:
+            print(f"Warning: Failed to sync planner after QC finalize gate entry: {pe}")
+
         return APIResponse.respond(
             {"message": "QC Finalized successfully. Ready for Purchase Booking."}, 200
         )
@@ -4877,6 +4984,16 @@ def approve_qc_review(user_id, user_role, gate_entry_id):
                 )
 
             db.session.commit()
+
+            try:
+                from core.apis.planner.beauty_planner import (
+                    sync_po_deliveries_to_planner,
+                )
+
+                sync_po_deliveries_to_planner()
+            except Exception as pe:
+                print(f"Warning: Failed to sync planner after QC breach approval: {pe}")
+
             return APIResponse.respond({"message": message}, 200)
 
             # NOTE: Hero allocation bucket push already happened per-batch in
@@ -5025,13 +5142,19 @@ def qc_worker_start_session(user_id, user_role):
             db.session.commit()
 
         # Check if an existing unfinished session exists for this worker and item; if so, resume it
-        existing_session = QCWorkerSession.query.filter_by(
-            gate_entry_id=gate_entry_id,
-            batch_item_id=batch_item.id,
-            worker_id=user_id,
-        ).filter(
-            QCWorkerSession.status.in_([QCWorkerStatus.in_progress, QCWorkerStatus.paused])
-        ).first()
+        existing_session = (
+            QCWorkerSession.query.filter_by(
+                gate_entry_id=gate_entry_id,
+                batch_item_id=batch_item.id,
+                worker_id=user_id,
+            )
+            .filter(
+                QCWorkerSession.status.in_(
+                    [QCWorkerStatus.in_progress, QCWorkerStatus.paused]
+                )
+            )
+            .first()
+        )
 
         if existing_session:
             existing_session.status = QCWorkerStatus.in_progress

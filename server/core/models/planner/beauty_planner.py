@@ -1,16 +1,16 @@
+import enum
 from core import db
 from datetime import datetime, timezone
 from core.models.product.product import Product
 
 
-class BeautyPlannerSKU(db.Model):
-    __tablename__ = "beauty_planner_sku"
-    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
-    order_index = db.Column(db.Integer, default=0)
-
-    # Relationship to get SKU details
-    product = db.relationship("Product", foreign_keys=[product_id])
+class ComponentReceiptStatusEnum(str, enum.Enum):
+    PROMISED = "PROMISED"
+    PROMISED_DELAYED = "PROMISED_DELAYED"
+    DISPATCHED = "DISPATCHED"
+    DELIVERY_DELAYED = "DELIVERY_DELAYED"
+    RECEIVED = "RECEIVED"
+    QC_DONE = "QC_DONE"
 
 
 class PlannerDrop(db.Model):
@@ -21,7 +21,6 @@ class PlannerDrop(db.Model):
     vendor_dispatch_date = db.Column(
         db.Date, nullable=True
     )  # When components are shipped by vendor
-    dispatch_date = db.Column(db.Date, nullable=True)  # When bundles ship out
 
 
 class PlannerComponentReceipt(db.Model):
@@ -30,6 +29,17 @@ class PlannerComponentReceipt(db.Model):
     component_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
     drop_id = db.Column(db.Integer, db.ForeignKey("planner_drop.id"), nullable=False)
     quantity = db.Column(db.Integer, default=0)
+    vendor_dispatch_date = db.Column(db.Date, nullable=True)
+    status = db.Column(
+        db.Enum(ComponentReceiptStatusEnum, name="component_receipt_status_enum"),
+        default=ComponentReceiptStatusEnum.PROMISED,
+        nullable=False,
+    )
+    po_number = db.Column(db.String(255), nullable=True)
+    awb = db.Column(db.String(100), nullable=True)
+    is_received = db.Column(db.Boolean, default=False, nullable=True)
+    original_quantity = db.Column(db.Integer, default=0, nullable=True)
+    qc_passed_qty = db.Column(db.Integer, default=0, nullable=True)
 
 
 class PlannerBundleDispatch(db.Model):
