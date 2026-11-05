@@ -15,6 +15,7 @@ class ComponentReceiptStatusEnum(str, enum.Enum):
 
 class PlannerDrop(db.Model):
     __tablename__ = "planner_drop"
+    __table_args__ = (db.Index("idx_planner_drop_expected_date", "expected_date"),)
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     drop_number = db.Column(db.Integer, nullable=False)
     expected_date = db.Column(db.Date, nullable=True)  # When components arrive
@@ -25,6 +26,10 @@ class PlannerDrop(db.Model):
 
 class PlannerComponentReceipt(db.Model):
     __tablename__ = "planner_component_receipt"
+    __table_args__ = (
+        db.Index("idx_pcr_component_drop", "component_id", "drop_id"),
+        db.Index("idx_pcr_drop_id", "drop_id"),
+    )
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     component_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
     drop_id = db.Column(db.Integer, db.ForeignKey("planner_drop.id"), nullable=False)
@@ -44,6 +49,10 @@ class PlannerComponentReceipt(db.Model):
 
 class PlannerBundleDispatch(db.Model):
     __tablename__ = "planner_bundle_dispatch"
+    __table_args__ = (
+        db.Index("idx_pbd_bundle_drop", "bundle_sku_id", "drop_id"),
+        db.Index("idx_pbd_drop_id", "drop_id"),
+    )
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     bundle_sku_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False)
     drop_id = db.Column(db.Integer, db.ForeignKey("planner_drop.id"), nullable=False)
