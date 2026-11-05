@@ -3877,6 +3877,13 @@ def save_batch_items(user_id, user_role):
             except Exception as e:
                 print(f"Failed to push QC batch to hero bucket: {e}")
 
+            try:
+                from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+                invalidate_planner_cache()
+            except Exception:
+                pass
+
             # Get current time as datetime object
             now_val = helpers.get_ist_now()
             if isinstance(now_val, str):

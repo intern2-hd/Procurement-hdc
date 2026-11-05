@@ -33,11 +33,28 @@ ALLOWED_MR_TYPE_IDS = [1, 2, 3, 4]
 
 def _trigger_planner_sync_safe():
     try:
-        from core.apis.planner.beauty_planner import sync_po_deliveries_to_planner
+        from core.apis.planner.beauty_planner import (
+            invalidate_planner_cache,
+            sync_po_deliveries_to_planner,
+        )
 
+        invalidate_planner_cache()
         sync_po_deliveries_to_planner()
+        try:
+            from core import cache
+
+            if cache:
+                cache.set("planner_po_synced", True, timeout=300)
+        except Exception:
+            pass
     except Exception as e:
         print(f"Warning: Failed to sync PO deliveries to planner: {e}")
+        try:
+            from core.apis.planner.beauty_planner import invalidate_planner_cache
+
+            invalidate_planner_cache()
+        except Exception:
+            pass
 
 
 def parse_strict_dmy(date_str):
@@ -722,12 +739,28 @@ def list_delivery_schedules():
             ge_sku_rec = ge_sku_map.get(po_clean, {}).get(dt.skuid, 0.0)
             final_received_qty = max(info["received_qty"], ge_sku_rec)
 
-            ge_nos = getattr(dt, "gate_entry_no", None) or ", ".join(filter(None, [g.get("gate_entry_no") for g in ge_list]))
-            ge_statuses = ", ".join(filter(None, list(set(g.get("status") for g in ge_list if g.get("status")))))
-            if getattr(dt, "status", None) in ["Inward Received", "Closed", "QC Pending"]:
+            ge_nos = getattr(dt, "gate_entry_no", None) or ", ".join(
+                filter(None, [g.get("gate_entry_no") for g in ge_list])
+            )
+            ge_statuses = ", ".join(
+                filter(
+                    None, list(set(g.get("status") for g in ge_list if g.get("status")))
+                )
+            )
+            if getattr(dt, "status", None) in [
+                "Inward Received",
+                "Closed",
+                "QC Pending",
+            ]:
                 ge_statuses = dt.status
-            ge_dates = ", ".join(filter(None, [g.get("in_time") for g in ge_list if g.get("in_time")]))
-            grn_nos = ", ".join(filter(None, [g.get("grn_number") for g in ge_list if g.get("grn_number")]))
+            ge_dates = ", ".join(
+                filter(None, [g.get("in_time") for g in ge_list if g.get("in_time")])
+            )
+            grn_nos = ", ".join(
+                filter(
+                    None, [g.get("grn_number") for g in ge_list if g.get("grn_number")]
+                )
+            )
 
             # Check direct columns on dt, fallback to audit agg
             dt_act_disp = (
@@ -2306,6 +2339,7 @@ def update_delivery_milestone_date():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -2766,6 +2800,7 @@ def edit_delivery_reallocate():
         )
         db.session.add(audit)
         db.session.commit()
+        _trigger_planner_sync_safe()
 
         return APIResponse.respond(
             {
@@ -2931,6 +2966,7 @@ def sync_open_pos_to_deliveries_core(actor="Dev"):
             created_timelines_count += mr_timelines_created
 
     db.session.commit()
+    _trigger_planner_sync_safe()
 
     return {
         "synced_pos_count": len(synced_pos),

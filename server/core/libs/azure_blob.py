@@ -217,6 +217,7 @@ def delete_folder(prefix):
         container_client.delete_blob(blob.name)
         deleted_count += 1
 
+
 def download_blob_bytes(blob_name):
     """
     Downloads blob bytes directly from Azure Blob Storage using SDK.
@@ -235,12 +236,13 @@ def download_blob_bytes(blob_name):
     )
 
     if name.startswith(prod_prefix):
-        name = name[len(prod_prefix):]
+        name = name[len(prod_prefix) :]
     if name.startswith(active_prefix):
-        name = name[len(active_prefix):]
+        name = name[len(active_prefix) :]
     if "?" in name:
         name = name.split("?")[0]
     import urllib.parse
+
     name = urllib.parse.unquote(name)
 
     container_client = get_container_client()
@@ -249,7 +251,7 @@ def download_blob_bytes(blob_name):
     return download_stream.readall()
 
 
-def get_sas_url(blob_name, expiry_hours=10, is_image=False):
+def get_sas_url(blob_name, expiry_hours=10, is_image=False, as_attachment=False):
     """
     Generates a SAS URL for a specific blob.
     If blob_name contains comma-separated URLs, it processes each and returns a comma-separated string.
@@ -318,8 +320,11 @@ def get_sas_url(blob_name, expiry_hours=10, is_image=False):
                 guessed_type = "application/octet-stream"
 
         filename = os.path.basename(name)
+        disposition_type = "attachment" if as_attachment else "inline"
         content_disposition = (
-            f'inline; filename="{filename}"' if filename else "inline"
+            f'{disposition_type}; filename="{filename}"'
+            if filename
+            else disposition_type
         )
 
         sas_token = generate_blob_sas(

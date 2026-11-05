@@ -41,6 +41,7 @@ import {
   Info,
   Maximize2,
   Minimize2,
+  RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -319,7 +320,8 @@ const buildTooltip = (
   drop?: PlannerDrop | null,
   value: number = 0,
 ) => {
-  if (!value || value <= 0) return "No incoming supply scheduled for this drop";
+  if (!value || value <= 0)
+    return "No incoming supply scheduled for this delivery date";
 
   const st = receipt?.status || "PROMISED";
   const stLabels: Record<string, string> = {
@@ -336,7 +338,7 @@ const buildTooltip = (
 
   if (receipt?.qc_passed_qty && receipt.qc_passed_qty > 0) {
     const planned = receipt.original_quantity || value + receipt.qc_passed_qty;
-    lines.push(`Planned Drop: ${planned.toLocaleString()} Units`);
+    lines.push(`Planned Delivery: ${planned.toLocaleString()} Units`);
     lines.push(
       `QC done (Added to live stock): ${receipt.qc_passed_qty.toLocaleString()} Units`,
     );
@@ -372,7 +374,7 @@ const buildTooltip = (
 
   const isConfirmed = isConfirmedReceipt(receipt, drop?.vendor_dispatch_date);
   if (isConfirmed) {
-    lines.push(`Bundle Producibles: Included in Producibles (SOH+Drop)`);
+    lines.push(`Bundle Producibles: Included in Producibles (SOH+Supply)`);
   } else {
     lines.push(`Bundle Producibles: Excluded until vendor dispatches`);
   }
@@ -439,7 +441,7 @@ const renderInAssemblyCell = (
   isBundleComponent: boolean,
   breakdown?: Array<{
     bundleSku: string;
-    bundleName: string;
+    bundleName?: string;
     bomQty: number;
     inAssemblyQty: number;
     componentTotal: number;
@@ -513,9 +515,9 @@ interface ComponentRowProps {
     actualQty: number;
     systemQty: number;
     isBundleComponent: boolean;
-    breakdown: Array<{
+    breakdown?: Array<{
       bundleSku: string;
-      bundleName: string;
+      bundleName?: string;
       bomQty: number;
       inAssemblyQty: number;
       componentTotal: number;
@@ -574,7 +576,10 @@ const ComponentRow = React.memo(
               <TableCell
                 key={col.dateStr}
                 className="p-1 text-center border-l border-border/20 text-muted-foreground/30 text-xs select-none"
-                title={`No drop scheduled on ${format(col.dateObj, "dd-MMM-yyyy")}`}
+                title={`No delivery scheduled on ${format(
+                  col.dateObj,
+                  "dd-MMM-yyyy",
+                )}`}
               >
                 <div className="h-8 flex items-center justify-center text-muted-foreground/25 text-xs font-mono">
                   —
@@ -822,15 +827,15 @@ const BundlePlanCard = React.memo(
               onClick={() => setSmartFilterActive(!smartFilterActive)}
               title={
                 smartFilterActive
-                  ? `Showing ${relevantDrops.length} active drop(s) connected to this SKU. Click to show all ${sortedDrops.length} drops.`
-                  : "Showing all drops. Click to show only active/connected drops."
+                  ? `Showing ${relevantDrops.length} active delivery date(s) connected to this SKU. Click to show all ${sortedDrops.length} dates.`
+                  : "Showing all dates. Click to show only active/connected dates."
               }
             >
               <Sparkles className="h-3 w-3" />
               <span>
                 {smartFilterActive
                   ? `Smart View (${relevantDrops.length}/${sortedDrops.length})`
-                  : `All Drops (${sortedDrops.length})`}
+                  : `All Dates (${sortedDrops.length})`}
               </span>
             </Button>
 
@@ -909,7 +914,7 @@ const BundlePlanCard = React.memo(
 
                   <div className="space-y-1">
                     <div className="text-[11px] font-semibold text-muted-foreground flex items-center justify-between">
-                      <span>Ready By Dates</span>
+                      <span>Inventory Ready By</span>
                       <button
                         type="button"
                         className="text-[10px] text-primary hover:underline cursor-pointer"
@@ -1001,14 +1006,15 @@ const BundlePlanCard = React.memo(
                     className="text-center border-l-2 border-muted min-w-[180px] p-0"
                   >
                     <div className="py-1 cursor-default">
-                      <div className="font-bold text-sm">
-                        Drop {drop.drop_number}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground pb-0.5">
-                        Recv:{" "}
+                      <div className="font-bold text-sm text-foreground">
                         {drop.expected_date
                           ? format(parseISO(drop.expected_date), "dd-MMM-yy")
                           : "—"}
+                      </div>
+                      <div className="text-[10px] text-muted-foreground pb-0.5">
+                        {drop.expected_date
+                          ? format(parseISO(drop.expected_date), "EEEE")
+                          : "Delivery"}
                       </div>
                     </div>
                     <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
@@ -1017,9 +1023,9 @@ const BundlePlanCard = React.memo(
                       </div>
                       <div
                         className="py-1 text-primary"
-                        title="Quantity (SOH + Drop Receipt)"
+                        title="Quantity (SOH + Incoming Receipt)"
                       >
-                        QTY (SOH+Drop)
+                        QTY (SOH+Recv)
                       </div>
                     </div>
                   </TableHead>
@@ -1051,8 +1057,8 @@ const BundlePlanCard = React.memo(
                     </TableCell>
                     <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
                       {renderInAssemblyCell(
-                        comp.in_assembly_actual_qty,
-                        comp.in_assembly_system_qty,
+                        comp.in_assembly_actual_qty ?? 0,
+                        comp.in_assembly_system_qty ?? 0,
                         comp.is_bundle_component !== false,
                       )}
                     </TableCell>
@@ -1252,6 +1258,10 @@ const BeautySkuPlanner = () => {
   );
   const [selectedSkuTargets, setSelectedSkuTargets] =
     useState<PlannerSavedSku | null>(null);
+
+  const handleOpenTargetDetails = useCallback((sku: PlannerSavedSku) => {
+    setSelectedSkuTargets(sku);
+  }, []);
   const [skuTypeFilter, setSkuTypeFilter] = useState<
     "all" | "bundles" | "non-bundles"
   >("all");
@@ -1294,7 +1304,7 @@ const BeautySkuPlanner = () => {
     conflicts: Array<{
       bundleSku: string;
       bundleId: number;
-      dropNum: number;
+      dropDate: string;
       dropId: number;
       planned: number;
       newMax: number;
@@ -1307,9 +1317,14 @@ const BeautySkuPlanner = () => {
   >("sku");
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
+  const [isSyncing, setIsSyncing] = useState(false);
+
   // --- Fast Data Loading (Uses dedicated /planner/skus/details, loads in <300ms) ---
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (forceSync: boolean = false) => {
     try {
+      if (forceSync) {
+        setIsSyncing(true);
+      }
       const [
         dropsRes,
         skusData,
@@ -1318,7 +1333,7 @@ const BeautySkuPlanner = () => {
         tallySyncRes,
         stockSyncRes,
       ] = await Promise.all([
-        PlannerService.getDrops(),
+        PlannerService.getDrops(forceSync),
         PlannerService.getSavedSkus(),
         PlannerService.getPlannerData(),
         PlannerService.getPlannerSkuDetails(),
@@ -1347,7 +1362,7 @@ const BeautySkuPlanner = () => {
       });
       setReceipts(rMap);
       setReceiptMeta(rMetaMap);
-      initialReceiptsRef.current = JSON.parse(JSON.stringify(rMap));
+      initialReceiptsRef.current = structuredClone(rMap);
 
       const dMap: Record<string, Record<number, number>> = {};
       plannerData.dispatches.forEach((d) => {
@@ -1355,13 +1370,17 @@ const BeautySkuPlanner = () => {
         dMap[d.bundle_sku_id][d.drop_id] = d.dispatch_qty;
       });
       setDispatches(dMap);
-      initialDispatchesRef.current = JSON.parse(JSON.stringify(dMap));
+      initialDispatchesRef.current = structuredClone(dMap);
       setSaveVersion((v) => v + 1);
+      if (forceSync) {
+        toast.success("Synced latest deliveries with POs");
+      }
     } catch (error) {
       console.error("Failed to load planner data:", error);
       toast.error("Failed to load planner data");
     } finally {
       setIsLoading(false);
+      setIsSyncing(false);
     }
   }, []);
 
@@ -1786,6 +1805,19 @@ const BeautySkuPlanner = () => {
     }
   };
 
+  // Pre-index active bundles that have components to avoid repeated object lookups in loops
+  const activeBundlesWithBom = useMemo(() => {
+    return savedSkus
+      .map((s) => ({ s, bundle: bundleDetails[s.sku] }))
+      .filter((item): item is { s: PlannerSavedSku; bundle: BundleProduct } =>
+        Boolean(
+          item.bundle &&
+            item.bundle.bom_components &&
+            item.bundle.bom_components.length > 0,
+        ),
+      );
+  }, [savedSkus, bundleDetails]);
+
   // Cache of the last computed per-bundle-per-drop result, keyed by bundle SKU
   const bundleCalcCacheRef = useRef<Record<string, Record<number, BundleDropCalc>>>(
     {},
@@ -1794,82 +1826,96 @@ const BeautySkuPlanner = () => {
   // --- Optimized Calculation Engine (SOH, ETA, Max Produceable per drop) ---
   const calculatedData = useMemo<CalculatedData>(() => {
     const pool: Record<string, number> = {};
-    uniqueComponents.forEach((c) => {
+    for (let i = 0; i < uniqueComponents.length; i++) {
+      const c = uniqueComponents[i];
       pool[c.component_sku] = c.available_qty;
-    });
+    }
 
     const result: CalculatedData = {};
 
-    sortedDrops.forEach((drop) => {
-      result[drop.id] = { dropStartSOH: {}, dropStartETA: {}, bundles: {} };
+    for (let d = 0; d < sortedDrops.length; d++) {
+      const drop = sortedDrops[d];
+      const dropId = drop.id;
+      const startSOH: Record<string, number> = {};
+      const startETA: Record<string, number> = {};
+      const bundleCalcs: Record<string, BundleDropCalc> = {};
+
+      result[dropId] = {
+        dropStartSOH: startSOH,
+        dropStartETA: startETA,
+        bundles: bundleCalcs,
+      };
 
       // 1. Calculate drop start state (only confirmed vendor dispatches / receipts add to producible pool)
-      uniqueComponents.forEach((comp) => {
-        const soh = pool[comp.component_sku] ?? 0;
-        const incoming = receipts[comp.component_sku]?.[drop.id] || 0;
-        const meta = receiptMeta[comp.component_sku]?.[drop.id];
+      for (let i = 0; i < uniqueComponents.length; i++) {
+        const comp = uniqueComponents[i];
+        const sku = comp.component_sku;
+        const soh = pool[sku] ?? 0;
+        const incoming = receipts[sku]?.[dropId] || 0;
+        const meta = receiptMeta[sku]?.[dropId];
         const isConfirmed = isConfirmedReceipt(meta, drop.vendor_dispatch_date);
-        const incomingConfirmed = isConfirmed ? incoming : 0;
-        const eta = soh + incomingConfirmed;
-        result[drop.id].dropStartSOH[comp.component_sku] = soh;
-        result[drop.id].dropStartETA[comp.component_sku] = eta;
-        pool[comp.component_sku] = eta;
-      });
+        const eta = isConfirmed ? soh + incoming : soh;
+        startSOH[sku] = soh;
+        startETA[sku] = eta;
+        pool[sku] = eta;
+      }
 
       // 2. Pre-calculate total dispatched in this drop for all components
       const totalDispatchedInDrop: Record<string, number> = {};
-      savedSkus.forEach((s) => {
-        const bundle = bundleDetails[s.sku];
-        if (!bundle?.bom_components) return;
-        const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
-        if (dispQty > 0) {
-          bundle.bom_components.forEach((comp) => {
+      for (let i = 0; i < activeBundlesWithBom.length; i++) {
+        const { bundle } = activeBundlesWithBom[i];
+        const dispQty = dispatches[String(bundle.id)]?.[dropId] || 0;
+        if (dispQty > 0 && bundle.bom_components) {
+          for (let j = 0; j < bundle.bom_components.length; j++) {
+            const comp = bundle.bom_components[j];
             totalDispatchedInDrop[comp.component_sku] =
               (totalDispatchedInDrop[comp.component_sku] || 0) +
               dispQty * comp.required_qty;
-          });
+          }
         }
-      });
+      }
 
       // 3. Process each bundle independently
-      savedSkus.forEach((s) => {
-        const bundle = bundleDetails[s.sku];
-        if (!bundle?.bom_components || bundle.bom_components.length === 0) return;
+      for (let i = 0; i < activeBundlesWithBom.length; i++) {
+        const { s, bundle } = activeBundlesWithBom[i];
+        const comps = bundle.bom_components!;
 
         const currentCompSOH: Record<string, number> = {};
         const currentCompETA: Record<string, number> = {};
-        const dispQty = dispatches[String(bundle.id)]?.[drop.id] || 0;
+        const dispQty = dispatches[String(bundle.id)]?.[dropId] || 0;
 
         let maxProd = Infinity;
         const compAvailList: Array<{ sku: string; req: number; etaAvail: number }> =
           [];
 
-        for (const comp of bundle.bom_components) {
+        for (let j = 0; j < comps.length; j++) {
+          const comp = comps[j];
+          const cSku = comp.component_sku;
+          const req = comp.required_qty;
           const otherDispatched =
-            (totalDispatchedInDrop[comp.component_sku] || 0) -
-            dispQty * comp.required_qty;
-          const etaAvail = (pool[comp.component_sku] ?? 0) - otherDispatched;
-          const sohAvail = result[drop.id].dropStartSOH[comp.component_sku] ?? 0;
+            (totalDispatchedInDrop[cSku] || 0) - dispQty * req;
+          const etaAvail = (pool[cSku] ?? 0) - otherDispatched;
+          const sohAvail = startSOH[cSku] ?? 0;
 
-          currentCompSOH[comp.component_sku] = sohAvail;
-          currentCompETA[comp.component_sku] = etaAvail;
+          currentCompSOH[cSku] = sohAvail;
+          currentCompETA[cSku] = etaAvail;
 
-          const compMax = Math.floor(Math.max(0, etaAvail) / comp.required_qty);
+          const compMax = Math.floor(Math.max(0, etaAvail) / req);
           if (compMax < maxProd) {
             maxProd = compMax;
           }
           compAvailList.push({
-            sku: comp.component_sku,
-            req: comp.required_qty,
+            sku: cSku,
+            req,
             etaAvail,
           });
         }
         if (maxProd === Infinity) maxProd = 0;
 
         const limitingComponents: string[] = [];
-        for (const item of compAvailList) {
-          const compMax = Math.floor(Math.max(0, item.etaAvail) / item.req);
-          if (compMax === maxProd) {
+        for (let j = 0; j < compAvailList.length; j++) {
+          const item = compAvailList[j];
+          if (Math.floor(Math.max(0, item.etaAvail) / item.req) === maxProd) {
             limitingComponents.push(item.sku);
           }
         }
@@ -1883,24 +1929,24 @@ const BeautySkuPlanner = () => {
         const cacheForSku =
           bundleCalcCacheRef.current[s.sku] ||
           (bundleCalcCacheRef.current[s.sku] = {});
-        const prevEntry = cacheForSku[drop.id];
+        const prevEntry = cacheForSku[dropId];
         const stableEntry =
           prevEntry && bundleCalcEqual(prevEntry, newEntry) ? prevEntry : newEntry;
-        cacheForSku[drop.id] = stableEntry;
-        result[drop.id].bundles[s.sku] = stableEntry;
-      });
+        cacheForSku[dropId] = stableEntry;
+        bundleCalcs[s.sku] = stableEntry;
+      }
 
       // 4. Update the pool for the next drop
-      uniqueComponents.forEach((comp) => {
+      for (let i = 0; i < uniqueComponents.length; i++) {
+        const comp = uniqueComponents[i];
         pool[comp.component_sku] -= totalDispatchedInDrop[comp.component_sku] || 0;
-      });
-    });
+      }
+    }
     return result;
   }, [
     sortedDrops,
     uniqueComponents,
-    savedSkus,
-    bundleDetails,
+    activeBundlesWithBom,
     receipts,
     receiptMeta,
     dispatches,
@@ -1964,7 +2010,7 @@ const BeautySkuPlanner = () => {
     const list: Array<{
       bundleSku: string;
       bundleId: number;
-      dropNum: number;
+      dropDate: string;
       dropId: number;
       planned: number;
       newMax: number;
@@ -1980,7 +2026,9 @@ const BeautySkuPlanner = () => {
           list.push({
             bundleSku: s.sku,
             bundleId: b.id,
-            dropNum: d.drop_number,
+            dropDate: d.expected_date
+              ? format(parseISO(d.expected_date), "dd-MMM-yy")
+              : `Delivery #${d.id}`,
             dropId: d.id,
             planned,
             newMax: max,
@@ -1994,8 +2042,8 @@ const BeautySkuPlanner = () => {
 
   // --- Discard all unsaved changes ---
   const handleDiscardChanges = () => {
-    setReceipts(JSON.parse(JSON.stringify(initialReceiptsRef.current)));
-    setDispatches(JSON.parse(JSON.stringify(initialDispatchesRef.current)));
+    setReceipts(structuredClone(initialReceiptsRef.current));
+    setDispatches(structuredClone(initialDispatchesRef.current));
     setSaveVersion((v) => v + 1);
     toast.info("Unsaved changes discarded");
   };
@@ -2077,10 +2125,8 @@ const BeautySkuPlanner = () => {
         });
 
         // Update initial baseline
-        initialReceiptsRef.current = JSON.parse(JSON.stringify(currentReceipts));
-        initialDispatchesRef.current = JSON.parse(
-          JSON.stringify(currentDispatches),
-        );
+        initialReceiptsRef.current = structuredClone(currentReceipts);
+        initialDispatchesRef.current = structuredClone(currentDispatches);
         setSaveVersion((v) => v + 1);
 
         toast.success("Planner changes saved successfully!");
@@ -2171,6 +2217,12 @@ const BeautySkuPlanner = () => {
     };
   }, [isComponentsFullscreen]);
 
+  const bundleCount = useMemo(
+    () => savedSkus.filter((s) => s.is_bundle).length,
+    [savedSkus],
+  );
+  const nonBundleCount = savedSkus.length - bundleCount;
+
   if (isLoading) {
     return (
       <div className="p-6 space-y-6 bg-background min-h-screen">
@@ -2228,6 +2280,24 @@ const BeautySkuPlanner = () => {
             </span>
           )}
 
+          {/* Force Sync POs Button */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => loadData(true)}
+            disabled={isSyncing || isLoading}
+            className="h-8 gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground shadow-2xs border-border/70 hover:border-primary/50 transition-colors"
+            title="Force refresh & sync latest purchase order delivery timelines from procurement"
+          >
+            <RefreshCw
+              className={cn(
+                "h-3.5 w-3.5",
+                isSyncing && "animate-spin text-primary",
+              )}
+            />
+            <span>{isSyncing ? "Syncing..." : "Sync POs"}</span>
+          </Button>
+
           {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
           <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
             <button
@@ -2250,7 +2320,7 @@ const BeautySkuPlanner = () => {
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              Bundles ({savedSkus.filter((s) => s.is_bundle).length})
+              Bundles ({bundleCount})
             </button>
             <button
               onClick={() => setSkuTypeFilter("non-bundles")}
@@ -2261,7 +2331,7 @@ const BeautySkuPlanner = () => {
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              Non-Bundles ({savedSkus.filter((s) => !s.is_bundle).length})
+              Non-Bundles ({nonBundleCount})
             </button>
           </div>
         </div>
@@ -2600,20 +2670,20 @@ const BeautySkuPlanner = () => {
                           )}
                         >
                           <div className="flex flex-col items-center justify-center">
-                            {hasDrop && drop ? (
-                              <span className="font-bold text-xs text-primary flex items-center gap-1">
-                                Drop {drop.drop_number}
+                            {hasDrop ? (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-primary/20 text-primary uppercase tracking-wider">
+                                Delivery
                               </span>
                             ) : (
-                              <span className="text-[10px] text-muted-foreground/50 font-mono">
-                                —
+                              <span className="text-[9px] text-muted-foreground/30 font-mono">
+                                &middot;
                               </span>
                             )}
                             <span
                               className={cn(
                                 "text-[11px] font-semibold mt-0.5",
                                 hasDrop
-                                  ? "text-foreground"
+                                  ? "text-foreground font-bold"
                                   : "text-muted-foreground",
                               )}
                             >
@@ -2628,7 +2698,7 @@ const BeautySkuPlanner = () => {
                     })
                   ) : monthDrops.length === 0 ? (
                     <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
-                      No drops scheduled in this month
+                      No deliveries scheduled in this month
                     </TableHead>
                   ) : (
                     monthDrops.map((drop) => (
@@ -2636,11 +2706,15 @@ const BeautySkuPlanner = () => {
                         key={drop.id}
                         className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
                       >
-                        <div className="font-bold">Drop {drop.drop_number}</div>
-                        <div className="text-[10px] font-normal text-muted-foreground">
+                        <div className="font-bold text-sm text-foreground">
                           {drop.expected_date
                             ? format(parseISO(drop.expected_date), "dd-MMM-yy")
                             : "—"}
+                        </div>
+                        <div className="text-[10px] font-normal text-muted-foreground">
+                          {drop.expected_date
+                            ? format(parseISO(drop.expected_date), "EEEE")
+                            : "Scheduled"}
                         </div>
                       </TableHead>
                     ))
@@ -2667,7 +2741,7 @@ const BeautySkuPlanner = () => {
                               selectedMonth === "ALL" ? "any month" : "this month"
                             }`
                           : selectedMonth !== "ALL"
-                            ? "No components with scheduled drops in this month"
+                            ? "No components with scheduled deliveries in this month"
                             : "No components found"}
                     </TableCell>
                   </TableRow>
@@ -2726,7 +2800,7 @@ const BeautySkuPlanner = () => {
             busy={busy}
             canEdit={canEdit}
             setDispatches={setDispatches}
-            onOpenTargetDetails={setSelectedSkuTargets}
+            onOpenTargetDetails={handleOpenTargetDetails}
           />
         );
       })}
@@ -2766,8 +2840,8 @@ const BeautySkuPlanner = () => {
                 <ul className="list-disc pl-5 space-y-1.5 text-sm text-foreground max-h-52 overflow-y-auto bg-muted/30 p-2.5 rounded-lg border">
                   {pendingConflict?.conflicts.map((c, i) => (
                     <li key={i}>
-                      <span className="font-semibold">{c.bundleSku}</span> in Drop{" "}
-                      {c.dropNum}: Currently Planned{" "}
+                      <span className="font-semibold">{c.bundleSku}</span> on{" "}
+                      {c.dropDate}: Currently Planned{" "}
                       <span className="text-destructive font-bold">
                         {c.planned}
                       </span>{" "}
@@ -2881,7 +2955,7 @@ const BeautySkuPlanner = () => {
                   <div className="flex items-center gap-2">
                     <CalendarDays className="h-4 w-4 text-primary" />
                     <h3 className="text-sm font-bold text-foreground">
-                      Ready By Dates &amp; Scheduled Drops
+                      Inventory Ready By &amp; Scheduled Drops
                     </h3>
                   </div>
                   <span className="text-xs text-muted-foreground">
@@ -2897,7 +2971,7 @@ const BeautySkuPlanner = () => {
                         <TableRow className="bg-muted/50 text-[11px] font-bold">
                           <TableHead className="py-2">Month</TableHead>
                           <TableHead className="py-2">Channel</TableHead>
-                          <TableHead className="py-2">Ready By Date</TableHead>
+                          <TableHead className="py-2">Inventory Ready By</TableHead>
                           <TableHead className="py-2 text-right">
                             Scheduled Quantity
                           </TableHead>

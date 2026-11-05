@@ -1,6 +1,6 @@
 from flask import Blueprint, request
 from sqlalchemy.orm import joinedload, load_only
-from core import db
+from core import db, cache, redis
 from core.models.planner.beauty_planner import (
     PlannerDrop,
     PlannerComponentReceipt,
@@ -12,6 +12,63 @@ from core.libs.user_helper import role_required
 from core.libs.response import APIResponse
 
 planner_bp = Blueprint("planner", __name__)
+
+
+def invalidate_planner_cache():
+    """Invalidates all cached planner data and marks sync as dirty in Redis."""
+    try:
+        if cache:
+            cache.delete("planner_po_synced")
+            cache.delete("planner_saved_skus")
+            cache.delete("planner_skus_details")
+    except Exception as e:
+        print(f"Error invalidating planner cache: {e}")
+
+
+def ensure_planner_synced(force=False):
+    """
+    Ensures PO deliveries are synced into planner tables using Redis lock and cache flag.
+    Guarantees that multiple concurrent requests (e.g. from multiple users or parallel Promise.all)
+    will NOT duplicate the sync work.
+    """
+    if not force:
+        try:
+            if cache and cache.get("planner_po_synced"):
+                return
+        except Exception:
+            pass
+
+    lock_acquired = False
+    lock_key = "planner_sync_active_lock"
+    try:
+        if redis:
+            lock_acquired = bool(redis.set(lock_key, "locked", nx=True, ex=30))
+        else:
+            lock_acquired = True
+    except Exception:
+        lock_acquired = True
+
+    if not lock_acquired:
+        # Another worker is currently syncing PO deliveries.
+        # Don't run duplicate sync in parallel.
+        return
+
+    try:
+        sync_po_deliveries_to_planner()
+        try:
+            if cache:
+                cache.set("planner_po_synced", True, timeout=300)
+        except Exception:
+            pass
+    except Exception as e:
+        print(f"Error in ensure_planner_synced: {e}")
+        db.session.rollback()
+    finally:
+        try:
+            if redis:
+                redis.delete(lock_key)
+        except Exception:
+            pass
 
 
 def _can_edit_planner(user_id, user_role):
@@ -184,23 +241,35 @@ def sync_po_deliveries_to_planner():
 
     today = get_ist_today()
 
-    # 1. Identify all component product IDs used by active Hero Target SKUs
+    # 1. Identify all component product IDs used by active Hero Target SKUs (bulk prefetch)
     prods = _get_hero_target_skus()
+    if not prods:
+        return
     component_ids = set()
+    bundle_prod_ids = [p.id for p in prods if p.is_bundle]
     for p in prods:
         if not p.is_bundle:
             component_ids.add(p.id)
-            continue
-        for pbom in ProductBOM.query.filter_by(parent_id=p.id).all():
+
+    if bundle_prod_ids:
+        pboms = ProductBOM.query.filter(ProductBOM.parent_id.in_(bundle_prod_ids)).all()
+        for pbom in pboms:
             if pbom.component_id:
                 component_ids.add(pbom.component_id)
-        for bm in BOMMaterial.query.filter_by(parent_id=p.id).all():
+
+        bms = BOMMaterial.query.filter(BOMMaterial.parent_id.in_(bundle_prod_ids)).all()
+        for bm in bms:
             if bm.component_id:
                 component_ids.add(bm.component_id)
-        for pb in ProductBombing.query.filter_by(product_id=p.id).all():
-            p_comp = Product.query.filter_by(sku=pb.sku).first()
-            if p_comp:
-                component_ids.add(p_comp.id)
+
+        pbs = ProductBombing.query.filter(
+            ProductBombing.product_id.in_(bundle_prod_ids)
+        ).all()
+        old_skus = list({pb.sku for pb in pbs if pb.sku})
+        if old_skus:
+            old_comps = Product.query.filter(Product.sku.in_(old_skus)).all()
+            for cp in old_comps:
+                component_ids.add(cp.id)
 
     if not component_ids:
         return
@@ -249,7 +318,7 @@ def sync_po_deliveries_to_planner():
             if val.get("actual_dispatch_date"):
                 audit_map[tid]["actual_dispatch_date"] = val.get("actual_dispatch_date")
 
-    # 4. Prefetch GateEntries for these POs to check Gate Entry & QC Batch status
+    # 4. Prefetch GateEntries with QC Batches & prefetch QCBatchItems in bulk
     from core.models.procurement.gate_entry_point import GateEntry
     from core.models.procurement.QC_Batch import QCBatch, QCBatchItem
 
@@ -257,11 +326,26 @@ def sync_po_deliveries_to_planner():
         {(mr.po_number or "").strip() for _, mr in timelines if mr.po_number}
     )
     gate_entries_by_po = {}
+    all_batch_ids = []
     if po_numbers:
-        ges = GateEntry.query.filter(GateEntry.po_number.in_(po_numbers)).all()
+        ges = (
+            GateEntry.query.options(joinedload(GateEntry.qc_batches))
+            .filter(GateEntry.po_number.in_(po_numbers))
+            .all()
+        )
         for ge in ges:
             po_key = (ge.po_number or "").strip()
             gate_entries_by_po.setdefault(po_key, []).append(ge)
+            for batch in ge.qc_batches or []:
+                if str(batch.status).lower() in ["completed", "passed"]:
+                    all_batch_ids.append(batch.id)
+
+    # Prefetch all QCBatchItems for candidate batches in a single bulk query (eliminates N+1 query loop)
+    qc_batch_items_by_batch = {}
+    if all_batch_ids:
+        items = QCBatchItem.query.filter(QCBatchItem.batch_id.in_(all_batch_ids)).all()
+        for item in items:
+            qc_batch_items_by_batch.setdefault(item.batch_id, []).append(item)
 
     # 5. Aggregate by delivery/receiving date and component_id
     from core.models.planner.beauty_planner import ComponentReceiptStatusEnum
@@ -325,14 +409,23 @@ def sync_po_deliveries_to_planner():
                     except ValueError:
                         pass
 
-            if act_disp_date:
-                d_date = rec_date or dt.delivery_date
-                v_disp_date = act_disp_date
+            eff_delivery_date = (
+                getattr(dt, "revised_delivery_date", None) or dt.delivery_date
+            )
+            eff_disp_date = getattr(dt, "actual_dispatch_date", None) or act_disp_date
+            eff_awb = getattr(dt, "awb", None) or awb_val
+            eff_disp_qty = max(float(getattr(dt, "dispatched_qty", 0) or 0), disp_qty)
+
+            if eff_disp_date:
+                d_date = rec_date or eff_delivery_date
+                v_disp_date = eff_disp_date
                 is_disp = True
             else:
-                d_date = dt.delivery_date
+                d_date = eff_delivery_date
                 v_disp_date = None
-                is_disp = disp_qty >= planned_qty or (bool(awb_val) and disp_qty > 0)
+                is_disp = eff_disp_qty >= planned_qty or (
+                    bool(eff_awb) and eff_disp_qty > 0
+                )
 
             prepared_timelines.append(
                 {
@@ -343,7 +436,7 @@ def sync_po_deliveries_to_planner():
                     "v_disp_date": v_disp_date,
                     "is_disp": is_disp,
                     "rec_qty": rec_qty,
-                    "awb_val": awb_val,
+                    "awb_val": eff_awb,
                     "po_no": po_no,
                 }
             )
@@ -415,7 +508,7 @@ def sync_po_deliveries_to_planner():
             for ge in assigned_ges:
                 for batch in ge.qc_batches:
                     if str(batch.status).lower() in ["completed", "passed"]:
-                        for bit in QCBatchItem.query.filter_by(batch_id=batch.id).all():
+                        for bit in qc_batch_items_by_batch.get(batch.id, []):
                             if bit.sku_id == c_id:
                                 v_qty = int(
                                     getattr(bit, "vinculum_qty_added", 0)
@@ -568,6 +661,7 @@ def sync_po_deliveries_to_planner():
 
     db.session.commit()
     _renumber_drops()
+    invalidate_planner_cache()
 
 
 # ======================== DROPS ========================
@@ -577,11 +671,8 @@ def sync_po_deliveries_to_planner():
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_drops(user_id, user_role):
-    try:
-        sync_po_deliveries_to_planner()
-    except Exception as e:
-        print(f"Error syncing PO deliveries: {e}")
-        db.session.rollback()
+    force = request.args.get("force_sync", "").lower() == "true"
+    ensure_planner_synced(force=force)
 
     drops = PlannerDrop.query.order_by(PlannerDrop.drop_number.asc()).all()
     return APIResponse.respond({"drops": [_serialize_drop(d) for d in drops]}, 200)
@@ -613,6 +704,7 @@ def create_drop(user_id, user_role):
     db.session.add(new_drop)
     db.session.flush()
     _renumber_drops()
+    invalidate_planner_cache()
 
     return APIResponse.respond(_serialize_drop(new_drop), 201)
 
@@ -634,6 +726,7 @@ def delete_drop(user_id, user_role, drop_id):
     db.session.delete(drop)
     db.session.flush()
     _renumber_drops()
+    invalidate_planner_cache()
 
     return APIResponse.respond({"message": "Drop deleted"}, 200)
 
@@ -699,10 +792,12 @@ def update_drop(user_id, user_role, drop_id):
             db.session.delete(drop)
             db.session.flush()
             _renumber_drops()
+            invalidate_planner_cache()
             return APIResponse.respond(_serialize_drop(matching_drop), 200)
 
     db.session.flush()
     _renumber_drops()
+    invalidate_planner_cache()
 
     return APIResponse.respond(_serialize_drop(drop), 200)
 
@@ -714,32 +809,42 @@ def update_drop(user_id, user_role, drop_id):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_planner_skus(user_id, user_role):
+    try:
+        cached = cache.get("planner_saved_skus") if cache else None
+        if cached:
+            return APIResponse.respond(cached, 200)
+    except Exception:
+        pass
+
     products, meta_map = _get_hero_targets_data()
-    return APIResponse.respond(
-        [
-            {
-                "id": p.id,
-                "product_id": p.id,
-                "sku": p.sku,
-                "name": p.name,
-                "is_bundle": bool(p.is_bundle),
-                "priority": meta_map.get((p.sku or "").strip(), {}).get(
-                    "priority", "NORMAL"
-                ),
-                "target_inventory_qty": meta_map.get((p.sku or "").strip(), {}).get(
-                    "target_inventory_qty", 0.0
-                ),
-                "ready_dates": meta_map.get((p.sku or "").strip(), {}).get(
-                    "ready_dates", []
-                ),
-                "channel_targets": meta_map.get((p.sku or "").strip(), {}).get(
-                    "channel_targets", []
-                ),
-            }
-            for p in products
-        ],
-        200,
-    )
+    sku_data = [
+        {
+            "id": p.id,
+            "product_id": p.id,
+            "sku": p.sku,
+            "name": p.name,
+            "is_bundle": bool(p.is_bundle),
+            "priority": meta_map.get((p.sku or "").strip(), {}).get(
+                "priority", "NORMAL"
+            ),
+            "target_inventory_qty": meta_map.get((p.sku or "").strip(), {}).get(
+                "target_inventory_qty", 0.0
+            ),
+            "ready_dates": meta_map.get((p.sku or "").strip(), {}).get(
+                "ready_dates", []
+            ),
+            "channel_targets": meta_map.get((p.sku or "").strip(), {}).get(
+                "channel_targets", []
+            ),
+        }
+        for p in products
+    ]
+    try:
+        if cache:
+            cache.set("planner_saved_skus", sku_data, timeout=180)
+    except Exception:
+        pass
+    return APIResponse.respond(sku_data, 200)
 
 
 @planner_bp.route("/skus/details", methods=["GET"])
@@ -750,6 +855,13 @@ def get_planner_sku_details(user_id, user_role):
     Lightning-fast endpoint returning BOM components and stock
     ONLY for the hero target SKUs, avoiding full catalog scans.
     """
+    try:
+        cached = cache.get("planner_skus_details") if cache else None
+        if cached:
+            return APIResponse.respond(cached, 200)
+    except Exception:
+        pass
+
     products = _get_hero_target_skus()
     if not products:
         return APIResponse.respond([], 200)
@@ -921,6 +1033,11 @@ def get_planner_sku_details(user_id, user_role):
             }
         )
 
+    try:
+        if cache:
+            cache.set("planner_skus_details", result, timeout=180)
+    except Exception:
+        pass
     return APIResponse.respond(result, 200)
 
 
@@ -949,11 +1066,8 @@ def remove_planner_sku(user_id, user_role, sku_id):
 @check_jwt
 @role_required([1, 2, 3, 5, 7, 10])
 def get_planner_data(user_id, user_role):
-    try:
-        sync_po_deliveries_to_planner()
-    except Exception as e:
-        print(f"Error syncing PO deliveries to planner: {e}")
-        db.session.rollback()
+    # Ensure planner is synced (efficient no-op if already synced in drops endpoint)
+    ensure_planner_synced(force=False)
 
     receipts = (
         db.session.query(
@@ -1071,6 +1185,7 @@ def update_planner_data(user_id, user_role):
             dispatch.dispatch_qty = qty
 
     db.session.commit()
+    invalidate_planner_cache()
     return APIResponse.respond({"status": "success"}, 200)
 
 
@@ -1203,4 +1318,16 @@ def bulk_save_planner_data(user_id, user_role):
                 dispatch.dispatch_qty = qty
 
     db.session.commit()
+    invalidate_planner_cache()
     return APIResponse.respond({"status": "success"}, 200)
+
+
+@planner_bp.route("/sync", methods=["POST"])
+@check_jwt
+@role_required([1, 2, 3, 5, 7, 10])
+def force_planner_sync(user_id, user_role):
+    ensure_planner_synced(force=True)
+    invalidate_planner_cache()
+    return APIResponse.respond(
+        {"status": "success", "message": "Planner synced successfully"}, 200
+    )
