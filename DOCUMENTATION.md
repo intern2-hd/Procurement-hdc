@@ -4,6 +4,10 @@
 
 ---
 
+> Deployment operations updated 2026-11-05: use [CI/CD](Documentation/14-CI-CD-Deployment-Guide.md)
+> and [expiry/rotation](Documentation/15-Expiry-and-Secret-Rotation.md). Remaining
+> functional/API descriptions are the earlier source snapshot, not live deployment proof.
+
 ## Table of Contents
 
 1. [Project Overview](#1-project-overview)
@@ -81,7 +85,7 @@ Before this system, operations like raising purchase requests, tracking vendor q
                      │  (JWT in Authorization Header)
                      ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                        SERVER (Render)                           │
+│                        SERVER (Azure)                           │
 │                                                                  │
 │   Python Flask Application                                      │
 │   ┌──────────┐  ┌───────────┐  ┌──────────────┐               │
@@ -98,7 +102,7 @@ Before this system, operations like raising purchase requests, tracking vendor q
              │
              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│               DATABASE (Supabase — PostgreSQL)                   │
+│               DATABASE (Azure PostgreSQL)                   │
 │   Tables: users, pr, mr, rfq, gate_entries, purchase_lists,     │
 │   products, issues, production_tasks, payments, invoices, ...   │
 └─────────────────────────────────────────────────────────────────┘
@@ -108,9 +112,9 @@ Before this system, operations like raising purchase requests, tracking vendor q
 
 1. User clicks something on the frontend (e.g., "Load PRs").
 2. The Next.js page calls a **TypeScript API service** (`middleware/services/`).
-3. That service sends an **HTTPS request** to the Flask backend on Render.
+3. That service sends an **HTTPS request** to the Flask backend on Azure Container Apps.
 4. The Flask route checks the **JWT token** and the user's **role**.
-5. If authorized, a **SQLAlchemy query** runs against **Supabase PostgreSQL**.
+5. If authorized, a **SQLAlchemy query** runs against **Azure PostgreSQL**.
 6. The result is serialized by **Marshmallow** and returned as JSON.
 7. The frontend receives the JSON and renders it.
 
@@ -166,78 +170,25 @@ Before this system, operations like raising purchase requests, tracking vendor q
 
 ### Infrastructure
 
-| Service       | Provider                         | What It Hosts              |
-| ------------- | -------------------------------- | -------------------------- |
-| Frontend      | **Vercel**                       | Next.js application        |
-| Backend API   | **Render**                       | Flask application (Python) |
-| Database      | **Supabase**                     | PostgreSQL database        |
-| Cache / Queue | **Redis** (configured via env)   | OTP storage, API caching   |
-| File Uploads  | Local `/upload` folder on server | Invoice images, documents  |
-
----
+Azure Container Apps hosts Next.js and Flask; Azure PostgreSQL, Redis and Blob
+provide environment-specific services. See the current inventory in the CI/CD guide.
+Vercel/Render/Supabase were the prior hosting targets.
 
 ## 4. Deployment & Infrastructure
 
-### Frontend on Vercel
-
-- **Build command:** `npm run build`
-- **Environment variable set in Vercel:** `NEXT_PUBLIC_API_BASE_URL=https://hairdrama-internal.onrender.com`
-- Vercel automatically deploys on push to the main branch.
-
-### Backend on Render
-
-- **Start command:** Gunicorn with `start.sh` (runs `gunicorn` from `gunicorn_config.py`)
-- Connects to Supabase PostgreSQL using the `PG_*` environment variables.
-- **API URL:** `https://hairdrama-internal.onrender.com`
-
-### Database on Supabase
-
-- **Engine:** PostgreSQL
-- **Host:** `aws-0-ap-southeast-1.pooler.supabase.com` (pooler for connection management)
-- **Port:** `6543`
-- **Schema:** `public`
-- Migrations are managed using Flask-Migrate (Alembic).
-
-### Docker (for local or alternative deployment)
-
-A `docker-compose.yml` is provided that spins up both frontend and backend locally:
-
-```bash
-docker-compose up --build
-# Backend: http://localhost:8000
-# Frontend: http://localhost:3000
-```
-
----
+Use [CI/CD deployment and upgrade](Documentation/14-CI-CD-Deployment-Guide.md).
+`main` deploys Production and `staging` deploys UAT. Development hosting is not yet
+configured. Production backend is `ca-procure-api-prod-v2`. Both images build before
+backend/frontend deployment checks. No backup/migration is part of these workflows.
 
 ## 5. Environment Variables
 
-### Backend (`server/.env`)
-
-```ini
-# Core Flask
-FLASKENV=development          # "production" on Render
-FLASKSECRETKEY=<your_secret_key>
-UPLOADFOLDER=uploads
-
-# Database (use "postgres" for Supabase)
-DBVARIANT=postgres
-PGHOST=aws-0-ap-southeast-1.pooler.supabase.com
-PGPORT=6543
-PGDATABASE=postgres
-PGUSER=postgres
-PGPASSWORD=<your_supabase_password>
-
-# Redis
-REDISURL=redis://localhost:6379/0
-```
-
-### Frontend (`client/.env.local`)
-
-```ini
-# The full URL of the Flask backend
-NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-```
+GitHub Environment secrets configure builds and Azure deployment authentication.
+Key Vault references and Container App env bindings configure the running backend.
+The frontend API URL is embedded at build time. Exact secret names, aliases and
+troubleshooting are in the CI/CD guide; local examples are in
+[setup](Documentation/13-Deployment-and-Setup.md), and renewal ownership is in
+[expiry and rotation](Documentation/15-Expiry-and-Secret-Rotation.md).
 
 ---
 

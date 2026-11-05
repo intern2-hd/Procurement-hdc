@@ -1,5 +1,10 @@
 # HairDrama-Internal: Comprehensive Engineering Report (Part 1/4)
 
+> Historical source-analysis report. For current Azure deployments use
+> [CI/CD](../../Documentation/14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](../../Documentation/15-Expiry-and-Secret-Rotation.md), updated
+> 2026-11-05. Hosting instructions/recommendations below are not the current runbook.
+
 > [!NOTE]
 > This is Part 1 of the 4-part comprehensive engineering report for the HairDrama-Internal project. This section covers the core architecture, folder structure, module breakdown, page analysis, component analysis, and dependency analysis.
 
