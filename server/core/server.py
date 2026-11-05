@@ -94,6 +94,7 @@ from core.models.Project.NPD_ticket import (
     NPDTaskRemark,
 )
 from core.models.Project.Creative_Brief import CreativeBrief
+from core.models.Project.NPD_costing import NPDCosting
 from core.models.Project.NPD_project import NPDProject
 
 # Planner Models

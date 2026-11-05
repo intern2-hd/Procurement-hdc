@@ -13,6 +13,7 @@ from flask import Blueprint, request
 from core import db
 from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark
 from core.models.Project.Creative_Brief import CreativeBrief
+from core.models.Project.NPD_costing import NPDCosting
 from core.models.product.product import Product
 from core.apis.product.schemas import products_schema
 from core.models.user.user import User
@@ -484,13 +485,13 @@ def upload_npd_attachment(user_id, user_role, ticket_id):
         if not t:
             return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
 
-        # Only the ticket owner can upload attachments
-        if t.owner_id != user_id:
+        # Only the ticket owner or admin can upload attachments
+        if t.owner_id != user_id and user_role not in [1, 7]:
             return APIResponse.respond(
-                {"message": "Only the ticket owner can upload attachments"}, 403
+                {"message": "Only the ticket owner or admin can upload attachments"}, 403
             )
 
-        if t.status != "Raised":
+        if t.status not in ["Raised", "In-Progress"] and user_role not in [1, 7]:
             return APIResponse.respond(
                 {"message": f"Cannot upload attachment in state: {t.status}"}, 400
             )
@@ -1032,4 +1033,76 @@ def get_npd_ticket_products(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route("/costing/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_npd_ticket_costing(user_id, user_role, ticket_id):
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        costing = NPDCosting.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not costing:
+            return APIResponse.respond({"data": None}, 200)
+
+        return APIResponse.respond({"data": costing.to_dict()}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route("/costing/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def save_npd_ticket_costing(user_id, user_role, ticket_id):
+    data = request.json
+    if not data:
+        return APIResponse.respond({"message": "No data provided"}, 400)
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        costing = NPDCosting.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not costing:
+            costing = NPDCosting(
+                npd_ticket_id=ticket_id,
+                created_by=user_id,
+                launch_moq=int(data.get("launch_moq", 1000) or 1000),
+                status=data.get("status", "Draft"),
+                product_components=data.get("product_components", []),
+                packaging_components=data.get("packaging_components", []),
+                summary=data.get("summary", {}),
+            )
+            db.session.add(costing)
+        else:
+            if "launch_moq" in data:
+                costing.launch_moq = int(data["launch_moq"] or 1000)
+            if "status" in data:
+                costing.status = data["status"]
+            if "product_components" in data:
+                costing.product_components = data["product_components"]
+            if "packaging_components" in data:
+                costing.packaging_components = data["packaging_components"]
+            if "summary" in data:
+                costing.summary = data["summary"]
+            costing.updated_by = user_id
+            costing.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": "Costing saved successfully",
+                "data": costing.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
 

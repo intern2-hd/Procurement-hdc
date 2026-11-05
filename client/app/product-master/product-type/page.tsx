@@ -503,6 +503,42 @@ function TypeProductsView({
       type: "number",
       initialValue: null,
     },
+    {
+      name: "purchase_unit_rate",
+      label: "Unit Rate",
+      type: "number",
+      initialValue: null,
+    },
+    {
+      name: "purchase_gst_pct",
+      label: "Unit Rate GST %",
+      type: "number",
+      initialValue: 18,
+    },
+    {
+      name: "shipping_unit_rate",
+      label: "Shipping Unit Rate",
+      type: "number",
+      initialValue: null,
+    },
+    {
+      name: "shipping_gst_pct",
+      label: "Shipping GST %",
+      type: "number",
+      initialValue: 18,
+    },
+    {
+      name: "labor_unit_rate",
+      label: "Labor Unit Rate",
+      type: "number",
+      initialValue: null,
+    },
+    {
+      name: "labor_gst_pct",
+      label: "Labor GST %",
+      type: "number",
+      initialValue: 18,
+    },
   ];
 
   const initialFormState = formFieldConfigs.reduce((acc, f) => {
@@ -569,7 +605,14 @@ function TypeProductsView({
 
       NpdTicketServices.getAllNpdTickets()
         .then((res: any) => {
-          setNpdTickets(res?.data || res || []);
+          const list = res?.data || res || [];
+          const approved = Array.isArray(list)
+            ? list.filter(
+                (t: any) =>
+                  t.status !== "Pending Approval" && t.status !== "Rejected"
+              )
+            : [];
+          setNpdTickets(approved);
         })
         .catch((err: any) => {
           console.error("Failed to load NPD tickets:", err);
@@ -580,6 +623,38 @@ function TypeProductsView({
   const handleFormChange = (field: string, value: any) => {
     if (field === "is_bundle") {
       setFormState((p: any) => ({ ...p, [field]: Boolean(value) }));
+      return;
+    }
+
+    if (
+      [
+        "purchase_unit_rate",
+        "purchase_gst_pct",
+        "shipping_unit_rate",
+        "shipping_gst_pct",
+        "labor_unit_rate",
+        "labor_gst_pct",
+      ].includes(field)
+    ) {
+      setFormState((p: any) => {
+        const next = { ...p, [field]: value };
+        const pur = parseFloat(String(next.purchase_unit_rate)) || 0;
+        const purGst = Number(next.purchase_gst_pct) || 0;
+        const shp = parseFloat(String(next.shipping_unit_rate)) || 0;
+        const shpGst = Number(next.shipping_gst_pct) || 0;
+        const lbr = parseFloat(String(next.labor_unit_rate)) || 0;
+        const lbrGst = Number(next.labor_gst_pct) || 0;
+
+        if (pur > 0 || shp > 0 || lbr > 0) {
+          const cop = Math.round((pur + shp + lbr) * 100) / 100;
+          const gstTotal =
+            (pur * purGst) / 100 + (shp * shpGst) / 100 + (lbr * lbrGst) / 100;
+          const landing = Math.round((cop + gstTotal) * 100) / 100;
+          next.cop = cop;
+          next.landing_price = landing;
+        }
+        return next;
+      });
       return;
     }
 
@@ -824,11 +899,40 @@ function TypeProductsView({
       return;
     }
 
+    if (
+      formState.type === "packaging" &&
+      (!formState.purchase_unit_rate || Number(formState.purchase_unit_rate) <= 0)
+    ) {
+      toast.error("Unit Rate is required for Packaging");
+      return;
+    }
+
     setIsSubmitting(true);
     try {
       const payload = {
         ...formState,
         main_product_type_id: mainType.id === -1 ? null : mainType.id,
+        purchase_unit_rate: formState.purchase_unit_rate
+          ? Number(formState.purchase_unit_rate)
+          : undefined,
+        purchase_gst_pct:
+          formState.purchase_gst_pct !== undefined
+            ? Number(formState.purchase_gst_pct)
+            : 18,
+        shipping_unit_rate: formState.shipping_unit_rate
+          ? Number(formState.shipping_unit_rate)
+          : 0,
+        shipping_gst_pct:
+          formState.shipping_gst_pct !== undefined
+            ? Number(formState.shipping_gst_pct)
+            : 18,
+        labor_unit_rate: formState.labor_unit_rate
+          ? Number(formState.labor_unit_rate)
+          : 0,
+        labor_gst_pct:
+          formState.labor_gst_pct !== undefined
+            ? Number(formState.labor_gst_pct)
+            : 18,
       };
       const newProduct = await ProductsService.postProductCreateFullTransaction(
         payload,

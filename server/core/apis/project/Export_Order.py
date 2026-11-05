@@ -1917,6 +1917,10 @@ def save_commercial_invoice_details(user_id, user_role, file_id):
             file_record.exchange_rate = (
                 float(val) if (val is not None and str(val).strip() != "") else None
             )
+        if "bill_email" in data and data.get("bill_email") is not None:
+            file_record.bill_email = str(data.get("bill_email")).strip()
+        elif "email" in data and data.get("email") is not None:
+            file_record.bill_email = str(data.get("email")).strip()
 
         # Invalidate the previously generated PDF url so we regenerate on next click
         file_record.commercial_invoice_pdf_url = None
@@ -1932,6 +1936,7 @@ def save_commercial_invoice_details(user_id, user_role, file_id):
                 "csb_type": file_record.csb_type,
                 "fedex_ewaybill_no": file_record.fedex_ewaybill_no,
                 "exchange_rate": file_record.exchange_rate,
+                "bill_email": file_record.bill_email,
             },
             200,
         )
@@ -1976,6 +1981,10 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                 file_record.exchange_rate = (
                     float(val) if (val is not None and str(val).strip() != "") else None
                 )
+            if "bill_email" in data and data.get("bill_email") is not None:
+                file_record.bill_email = str(data.get("bill_email")).strip()
+            elif "email" in data and data.get("email") is not None:
+                file_record.bill_email = str(data.get("email")).strip()
             db.session.flush()
 
         ticket_id = file_record.ticket_id
@@ -2152,6 +2161,12 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
             Paragraph("SHIPPER'S TAX NUMBER: GST24AAGCH4798B1ZK", normal),
         ]
 
+        recipient_email = (
+            file_record.bill_email.strip()
+            if (file_record.bill_email and str(file_record.bill_email).strip())
+            else None
+        )
+
         if is_exports_exclusive:
             recipient_name = "Carolyn Butler"
             recipient_namee = "The Many Company"
@@ -2170,9 +2185,17 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                     f"PHONE: {file_record.ship_phone or file_record.bill_phone or ''}",
                     normal,
                 ),
-                Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
-                Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
             ]
+            if recipient_email:
+                recipient_content.append(
+                    Paragraph(f"EMAIL: {recipient_email}", normal)
+                )
+            recipient_content.extend(
+                [
+                    Paragraph("Importer on Record: Hair Drama USA Inc.", normal),
+                    Paragraph("EIN OF Hair Drama USA Inc..: 61- 2327523", normal),
+                ]
+            )
         else:
             # Build list of recipient names, strictly excluding "HAIR DRAMA FASHION FZCO"
             recipient_names = []
@@ -2207,6 +2230,10 @@ def generate_commercial_invoice_pdf(user_id, user_role, file_id):
                     ),
                 ]
             )
+            if recipient_email:
+                recipient_content.append(
+                    Paragraph(f"EMAIL: {recipient_email}", normal)
+                )
 
         shipper_recipient_data = [[shipper_content, recipient_content]]
         shipper_recipient_table = Table(

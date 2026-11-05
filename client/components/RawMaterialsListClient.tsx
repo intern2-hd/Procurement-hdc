@@ -33,6 +33,8 @@ import { toast } from "sonner";
 import { ImagePlus, Loader2, X, Printer, Download, FileUp } from "lucide-react";
 import { PrintLabelDialog } from "./printLabelRawMaterial";
 import { CachedImage } from "@/components/ui/cached-image";
+import { Combobox } from "@/components/ui/combobox";
+import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
 
 export default function RawMaterialsListPage() {
   const router = useRouter();
@@ -61,11 +63,11 @@ export default function RawMaterialsListPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [open, setOpen] = useState(false);
 
-  // 1. Full Form State with Shape and RM Bin
+  // 1. Full Form State with Shape, RM Bin and Costing Breakdown
   const [form, setForm] = useState({
     sku: "",
     name: "",
-
+    barcode: "",
     color: "",
     unit_of_measure: "PCS",
     rawmaterial_type: "",
@@ -73,8 +75,64 @@ export default function RawMaterialsListPage() {
     shape_design: "",
     rm_bin: "",
     rm_delhi_bin: "",
+    npd_ticket_id: null as number | null,
+    purchase_unit_rate: "" as string | number,
+    purchase_gst_pct: 18,
+    shipping_unit_rate: "" as string | number,
+    shipping_gst_pct: 18,
+    labor_unit_rate: "" as string | number,
+    labor_gst_pct: 18,
     cop: 0,
+    landing_price: 0,
   });
+
+  const [npdTickets, setNpdTickets] = useState<{ id: number; project_name: string; status?: string }[]>([]);
+
+  // Load Stage 1 Approved NPD Tickets when creation dialog opens
+  useEffect(() => {
+    if (open) {
+      NpdTicketServices.getAllNpdTickets()
+        .then((res: any) => {
+          const list = res?.data || res || [];
+          if (Array.isArray(list)) {
+            const approved = list.filter(
+              (t: any) =>
+                t.status !== "Pending Approval" && t.status !== "Rejected"
+            );
+            setNpdTickets(approved);
+          }
+        })
+        .catch((err) => {
+          console.error("Failed to load NPD tickets:", err);
+        });
+    }
+  }, [open]);
+
+  // Live auto-calculation of COP and Landing Price from Costing breakdown
+  useEffect(() => {
+    const p = parseFloat(String(form.purchase_unit_rate)) || 0;
+    const pGst = Number(form.purchase_gst_pct) || 0;
+    const s = parseFloat(String(form.shipping_unit_rate)) || 0;
+    const sGst = Number(form.shipping_gst_pct) || 0;
+    const l = parseFloat(String(form.labor_unit_rate)) || 0;
+    const lGst = Number(form.labor_gst_pct) || 0;
+
+    const cop = Math.round((p + s + l) * 100) / 100;
+    const gstTotal = (p * pGst) / 100 + (s * sGst) / 100 + (l * lGst) / 100;
+    const landing = Math.round((cop + gstTotal) * 100) / 100;
+
+    setForm((prev) => {
+      if (prev.cop === cop && prev.landing_price === landing) return prev;
+      return { ...prev, cop, landing_price: landing };
+    });
+  }, [
+    form.purchase_unit_rate,
+    form.purchase_gst_pct,
+    form.shipping_unit_rate,
+    form.shipping_gst_pct,
+    form.labor_unit_rate,
+    form.labor_gst_pct,
+  ]);
 
   const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
@@ -195,17 +253,39 @@ export default function RawMaterialsListPage() {
   const handleSave = async () => {
     if (!form.sku) return toast.error("SKU is required");
     if (!form.name) return toast.error("Product Name is required");
+    if (!form.purchase_unit_rate || Number(form.purchase_unit_rate) <= 0) {
+      return toast.error("Unit Rate is required and must be greater than 0");
+    }
 
     setIsSubmitting(true);
     try {
+      const p = parseFloat(String(form.purchase_unit_rate)) || 0;
+      const pGst = Number(form.purchase_gst_pct) || 18;
+      const s = parseFloat(String(form.shipping_unit_rate)) || 0;
+      const sGst = Number(form.shipping_gst_pct) || 18;
+      const l = parseFloat(String(form.labor_unit_rate)) || 0;
+      const lGst = Number(form.labor_gst_pct) || 18;
+      const cop = Math.round((p + s + l) * 100) / 100;
+      const gstTotal = (p * pGst) / 100 + (s * sGst) / 100 + (l * lGst) / 100;
+      const landing = Math.round((cop + gstTotal) * 100) / 100;
+
       const payload = {
         ...form,
         type: "raw_material",
         rm_category_id: categoryId ? Number(categoryId) : undefined,
         barcode: form.barcode || form.sku,
+        purchase_unit_rate: p,
+        purchase_gst_pct: pGst,
+        shipping_unit_rate: s,
+        shipping_gst_pct: sGst,
+        labor_unit_rate: l,
+        labor_gst_pct: lGst,
+        cop: cop,
+        landing_price: landing,
+        npd_ticket_id: form.npd_ticket_id || undefined,
       };
 
-      const newProduct = await ProductsService.postProductCreateFullTransaction(
+      await ProductsService.postProductCreateFullTransaction(
         payload,
         [], // No BOM for raw materials via this form
         selectedImages,
@@ -223,10 +303,19 @@ export default function RawMaterialsListPage() {
         shape_design: "",
         rm_bin: "",
         rm_delhi_bin: "",
+        npd_ticket_id: null,
+        purchase_unit_rate: "",
+        purchase_gst_pct: 18,
+        shipping_unit_rate: "",
+        shipping_gst_pct: 18,
+        labor_unit_rate: "",
+        labor_gst_pct: 18,
         cop: 0,
+        landing_price: 0,
       });
       setPreviews([]);
       setSelectedImages([]);
+      setOpen(false);
       loadData();
     } catch (err: any) {
       toast.error(
@@ -498,7 +587,7 @@ export default function RawMaterialsListPage() {
           </DialogHeader>
 
           <div className="grid gap-5 py-6">
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
                   SKU Prefix (Required)
@@ -509,7 +598,41 @@ export default function RawMaterialsListPage() {
                     setForm({ ...form, sku: e.target.value.toUpperCase() })
                   }
                   placeholder="e.g. RM-METAL"
-                  className="dark:bg-slate-800 dark:border-slate-700"
+                  className="dark:bg-slate-800 dark:border-slate-700 font-mono"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label className="text-[10px] font-bold uppercase text-blue-600 dark:text-blue-400">
+                    NPD Ticket (Optional)
+                  </Label>
+                  {form.npd_ticket_id && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, npd_ticket_id: null }))
+                      }
+                      className="text-[10px] text-destructive hover:underline font-medium"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <Combobox
+                  options={npdTickets.map((t) => ({
+                    value: String(t.id),
+                    label: `#${t.id} - ${t.project_name}`,
+                  }))}
+                  value={form.npd_ticket_id ? String(form.npd_ticket_id) : ""}
+                  onChange={(val) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      npd_ticket_id: val ? Number(val) : null,
+                    }))
+                  }
+                  placeholder="Select Stage 1 Approved Ticket..."
+                  widthClass="w-full"
                 />
               </div>
             </div>
@@ -615,43 +738,181 @@ export default function RawMaterialsListPage() {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 border-t dark:border-slate-800 pt-5">
-              <div className="space-y-1.5">
-                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
-                  Unit of Measure
-                </Label>
-                <Select
-                  value={form.unit_of_measure}
-                  onValueChange={(v) => setForm({ ...form, unit_of_measure: v })}
-                >
-                  <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
-                    {["Grms", "kg", "Mtr", "Nos", "PCS", "Set"].map((u) => (
-                      <SelectItem
-                        key={u}
-                        value={u}
-                        className="dark:focus:bg-slate-800"
-                      >
-                        {u}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            <div className="space-y-1.5 border-t dark:border-slate-800 pt-5">
+              <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
+                Unit of Measure
+              </Label>
+              <Select
+                value={form.unit_of_measure}
+                onValueChange={(v) => setForm({ ...form, unit_of_measure: v })}
+              >
+                <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
+                  {["Grms", "kg", "Mtr", "Nos", "PCS", "Set"].map((u) => (
+                    <SelectItem
+                      key={u}
+                      value={u}
+                      className="dark:focus:bg-slate-800"
+                    >
+                      {u}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* ── COP & COSTING BREAKDOWN SECTION ── */}
+            <div className="space-y-3.5 bg-slate-50/80 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between">
+                <div>
+                  <Label className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                    Cost of Production (COP) Breakdown
+                  </Label>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Unit rate is mandatory. Shipping and labour charges are optional.
+                  </p>
+                </div>
               </div>
-              <div className="space-y-1.5">
-                <Label className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400">
-                  Cost (COP)
-                </Label>
-                <Input
-                  type="number"
-                  value={form.cop}
-                  onChange={(e) =>
-                    setForm({ ...form, cop: Number(e.target.value) })
-                  }
-                  className="h-9 dark:bg-slate-800 dark:border-slate-700"
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* 1. Unit Rate & GST */}
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Unit Rate <span className="text-rose-500">*</span>
+                  </Label>
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="e.g. 50.00"
+                    value={form.purchase_unit_rate}
+                    onChange={(e) =>
+                      setForm({ ...form, purchase_unit_rate: e.target.value })
+                    }
+                    className="h-9 dark:bg-slate-800 dark:border-slate-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Unit Rate GST %
+                  </Label>
+                  <Select
+                    value={String(form.purchase_gst_pct)}
+                    onValueChange={(v) =>
+                      setForm({ ...form, purchase_gst_pct: Number(v) })
+                    }
+                  >
+                    <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
+                      {[0, 5, 12, 18, 28].map((g) => (
+                        <SelectItem key={g} value={String(g)}>
+                          {g}% GST
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* 2. Shipping Charges & GST */}
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Shipping / Courier Charges (Per Unit)
+                  </Label>
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="0 (Optional)"
+                    value={form.shipping_unit_rate}
+                    onChange={(e) =>
+                      setForm({ ...form, shipping_unit_rate: e.target.value })
+                    }
+                    className="h-9 dark:bg-slate-800 dark:border-slate-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Shipping GST %
+                  </Label>
+                  <Select
+                    value={String(form.shipping_gst_pct)}
+                    onValueChange={(v) =>
+                      setForm({ ...form, shipping_gst_pct: Number(v) })
+                    }
+                  >
+                    <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
+                      {[0, 5, 12, 18, 28].map((g) => (
+                        <SelectItem key={g} value={String(g)}>
+                          {g}% GST
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* 3. Labor Charges & GST */}
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Labor Charges (Per Unit)
+                  </Label>
+                  <Input
+                    type="number"
+                    step="any"
+                    placeholder="0 (Optional)"
+                    value={form.labor_unit_rate}
+                    onChange={(e) =>
+                      setForm({ ...form, labor_unit_rate: e.target.value })
+                    }
+                    className="h-9 dark:bg-slate-800 dark:border-slate-700"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-bold uppercase text-slate-600 dark:text-slate-300">
+                    Labor GST %
+                  </Label>
+                  <Select
+                    value={String(form.labor_gst_pct)}
+                    onValueChange={(v) =>
+                      setForm({ ...form, labor_gst_pct: Number(v) })
+                    }
+                  >
+                    <SelectTrigger className="h-9 dark:bg-slate-800 dark:border-slate-700">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="dark:bg-slate-900 dark:border-slate-800">
+                      {[0, 5, 12, 18, 28].map((g) => (
+                        <SelectItem key={g} value={String(g)}>
+                          {g}% GST
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* 4. Live Calculated COP & Landing Price Badges */}
+              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-200/80 dark:border-slate-700/80">
+                <div className="bg-white dark:bg-slate-900 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block uppercase">
+                    Calculated COP (Cost)
+                  </span>
+                  <span className="text-base font-bold text-slate-900 dark:text-slate-100">
+                    ₹{form.cop.toFixed(2)}
+                  </span>
+                </div>
+                <div className="bg-emerald-50 dark:bg-emerald-950/30 p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800/50">
+                  <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 block uppercase">
+                    Landing Price (Incl. GST)
+                  </span>
+                  <span className="text-base font-bold text-emerald-700 dark:text-emerald-300">
+                    ₹{form.landing_price.toFixed(2)}
+                  </span>
+                </div>
               </div>
             </div>
 
