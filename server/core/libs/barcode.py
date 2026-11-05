@@ -522,14 +522,37 @@ def draw_myntaSjit_label(
         size="",
         copies=1,
         x_offset=6,
-        y_offset=4
+        y_offset=4,
+        month_year=None,
+        is_set=None,
 ):
     from datetime import datetime
     from reportlab.graphics.barcode import code128
 
     now = datetime.now()
-    month = now.strftime("%b").upper()
-    year = now.year
+    if month_year and str(month_year).strip():
+        parts = str(month_year).strip().split()
+        month = parts[0].upper()[:3]
+        try:
+            pmy_year = int(parts[1])
+        except (IndexError, ValueError):
+            pmy_year = now.year
+    else:
+        month = now.strftime("%b").upper()
+        pmy_year = now.year
+
+    expiry_year = pmy_year + 2
+
+    category_upper = str(category or "").strip().upper()
+    sku_upper = str(sku or "").strip().upper()
+    size_upper = str(size or "").strip().upper()
+
+    if is_set is None:
+        is_set = (
+            "SET" in category_upper
+            or sku_upper.startswith("SET")
+            or size_upper in ["PACK", "SET"]
+        )
 
     for _ in range(int(copies)):
 
@@ -542,13 +565,15 @@ def draw_myntaSjit_label(
         # =====================================================
         # BARCODE
         # =====================================================
+        # Compact bar height (~8.5mm = 24 points) ensuring a quiet zone at top
+        bar_height = 24
         barcode = code128.Code128(
             barcode_data,
-            barHeight=height * 0.45,  # Reduced slightly to ensure bottom clearance
-            barWidth=1.2
+            barHeight=bar_height,
+            barWidth=1.1
         )
 
-        available_width = width - (x_offset * 2)
+        available_width = width - (x_offset * 2) - 8
 
         if barcode.width > available_width:
             scale_factor = available_width / barcode.width
@@ -558,8 +583,8 @@ def draw_myntaSjit_label(
         barcode_width_scaled = barcode.width * scale_factor
         bc_x = (width - barcode_width_scaled) / 2
 
-        # Barcode top position
-        bc_y = height - y_offset - 12
+        # Barcode position: top of bars is properly below top margin
+        bc_y = height - y_offset - 2 - bar_height
 
         c.saveState()
         c.translate(bc_x, bc_y)
@@ -570,49 +595,49 @@ def draw_myntaSjit_label(
         # =====================================================
         # BARCODE NUMBER
         # =====================================================
-        c.setFont("Helvetica-Bold", 8.5)
+        c.setFont("Helvetica-Bold", 8)
         bc_text_y = bc_y - 7
         c.drawCentredString(width / 2, bc_text_y, barcode_data)
 
         # =====================================================
         # MRP + TAX + SKU
         # =====================================================
-        info_y = bc_text_y - 11
+        info_y = bc_text_y - 9.5
 
         # MRP (Left)
         c.setFont("Helvetica-Bold", 9.5)
         c.drawString(content_x, info_y, f"MRP: Rs. {mrp}/-")
 
         # TAX TEXT (Center)
-        c.setFont("Helvetica", 6.5) # Made standard for cleaner look
+        c.setFont("Helvetica", 6.5)
         c.drawCentredString(width / 2, info_y, "(Incl. of all taxes)")
 
         # SKU (Right)
-        c.setFont("Helvetica-Bold", 8)
+        c.setFont("Helvetica-Bold", 8.5)
         c.drawRightString(right_x, info_y, f"{sku}")
 
         # =====================================================
         # MANUFACTURER & ADDRESS
         # =====================================================
-        y_line = info_y - 11
+        y_line = info_y - 9
 
         # Manufacturer (Bold)
         c.setFont("Helvetica-Bold", 7.5)
         c.drawString(content_x, y_line, "Mfd. & Mktd. By: HAIRDRAMACO INDIA PVT. LTD.")
 
         # Address (Normal text - prevents ink bleed on small prints)
-        y_line -= 7.5
+        y_line -= 7
         c.setFont("Helvetica-Bold", 7.5)
         c.drawString(content_x, y_line, "10th Floor, Kataria Arcade, Ahmedabad, GJ 380051")
 
-        # Phone (Normal text)
-        y_line -= 7.5  
-        c.drawString(content_x, y_line, "Ph: +91 7228956411")
+        # Customer Care
+        y_line -= 7  
+        c.drawString(content_x, y_line, "Customer Care: +91 7228956411")
 
         # =====================================================
         # CATEGORY & SIZE/QTY
         # =====================================================
-        y_line -= 9
+        y_line -= 8
 
         # Category (Left)
         c.setFont("Helvetica-Bold", 7)
@@ -624,22 +649,29 @@ def draw_myntaSjit_label(
         if size_clean == "pack":
             size_qty_text = "Size-PACK Qty-1 SET"
         else:
-            size_qty_text = "Size-ONESIZE Qty-1 PC"
+            size_qty_text = "Size-OneSize Qty-1 PC"
         c.drawRightString(right_x, y_line, size_qty_text)
 
         # =====================================================
-        # FOOTER: STYLE ID & PMY / ORIGIN
+        # STYLE ID & PMY / ORIGIN
         # =====================================================
-        # Placed on the same line to save space and create a balanced footer
-        y_line -= 10.5 
+        y_line -= 8.5 
 
         # STYLE ID (Left)
-        c.setFont("Helvetica-Bold", 9.5)
+        c.setFont("Helvetica-Bold", 9)
         c.drawString(content_x, y_line, f"STYLE ID: {myntra_style_id}")
 
-        # PMY / ORIGIN (Right - Normal text)
-        c.setFont("Helvetica-Bold", 6)
-        c.drawRightString(right_x, y_line, f"PMY: {month} {year} | ORIGIN: INDIA")
+        # PMY / ORIGIN (Right)
+        c.setFont("Helvetica-Bold", 6.5)
+        c.drawRightString(right_x, y_line, f"PMY: {month} {pmy_year} | ORIGIN: INDIA")
+
+        # =====================================================
+        # EXPIRY (Below PMY - Only for SET SKUs)
+        # =====================================================
+        if is_set:
+            y_line -= 7.5
+            c.setFont("Helvetica-Bold", 6.5)
+            c.drawRightString(right_x, y_line, f"Expiry - {month} {expiry_year}")
 
         # =====================================================
         # PAGE END

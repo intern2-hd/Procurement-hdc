@@ -2262,10 +2262,10 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
 
     # 3. ADDRESS BLOCK
     for line in lines:
-        if "Care of :" in line:
+        kw_match = re.search(r"(?:Care\s*of|C/O|Ship\s*To|Delivery\s*Address)\s*[:\-]", line, re.I)
+        if kw_match:
             capture_address = True
-            # Extract content specifically between "Care of :" and "Place of supply"
-            start_idx = line.find("Care of :") + len("Care of :")
+            start_idx = kw_match.end()
             end_idx = line.find("Place of supply")
             content = line[start_idx : end_idx if end_idx != -1 else None].strip()
             if content:
@@ -2276,20 +2276,18 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
             # If we hit GSTIN, stop capturing address
             if "GSTIN" in line:
                 capture_address = False
-                # Sometimes the pincode is right before GSTIN on the same line
-                # Let's check the middle of this line for a pincode
-                potential_pin = line[40:70].strip()
+                # Check line for pincode
+                potential_pin = line[35:85].strip()
                 pin_match = re.search(r"\b(\d{6})\b", potential_pin)
                 if pin_match:
                     address_lines.append(pin_match.group(1))
                 continue
 
             # Slice the line for the middle column
-            # We use a narrower slice and then regex-split to avoid the 3rd column
-            middle_chunk = line[40:82].strip()
+            # We use a slice and then regex-split to avoid the 3rd column
+            middle_chunk = line[35:85].strip()
 
             # Remove noise if the slice touched the 3rd column
-            # This cleans "Building... Place" -> "Building..."
             clean_part = re.split(
                 r"Place of|Code:|State/UT|\d{2}\)", middle_chunk, flags=re.I
             )[0].strip()
@@ -2314,6 +2312,10 @@ def extract_amazon_pdf_fields(pdf_path: str) -> dict:
         pins = re.findall(r"\b(\d{6})\b", address_raw)
         if pins:
             ship_pincode = pins[-1]
+    if not ship_pincode and text:
+        pins = re.findall(r"\b(\d{6})\b", text)
+        if pins:
+            ship_pincode = pins[0]
 
     # 5. NET AMOUNT
     net_amount = None

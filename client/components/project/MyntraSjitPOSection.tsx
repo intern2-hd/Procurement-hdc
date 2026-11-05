@@ -17,6 +17,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { MyntraSjitServices } from "@/middleware/services/project-house/MyntraSjitServices";
 import MyntraSjitPrintLabelDialog from "./MyntraSjitPrintLabelDialog";
+import MyntraSjitViewAllCartonsDialog from "./MyntraSjitViewAllCartonsDialog";
+import { Eye } from "lucide-react";
 // Import removed to prevent unused variable warning
 
 interface Props {
@@ -33,6 +35,7 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
   const [extOrderNo, setExtOrderNo] = useState("");
   const [generatingExcel, setGeneratingExcel] = useState(false);
   const [showPrintDialog, setShowPrintDialog] = useState(false);
+  const [showViewAllCartonsDialog, setShowViewAllCartonsDialog] = useState(false);
 
   // New Cartoon label, Invoice, and Packing List states
   const [vinculumInvoiceNo, setVinculumInvoiceNo] = useState("");
@@ -491,8 +494,20 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
                     <div className="p-4 border border-dashed border-gray-200 dark:border-gray-800 rounded-2xl space-y-3 bg-gray-50/50 dark:bg-gray-800/10">
                       <div className="flex justify-between items-center gap-2">
                         <label className="block text-xs font-black uppercase text-gray-600 dark:text-gray-300">
-                          Carton Label
+                          Carton Label {existingFile?.carton_labels?.length > 0 && `(${existingFile.carton_labels.length})`}
                         </label>
+                        {existingFile?.carton_labels?.length > 0 && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setShowViewAllCartonsDialog(true)}
+                            className="text-xs bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950/50 text-blue-700 dark:text-blue-400 font-bold px-2.5 py-1 h-7 rounded-lg transition-colors shadow-sm flex items-center gap-1.5"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            View All {existingFile.carton_labels.length > 1 ? `(${existingFile.carton_labels.length})` : ""}
+                          </Button>
+                        )}
                       </div>
                       {existingFile?.carton_labels?.length > 0 && (
                         <div className="space-y-2">
@@ -807,6 +822,15 @@ const MyntraSjitPOSection: React.FC<Props> = ({ ticketId }) => {
         onClose={setShowPrintDialog}
         items={details?.items || []}
       />
+      {existingFile && (
+        <MyntraSjitViewAllCartonsDialog
+          open={showViewAllCartonsDialog}
+          onClose={setShowViewAllCartonsDialog}
+          fileId={existingFile.file_id}
+          externalOrderNo={existingFile.external_order_number}
+          cartonLabels={existingFile.carton_labels || []}
+        />
+      )}
     </>
   );
 };

@@ -234,10 +234,9 @@ def print_barcode(user, role):
                 width_mm = 100
                 height_mm = 150
                 
-            if btype == "general":
+            if btype in ["general", "myntra-sjit-label", "myntra_sjit_label"]:
                 
-                # Default was 30. Increased to 35 to give more vertical room for text.
-                # You can change this number (e.g. to 40) if your physical label is taller.
+                # Default was 30. Increased to 40 for General and Myntra-Sjit to give vertical room for text and Expiry.
                 width_mm = 80
                 height_mm = 40
 
@@ -623,6 +622,12 @@ def print_barcode(user, role):
 
                     x_offset=margin_x,
                     y_offset=margin_y,
+
+                    month_year=(
+                        month_year[i]
+                        if month_year and i < len(month_year)
+                        else None
+                    ),
                 )
 
             elif btype == "fba_uae":
