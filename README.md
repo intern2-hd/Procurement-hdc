@@ -4,6 +4,23 @@
 
 This repository contains the Hair Drama management system for internal use. The application is built with Flask and supports both Microsoft SQL Server and PostgreSQL databases.
 
+## Azure deployment and operations
+
+Production deploys from `main` to `rg-procure-prod-01`; UAT deploys from `staging`
+to `rg-procure-uat-01`. Development is tracked on `dev`; its Azure deployment
+resources/workflow have not been configured. The current backend in Production is
+`ca-procure-api-prod-v2`.
+
+- [CI/CD deployment, upgrades and troubleshooting](Documentation/14-CI-CD-Deployment-Guide.md)
+- [Expiry register, renewals and secret rotation](Documentation/15-Expiry-and-Secret-Rotation.md)
+- [Azure and local setup](Documentation/13-Deployment-and-Setup.md)
+- [Production checklist](.github/PRODUCTION_DEPLOYMENT.md) and [UAT checklist](.github/UAT_DEPLOYMENT.md)
+
+These guides supersede historical Vercel/Render deployment instructions. Deployment
+settings are GitHub environment **secrets**; backend credentials are Azure Key Vault
+references bound to Container App environment variables. The current image workflows
+perform no backups or database migrations. Documentation-only pushes do not deploy.
+
 ## Authentication and access provisioning
 
 The application supports the existing email/phone and password or magic-link login, and Microsoft Entra ID single sign-on (SSO) for internal users. Vendor accounts use the separate vendor login and phone/OTP flow; vendor role ID `6` is not eligible for Entra sign-in.
@@ -29,7 +46,7 @@ The access-request list and approve/block operations are protected by the backen
 
 ## Environment Variables
 
-The application requires the following environment variables to be set in a `.env` file at the root of the project:
+For local/test development, configure the following settings in private environment files. For Azure, use the Key Vault/Container App configuration and GitHub deployment secrets described above:
 
 ### Client Environment Variables
 
@@ -115,9 +132,9 @@ MAILUSERNAME=mail_id_to_send_email
    pip install -r requirements.txt
    ```
 
-5. Create a `.env` file in the project root and add the environment variables as shown above.
+5. Create a private `server/.env` with approved local/test values. Configure the frontend separately in `client/.env.local`.
 
-6. Initialize the database:
+6. Initialize an approved local/test database only (deployed schema changes require a separate reviewed release procedure):
 
    ```bash
    flask --app core/server.py db upgrade
@@ -133,7 +150,7 @@ MAILUSERNAME=mail_id_to_send_email
 8. Start the Frontend and Backend:
 
    ```bash
-   npm run buid
+   npm run build
    npm run start
    ```
 
@@ -170,14 +187,14 @@ _Note: Because it is set to `restart: unless-stopped`, it will automatically sta
 
 ### 3. Sync Production Blobs to Local (One-Time Setup)
 
-To get the existing files/images from production so you can see them locally:
+For an approved sanitized sample of files/images, obtain the scoped test-data source from the data owner; do not bulk-copy Production personal or business data:
 
 1. Open [Azure Storage Explorer](https://azure.microsoft.com/en-us/products/storage/storage-explorer/).
 2. Navigate to **Emulator & Attached -> Storage Accounts -> (Emulator - Default Ports) -> Blob Containers**.
 3. Right-click and create a container named `hairdrama`.
-4. Run the following command in your terminal to download all production data directly into your local emulator (replace `<SAS-Token>` with a valid token):
+4. Run the following command in your terminal to copy the approved test-data source into your local emulator (replace `<SAS-Token>` with a valid token):
    ```bash
-   azcopy copy 'https://hairdramastorageaccount.blob.core.windows.net/hairdrama?<SAS-Token>' 'http://127.0.0.1:10000/devstoreaccount1/hairdrama' --recursive
+   azcopy copy 'https://<approved-test-account>.blob.core.windows.net/<test-container>?<SAS-Token>' 'http://127.0.0.1:10000/devstoreaccount1/hairdrama' --recursive
    ```
 
 Once this is done, you simply run your frontend and backend normally (`npm run dev` and `flask run`).

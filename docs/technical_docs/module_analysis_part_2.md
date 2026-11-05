@@ -1,5 +1,10 @@
 # Complete Module Analysis Report (Part 2/3)
 
+> Historical source-analysis report. For current Azure deployments use
+> [CI/CD](../../Documentation/14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](../../Documentation/15-Expiry-and-Secret-Rotation.md), updated
+> 2026-11-05. Hosting instructions/recommendations below are not the current runbook.
+
 This section continues the deep-dive analysis of functional modules.
 
 ---

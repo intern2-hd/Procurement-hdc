@@ -68,7 +68,7 @@ The application is built on a **monolithic client-server architecture** with a s
                               │  HTTPS REST API (JWT in Authorization header)
                               ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                         SERVER (Render)                              │
+│                         SERVER (Azure)                              │
 │                                                                      │
 │   Python Flask — Blueprint-based REST API                           │
 │   ┌────────────┐  ┌──────────────┐  ┌───────────────────────┐       │
@@ -85,7 +85,7 @@ The application is built on a **monolithic client-server architecture** with a s
                               │
                               ▼
 ┌──────────────────────────────────────────────────────────────────────┐
-│                   DATABASE (Supabase — PostgreSQL)                   │
+│                   DATABASE (Azure PostgreSQL)                   │
 │                                                                      │
 │   Tables: users, pr, mr, rfq, gate_entries, purchase_lists,         │
 │   products, issues, production_tasks, payments, invoices,            │
@@ -97,9 +97,9 @@ The application is built on a **monolithic client-server architecture** with a s
 
 1. A user performs an action on the frontend (e.g., submitting a Purchase Request).
 2. The Next.js page calls a **TypeScript API service** in `middleware/services/`.
-3. That service sends an **HTTPS request** to the Flask backend on Render, with the user's **JWT token** in the `Authorization` header.
+3. That service sends an **HTTPS request** to the Flask backend on Azure Container Apps, with the user's **JWT token** in the `Authorization` header.
 4. The Flask route runs two decorator checks: `@check_jwt` (validates the token) and `@role_required([...])` (validates the user's role).
-5. If authorized, a **SQLAlchemy query** executes against **Supabase PostgreSQL**.
+5. If authorized, a **SQLAlchemy query** executes against **Azure PostgreSQL**.
 6. The result is serialized by **Marshmallow** and returned as a standardized JSON response.
 7. The frontend receives the JSON, updates its React Query cache, and re-renders the relevant components.
 
@@ -161,46 +161,29 @@ The application is built on a **monolithic client-server architecture** with a s
 
 | Service | Provider | Purpose |
 |---|---|---|
-| Frontend | Vercel | Hosts and deploys the Next.js application |
-| Backend API | Render | Hosts the Flask application (Python) |
-| Database | Supabase | PostgreSQL database with connection pooling |
+| Frontend | Azure Container Apps | Hosts and deploys the Next.js application |
+| Backend API | Azure Container Apps | Hosts the Flask application (Python) |
+| Database | Azure PostgreSQL Flexible Server | PostgreSQL database with connection pooling |
 | Cache | Redis | OTP storage, magic links, and API response caching |
 | File Storage | Azure Blob Storage | Invoice images, documents, product images |
-| PO Documents | OneDrive (Microsoft Graph) | Purchase Order PDFs uploaded to a shared drive folder |
+| PO Documents | Azure Blob-backed helpers | Verify any remaining integration-specific paths before changing configuration |
 
 ---
 
 ## 6. Deployment Overview
 
-### Frontend on Vercel
+Updated 2026-11-05: `main` -> Production (`prod`), `staging` -> UAT (`uat`), and
+`dev` -> development work without a configured Azure deployment target yet.
+GitHub Actions builds GHCR images and updates Azure Container Apps. Production
+backend: `ca-procure-api-prod-v2`; frontend: `ca-procure-web-prod`. UAT backend:
+`ca-procure-api-uat`; frontend: `ca-procure-web-uat`.
 
-- **Build command:** `npm run build`
-- **Production URL:** `https://procure.hairdrama.in`
-- **Environment variable:** `NEXT_PUBLIC_API_BASE_URL=https://hairdrama-internal.onrender.com`
-- Vercel automatically deploys on push to the main branch.
+Use the [CI/CD guide](14-CI-CD-Deployment-Guide.md) for exact package names, identity,
+secret, release and recovery procedures, and the [expiry guide](15-Expiry-and-Secret-Rotation.md)
+for credential renewal. Older Vercel/Render/Supabase descriptions are historical.
+No backup or schema migration runs in the image deployment workflows.
 
-### Backend on Render
-
-- **Start command:** `gunicorn` (via `start.sh` and `gunicorn_config.py`)
-- **API Base URL:** `https://hairdrama-internal.onrender.com`
-- Connects to Supabase PostgreSQL using `PG_*` environment variables.
-
-### Database on Supabase
-
-- **Engine:** PostgreSQL
-- **Host:** `aws-0-ap-southeast-1.pooler.supabase.com` (connection pooler)
-- **Port:** `6543`
-- Schema migrations managed with Flask-Migrate (Alembic).
-
-### Docker (Local / Alternative Deployment)
-
-A `docker-compose.yml` at the project root spins up both services locally:
-
-```
-docker-compose up --build
-# Backend:  http://localhost:8000
-# Frontend: http://localhost:3000
-```
+Local Docker setup remains described in [setup](13-Deployment-and-Setup.md).
 
 ---
 
@@ -222,4 +205,4 @@ The following table summarizes every module in the system, its primary purpose, 
 | API Reference | All endpoints, methods, auth requirements | `11-API-Reference.md` |
 | Database Schema | All tables, columns, and relationships | `12-Database-Schema.md` |
 | Frontend Architecture | Directory structure, state management, navigation | `13-Frontend-Architecture.md` |
-| Deployment & Setup | Infrastructure, environment variables, local setup | `14-Deployment-and-Setup.md` |
+| Deployment & Setup | Infrastructure, environment variables, local setup | `13-Deployment-and-Setup.md` |

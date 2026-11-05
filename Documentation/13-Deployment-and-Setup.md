@@ -1,112 +1,81 @@
 # Deployment & Environment Setup
 
-> **Version:** 2.0 | **Last Updated:** October 2026
+> Updated 2026-11-05. Current hosting: Azure Container Apps. For releases and
+> troubleshooting use [CI/CD deployment](14-CI-CD-Deployment-Guide.md); for renewals
+> use [expiry and secret rotation](15-Expiry-and-Secret-Rotation.md).
 
----
+## 1. Current Azure deployment
 
-## 1. Production Infrastructure
+| Component | Production | UAT |
+| --- | --- | --- |
+| Branch / GitHub environment | main / prod | staging / uat |
+| Resource group | rg-procure-prod-01 | rg-procure-uat-01 |
+| Backend | ca-procure-api-prod-v2 | ca-procure-api-uat |
+| Frontend | ca-procure-web-prod | ca-procure-web-uat |
+| PostgreSQL server (handover name) | psql-procure-prod-01 | psql-procure-uat-01 |
+| Redis resource (verify endpoint/service) | redis-procure-prod-01 | redis-procure-uat-01 |
+| Key Vault | kv-procure-prod-01 | kv-procure-uat-01 |
+| Runtime managed identity | id-procure-prod-01 | id-procure-uat-01 |
 
-| Component | Provider | URL / Endpoint |
-|---|---|---|
-| Frontend | Vercel | `https://procure.hairdrama.in` |
-| Backend API | Render | `https://hairdrama-internal.onrender.com` |
-| Database | Supabase (PostgreSQL) | `aws-0-ap-southeast-1.pooler.supabase.com:6543` |
-| Redis Cache | Redis (configured via env) | `REDISURL` env variable |
-| File Storage | Azure Blob Storage | `hairdramastorageaccount.blob.core.windows.net` |
-| PO Documents | OneDrive (Microsoft Graph API) | Configured via `ONEDRIVE*` env variables |
+GitHub Actions builds and publishes GHCR images, then updates the existing Azure
+apps. Vercel, Render and Supabase were the previous hosting arrangement and are
+not the current release targets. Use current environment configuration for public
+hostnames and storage destinations. Development hosting is not yet confirmed.
 
----
+## 2. Configuration locations
 
-## 2. Environment Variables
+Configure six deployment settings per environment in GitHub **Environment secrets**:
+AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_API_BASE_URL,
+and PROD_API_HEALTH_URL / PROD_WEB_HEALTH_URL or UAT_API_HEALTH_URL /
+UAT_WEB_HEALTH_URL. The full table and portal procedure are in the CI/CD guide.
 
-### Backend (`server/.env`)
+Backend values belong to that environment's Key Vault and Container App runtime
+configuration, with managed-identity access. Key Vault secret -> Container App
+secret alias -> container environment variable is an explicit chain. These values
+do not populate GitHub secrets. Never copy Production connection strings into UAT.
 
-```ini
-# ── Flask Core ────────────────────────────────────────────────
-FLASKENV=production                  # "development" for local
-FLASKSECRETKEY=<your_secret_key>     # Used for JWT signing
-UPLOADFOLDER=uploads/                # Directory for uploaded files
+The runtime inventory includes Flask settings; PGHOST/PGPORT/PGDATABASE/PGUSER/
+PGPASSWORD; REDISURL; Azure storage settings; Entra employee SSO settings; email,
+OpenWA, Tally and Vinculum configuration; and API keys. See the CI/CD guide for all
+35 reported Production alias mappings and the additional MAILRECIPIENT UAT setting.
 
-# ── Database ──────────────────────────────────────────────────
-DBVARIANT=postgres                   # Always "postgres" for Supabase
-PGHOST=aws-0-ap-southeast-1.pooler.supabase.com
-PGPORT=6543
-PGDATABASE=postgres
-PGUSER=postgres
-PGPASSWORD=<your_supabase_password>
-
-# ── Redis ─────────────────────────────────────────────────────
-REDISURL=redis://localhost:6379/0    # Redis connection string
-
-# ── Azure Blob Storage ────────────────────────────────────────
-AZURESTORAGECONNECTIONSTRING=<connection_string>
-AZURESTORAGEACCOUNTNAME=<account_name>
-AZURESTORAGECONTAINERNAME=hairdrama
-AZUREBLOBBASEURL=https://<account>.blob.core.windows.net/hairdrama
-
-# ── OneDrive (Microsoft Graph) ────────────────────────────────
-ONEDRIVETENANTID=<tenant_id>
-ONEDRIVECLIENTID=<client_id>
-ONEDRIVECLIENTSECRET=<client_secret>
-ONEDRIVEUSERID=<user_id>
-ONEDRIVEPRODUCTIMAGESFOLDERID=<folder_id>    # Product images folder
-ONEDRIVEPURCHASEORDERSFOLDERID=<folder_id>   # PO documents folder
-
-# ── Email (SMTP) ──────────────────────────────────────────────
-MAILDEFAULTSENDER=<sender_email>
-MAILUSERNAME=<sender_email>
-MAILPASSWORD=<app_password>
-MAILPORT=465
-MAILRECIPIENT=<recipient_email>
-CC=<cc_emails_comma_separated>
-
-# ── API Keys ──────────────────────────────────────────────────
-OUTBOUNDAPIKEY=<api_key>             # For product bulk export API
-
-# ── Microsoft Entra SSO ───────────────────────────────────────
-# (Additional Entra-specific configuration may be required
-#  based on your Azure app registration. Confirm with the
-#  deployment team before modifying.)
-```
-
-### Frontend (`client/.env.local`)
+For local development only, configure private `server/.env` and
+`client/.env.local` using test credentials. Example values (not deployed endpoints):
 
 ```ini
-NEXT_PUBLIC_API_BASE_URL=https://hairdrama-internal.onrender.com
-# For local development:
-# NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
+# Local backend
+DBVARIANT=postgres
+PGHOST=localhost
+PGPORT=5432
+PGDATABASE=<local_test_database>
+PGUSER=<local_test_user>
+PGPASSWORD=<local_test_password>
+REDISURL=redis://localhost:6379/0
+FLASKENV=development
+FLASKSECRETKEY=<local_test_signing_key>
+UPLOADFOLDER=uploads/
+
+# Local frontend
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
 ```
 
-> **Security note:** Never commit `.env` or `.env.local` files to version control. Both are listed in `.gitignore`. Credentials must be configured directly in Vercel (for frontend) and Render (for backend) environment variable settings.
+Next.js embeds NEXT_PUBLIC_API_BASE_URL at build time. Azure builds receive the
+appropriate API URL from GitHub; runtime changes alone cannot rewrite the bundle.
+FLASKENV may remain production for a deployed UAT app; data/integration destinations
+still must be UAT-specific. Keep actual secret values out of source and logs.
 
----
+## 3. Cloud deployment and upgrade
 
-## 3. Production Deployment
+1. Follow the CI/CD guide for OIDC, GitHub secrets, GHCR access and runtime setup.
+2. Promote reviewed changes dev -> staging, validate UAT, then staging -> main.
+3. Qualifying pushes build both images and deploy/check backend before frontend.
+4. Verify workflow results, revision readiness, login and affected business flows.
+5. Record release images; use a reviewed manual rollback if necessary.
 
-### Frontend — Vercel
-
-1. Connect the repository to Vercel.
-2. Set `NEXT_PUBLIC_API_BASE_URL` in Vercel's Environment Variables.
-3. Vercel auto-deploys on every push to the `main` branch.
-4. Build command: `npm run build`
-5. Output directory: `.next`
-
-### Backend — Render
-
-1. Connect the repository to Render.
-2. Set all backend environment variables in Render's Environment Variables panel.
-3. Start command: `bash start.sh` (which runs Gunicorn via `gunicorn_config.py`)
-4. The backend auto-deploys on push to `main`.
-
-### Database Migrations (Render / Production)
-
-Run after deploying a new backend version that includes model changes:
-
-```bash
-flask --app core/server.py db upgrade
-```
-
-Render can be configured to run this command automatically before starting the server using the Pre-Deploy command setting.
+The current workflows do not create/check backups or run migrations. Existing
+Azure automatic backups remain separate; Production Burstable compute cannot
+create native on-demand backups. Image rollback does not restore database data.
+No successful live UAT deployment or expiry monitoring is implied by these docs.
 
 ---
 
@@ -117,7 +86,7 @@ Render can be configured to run this command automatically before starting the s
 - **Node.js** 18+
 - **Python** 3.10+
 - **Git**
-- Access to Supabase database credentials
+- Access to an approved local/test PostgreSQL database
 - Access to Redis (local instance or cloud URL)
 
 ### Option A: Docker (Recommended)
@@ -198,7 +167,7 @@ npm run dev
 ### Verifying the Setup
 
 1. Open `http://localhost:3000` — you should see the login page.
-2. Log in with a user from your Supabase database.
+2. Log in with an approved test user from your local/test database.
 3. The navbar will show only the modules available to your role.
 4. Test `GET http://localhost:8000/healthz` — should return `{"status":"healthy"}`.
 
@@ -348,6 +317,11 @@ return APIResponse.success(mr_data)  # Returns immediately
 ---
 
 ## 7. Running Database Migrations
+
+The commands below are local-development examples. Azure migrations are a separate
+reviewed release operation; the image workflows and replica startup do not run
+them. Review compatibility, data protection and recovery before a deployed schema
+change. Do not execute a generic downgrade on Production.
 
 ```bash
 # Create a new migration after changing a model
