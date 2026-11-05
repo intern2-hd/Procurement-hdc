@@ -317,6 +317,14 @@ class Product(db.Model):
     cogs = db.Column(db.Float, nullable=True)
     asp = db.Column(db.Float, nullable=True)
 
+    # Cost Breakdown Fields (Raw Material & Packaging)
+    purchase_unit_rate = db.Column(db.Float, nullable=True, default=0.0)
+    purchase_gst_pct = db.Column(db.Float, nullable=True, default=18.0)
+    shipping_unit_rate = db.Column(db.Float, nullable=True, default=0.0)
+    shipping_gst_pct = db.Column(db.Float, nullable=True, default=18.0)
+    labor_unit_rate = db.Column(db.Float, nullable=True, default=0.0)
+    labor_gst_pct = db.Column(db.Float, nullable=True, default=18.0)
+
     unit_of_measure = db.Column(db.String(100), nullable=True)
     material = db.Column(db.String(255), nullable=True)
     weight = db.Column(db.Float, nullable=True)
@@ -475,8 +483,18 @@ class Product(db.Model):
             cls.has_bom,
             cls.is_bom_approved,
             cls.status,
+            cls.cop,
+            cls.color,
+            cls.landing_price,
+            cls.purchase_unit_rate,
+            cls.purchase_gst_pct,
+            cls.shipping_unit_rate,
+            cls.shipping_gst_pct,
+            cls.labor_unit_rate,
+            cls.labor_gst_pct,
+            cls.npd_ticket_id,
         ).where(
-            (cls.is_product_approved == True)
+            ((cls.is_product_approved == True) | (cls.type != TypeEnum.finished_goods))
             & ((cls.status != ProductStatusEnum.discontinued) | (cls.status.is_(None)))
         )
 
@@ -518,6 +536,16 @@ class Product(db.Model):
                     bool(r.is_bom_approved) if r.is_bom_approved is not None else False
                 ),
                 "status": r.status.value if r.status else None,
+                "cop": float(r.cop or 0),
+                "color": r.color,
+                "landing_price": float(r.landing_price or 0),
+                "purchase_unit_rate": float(r.purchase_unit_rate or 0),
+                "purchase_gst_pct": float(r.purchase_gst_pct) if r.purchase_gst_pct is not None else 0.0,
+                "shipping_unit_rate": float(r.shipping_unit_rate or 0),
+                "shipping_gst_pct": float(r.shipping_gst_pct) if r.shipping_gst_pct is not None else 0.0,
+                "labor_unit_rate": float(r.labor_unit_rate or 0),
+                "labor_gst_pct": float(r.labor_gst_pct) if r.labor_gst_pct is not None else 0.0,
+                "npd_ticket_id": r.npd_ticket_id,
             }
             for r in rows
         ]
@@ -542,6 +570,13 @@ class Product(db.Model):
             cls.shape_design,
             cls.rm_bin,
             cls.rm_delhi_bin,
+            cls.purchase_unit_rate,
+            cls.purchase_gst_pct,
+            cls.shipping_unit_rate,
+            cls.shipping_gst_pct,
+            cls.labor_unit_rate,
+            cls.labor_gst_pct,
+            cls.npd_ticket_id,
         ).where(
             and_(cls.type == TypeEnum.raw_material, cls.rm_category_id == category_id)
         )
@@ -567,6 +602,13 @@ class Product(db.Model):
                     "shape_design": r.shape_design,
                     "rm_bin": r.rm_bin,
                     "rm_delhi_bin": r.rm_delhi_bin,
+                    "purchase_unit_rate": float(r.purchase_unit_rate or 0),
+                    "purchase_gst_pct": float(r.purchase_gst_pct) if r.purchase_gst_pct is not None else 0.0,
+                    "shipping_unit_rate": float(r.shipping_unit_rate or 0),
+                    "shipping_gst_pct": float(r.shipping_gst_pct) if r.shipping_gst_pct is not None else 0.0,
+                    "labor_unit_rate": float(r.labor_unit_rate or 0),
+                    "labor_gst_pct": float(r.labor_gst_pct) if r.labor_gst_pct is not None else 0.0,
+                    "npd_ticket_id": r.npd_ticket_id,
                 }
             )
 
