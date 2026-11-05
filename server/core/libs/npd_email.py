@@ -228,10 +228,10 @@ def notify_stage1_ticket_approved(ticket, approver):
                 "Ticket ID": f"#{ticket.id}",
                 "Product / Project": ticket.project_name,
                 "Approved By": f"{approver_name} ({approver.email if approver else ''})",
-                "Next Step": "Upload Moodboard Images & Design References",
+                "Next Step": "Upload Moodboard Assets & Fill Creative Brief (Stage 2)",
             },
             action_url=ticket_url,
-            action_label="Upload Moodboard Now",
+            action_label="Complete Stage 2 Now",
         )
         dispatch_email(subject, html, [ticket.owner.email])
 
@@ -284,31 +284,31 @@ def notify_stage2_moodboard_uploaded(ticket, uploader, file_name, approver_email
                 recipient_id=u.id,
                 sender_id=uploader.id if uploader else None,
                 event_type="NPD_MOODBOARD_APPROVAL_REQUIRED",
-                title=f"Moodboard Awaiting Approval: Ticket #{ticket.id}",
-                message=f"Moodboard file '{file_name}' uploaded for '{ticket.project_name}'. Stage 2 approval needed.",
+                title=f"Stage 2 Review: Ticket #{ticket.id}",
+                message=f"Moodboard asset '{file_name}' uploaded for '{ticket.project_name}'. Stage 2 approval needed.",
                 npd_ticket_id=ticket.id,
             )
 
-    subject = f"Review Required: Moodboard Uploaded for NPD Ticket #{ticket.id}"
+    subject = f"Review Required: Moodboard & Brief for NPD Ticket #{ticket.id}"
     html = _render_email_template(
-        header_title=f"NPD Ticket #{ticket.id} Moodboard",
-        badge_text="Stage 2: Moodboard Review",
+        header_title=f"NPD Ticket #{ticket.id} Moodboard & Brief",
+        badge_text="Stage 2: Moodboard & Brief Review",
         badge_color="#4f46e5",
-        intro_text=f"Moodboard design assets have been uploaded by <strong>{uploader_name}</strong> for <strong>{ticket.project_name}</strong>. Please review and approve the moodboard.",
+        intro_text=f"Moodboard assets have been updated by <strong>{uploader_name}</strong> for <strong>{ticket.project_name}</strong>. Please review the moodboard and creative brief for Stage 2 signoff.",
         details_dict={
             "Ticket ID": f"#{ticket.id}",
             "Product / Project": ticket.project_name,
-            "Latest Attachment": file_name,
+            "Latest Asset": file_name,
             "Uploaded By": f"{uploader_name} ({uploader.email if uploader else ''})",
         },
         action_url=ticket_url,
-        action_label="Review Moodboard",
+        action_label="Review Moodboard & Brief",
     )
     dispatch_email(subject, html, approver_emails)
 
 
 def notify_stage2_moodboard_approved(ticket, approver):
-    """Notifies ticket owner that Stage 2 (moodboard) is approved and they can proceed to Creative Brief & Tasks."""
+    """Notifies ticket owner that Stage 2 (moodboard & creative brief) is approved."""
     ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
     approver_name = (approver.name or approver.email) if approver else "Approver"
 
@@ -316,18 +316,18 @@ def notify_stage2_moodboard_approved(ticket, approver):
         recipient_id=ticket.owner_id,
         sender_id=approver.id if approver else None,
         event_type="NPD_MOODBOARD_APPROVED",
-        title=f"Moodboard Approved for Ticket #{ticket.id}",
-        message=f"Moodboard for '{ticket.project_name}' approved by {approver_name}. Proceed to Creative Brief & Track Progress.",
+        title=f"Stage 2 Approved for Ticket #{ticket.id}",
+        message=f"Moodboard and Creative Brief for '{ticket.project_name}' approved by {approver_name}. Proceed to Stage 3 Task Execution.",
         npd_ticket_id=ticket.id,
     )
 
     if ticket.owner and ticket.owner.email:
-        subject = f"Approved: Moodboard for NPD Ticket #{ticket.id} - Proceed to Stage 3"
+        subject = f"Approved: Stage 2 (Moodboard & Brief) for NPD Ticket #{ticket.id}"
         html = _render_email_template(
-            header_title=f"Moodboard Approved (Stage 2)",
+            header_title=f"Stage 2 Approved (Moodboard & Brief)",
             badge_text="Stage 2 Approved: In-Progress",
             badge_color="#10b981",
-            intro_text=f"The moodboard for <strong>{ticket.project_name}</strong> has been approved by <strong>{approver_name}</strong>. You may now complete the Creative Brief and track milestone tasks.",
+            intro_text=f"The Moodboard and Creative Brief for <strong>{ticket.project_name}</strong> have been approved by <strong>{approver_name}</strong>. The ticket is now in Stage 3 for task execution and SKU creation.",
             details_dict={
                 "Ticket ID": f"#{ticket.id}",
                 "Product / Project": ticket.project_name,

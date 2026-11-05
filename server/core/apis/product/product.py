@@ -214,6 +214,21 @@ def create(user_id, user_role):
                 else:
                     setattr(product, key, value)
 
+        # Auto-compute cop and landing_price from breakdown if purchase_unit_rate is provided and > 0
+        p_rate = getattr(product, "purchase_unit_rate", None)
+        if p_rate is not None and float(p_rate or 0) > 0:
+            p_val = float(product.purchase_unit_rate or 0)
+            p_gst = float(product.purchase_gst_pct or 18)
+            s_val = float(product.shipping_unit_rate or 0)
+            s_gst = float(product.shipping_gst_pct or 18)
+            l_val = float(product.labor_unit_rate or 0)
+            l_gst = float(product.labor_gst_pct or 18)
+
+            computed_cop = round(p_val + s_val + l_val, 2)
+            computed_gst = round((p_val * p_gst / 100) + (s_val * s_gst / 100) + (l_val * l_gst / 100), 2)
+            product.cop = computed_cop
+            product.landing_price = round(computed_cop + computed_gst, 2)
+
         # Default main_product_type_id to 'commercial' (case-insensitive name match) if not provided
         if not product.main_product_type_id:
             commercial_type = MainProductType.query.filter(
@@ -524,6 +539,21 @@ def edit(user_id, user_role):
         val = column_data["min_batch_qty"]
         if val is None or (isinstance(val, (int, float)) and val <= 0):
             column_data["min_batch_qty"] = 1
+
+        # Auto-compute cop and landing_price from breakdown if purchase_unit_rate is provided and > 0
+        p_rate = column_data.get("purchase_unit_rate", product.purchase_unit_rate)
+        if p_rate is not None and float(p_rate or 0) > 0:
+            p_val = float(p_rate or 0)
+            p_gst = float(column_data.get("purchase_gst_pct", product.purchase_gst_pct) or 18)
+            s_val = float(column_data.get("shipping_unit_rate", product.shipping_unit_rate) or 0)
+            s_gst = float(column_data.get("shipping_gst_pct", product.shipping_gst_pct) or 18)
+            l_val = float(column_data.get("labor_unit_rate", product.labor_unit_rate) or 0)
+            l_gst = float(column_data.get("labor_gst_pct", product.labor_gst_pct) or 18)
+
+            computed_cop = round(p_val + s_val + l_val, 2)
+            computed_gst = round((p_val * p_gst / 100) + (s_val * s_gst / 100) + (l_val * l_gst / 100), 2)
+            column_data["cop"] = computed_cop
+            column_data["landing_price"] = round(computed_cop + computed_gst, 2)
 
     try:
         # --- Check Pricing Condition for Approval ---

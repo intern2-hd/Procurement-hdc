@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import {
   ArrowLeft,
@@ -29,6 +29,14 @@ import {
   ChevronRight,
   Flame,
   CheckCircle2,
+  Clipboard,
+  Copy,
+  Image as ImageIcon,
+  Eye,
+  Lock,
+  Palette,
+  Tag,
+  Calculator,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -36,6 +44,7 @@ import { UsersService } from "@/middleware";
 import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
+import NpdCostingTab from "@/components/project/NpdCostingTab";
 
 const ALLOWED_APPROVERS = [
   "vivek.pawar@hairdramacompany.com",
@@ -74,8 +83,13 @@ export default function NpdTicketDetailPage() {
   const [editRevisedDeadline, setEditRevisedDeadline] = useState("");
   const [editRemarks, setEditRemarks] = useState("");
 
-  // Stage 3 Active Tab: 'tasks', 'brief', 'skus'
-  const [stage3Tab, setStage3Tab] = useState<"tasks" | "brief" | "skus">("tasks");
+  // Stage 2 Active Tab: 'moodboard' | 'brief'
+  const [stage2Tab, setStage2Tab] = useState<"moodboard" | "brief">("moodboard");
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [previewMedia, setPreviewMedia] = useState<{ url: string; name: string; isVideo: boolean } | null>(null);
+
+  // Stage 3 Active Tab: 'tasks', 'costing', 'skus', 'brief'
+  const [stage3Tab, setStage3Tab] = useState<"tasks" | "costing" | "skus" | "brief">("tasks");
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "overdue" | "completed">("all");
 
   // Task Dialogs State
@@ -183,6 +197,96 @@ export default function NpdTicketDetailPage() {
     return tasks;
   }, [tasks, taskFilter]);
 
+  // Authorization flags
+  const isOwner = !!(user && ticket && user.id === ticket.owner_id);
+  const isApprover = !!(user && ALLOWED_APPROVERS.includes(user.email));
+  const isAdmin = userRole === 1 || userRole === 7;
+
+  // Asset upload handler supporting multiple files and clipboard
+  const uploadAssetFiles = useCallback(async (files: File[]) => {
+    if (!files || files.length === 0) return;
+    if (!isOwner && !isAdmin) {
+      toast.error("Only ticket owner or admin can upload moodboard assets.");
+      return;
+    }
+
+    setIsUploading(true);
+    const toastId = toast.loading(`Uploading ${files.length} moodboard asset(s)...`);
+    let successCount = 0;
+    let failCount = 0;
+
+    try {
+      for (const file of files) {
+        try {
+          await NpdTicketServices.uploadAttachment(ticketId, file);
+          successCount++;
+        } catch (err: any) {
+          console.error("Failed to upload file:", file.name, err);
+          failCount++;
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          `${successCount} asset${successCount > 1 ? "s" : ""} uploaded successfully!`,
+          { id: toastId }
+        );
+        refetch();
+        queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
+      } else {
+        toast.error("Failed to upload asset(s). Please try again.", { id: toastId });
+      }
+    } finally {
+      setIsUploading(false);
+    }
+  }, [ticketId, isOwner, isAdmin, refetch, queryClient]);
+
+  // Global Clipboard (Ctrl+V) listener for Moodboard screenshots / images
+  useEffect(() => {
+    const handleGlobalPaste = async (e: ClipboardEvent) => {
+      // Don't intercept when user is typing in inputs or textareas
+      const target = e.target as HTMLElement;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = e.clipboardData?.items;
+      if (!items || items.length === 0) return;
+
+      const filesToUpload: File[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            const ext = file.type.split("/")[1] || "png";
+            const namedFile = new File(
+              [file],
+              `pasted_moodboard_${Date.now()}_${i + 1}.${ext}`,
+              { type: file.type }
+            );
+            filesToUpload.push(namedFile);
+          }
+        }
+      }
+
+      if (filesToUpload.length > 0) {
+        e.preventDefault();
+        await uploadAssetFiles(filesToUpload);
+      }
+    };
+
+    window.addEventListener("paste", handleGlobalPaste);
+    return () => {
+      window.removeEventListener("paste", handleGlobalPaste);
+    };
+  }, [uploadAssetFiles]);
+
   if (isLoading) return <TicketDetailSkeleton />;
   if (!ticket) {
     return (
@@ -197,10 +301,6 @@ export default function NpdTicketDetailPage() {
       </div>
     );
   }
-
-  const isOwner = user && user.id === ticket.owner_id;
-  const isApprover = user && ALLOWED_APPROVERS.includes(user.email);
-  const isAdmin = userRole === 1 || userRole === 7;
 
   // Initialize edit fields
   const startEditing = () => {
@@ -261,12 +361,12 @@ export default function NpdTicketDetailPage() {
     setIsActionLoading(true);
     try {
       await NpdTicketServices.approveMoodboard(ticketId);
-      toast.success("Moodboard Approved! (Stage 2 Done - Stage 3 Milestones Pre-filled)");
+      toast.success("Stage 2 Approved! (Moodboard & Brief Signed Off - Stage 3 Milestones Pre-filled)");
       refetch();
       refetchTasks();
       queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
     } catch (err: any) {
-      toast.error(err.message || "Failed to approve moodboard");
+      toast.error(err.message || "Failed to approve Stage 2");
     } finally {
       setIsActionLoading(false);
     }
@@ -276,31 +376,94 @@ export default function NpdTicketDetailPage() {
     setIsActionLoading(true);
     try {
       await NpdTicketServices.rejectMoodboard(ticketId);
-      toast.error("Moodboard Rejected");
+      toast.error("Stage 2 Rejected");
       refetch();
       queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
     } catch (err: any) {
-      toast.error(err.message || "Failed to reject moodboard");
+      toast.error(err.message || "Failed to reject Stage 2");
     } finally {
       setIsActionLoading(false);
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handlePasteFromClipboard = async () => {
+    if (!isOwner && !isAdmin) {
+      toast.error("Only ticket owner or admin can upload moodboard assets.");
+      return;
+    }
 
-    setIsUploading(true);
-    const toastId = toast.loading("Uploading moodboard attachment...");
+    if (!navigator.clipboard || !navigator.clipboard.read) {
+      toast.info(
+        "Direct clipboard access is restricted by your browser. Simply press Ctrl+V anywhere on this page to paste your image!"
+      );
+      return;
+    }
+
     try {
-      await NpdTicketServices.uploadAttachment(ticketId, file);
-      toast.success("Moodboard asset uploaded successfully!", { id: toastId });
-      refetch();
-      queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
+      const clipboardItems = await navigator.clipboard.read();
+      const filesToUpload: File[] = [];
+
+      for (const item of clipboardItems) {
+        const imageType = item.types.find((type) => type.startsWith("image/"));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          const ext = imageType.split("/")[1] || "png";
+          const file = new File(
+            [blob],
+            `pasted_moodboard_${Date.now()}.${ext}`,
+            { type: imageType }
+          );
+          filesToUpload.push(file);
+        }
+      }
+
+      if (filesToUpload.length === 0) {
+        toast.info(
+          "No image found in clipboard. Take a screenshot (Win+Shift+S) and press Ctrl+V to paste!"
+        );
+        return;
+      }
+
+      await uploadAssetFiles(filesToUpload);
     } catch (err: any) {
-      toast.error(err.message || "Failed to upload file", { id: toastId });
-    } finally {
-      setIsUploading(false);
+      console.warn("Clipboard read error:", err);
+      toast.info("Could not read clipboard directly. Press Ctrl+V on this page to paste your image!");
+    }
+  };
+
+  const handleFileInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await uploadAssetFiles(Array.from(files));
+    e.target.value = "";
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isDraggingFile) setIsDraggingFile(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+  };
+
+  const handleDrop = async (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingFile(false);
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const droppedFiles = Array.from(e.dataTransfer.files).filter(
+        (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+      );
+      if (droppedFiles.length === 0) {
+        toast.error("Only image and video files are supported.");
+        return;
+      }
+      await uploadAssetFiles(droppedFiles);
     }
   };
 
@@ -570,12 +733,12 @@ export default function NpdTicketDetailPage() {
                 {isStage2Complete ? <CheckCircle size={18} /> : "2"}
               </div>
               <div>
-                <p className="text-xs font-black uppercase tracking-wider">Stage 2: Moodboard Approval</p>
+                <p className="text-xs font-black uppercase tracking-wider">Stage 2: Moodboard & Creative Brief</p>
                 <p className="text-[11px] opacity-80">
                   {isStage2Complete
-                    ? "Moodboard Approved"
+                    ? "Moodboard & Brief Approved"
                     : ticket.status === "Raised"
-                    ? "Upload Assets & Await Approval"
+                    ? "Upload Assets, Fill Brief & Await Approval"
                     : "Pending Stage 1"}
                 </p>
               </div>
@@ -597,9 +760,9 @@ export default function NpdTicketDetailPage() {
                 3
               </div>
               <div>
-                <p className="text-xs font-black uppercase tracking-wider">Stage 3: Brief & Task Execution</p>
+                <p className="text-xs font-black uppercase tracking-wider">Stage 3: Task Execution & SKUs</p>
                 <p className="text-[11px] opacity-80">
-                  {isStage2Complete ? "Track Progress & Generate SKUs" : "Unlocks after Stage 2"}
+                  {isStage2Complete ? "Track Progress & Generate SKUs" : "Locked until Stage 2 Approval"}
                 </p>
               </div>
             </div>
@@ -636,70 +799,530 @@ export default function NpdTicketDetailPage() {
           </div>
         )}
 
-        {ticket.status === "Raised" && isApprover && ticket.attachments && ticket.attachments.length > 0 && (
-          <div className="bg-blue-50/80 dark:bg-blue-950/20 border-2 border-dashed border-blue-300 dark:border-blue-800 p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h3 className="font-extrabold text-blue-900 dark:text-blue-300 text-base flex items-center gap-2">
-                <Sparkles size={18} className="text-blue-600" /> Action Required: Moodboard Approval (Stage 2)
-              </h3>
-              <p className="text-xs text-blue-700 dark:text-blue-400 mt-1">
-                Owner has uploaded moodboard design assets below. Approving will transition the ticket to Stage 3 and prefill standard milestone tasks.
+        {ticket.status === "Raised" && isApprover && (
+          <div className="bg-gradient-to-r from-blue-50/90 to-purple-50/90 dark:from-blue-950/30 dark:to-purple-950/30 border-2 border-dashed border-blue-300 dark:border-blue-800 p-6 rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Sparkles size={18} className="text-blue-600 dark:text-blue-400" />
+                <h3 className="font-extrabold text-blue-900 dark:text-blue-300 text-base">
+                  Action Required: Stage 2 Review & Signoff (Moodboard & Creative Brief)
+                </h3>
+              </div>
+              <p className="text-xs text-blue-700 dark:text-blue-400">
+                Review the moodboard design assets and the 12-section creative brief below. Approving transitions this ticket to Stage 3 and prefills milestone tasks.
               </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold bg-white/90 dark:bg-gray-900/90 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 shadow-xs">
+                  <ImageIcon size={13} /> {ticket.attachments?.length || 0} Moodboard Asset{ticket.attachments?.length === 1 ? "" : "s"}
+                </span>
+                <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold border shadow-xs ${
+                  existingBrief
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300"
+                }`}>
+                  <FileText size={13} /> {existingBrief ? `Creative Brief: ${existingBrief.status || "Saved"}` : "Creative Brief: Pending Fill"}
+                </span>
+              </div>
             </div>
             <div className="flex items-center gap-3">
               <button
                 onClick={handleRejectMoodboard}
                 disabled={isActionLoading}
-                className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-rose-500/20 active:scale-95"
+                className="flex items-center gap-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-rose-500/20 active:scale-95 text-xs"
               >
-                <XCircle size={16} /> Reject Moodboard
+                <XCircle size={16} /> Reject Stage 2
               </button>
               <button
                 onClick={handleApproveMoodboard}
                 disabled={isActionLoading}
-                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-emerald-500/20 active:scale-95"
+                className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-5 py-2.5 rounded-xl font-bold transition-all shadow-md shadow-emerald-500/20 active:scale-95 text-xs"
               >
-                <CheckCircle size={16} /> Approve Moodboard
+                <CheckCircle size={16} /> Approve Stage 2
               </button>
             </div>
           </div>
         )}
 
-        {/* ── STAGE 3 WORKSPACE (TASK TRACKING, BRIEF & SKUS) ── */}
+        {/* ── STAGE 2 WORKSPACE (MOODBOARD & CREATIVE BRIEF) ── */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-wider bg-blue-50 dark:bg-blue-950/40 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-900">
+                  Stage 2 Workspace
+                </span>
+                {isStage2Complete ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                    <CheckCircle size={13} /> Approved by {ticket.moodboard_approved_by_email?.split("@")[0]}
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                    &bull; Requires Moodboard Assets & Creative Brief
+                  </span>
+                )}
+              </div>
+              <h2 className="text-xl font-black text-gray-900 dark:text-white mt-1">
+                Moodboard & Creative Brief
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                Upload reference design assets and prepare the 12-section creative brief before Stage 3 signoff.
+              </p>
+            </div>
+
+            {/* Stage 2 Tabs */}
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setStage3Tab("tasks")}
+                onClick={() => setStage2Tab("moodboard")}
                 className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  stage3Tab === "tasks"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                  stage2Tab === "moodboard"
+                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/30"
                     : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
                 }`}
               >
-                <Clock size={15} /> Track Progress & Tasks ({tasks.length})
+                <Palette size={15} /> Moodboard Assets ({ticket.attachments?.length || 0})
               </button>
               <button
-                onClick={() => setStage3Tab("brief")}
+                onClick={() => setStage2Tab("brief")}
                 className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  stage3Tab === "brief"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                  stage2Tab === "brief"
+                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/30"
                     : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
                 }`}
               >
-                <FileEdit size={15} /> Creative Brief {existingBrief ? "(Saved)" : "(Draft)"}
-              </button>
-              <button
-                onClick={() => setStage3Tab("skus")}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  stage3Tab === "skus"
-                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                }`}
-              >
-                <Layers size={15} /> Created SKUs ({linkedProducts.length})
+                <FileEdit size={15} /> 12-Section Creative Brief {existingBrief ? `(${existingBrief.status || "Saved"})` : "(Draft)"}
               </button>
             </div>
+          </div>
+
+          {/* TAB 1: MOODBOARD ASSETS & COPY-PASTE */}
+          {stage2Tab === "moodboard" && (
+            <div className="space-y-6">
+              {/* Upload & Action Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/70 dark:bg-gray-950/30 p-4 rounded-xl border border-gray-150 dark:border-gray-800">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-extrabold text-gray-700 dark:text-gray-300">
+                    {ticket.attachments?.length || 0} Assets Uploaded
+                  </span>
+                  <span className="text-gray-300 dark:text-gray-700">&bull;</span>
+                  <span className="text-[11px] text-gray-500 flex items-center gap-1">
+                    <Sparkles size={12} className="text-indigo-500" />
+                    Tip: Press <kbd className="px-1.5 py-0.5 rounded bg-gray-200 dark:bg-gray-800 text-[10px] font-mono font-bold">Ctrl + V</kbd> anywhere to paste
+                  </span>
+                </div>
+
+                {(isOwner || isAdmin) && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handlePasteFromClipboard}
+                      disabled={isUploading}
+                      className="flex items-center gap-1.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all"
+                      title="Paste image directly from clipboard (Ctrl+V)"
+                    >
+                      <Clipboard size={14} /> Paste from Clipboard (Ctrl+V)
+                    </button>
+
+                    <label className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all cursor-pointer">
+                      <Upload size={14} /> Upload Files
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*,video/*"
+                        onChange={handleFileInputChange}
+                        disabled={isUploading}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              {/* Drag & Drop Zone */}
+              {(isOwner || isAdmin) && (
+                <div
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                  className={`border-2 border-dashed rounded-2xl p-6 text-center transition-all ${
+                    isDraggingFile
+                      ? "border-blue-500 bg-blue-50/80 dark:bg-blue-950/40 scale-[1.01]"
+                      : "border-gray-200 dark:border-gray-800 bg-gray-50/30 dark:bg-gray-950/20 hover:border-blue-300 dark:hover:border-blue-700"
+                  }`}
+                >
+                  <div className="flex flex-col items-center justify-center gap-2">
+                    <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+                      <ImageIcon size={22} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-bold text-gray-800 dark:text-gray-200">
+                        Drag & drop design assets here or press <kbd className="px-2 py-0.5 rounded bg-gray-200 dark:bg-gray-700 text-xs font-mono">Ctrl + V</kbd> to paste
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                        Take a screenshot (Win + Shift + S), copy any image from Pinterest or Figma, and paste directly!
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Attachments Gallery Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {ticket.attachments && ticket.attachments.length > 0 ? (
+                  ticket.attachments.map((attachment: any) => {
+                    const isVideo = !!attachment.video_url;
+                    const fileUrl = attachment.video_url || attachment.image_url;
+
+                    return (
+                      <div
+                        key={attachment.id}
+                        className="group relative border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col h-64"
+                      >
+                        <div
+                          onClick={() =>
+                            setPreviewMedia({
+                              url: fileUrl,
+                              name: attachment.image_name,
+                              isVideo,
+                            })
+                          }
+                          className="flex-1 bg-gray-150 dark:bg-gray-900 flex items-center justify-center relative overflow-hidden group cursor-pointer"
+                        >
+                          {isVideo ? (
+                            <video src={fileUrl} className="w-full h-full object-cover" />
+                          ) : (
+                            <img
+                              src={fileUrl}
+                              alt={attachment.image_name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          )}
+
+                          <div className="absolute top-2 left-2 bg-black/60 text-white rounded-lg px-2 py-1 text-[9px] uppercase tracking-wide font-black">
+                            {isVideo ? "Video" : "Image"}
+                          </div>
+
+                          {/* View Overlay */}
+                          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-2">
+                            <span className="p-2 rounded-xl bg-black/60 text-white hover:bg-black/80 transition-all flex items-center gap-1 text-xs font-bold">
+                              <Eye size={15} /> Preview
+                            </span>
+                          </div>
+
+                          {(isOwner || isAdmin) && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteAttachment(attachment.id);
+                              }}
+                              className="absolute top-2 right-2 p-2 bg-red-600 hover:bg-red-700 text-white rounded-xl shadow-lg opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                              title="Delete attachment"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="p-3 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800">
+                          <p className="text-xs font-bold text-gray-800 dark:text-gray-200 truncate" title={attachment.image_name}>
+                            {attachment.image_name}
+                          </p>
+                          <div className="flex justify-between items-center mt-1 text-[10px] text-gray-400">
+                            <span className="truncate max-w-[120px]">{attachment.uploaded_by_email?.split("@")[0]}</span>
+                            <span>{formatDateGlobal(attachment.uploaded_at)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="col-span-full py-12 flex flex-col items-center justify-center opacity-40">
+                    <div className="p-6 bg-gray-100 dark:bg-gray-800 rounded-3xl mb-3">
+                      <ImageIcon size={36} className="text-gray-400" />
+                    </div>
+                    <p className="text-xs font-black uppercase tracking-wider text-gray-500">No Moodboard Assets Uploaded</p>
+                    <p className="text-xs text-gray-400 mt-1">Press Ctrl+V to paste or click "Upload Files" above</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: CREATIVE BRIEF (12 SECTIONS) */}
+          {stage2Tab === "brief" && (
+            <div className="space-y-6">
+              <div className="border border-purple-200 dark:border-purple-900 bg-purple-50/40 dark:bg-purple-950/20 p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h3 className="font-extrabold text-purple-900 dark:text-purple-300 text-base">
+                      12-Section Content & Creative Brief
+                    </h3>
+                    <span className={`px-2.5 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider border ${
+                      existingBrief?.status === "Submitted"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : existingBrief
+                        ? "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300"
+                        : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300"
+                    }`}>
+                      {existingBrief ? existingBrief.status || "Saved" : "Not Started"}
+                    </span>
+                  </div>
+                  <p className="text-xs text-purple-700 dark:text-purple-400 mt-1">
+                    {existingBrief
+                      ? "The creative brief is ready for leadership review. Approvers review this alongside moodboard assets before Stage 2 approval."
+                      : "No brief submitted yet. Fill out the 12-section creative brief so leadership can review and approve before moving to Stage 3."}
+                  </p>
+                </div>
+                <button
+                  onClick={() => router.push(`/project-house/npd-tickets/${ticketId}/create-brief`)}
+                  className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-lg shadow-purple-500/25 active:scale-95 transition-all whitespace-nowrap"
+                >
+                  <FileEdit size={16} /> {existingBrief ? "Edit 12-Section Brief Form" : "Fill Creative Brief Form"}
+                </button>
+              </div>
+
+              {existingBrief ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+                  {/* Card 1: Product & Deliverables */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      1. Product & Deliverables
+                    </span>
+                    <div>
+                      <p className="font-extrabold text-sm text-gray-900 dark:text-white">
+                        {existingBrief.product_name || ticket.project_name}
+                      </p>
+                      <p className="text-gray-500 text-[11px] mt-0.5">
+                        SKU: <span className="font-mono font-bold text-gray-700 dark:text-gray-300">{existingBrief.sku_code || "-"}</span> &bull; Category: {existingBrief.category || "-"}
+                      </p>
+                      {existingBrief.variant && (
+                        <p className="text-gray-500 text-[11px]">Variant: {existingBrief.variant} &bull; MRP: {existingBrief.mrp_size || "-"}</p>
+                      )}
+                    </div>
+                    {Array.isArray(existingBrief.deliverable_type) && existingBrief.deliverable_type.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {existingBrief.deliverable_type.map((d: string) => (
+                          <span key={d} className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300">
+                            {d}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card 2: Objective & Target Audience */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      2. Objective & Audience
+                    </span>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Campaign Objective</span>
+                      <p className="font-bold text-gray-900 dark:text-white mt-0.5">
+                        {existingBrief.objective_type || "N/A"}
+                      </p>
+                      {existingBrief.objective_detail && (
+                        <p className="text-gray-600 dark:text-gray-300 text-[11px] mt-0.5">{existingBrief.objective_detail}</p>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Target Audience</span>
+                      <p className="text-gray-800 dark:text-gray-200 text-xs mt-0.5 font-semibold">
+                        {existingBrief.target_audience || "N/A"}
+                      </p>
+                      {existingBrief.audience_insights && (
+                        <p className="text-gray-500 text-[11px] mt-0.5 italic">{existingBrief.audience_insights}</p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Card 3: Key Features & Mandatory Info */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      3. Features & USPs
+                    </span>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Features / USPs</span>
+                      <p className="text-gray-800 dark:text-gray-200 text-xs mt-0.5 font-medium whitespace-pre-wrap">
+                        {existingBrief.features_usp || "No specific USPs specified"}
+                      </p>
+                    </div>
+                    {existingBrief.mandatory_info && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Mandatory Disclaimers / Info</span>
+                        <p className="text-gray-600 dark:text-gray-300 text-[11px] mt-0.5 whitespace-pre-wrap">
+                          {existingBrief.mandatory_info}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card 4: Design Direction & References */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      4. Design Direction
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Design Type</span>
+                        <p className="font-bold text-gray-800 dark:text-gray-200 mt-0.5">{existingBrief.design_type || "-"}</p>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Packaging Type</span>
+                        <p className="font-bold text-gray-800 dark:text-gray-200 mt-0.5">{existingBrief.packaging_type || "-"}</p>
+                      </div>
+                    </div>
+                    {existingBrief.design_direction && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Creative Notes</span>
+                        <p className="text-gray-700 dark:text-gray-300 text-[11px] mt-0.5">{existingBrief.design_direction}</p>
+                      </div>
+                    )}
+                    {existingBrief.reference_links && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Reference Links</span>
+                        <p className="text-blue-600 dark:text-blue-400 text-[11px] mt-0.5 truncate font-mono">
+                          {existingBrief.reference_links}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card 5: Dimensions & Print Specs */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      5. Packaging & Dimensions
+                    </span>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Exact Dimensions</span>
+                      <p className="font-extrabold text-sm text-gray-900 dark:text-white mt-0.5 font-mono">
+                        {existingBrief.dimensions || "N/A"}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Container Label</span>
+                        <p className="text-gray-800 dark:text-gray-200 mt-0.5">{existingBrief.container_label_type || "-"}</p>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">Printing Details</span>
+                        <p className="text-gray-800 dark:text-gray-200 mt-0.5">{existingBrief.printing_details || "-"}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 6: PDP, Content & Tone */}
+                  <div className="p-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-900/50 space-y-3">
+                    <span className="font-bold text-purple-600 dark:text-purple-400 uppercase text-[10px] tracking-wider block">
+                      6. Content & Digital Assets
+                    </span>
+                    <div>
+                      <span className="text-[10px] uppercase font-bold text-gray-400">Tone of Voice</span>
+                      <p className="text-gray-800 dark:text-gray-200 text-xs font-semibold mt-0.5">
+                        {existingBrief.tone_of_voice || "Brand standard"}
+                      </p>
+                    </div>
+                    {existingBrief.seo_keywords && (
+                      <div>
+                        <span className="text-[10px] uppercase font-bold text-gray-400">SEO Keywords</span>
+                        <p className="text-gray-600 dark:text-gray-300 text-[11px] mt-0.5">{existingBrief.seo_keywords}</p>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 pt-1 text-[11px]">
+                      {existingBrief.pdp_image_req && (
+                        <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 font-bold text-[10px]">
+                          PDP Images
+                        </span>
+                      )}
+                      {existingBrief.amazon_a_plus_req && (
+                        <span className="px-2 py-0.5 rounded bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200 font-bold text-[10px]">
+                          Amazon A+
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-12 border border-dashed border-gray-200 dark:border-gray-800 rounded-2xl flex flex-col items-center justify-center text-center p-6 space-y-3">
+                  <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+                    <FileText size={24} />
+                  </div>
+                  <div>
+                    <p className="font-bold text-sm text-gray-800 dark:text-gray-200">Creative Brief Has Not Been Filled Yet</p>
+                    <p className="text-xs text-gray-500 max-w-md mx-auto mt-1">
+                      Please fill out the 12-section brief to specify product deliverables, packaging dimensions, target audience, and marketing requirements for Stage 2 signoff.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => router.push(`/project-house/npd-tickets/${ticketId}/create-brief`)}
+                    className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-md shadow-purple-500/20 active:scale-95 transition-all"
+                  >
+                    <Plus size={15} /> Fill Creative Brief Form Now
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* ── STAGE 3 WORKSPACE (TASK TRACKING, SKUS & BRIEF REFERENCE) ── */}
+        {!isStage2Complete ? (
+          <div className="bg-white dark:bg-gray-900 border border-dashed border-purple-200 dark:border-purple-900/50 p-8 rounded-2xl shadow-sm text-center">
+            <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center mx-auto mb-3">
+              <Lock size={22} />
+            </div>
+            <h3 className="font-extrabold text-base text-gray-900 dark:text-white">
+              Stage 3: Task Execution & SKU Generation (Locked)
+            </h3>
+            <p className="text-xs text-gray-500 max-w-lg mx-auto mt-1.5">
+              Stage 3 unlocks automatically once leadership reviews and approves Stage 2 (Moodboard & Creative Brief).
+              Upon approval, milestone tasks will be automatically prefilled and assignees will be notified.
+            </p>
+          </div>
+        ) : (
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setStage3Tab("tasks")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                    stage3Tab === "tasks"
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                  }`}
+                >
+                  <Clock size={15} /> Track Progress & Tasks ({tasks.length})
+                </button>
+                <button
+                  onClick={() => setStage3Tab("costing")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                    stage3Tab === "costing"
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                  }`}
+                >
+                  <Calculator size={15} /> 💰 Costing & BOM
+                </button>
+                <button
+                  onClick={() => setStage3Tab("skus")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                    stage3Tab === "skus"
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                  }`}
+                >
+                  <Layers size={15} /> Created SKUs ({linkedProducts.length})
+                </button>
+                <button
+                  onClick={() => setStage3Tab("brief")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                    stage3Tab === "brief"
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                  }`}
+                >
+                  <FileEdit size={15} /> Brief Reference {existingBrief ? `(${existingBrief.status || "Saved"})` : ""}
+                </button>
+              </div>
 
             <div className="flex items-center gap-2">
               {stage3Tab === "tasks" && (
@@ -952,6 +1575,15 @@ export default function NpdTicketDetailPage() {
             </div>
           )}
 
+          {/* TAB: COSTING & BOM */}
+          {stage3Tab === "costing" && (
+            <NpdCostingTab
+              ticketId={ticket.id}
+              ticketName={ticket.project_name}
+              isReadOnly={false}
+            />
+          )}
+
           {/* TAB 2: CREATIVE BRIEF */}
           {stage3Tab === "brief" && (
             <div className="space-y-6">
@@ -1046,8 +1678,9 @@ export default function NpdTicketDetailPage() {
             </div>
           )}
         </div>
+        )}
 
-        {/* ── MOODBOARD GALLERY & TICKET DETAILS ── */}
+        {/* ── TICKET DETAILS & GOVERNANCE ── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Main Moodboard & Ticket Info Column */}
           <div className="lg:col-span-2 space-y-6">
@@ -1162,90 +1795,6 @@ export default function NpdTicketDetailPage() {
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* Moodboard Attachments Section */}
-            <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm transition-colors space-y-6">
-              <div className="flex items-center justify-between border-b border-gray-100 dark:border-gray-800 pb-3">
-                <h2 className="text-lg font-black dark:text-white uppercase tracking-wider text-xs text-gray-500">
-                  Moodboard Assets ({ticket.attachments?.length || 0})
-                </h2>
-
-                {/* Upload Button - Owner Only during Raised state */}
-                {isOwner && ticket.status === "Raised" && (
-                  <label className="flex items-center gap-2 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800 hover:bg-blue-600 hover:text-white transition-all px-4 py-2 rounded-xl text-xs font-black uppercase cursor-pointer">
-                    <Upload size={14} />
-                    <span>Upload Image/Video</span>
-                    <input
-                      type="file"
-                      accept="image/*,video/*"
-                      onChange={handleFileUpload}
-                      disabled={isUploading}
-                      className="hidden"
-                    />
-                  </label>
-                )}
-              </div>
-
-              {/* Attachments Gallery */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                {ticket.attachments && ticket.attachments.length > 0 ? (
-                  ticket.attachments.map((attachment: any) => {
-                    const isVideo = !!attachment.video_url;
-                    let fileUrl = attachment.video_url || attachment.image_url;
-
-                    return (
-                      <div
-                        key={attachment.id}
-                        className="group relative border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition-all flex flex-col h-64"
-                      >
-                        <div className="flex-1 bg-gray-150 dark:bg-gray-900 flex items-center justify-center relative overflow-hidden group">
-                          {isVideo ? (
-                            <video src={fileUrl} controls className="w-full h-full object-cover" />
-                          ) : (
-                            <img
-                              src={fileUrl}
-                              alt={attachment.image_name}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          )}
-
-                          <div className="absolute top-2 left-2 bg-black/60 text-white rounded-lg px-2 py-1 text-[9px] uppercase tracking-wide font-black">
-                            {isVideo ? "Video" : "Image"}
-                          </div>
-
-                          {(isOwner || isAdmin) && (
-                            <button
-                              onClick={() => handleDeleteAttachment(attachment.id)}
-                              className="absolute top-2 right-2 p-2 bg-red-600 hover:bg-red-700 text-white rounded-xl shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
-                              title="Delete attachment"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="p-4 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800">
-                          <p className="text-xs font-bold text-gray-800 dark:text-gray-200 truncate" title={attachment.image_name}>
-                            {attachment.image_name}
-                          </p>
-                          <div className="flex justify-between items-center mt-2 text-[10px] text-gray-400">
-                            <span className="truncate max-w-[120px]">{attachment.uploaded_by_email?.split("@")[0]}</span>
-                            <span>{formatDateGlobal(attachment.uploaded_at)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="col-span-full py-12 flex flex-col items-center justify-center opacity-40">
-                    <div className="p-6 bg-gray-100 dark:bg-gray-800 rounded-3xl mb-3">
-                      <FileText size={36} className="text-gray-400" />
-                    </div>
-                    <p className="text-xs font-black uppercase tracking-wider text-gray-500">No Moodboard Assets Uploaded</p>
-                  </div>
-                )}
-              </div>
             </div>
           </div>
 
@@ -1605,6 +2154,39 @@ export default function NpdTicketDetailPage() {
           </div>
         </DialogContent>
       </Dialog>
+
+      {/* ── MEDIA LIGHTBOX PREVIEW MODAL ── */}
+      <Dialog open={!!previewMedia} onOpenChange={(open) => !open && setPreviewMedia(null)}>
+        <DialogContent className="max-w-4xl p-2 bg-black/95 border-gray-800 text-white overflow-hidden">
+          <div className="flex items-center justify-between p-3 border-b border-gray-800">
+            <span className="text-xs font-bold truncate max-w-[80%]">{previewMedia?.name}</span>
+            <div className="flex items-center gap-2">
+              {previewMedia?.url && (
+                <a
+                  href={previewMedia.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-white transition-all text-xs flex items-center gap-1"
+                >
+                  <ExternalLink size={13} /> Open Original
+                </a>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-center p-4 max-h-[75vh] overflow-auto">
+            {previewMedia?.isVideo ? (
+              <video src={previewMedia.url} controls autoPlay className="max-h-[70vh] max-w-full rounded-lg" />
+            ) : (
+              <img
+                src={previewMedia?.url}
+                alt={previewMedia?.name}
+                className="max-h-[70vh] max-w-full object-contain rounded-lg"
+              />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
+

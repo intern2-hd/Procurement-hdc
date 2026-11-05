@@ -120,4 +120,11 @@ export type Product = {
   pending_actions?: string;
   competitor_price?: number | null;
   min_launch_qty?: number | null;
+  purchase_unit_rate?: number | null;
+  purchase_gst_pct?: number | null;
+  shipping_unit_rate?: number | null;
+  shipping_gst_pct?: number | null;
+  labor_unit_rate?: number | null;
+  labor_gst_pct?: number | null;
+  npd_ticket_id?: number | null;
 };

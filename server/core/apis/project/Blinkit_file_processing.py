@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 from PIL import Image
 import io
 
+from core.libs import helpers
 from core.libs.helpers import (
     extract_blinkit_rows,
     extract_blinkit_pdf_fields,
@@ -403,7 +404,7 @@ def upload_blinkit_file(user_id, user_role, ticket_id):
         # Audit log on Ticket
         if ticket:
             ticket.updated_by = user_id
-            ticket.updated_at = helpers.get_ist_now()
+            ticket.updated_at = get_ist_now()
             user_obj = db.session.get(User, user_id)
             updater_email = user_obj.email if user_obj else f"User {user_id}"
             if added_to_ticket_count > 0:
