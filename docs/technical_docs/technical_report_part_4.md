@@ -1,5 +1,10 @@
 # HairDrama-Internal: Comprehensive Engineering Report (Part 4/4)
 
+> Historical source-analysis report. For current Azure deployments use
+> [CI/CD](../../Documentation/14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](../../Documentation/15-Expiry-and-Secret-Rotation.md), updated
+> 2026-11-05. Hosting instructions/recommendations below are not the current runbook.
+
 > [!NOTE]
 > This is Part 4, the final section of the comprehensive engineering report. It covers Design Patterns, DevOps configuration, Code Quality assessments, Architectural Improvements, a dedicated Learning Guide, and the final Executive Summary.
 

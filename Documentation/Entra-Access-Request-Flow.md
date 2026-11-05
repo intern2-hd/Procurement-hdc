@@ -1,5 +1,9 @@
 # Microsoft Entra Access Request Flow
 
+> Operations: [CI/CD deployment](14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](15-Expiry-and-Secret-Rotation.md). Verify deployed UAT
+> build and configuration before executing sign-in tests.
+
 **System:** HairDrama Internal (Procure)  
 **Audience:** UAT testers, Super Admins, support, and developers  
 **Source basis:** Checked against the repository implementation on 21 October 2026. This describes the checked-out code; verify the deployed UAT build before treating it as deployed behavior.

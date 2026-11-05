@@ -8,7 +8,7 @@
 
 The frontend is a **Next.js 15 application** using the App Router paradigm with TypeScript throughout. It is structured around a strict separation of concerns: pages handle routing and data orchestration, components handle rendering and interaction, services handle API communication, and stores handle global state.
 
-The application is deployed on **Vercel** and communicates exclusively with the Flask backend over HTTPS.
+The application is deployed on **Azure Container Apps** and communicates with the Flask backend over HTTPS. The API URL is embedded at image-build time. See [CI/CD deployment](14-CI-CD-Deployment-Guide.md) for environment-specific builds and [expiry/rotation](15-Expiry-and-Secret-Rotation.md) for operational credentials.
 
 ---
 

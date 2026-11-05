@@ -1,5 +1,10 @@
 # Complete Module Analysis Report (Part 1/3)
 
+> Historical source-analysis report. For current Azure deployments use
+> [CI/CD](../../Documentation/14-CI-CD-Deployment-Guide.md) and
+> [expiry/rotation](../../Documentation/15-Expiry-and-Secret-Rotation.md), updated
+> 2026-11-05. Hosting instructions/recommendations below are not the current runbook.
+
 This report identifies and deeply analyzes every functional/business module in the HairDrama-Internal codebase, satisfying all 20 requested data points per module.
 
 ---

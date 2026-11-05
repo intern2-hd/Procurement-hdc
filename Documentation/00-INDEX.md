@@ -1,6 +1,6 @@
 # HairDrama Internal — Official Product Documentation
 
-> **Version:** 2.0 | **Last Updated:** October 2026
+> **Version:** 2.0 | **Last Updated:** 2026-11-05
 > **System:** HairDrama Internal (Procure)
 > **Status:** Active — Production
 
@@ -10,7 +10,7 @@
 
 This folder contains the complete, official technical and functional documentation for the **HairDrama Internal** platform. It covers every module, every feature, every API endpoint, and every deployment detail of the system — written for officials, developers, and operations teams alike.
 
-All content is drawn directly from the live codebase and reflects the system as it currently operates in production.
+Business-module documentation is source-based. Deployment sections were updated from workflow source and owner-confirmed Azure resource names on 2026-11-05; live configuration and release outcomes require portal verification.
 
 ---
 
@@ -30,7 +30,9 @@ All content is drawn directly from the live codebase and reflects the system as 
 | **`10-Issues-Tracker.md`** | Internal issue reporting and resolution — statuses, priorities, owner assignment, reference linking, and integration with the Warehouse gap ticket flow |
 | **`11-API-Reference-and-Database-Schema.md`** | Complete API endpoint reference for all modules with auth requirements and role access, plus full database schema for all tables with column descriptions and relationships |
 | **`12-Frontend-Architecture.md`** | Full frontend directory structure, state management layers (React Query, Zustand, local state), role-based access control, navigation system, key component patterns, and the API service layer |
-| **`13-Deployment-and-Setup.md`** | Production infrastructure, all environment variables, Vercel and Render deployment, local development setup (Docker and manual), database migrations, backend folder structure, and security notes |
+| **`13-Deployment-and-Setup.md`** | Azure runtime configuration, local development setup, migration boundaries, backend structure and security notes |
+| **`14-CI-CD-Deployment-Guide.md`** | Branch/environment map, OIDC, environment secrets, GHCR, runtime aliases, upgrades, rollback and troubleshooting |
+| **`15-Expiry-and-Secret-Rotation.md`** | Credential/domain/certificate expiry register, ownership, monitoring proposals, renewal and rotation procedures |
 
 ---
 
@@ -61,11 +63,11 @@ All content is drawn directly from the live codebase and reflects the system as 
 |---|---|
 | Frontend | Next.js 15, React 18, TypeScript, Tailwind CSS, Radix UI, Zustand, TanStack Query |
 | Backend | Python Flask, SQLAlchemy, Marshmallow, PyJWT, Flask-Bcrypt, Redis |
-| Database | PostgreSQL (Supabase) |
+| Database | Azure PostgreSQL Flexible Server |
 | File Storage | Azure Blob Storage |
-| Document Storage | Microsoft OneDrive (via Graph API) |
-| Frontend Hosting | Vercel |
-| Backend Hosting | Render |
+| Document Storage | Azure Blob-backed helpers; verify any remaining integration-specific paths |
+| Frontend Hosting | Azure Container Apps |
+| Backend Hosting | Azure Container Apps |
 
 ### Role Summary
 
@@ -88,7 +90,8 @@ All content is drawn directly from the live codebase and reflects the system as 
 
 | Environment | Frontend | Backend API |
 |---|---|---|
-| Production | `https://procure.hairdrama.in` | `https://hairdrama-internal.onrender.com` |
+| Production | Current `prod` frontend/login URL | Current `prod` API URL |
+| UAT | Current `uat` frontend/login URL | Current `uat` API URL |
 | Local | `http://localhost:3000` | `http://localhost:8000` |
 
 **API liveness check:** `GET /healthz` → `{"status":"healthy"}`
