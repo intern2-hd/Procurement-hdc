@@ -2361,7 +2361,7 @@ export default function HeroTargetsTab() {
     setValidationErrors({});
     setIsSaving(true);
     try {
-      await HeroPlannerService.saveTargets(
+      const saveRes: any = await HeroPlannerService.saveTargets(
         selectedMonth,
         targets,
         selectedRevision,
@@ -2369,6 +2369,18 @@ export default function HeroTargetsTab() {
       toast.success(
         `Hero SKU targets saved for ${selectedMonth} (Rev ${selectedRevision})!`,
       );
+
+      // Target changes move existing allocations around. Surface that rather
+      // than letting it happen silently.
+      const notes: string[] =
+        saveRes?.data?.allocation_notes || saveRes?.allocation_notes || [];
+      if (notes.length > 0) {
+        toast.info(
+          `Allocations adjusted:\n${notes.slice(0, 6).join("\n")}` +
+            (notes.length > 6 ? `\n…and ${notes.length - 6} more` : ""),
+          { duration: 10000, style: { whiteSpace: "pre-line" } },
+        );
+      }
       // Reload to get fresh server state
       await loadTargets(selectedMonth, selectedRevision);
     } catch (err: any) {
@@ -2419,6 +2431,21 @@ export default function HeroTargetsTab() {
           : ""
       }`;
       toast.success(msg, { duration: 5000 });
+
+      // A sheet can move targets across several months, which shifts existing
+      // allocations. Surface that rather than letting it happen silently.
+      const uploadNotes: string[] =
+        (data as any)?.allocation_notes ||
+        (data as any)?.data?.allocation_notes ||
+        [];
+      if (uploadNotes.length > 0) {
+        toast.info(
+          `Allocations adjusted:\n${uploadNotes.slice(0, 6).join("\n")}` +
+            (uploadNotes.length > 6 ? `\n…and ${uploadNotes.length - 6} more` : ""),
+          { duration: 10000, style: { whiteSpace: "pre-line" } },
+        );
+      }
+
       const revRes = await HeroPlannerService.getRevisions(selectedMonth);
       setRevisions(revRes.revisions || []);
       const targetRev = revRes.latest_revision ?? selectedRevision;

@@ -81,16 +81,24 @@ def _get_latest_locked_revision_for_month(month: str):
 
 
 def _latest_rev_subquery():
-    """Return a subquery of (month, max(revision)) for filtering HeroSKUTarget queries strictly to latest LOCKED revision."""
+    """Return a subquery of (month, max(revision)) for filtering HeroSKUTarget
+    queries to the LATEST revision that exists for each month.
+
+    Lock state is deliberately ignored. HeroMonthLock now only drives view
+    behaviour (which revision the UI opens on), so every data consumer must
+    resolve against the newest revision whether or not it has been locked.
+
+    This is the bulk equivalent of _get_latest_revision_for_month() and must
+    stay in step with it.
+    """
     from sqlalchemy import func
-    from core.models.planner.hero_sku_targets import HeroMonthLock
 
     return (
         db.session.query(
-            HeroMonthLock.month.label("sub_month"),
-            func.max(HeroMonthLock.revision).label("max_rev"),
+            HeroSKUTarget.month.label("sub_month"),
+            func.max(HeroSKUTarget.revision).label("max_rev"),
         )
-        .group_by(HeroMonthLock.month)
+        .group_by(HeroSKUTarget.month)
         .subquery()
     )
 
@@ -1029,6 +1037,30 @@ def save_hero_targets(user_id, user_role):
     mtd_payload = []
     ready_date_payload = []
 
+    # SKUs that already carry a current/future target before this save.  Any
+    # SKU targeted here that is absent from this set is newly targeted, and
+    # gets an unallocated bucket opened at its live stock.
+    _cm = _current_month()
+    _prev_subq = _latest_rev_subquery()
+    previously_targeted = {
+        r[0]
+        for r in db.session.query(HeroSKUTarget.sku)
+        .join(
+            _prev_subq,
+            (HeroSKUTarget.month == _prev_subq.c.sub_month)
+            & (HeroSKUTarget.revision == _prev_subq.c.max_rev),
+        )
+        .filter(HeroSKUTarget.sku.in_(skus), HeroSKUTarget.month >= _cm)
+        .distinct()
+        .all()
+    }
+    newly_targeted = set()
+    # Per (sku, channel) inventory target movement, used to reconcile existing
+    # virtual allocations after the save.  Kept per channel on purpose: netting
+    # a SKU's channels together lets a cut on one channel pull stock onto
+    # another.
+    target_changes = []
+
     for t in targets:
         sku = t.get("sku")
         channel = t.get("channel")
@@ -1089,6 +1121,19 @@ def save_hero_targets(user_id, user_role):
 
         has_old_qty = old_sqty > 0 or old_iqty > 0
         has_new_qty = sqty > 0 or iqty > 0
+
+        # Track allocation-relevant movement for this SKU / channel.
+        if iqty != old_iqty:
+            target_changes.append(
+                {
+                    "sku": sku,
+                    "channel": channel,
+                    "old_qty": old_iqty,
+                    "new_qty": iqty,
+                }
+            )
+        if iqty > 0 and sku not in previously_targeted:
+            newly_targeted.add(sku)
 
         # RULE: If neither old nor new has quantity, SKIP logging entirely!
         # (Zero quantities on a channel means no target exists or changed)
@@ -1224,10 +1269,23 @@ def save_hero_targets(user_id, user_role):
         _bulk_upsert_mtd(mtd_payload)
         if change_logs:
             db.session.add_all(change_logs)
+
+        # Open a bucket for first-time targeted SKUs, then bring any existing
+        # virtual allocations in step with the new target figures.
+        seed_allocation_bucket_for_new_skus(newly_targeted)
+        allocation_notes = reconcile_allocations_for_target_change(
+            month, target_changes
+        )
+
         db.session.commit()
         cache.clear()
         return APIResponse.respond(
-            {"message": "Targets saved successfully", "revision": revision}, 200
+            {
+                "message": "Targets saved successfully",
+                "revision": revision,
+                "allocation_notes": allocation_notes,
+            },
+            200,
         )
     except Exception as e:
         db.session.rollback()
@@ -2249,6 +2307,29 @@ def bulk_upload_hero_targets(user_id, user_role):
         for r in existing_rds
     }
 
+    # Allocation bookkeeping, mirroring save_hero_targets. A sheet can span
+    # several months, so target movements are collected per month and
+    # reconciled month by month.
+    _cm_bulk = _current_month()
+    _bulk_subq = _latest_rev_subquery()
+    previously_targeted_bulk = {
+        r[0]
+        for r in db.session.query(HeroSKUTarget.sku)
+        .join(
+            _bulk_subq,
+            (HeroSKUTarget.month == _bulk_subq.c.sub_month)
+            & (HeroSKUTarget.revision == _bulk_subq.c.max_rev),
+        )
+        .filter(
+            HeroSKUTarget.sku.in_(skus_in_file),
+            HeroSKUTarget.month >= _cm_bulk,
+        )
+        .distinct()
+        .all()
+    }
+    newly_targeted_bulk = set()
+    target_changes_by_month = {}
+
     upload_change_logs = []
     saved_count = 0
 
@@ -2375,6 +2456,19 @@ def bulk_upload_hero_targets(user_id, user_role):
 
             has_old_qty = old_sqty > 0 or old_iqty > 0
             has_new_qty = sqty > 0 or iqty > 0
+
+            # Track allocation-relevant movement for this SKU / channel.
+            if iqty != old_iqty:
+                target_changes_by_month.setdefault(month, []).append(
+                    {
+                        "sku": sku,
+                        "channel": ch,
+                        "old_qty": old_iqty,
+                        "new_qty": iqty,
+                    }
+                )
+            if iqty > 0 and sku not in previously_targeted_bulk:
+                newly_targeted_bulk.add(sku)
 
             # RULE: If neither old nor new has quantity, SKIP logging entirely!
             if not has_old_qty and not has_new_qty:
@@ -2515,12 +2609,26 @@ def bulk_upload_hero_targets(user_id, user_role):
         _bulk_upsert_mtd(mtd_payload)
         if upload_change_logs:
             db.session.add_all(upload_change_logs)
+
+        # Same allocation follow-through as a manual save: open buckets for
+        # first-time targeted SKUs, then bring existing virtual allocations in
+        # step, one month at a time.
+        seed_allocation_bucket_for_new_skus(newly_targeted_bulk)
+        allocation_notes = []
+        for chg_month in sorted(target_changes_by_month):
+            allocation_notes.extend(
+                reconcile_allocations_for_target_change(
+                    chg_month, target_changes_by_month[chg_month]
+                )
+            )
+
         db.session.commit()
         cache.clear()
         return APIResponse.respond(
             {
                 "message": f"Bulk upload successful: {saved_count} rows saved.",
                 "saved": saved_count,
+                "allocation_notes": allocation_notes,
             },
             200,
         )
@@ -5280,9 +5388,7 @@ def get_hero_unallocated(user_id, user_role):
         HeroSKUTarget,
         HeroSKUAllocationLog,
     )
-    from core.models.Project.pendency import OrderSku
     from core.models.product.product import Product
-    import datetime
 
     now_str = _current_month()
 
@@ -5369,36 +5475,16 @@ def get_hero_unallocated(user_id, user_role):
         if prod:
             update_priority(t.sku, t.priority)
 
-    # --- BATCH 5: Pendency aggregation (replaces loading all rows) ---
-    # Use open_qty (not pending_qty which is always 0) and same date filter as allocation context
-    start_of_current_month = datetime.datetime.now().replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0
-    )
-    pendency_agg = (
-        db.session.query(
-            OrderSku.sku, db.func.sum(OrderSku.open_qty - OrderSku.allocated_qty)
-        )
-        .filter(
-            OrderSku.app_status == "Pending",
-            (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
-            OrderSku.order_date < start_of_current_month,
-        )
-        .group_by(OrderSku.sku)
-        .all()
-    )
-    pendency_map = {sku: float(qty) for sku, qty in pendency_agg}
-
     # 2. Group by SKU and Classify
+    # Pendency is deliberately not considered here: allocation is scoped to
+    # current and future month targets only.
     sku_data = {}
     for b, uom in buckets:
         sku = b.sku
         if sku not in sku_data:
             unfulfilled_targets = target_map.get(sku, 0)
-            unallocated_pendency = pendency_map.get(sku, 0)
 
-            category = "main"
-            if unfulfilled_targets == 0 and unallocated_pendency == 0:
-                category = "overstock"
+            category = "main" if unfulfilled_targets > 0 else "overstock"
 
             sku_data[sku] = {
                 "sku": sku,
@@ -5459,9 +5545,11 @@ def get_unallocated_logs(user_id, user_role, sku):
 @role_required(ALLOWED_ROLES)
 def get_allocation_context(user_id, user_role, sku):
     """
-    Returns full allocation context for a SKU: Pendency, Bundle Status, and Target Matrix.
+    Returns full allocation context for a SKU: Bundle Status and Target Matrix.
+
+    Pendency is deliberately excluded — allocation is scoped to current and
+    future month targets only.
     """
-    from core.models.Project.pendency import OrderSku
     from core.models.planner.hero_sku_targets import (
         HeroSKUTarget,
         HeroSKUAllocationLog,
@@ -5474,40 +5562,8 @@ def get_allocation_context(user_id, user_role, sku):
 
     now = datetime.datetime.now()
     now_str = now.strftime("%Y-%m")
-    start_of_current_month = now.replace(
-        day=1, hour=0, minute=0, second=0, microsecond=0
-    )
 
-    # 1. Pendency
-    orders = (
-        OrderSku.query.filter(
-            OrderSku.sku == sku,
-            OrderSku.app_status == "Pending",
-            (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
-            OrderSku.order_date < start_of_current_month,
-        )
-        .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
-        .all()
-    )
-
-    pendency_orders = []
-    total_pendency = 0
-    for o in orders:
-        remaining_qty = o.open_qty - o.allocated_qty
-        total_pendency += remaining_qty
-        pendency_orders.append(
-            {
-                "order_no": o.extern_order_no,
-                "order_date": o.order_date.isoformat() if o.order_date else None,
-                "priority": o.priority_flag,
-                "customer_name": o.customer_name,
-                "pending_qty": remaining_qty,
-                "allocated_qty": o.allocated_qty,
-                "remarks": o.remarks,
-            }
-        )
-
-    # 2. Bundle Status and Bucket Data
+    # 1. Bundle Status and Bucket Data
     from core.models.product.bombing import ProductBOM, ProductBombing
     from core.models.product.BOMMaterial import BOMMaterial
 
@@ -5529,7 +5585,7 @@ def get_allocation_context(user_id, user_role, sku):
 
     from core.models.planner.hero_sku_targets import HeroSKUPlan
 
-    # 3. Targets Matrix
+    # 2. Targets Matrix
     subq = _latest_rev_subquery()
     all_future_targets = (
         HeroSKUTarget.query.join(
@@ -5549,7 +5605,13 @@ def get_allocation_context(user_id, user_role, sku):
             for m in p.months:
                 planned_months.add(m)
 
-    future_targets = [t for t in all_future_targets if t.month in planned_months]
+    # A channel with no inventory target has nothing to allocate against, so
+    # it is dropped here rather than rendered as an un-fillable row.
+    future_targets = [
+        t
+        for t in all_future_targets
+        if t.month in planned_months and (t.inventory_qty or 0) > 0
+    ]
 
     months_map = {}
     for t in future_targets:
@@ -5578,7 +5640,8 @@ def get_allocation_context(user_id, user_role, sku):
             }
         )
 
-    sorted_months = sorted(months_map.keys())
+    # Months left with no allocatable channel are dropped too.
+    sorted_months = sorted(m for m in months_map if months_map[m])
     targets_result = []
     for m in sorted_months:
         targets_result.append({"month": m, "channels": months_map[m]})
@@ -5588,7 +5651,6 @@ def get_allocation_context(user_id, user_role, sku):
             "unallocated_qty": unallocated_qty,
             "bundle_reserved_qty": bundle_reserved_qty,
             "is_bundle_component": is_bundle_component,
-            "pendency": {"total_qty": total_pendency, "orders": pendency_orders},
             "targets": targets_result,
         },
         200,
@@ -5600,31 +5662,30 @@ def get_allocation_context(user_id, user_role, sku):
 @role_required(ALLOWED_ROLES)
 def allocate_hero_stock(user_id, user_role):
     """
-    Allocates unallocated stock to Targets or Pendency.
+    Allocates unallocated stock to current/future month targets.
+
+    Pendency is deliberately not handled here — allocation is scoped to
+    current and future month targets only.
+
     Payload:
     {
       "sku": "SKU1",
       "target_allocations": [
          {"month": "2026-06", "channel_name": "Retail", "qty": 50}
-      ],
-      "pendency_qty": 20
+      ]
     }
     """
     from core.models.planner.hero_sku_targets import (
         HeroAllocationBucket,
         HeroSKUAllocationLog,
-        HeroMonthLock,
         HeroSKUPlan,
         HeroSKUTarget,
     )
-    from core.models.Project.pendency import OrderSku
-    from core.libs import helpers
     import datetime
 
     data = request.get_json()
     sku = data.get("sku")
     target_allocs = data.get("target_allocations", [])
-    pendency_qty = float(data.get("pendency_qty", 0.0))
     bundle_reserved_qty = data.get("bundle_reserved_qty")
 
     if not sku:
@@ -5644,14 +5705,10 @@ def allocate_hero_stock(user_id, user_role):
                 {"error": f"Cannot allocate to past month ({t_month})."}, 400
             )
 
-        is_locked = (
-            db.session.query(HeroMonthLock.month).filter_by(month=t_month).first()
-        )
-        if not is_locked:
-            return APIResponse.respond(
-                {"error": f"Month {t_month} is not locked by admin."}, 400
-            )
-
+        # Lock state is deliberately NOT checked. HeroMonthLock only drives
+        # which revision the UI opens on; allocation works against the latest
+        # revision whether or not it has been locked. Plan membership below
+        # remains the guard.
         is_planned = False
         plans = HeroSKUPlan.query.all()
         for p in plans:
@@ -5671,6 +5728,36 @@ def allocate_hero_stock(user_id, user_role):
             return APIResponse.respond(
                 {
                     "error": f"No valid target for {sku} in {t_channel} for {t_month} (Requires Inventory Qty > 0)."
+                },
+                400,
+            )
+
+        # Never allocate past what the target asked for.  Existing allocations
+        # are summed across every revision, because a revision bump does not
+        # release a reservation.
+        from sqlalchemy import func as _func
+
+        already = float(
+            db.session.query(
+                _func.coalesce(_func.sum(HeroSKUAllocationLog.allocated_qty), 0.0)
+            )
+            .filter(
+                HeroSKUAllocationLog.sku == sku,
+                HeroSKUAllocationLog.month == t_month,
+                HeroSKUAllocationLog.channel_name == t_channel,
+            )
+            .scalar()
+            or 0.0
+        )
+        remaining = float(target.inventory_qty or 0) - already
+        if qty > remaining:
+            return APIResponse.respond(
+                {
+                    "error": (
+                        f"Cannot allocate {qty:g} to {t_channel} for {t_month}. "
+                        f"Target is {float(target.inventory_qty or 0):g}, already "
+                        f"allocated {already:g}, so only {max(0.0, remaining):g} remains."
+                    )
                 },
                 400,
             )
@@ -5725,9 +5812,7 @@ def allocate_hero_stock(user_id, user_role):
                                 400,
                             )
 
-    total_requested = pendency_qty + sum(
-        [float(a.get("qty", 0)) for a in target_allocs]
-    )
+    total_requested = sum([float(a.get("qty", 0)) for a in target_allocs])
 
     try:
         # 1. Check if we have enough unallocated stock
@@ -5772,54 +5857,19 @@ def allocate_hero_stock(user_id, user_role):
                 b.unallocated_qty -= remaining_to_deduct
                 remaining_to_deduct = 0.0
 
-        # 3. Handle Pendency Allocation
-        if pendency_qty > 0:
-            from core.models.user.user import User
-
-            # Use open_qty (not pending_qty which is always 0), same date filter as allocation context
-            start_of_month = datetime.datetime.now().replace(
-                day=1, hour=0, minute=0, second=0, microsecond=0
-            )
-            orders = (
-                OrderSku.query.filter(
-                    OrderSku.sku == sku,
-                    OrderSku.app_status == "Pending",
-                    (OrderSku.open_qty - OrderSku.allocated_qty) > 0,
-                    OrderSku.order_date < start_of_month,
-                )
-                .order_by(OrderSku.priority_flag.desc(), OrderSku.order_date.asc())
-                .all()
-            )
-
-            rem_pendency = pendency_qty
-            ist_now = helpers.get_ist_now_aware()
-            now_str = ist_now.strftime(
-                "%d %b %Y, %I:%M %p IST"
-            )  # e.g. "28 Jun 2026, 11:20 AM IST"
-            alloc_user = User.query.get(user_id)
-            alloc_by_name = alloc_user.email if alloc_user else f"User #{user_id}"
-
-            for order in orders:
-                if rem_pendency <= 0:
-                    break
-
-                can_allocate = min(order.open_qty - order.allocated_qty, rem_pendency)
-                if can_allocate <= 0:
-                    continue
-
-                order.allocated_qty += can_allocate
-                rem_pendency -= can_allocate
-
-        # 4. Handle Target Allocations
+        # 3. Handle Target Allocations
         for ta in target_allocs:
             qty = float(ta.get("qty", 0))
             if qty <= 0:
                 continue
 
+            ta_month = ta.get("month")
             new_log = HeroSKUAllocationLog(
                 sku=sku,
                 channel_name=ta.get("channel_name"),
-                month=ta.get("month"),
+                month=ta_month,
+                # Stamp the revision in force when the allocation was booked.
+                revision=_get_latest_revision_for_month(ta_month),
                 allocated_qty=qty,
                 allocated_by=user_id,
                 # plan_id, document_type, document_id are NULL since it comes from general bucket
@@ -5827,9 +5877,16 @@ def allocate_hero_stock(user_id, user_role):
             db.session.add(new_log)
 
         db.session.commit()
-        cache.delete("pendency-summary")
-        cache.delete("all-pendency:sensitive")
-        cache.delete("all-pendency:non-sensitive")
+
+        # The Bundle SKU planner reads allocated/unallocated out of the cached
+        # planner details payload, so that key has to go.  Only that key: the
+        # SKU list and drops are unaffected, and dropping "planner_po_synced"
+        # would force an expensive PO re-sync on the next page load.
+        try:
+            if cache:
+                cache.delete("planner_skus_details")
+        except Exception:
+            pass
 
         # Return updated unallocated total so frontend can update locally
         updated_buckets = HeroAllocationBucket.query.filter_by(sku=sku).all()
@@ -6297,6 +6354,9 @@ def _get_targeted_component_skus(min_month_str=None):
     Bundles are tracked under their own SKU (they carry their own
     available_stock and get inwarded directly via Gate Entry / Tickets /
     Assembling tickets), so no BOM explosion into components is done here.
+
+    Scoped to each month's LATEST revision, locked or not: a SKU dropped in the
+    newest revision stops being tracked, and one added by it starts.
     """
     import datetime
     from core.models.planner.hero_sku_targets import HeroSKUTarget
@@ -6318,8 +6378,14 @@ def _get_targeted_component_skus(min_month_str=None):
         if min_month_str in memo:
             return memo[min_month_str]
 
+    subq = _latest_rev_subquery()
     targets = (
         db.session.query(HeroSKUTarget.sku)
+        .join(
+            subq,
+            (HeroSKUTarget.month == subq.c.sub_month)
+            & (HeroSKUTarget.revision == subq.c.max_rev),
+        )
         .filter(HeroSKUTarget.month >= min_month_str)
         .distinct()
         .all()
@@ -6377,6 +6443,224 @@ def push_to_hero_allocation_bucket(sku, qty, source_type, source_id):
         sku=sku, source_type=source_type, source_id=source_id, qty_inwarded=qty
     )
     db.session.add(log)
+
+
+def seed_allocation_bucket_for_new_skus(skus):
+    """
+    Open an unallocated bucket for SKUs that have just been targeted for the
+    first time (no current/future target existed before this save).
+
+    The bucket opens at the SKU's live stock at that moment, mirroring what the
+    month-end snapshot cron would otherwise have captured for it.  Nothing is
+    inwarded and no HeroAllocationInwardLog is written: this is an opening
+    balance, not a receipt.
+    """
+    from core.models.planner.hero_sku_targets import HeroAllocationBucket
+
+    if not skus:
+        return
+
+    current_month_str = _current_month()
+    existing = {
+        b.sku
+        for b in HeroAllocationBucket.query.filter(
+            HeroAllocationBucket.sku.in_(list(skus))
+        ).all()
+    }
+    to_seed = [s for s in skus if s not in existing]
+    if not to_seed:
+        return
+
+    stock_by_sku = {
+        p.sku: float(p.available_stock or 0)
+        for p in Product.query.filter(Product.sku.in_(to_seed)).all()
+    }
+
+    for sku in to_seed:
+        db.session.add(
+            HeroAllocationBucket(
+                sku=sku,
+                month=current_month_str,
+                unallocated_qty=max(0.0, stock_by_sku.get(sku, 0.0)),
+            )
+        )
+
+
+def reconcile_allocations_for_target_change(month, changes):
+    """
+    Keep virtual allocations in step after targets are saved for `month`.
+
+    `changes` is a list of {sku, channel, old_qty, new_qty} covering only the
+    (sku, channel) pairs whose inventory target actually moved.  Every rule is
+    applied PER CHANNEL — netting a SKU's channels together would let a cut on
+    one channel pull stock onto another.
+
+    An allocation reserves a TARGET, not physical stock, so a target change is
+    never settled by blindly adding to or removing from the bucket.  The
+    invariant maintained here is:
+
+        allocated(sku, channel, month) <= target(sku, channel, month)
+
+    and it is enforced by converging on it, so saving twice changes nothing the
+    second time:
+
+      * target INCREASED -> pull the shortfall forward out of this channel's
+        own furthest FUTURE-month allocations, but never past the new target.
+        Total allocated is unchanged — stock set aside for later simply moves
+        nearer — so the bucket is untouched.  With nothing further out to pull,
+        the extra demand is left unallocated and surfaces as shortage.
+
+      * target REDUCED -> release the excess above the new target back to the
+        unallocated bucket, but never below what this channel has already sold
+        (ProductMTDSales for the month).
+
+      * SKU/channel REMOVED from the revision -> deliberately untouched.  The
+        reserved qty may already be sold or dispatched, and reverting it would
+        overstate the bucket.  Removed pairs never appear in `changes`.
+
+    Returns human-readable notes describing what moved.
+    """
+    from core.models.planner.hero_sku_targets import (
+        HeroAllocationBucket,
+        HeroSKUAllocationLog,
+    )
+    from core.models.sales.sales_data import ProductMTDSales
+    from sqlalchemy import func
+
+    notes = []
+    changes = [
+        c
+        for c in (changes or [])
+        if abs(float(c["new_qty"]) - float(c["old_qty"])) > 1e-9
+    ]
+    if not changes:
+        return notes
+
+    skus = sorted({c["sku"] for c in changes})
+    month_revision = _get_latest_revision_for_month(month)
+
+    # Allocation logs for this month onwards, grouped per (sku, channel).
+    logs_by_key = {}
+    for log in (
+        HeroSKUAllocationLog.query.filter(HeroSKUAllocationLog.sku.in_(skus))
+        .filter(HeroSKUAllocationLog.month >= month)
+        .all()
+    ):
+        logs_by_key.setdefault((log.sku, log.channel_name), []).append(log)
+
+    # Sold qty per (sku, channel) for this month — the floor for any release.
+    sold_by_key = {
+        (r.sku, r.channel_name): float(r.qty or 0)
+        for r in db.session.query(
+            ProductMTDSales.sku,
+            ProductMTDSales.channel_name,
+            func.sum(ProductMTDSales.qty_mtd).label("qty"),
+        )
+        .filter(ProductMTDSales.sku.in_(skus), ProductMTDSales.month == month)
+        .group_by(ProductMTDSales.sku, ProductMTDSales.channel_name)
+        .all()
+    }
+
+    buckets = {
+        b.sku: b
+        for b in HeroAllocationBucket.query.filter(
+            HeroAllocationBucket.sku.in_(skus)
+        ).all()
+    }
+
+    def _bucket_for(sku):
+        bucket = buckets.get(sku)
+        if bucket is None:
+            bucket = HeroAllocationBucket(
+                sku=sku, month=_current_month(), unallocated_qty=0.0
+            )
+            db.session.add(bucket)
+            buckets[sku] = bucket
+        return bucket
+
+    for c in changes:
+        sku = c["sku"]
+        channel = c["channel"]
+        new_qty = float(c["new_qty"])
+        delta = new_qty - float(c["old_qty"])
+
+        logs = logs_by_key.get((sku, channel), [])
+        this_month = [l for l in logs if l.month == month]
+        allocated_now = sum(float(l.allocated_qty or 0) for l in this_month)
+
+        if delta > 0:
+            # Only pull in what this channel can still absorb this month.
+            room = max(0.0, new_qty - allocated_now)
+            remaining = min(delta, room)
+            if remaining <= 0:
+                continue
+
+            future = sorted(
+                [l for l in logs if l.month > month],
+                key=lambda l: l.month,
+                reverse=True,
+            )
+            moved = 0.0
+            for fl in future:
+                if remaining <= 0:
+                    break
+                take = min(float(fl.allocated_qty or 0), remaining)
+                if take <= 0:
+                    continue
+                fl.allocated_qty = float(fl.allocated_qty or 0) - take
+                fl.remarks = (
+                    f"{fl.remarks or ''}\nPulled {take:g} forward to {month} "
+                    f"after target increase"
+                ).strip()
+                db.session.add(
+                    HeroSKUAllocationLog(
+                        sku=sku,
+                        channel_name=channel,
+                        month=month,
+                        revision=month_revision,
+                        allocated_qty=take,
+                        allocated_by=fl.allocated_by,
+                        remarks=f"Pulled forward from {fl.month} after target increase",
+                    )
+                )
+                remaining -= take
+                moved += take
+
+            if moved > 0:
+                notes.append(
+                    f"{sku} / {channel}: pulled {moved:g} forward into {month}"
+                )
+
+        else:
+            # Release only the excess above the new target, never below sold.
+            sold = sold_by_key.get((sku, channel), 0.0)
+            floor = max(new_qty, sold)
+            to_release = max(0.0, allocated_now - floor)
+            if to_release <= 0:
+                continue
+
+            remaining = to_release
+            for l in sorted(this_month, key=lambda x: x.id, reverse=True):
+                if remaining <= 0:
+                    break
+                take = min(float(l.allocated_qty or 0), remaining)
+                if take <= 0:
+                    continue
+                l.allocated_qty = float(l.allocated_qty or 0) - take
+                l.remarks = (
+                    f"{l.remarks or ''}\nReleased {take:g} after target reduction"
+                ).strip()
+                remaining -= take
+
+            bucket = _bucket_for(sku)
+            bucket.unallocated_qty = float(bucket.unallocated_qty or 0) + to_release
+
+            note = f"{sku} / {channel}: released {to_release:g} back to the bucket"
+            if sold > new_qty:
+                note += f" (held {sold:g} already sold)"
+            notes.append(note)
+
+    return notes
 
 
 from core.libs.user_helper import api_key_required
@@ -7057,7 +7341,6 @@ def monthly_report_cron():
         HeroMonthlySnapshot,
         HeroAllocationBucket,
         HeroSKUAllocationLog,
-        HeroMonthLock,
         HeroSKUPlanItem,
         HeroSKUPlan,
         HeroSKUPlanStatusEnum,
@@ -7069,7 +7352,6 @@ def monthly_report_cron():
     from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
     from core.models.procurement.mr import MR
     from core.models.procurement.pr import PR
-    from core.models.Project.pendency import OrderSku
     from core.models.product.product import ProductProcurementType, ProcurementType
     from core.models.product.BOMMaterial import BOMMaterial
     from core.models.product.bombing import ProductBOM, ProductBombing
@@ -7120,21 +7402,16 @@ def monthly_report_cron():
                 snap.captured_stock = live_qty
                 snap.captured_at = helpers.get_ist_now_aware()
 
-            # Calculate Reserved Qty (Next month onwards)
+            # Calculate Reserved Qty (Next month onwards).
+            # Only target allocations reserve stock — pendency is deliberately
+            # not counted, so order-level reservations no longer hold qty back
+            # from the unallocated bucket.
             future_allocs = HeroSKUAllocationLog.query.filter(
                 HeroSKUAllocationLog.sku == sku,
                 HeroSKUAllocationLog.month >= next_month_str,
             ).all()
-            reserved_targets = sum([a.allocated_qty for a in future_allocs])
+            total_reserved = sum([a.allocated_qty for a in future_allocs])
 
-            pendency_orders = OrderSku.query.filter(
-                OrderSku.sku == sku,
-                OrderSku.app_status == "Pending",
-                OrderSku.allocated_qty > 0,
-            ).all()
-            reserved_pendency = sum([o.allocated_qty for o in pendency_orders])
-
-            total_reserved = reserved_targets + reserved_pendency
             deficit = total_reserved - live_qty
 
             bucket = HeroAllocationBucket.query.filter_by(sku=sku).first()
@@ -7182,10 +7459,18 @@ def monthly_report_cron():
         from core.libs.helpers import send_approval_mail_async
         from flask import current_app
 
-        # Build Report Data
+        # Build Report Data. Both queries are scoped to each month's latest
+        # revision, locked or not, so the report matches what the planner sees.
+        report_subq = _latest_rev_subquery()
+
         # A) Fetch SKUs targeted in Target Month
         tm_targets = (
             db.session.query(HeroSKUTarget)
+            .join(
+                report_subq,
+                (HeroSKUTarget.month == report_subq.c.sub_month)
+                & (HeroSKUTarget.revision == report_subq.c.max_rev),
+            )
             .filter(HeroSKUTarget.month == target_month_str)
             .all()
         )
@@ -7194,6 +7479,11 @@ def monthly_report_cron():
         # B) Fetch SKUs targeted in Future Months (for "New SKU" logic and pipeline)
         fm_targets = (
             db.session.query(HeroSKUTarget)
+            .join(
+                report_subq,
+                (HeroSKUTarget.month == report_subq.c.sub_month)
+                & (HeroSKUTarget.revision == report_subq.c.max_rev),
+            )
             .filter(HeroSKUTarget.month >= next_month_str)
             .all()
         )
