@@ -38,6 +38,7 @@ import {
   Tag,
   Calculator,
   Percent,
+  Search,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -93,6 +94,8 @@ export default function NpdTicketDetailPage() {
   // Stage 3 Active Tab: 'tasks', 'costing', 'margin', 'skus', 'brief'
   const [stage3Tab, setStage3Tab] = useState<"tasks" | "costing" | "margin" | "skus" | "brief">("tasks");
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "overdue" | "completed">("all");
+  const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
+  const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
 
   // Task Dialogs State
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
@@ -192,12 +195,56 @@ export default function NpdTicketDetailPage() {
     return { total, completed, overdue, pending };
   }, [tasks]);
 
+  // Unique owners present in the actual tasks list
+  const uniqueTaskOwners = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; email: string }>();
+    tasks.forEach((t: any) => {
+      const id = String(t.owner_id || "");
+      if (id && !map.has(id)) {
+        map.set(id, {
+          id,
+          name: t.owner_name || t.owner_email || `User #${id}`,
+          email: t.owner_email || "",
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [tasks]);
+
   const filteredTasks = useMemo(() => {
-    if (taskFilter === "completed") return tasks.filter((t: any) => t.status === "Completed");
-    if (taskFilter === "overdue") return tasks.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
-    if (taskFilter === "pending") return tasks.filter((t: any) => t.status !== "Completed");
-    return tasks;
-  }, [tasks, taskFilter]);
+    let result = tasks;
+    if (taskFilter === "completed") {
+      result = result.filter((t: any) => t.status === "Completed");
+    } else if (taskFilter === "overdue") {
+      result = result.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
+    } else if (taskFilter === "pending") {
+      result = result.filter((t: any) => t.status !== "Completed");
+    }
+
+    if (taskOwnerFilter !== "all") {
+      result = result.filter((t: any) => String(t.owner_id) === taskOwnerFilter);
+    }
+
+    if (taskSearchQuery.trim()) {
+      const q = taskSearchQuery.toLowerCase().trim();
+      result = result.filter((t: any) => {
+        const details = (t.task_details || "").toLowerCase();
+        const ownerName = (t.owner_name || "").toLowerCase();
+        const ownerEmail = (t.owner_email || "").toLowerCase();
+        const mgrName = (t.designated_manager_name || "").toLowerCase();
+        const status = (t.status || "").toLowerCase();
+        return (
+          details.includes(q) ||
+          ownerName.includes(q) ||
+          ownerEmail.includes(q) ||
+          mgrName.includes(q) ||
+          status.includes(q)
+        );
+      });
+    }
+
+    return result;
+  }, [tasks, taskFilter, taskOwnerFilter, taskSearchQuery]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -1422,6 +1469,62 @@ export default function NpdTicketDetailPage() {
                 >
                   <span className="text-[10px] uppercase font-bold text-emerald-600 block">Tasks Passed / Completed</span>
                   <span className="text-2xl font-black text-emerald-600 mt-1 block">{taskCounts.completed}</span>
+                </div>
+              </div>
+
+              {/* Task Search & Owner Filter Bar */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-gray-50/80 dark:bg-gray-800/40 p-3 rounded-xl border border-gray-200 dark:border-gray-800">
+                <div className="flex-1 flex items-center gap-2 relative">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    value={taskSearchQuery}
+                    onChange={(e) => setTaskSearchQuery(e.target.value)}
+                    placeholder="Search tasks by details, owner, or status..."
+                    className="w-full pl-9 pr-8 py-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 dark:text-gray-100 placeholder-gray-400"
+                  />
+                  {taskSearchQuery && (
+                    <button
+                      onClick={() => setTaskSearchQuery("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-gray-500 font-semibold whitespace-nowrap">
+                    <UserIcon size={14} className="text-gray-400" /> Owner:
+                  </div>
+                  <select
+                    value={taskOwnerFilter}
+                    onChange={(e) => setTaskOwnerFilter(e.target.value)}
+                    className="px-3 py-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-800 dark:text-gray-200 font-medium"
+                  >
+                    <option value="all">All Owners ({tasks.length})</option>
+                    {uniqueTaskOwners.map((owner) => {
+                      const count = tasks.filter((t: any) => String(t.owner_id) === owner.id).length;
+                      return (
+                        <option key={owner.id} value={owner.id}>
+                          {owner.name} ({count})
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  {(taskOwnerFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all") && (
+                    <button
+                      onClick={() => {
+                        setTaskOwnerFilter("all");
+                        setTaskSearchQuery("");
+                        setTaskFilter("all");
+                      }}
+                      className="px-2.5 py-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors font-medium whitespace-nowrap"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
                 </div>
               </div>
 
