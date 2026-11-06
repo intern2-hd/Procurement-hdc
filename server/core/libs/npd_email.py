@@ -9,8 +9,8 @@ from core.models.Project.Notification_ticket import TicketNotification
 
 logger = logging.getLogger(__name__)
 
-# Email Configuration
-NPD_MAIL_MODE = os.getenv("NPD_MAIL_MODE", "TEST").upper()
+# Email Configuration (LIVE: sends to real recipients; TEST: redirects to utsav@hairdramacompany.com)
+NPD_MAIL_MODE = os.getenv("NPD_MAIL_MODE", "LIVE").upper()
 TEST_RECIPIENT = "utsav@hairdramacompany.com"
 PORTAL_BASE_URL = os.getenv("PORTAL_URL", "https://procure.hairdrama.in").rstrip("/")
 
