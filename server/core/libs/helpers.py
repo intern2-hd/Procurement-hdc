@@ -5166,15 +5166,13 @@ PROCUREMENT_KPI_REPORT_TEMPLATE = """<!DOCTYPE html>
     ═════════════════════════════════════════════════════════════ -->
     <div class="sec-hdr">Content Tickets</div>
 
-    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+    {% set ct_open = content_tickets.main_total %}
 
     <!-- Stats -->
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
       <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Main <b>{{ content_tickets.main_total }}</b></span>
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Sub <b>{{ content_tickets.sub_total }}</b></span>
       <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
       {% if content_tickets.highest_overdue_open_days > 0 %}
@@ -5706,14 +5704,12 @@ PROCUREMENT_DETAILED_REPORT_TEMPLATE = """<!DOCTYPE html>
       <a href="{{ app_base_url }}/social-tickets">View All →</a>
     </div>
 
-    {% set ct_open = content_tickets.main_total + content_tickets.sub_total %}
+    {% set ct_open = content_tickets.main_total %}
 
     <div class="stats">
       <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Raised <b>{{ content_tickets.new_raised }}</b></span>
       <span class="stat-pill green" style="border-bottom:2px solid #6366f1;">Closed <b>{{ content_tickets.closed }}/{{ content_tickets.new_raised }}</b></span>
       <span class="stat-pill indigo">Open <b>{{ ct_open }}</b></span>
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Main <b>{{ content_tickets.main_total }}</b></span>
-      <span class="stat-pill" style="border-bottom:2px solid #6366f1;">Sub <b>{{ content_tickets.sub_total }}</b></span>
       <span class="stat-pill {{ 'red' if content_tickets.overdue_open > 0 else '' }}">Overdue (Open) <b>{{ content_tickets.overdue_open }}</b></span>
       <span class="stat-pill {{ 'amber' if content_tickets.overdue_closed > 0 else '' }}" style="border-bottom:2px solid #6366f1;">Overdue (Closed) <b>{{ content_tickets.overdue_closed }}</b></span>
       {% if content_tickets.highest_overdue_open_days > 0 %}
