@@ -306,6 +306,80 @@ export class NpdTicketServices {
       },
     });
   }
+
+  public static getMarginCalculator(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}`,
+      errors: {
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static saveMarginCalculator(ticketId: number, data: any): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static submitMarginCalculator(
+    ticketId: number,
+    data: { submission_notes?: string; calculators?: any[] }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/submit`,
+      body: data,
+      errors: {
+        400: "Invalid input",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static approveMarginCalculator(
+    ticketId: number,
+    data?: { approval_remarks?: string }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/approve`,
+      body: data || {},
+      errors: {
+        400: "Invalid status or input",
+        403: "Unauthorized to approve margin calculator",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static rejectMarginCalculator(
+    ticketId: number,
+    data?: { approval_remarks?: string }
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/margin-calculator/${ticketId}/reject`,
+      body: data || {},
+      errors: {
+        400: "Invalid status or input",
+        403: "Unauthorized to reject margin calculator",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
 
 

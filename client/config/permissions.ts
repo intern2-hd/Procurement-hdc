@@ -19,6 +19,7 @@ import {
   AlertCircle,
   Calendar,
   ShieldCheck,
+  Calculator,
 } from "lucide-react";
 
 // ===================================
@@ -114,6 +115,19 @@ export const mainNavLinks: NavLink[] = [
     name: "Daily Wager",
     url: "/security/daily-wager",
     roles: [7, 12],
+  },
+  {
+    name: "Master-Template",
+    url: "/master-template/margin-calculator",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
+  },
+];
+
+export const masterTemplateNavLinks: NavLink[] = [
+  {
+    name: "Margin-Calculator",
+    url: "/master-template/margin-calculator",
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
 ];
 
@@ -457,6 +471,13 @@ export const mainActionCards: ActionCard[] = [
     url: "/security/daily-wager",
     icon: Calendar,
     roles: [7, 12],
+  },
+  {
+    title: "Master Templates",
+    description: "Configure calculation templates for channel margins, vendor costing, and retail pricing",
+    url: "/master-template/margin-calculator",
+    icon: Calculator,
+    roles: [1, 2, 3, 4, 5, 7, 9, 10],
   },
 ];
 

@@ -37,6 +37,7 @@ import {
   Palette,
   Tag,
   Calculator,
+  Percent,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -45,6 +46,7 @@ import { formatDateGlobal } from "@/components/ui/GlobalDateFormat";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
 import NpdCostingTab from "@/components/project/NpdCostingTab";
+import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
 
 const ALLOWED_APPROVERS = [
   "vivek.pawar@hairdramacompany.com",
@@ -88,8 +90,8 @@ export default function NpdTicketDetailPage() {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<{ url: string; name: string; isVideo: boolean } | null>(null);
 
-  // Stage 3 Active Tab: 'tasks', 'costing', 'skus', 'brief'
-  const [stage3Tab, setStage3Tab] = useState<"tasks" | "costing" | "skus" | "brief">("tasks");
+  // Stage 3 Active Tab: 'tasks', 'costing', 'margin', 'skus', 'brief'
+  const [stage3Tab, setStage3Tab] = useState<"tasks" | "costing" | "margin" | "skus" | "brief">("tasks");
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "overdue" | "completed">("all");
 
   // Task Dialogs State
@@ -1303,6 +1305,16 @@ export default function NpdTicketDetailPage() {
                   <Calculator size={15} /> 💰 Costing & BOM
                 </button>
                 <button
+                  onClick={() => setStage3Tab("margin")}
+                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                    stage3Tab === "margin"
+                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                  }`}
+                >
+                  <Percent size={15} /> 📊 Margin Calculator
+                </button>
+                <button
                   onClick={() => setStage3Tab("skus")}
                   className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
                     stage3Tab === "skus"
@@ -1578,6 +1590,15 @@ export default function NpdTicketDetailPage() {
           {/* TAB: COSTING & BOM */}
           {stage3Tab === "costing" && (
             <NpdCostingTab
+              ticketId={ticket.id}
+              ticketName={ticket.project_name}
+              isReadOnly={false}
+            />
+          )}
+
+          {/* TAB: MARGIN CALCULATOR */}
+          {stage3Tab === "margin" && (
+            <NpdMarginCalculatorTab
               ticketId={ticket.id}
               ticketName={ticket.project_name}
               isReadOnly={false}
