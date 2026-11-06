@@ -441,7 +441,6 @@ export class HeroPlannerService {
   public static allocateStock(payload: {
     sku: string;
     target_allocations: any[];
-    pendency_qty: number;
     bundle_reserved_qty?: number;
   }): CancelablePromise<any> {
     return __request(OpenAPI, {

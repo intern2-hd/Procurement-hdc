@@ -68,6 +68,10 @@ export interface BomComponent {
   in_assembly_actual_qty?: number;
   in_assembly_system_qty?: number;
   is_bundle_component?: boolean;
+  /** Open PO + unreleased PR (procured) or net open ticket qty (in-house). */
+  committed_qty?: number;
+  /** True when the component's procurement type is In-House. */
+  is_inhouse?: boolean;
   image_url: string | null;
 }
 
@@ -81,6 +85,13 @@ export interface BundleProduct {
 
   // The calculated field is crucial
   calculated_available_qty: number; // Max number of bundles that can be assembled
+
+  /** Virtually allocated against current/future hero targets (any revision). */
+  allocated_qty?: number;
+  /** Same figure split per target month, keyed "YYYY-MM". */
+  allocated_by_month?: Record<string, number>;
+  /** Live HeroAllocationBucket balance for this SKU. */
+  unallocated_qty?: number;
 
   bom_components: BomComponent[];
   is_bundle?: boolean;

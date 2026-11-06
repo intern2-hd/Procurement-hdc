@@ -6,16 +6,7 @@ import {
   HERO_CHANNELS,
 } from "@/middleware/services/planner/heroPlannerService";
 import { toast } from "sonner";
-import {
-  Loader2,
-  PackageOpen,
-  Plus,
-  Save,
-  History,
-  ListOrdered,
-  Gem,
-  Star,
-} from "lucide-react";
+import { Loader2, PackageOpen, Plus, Save, History, Gem, Star } from "lucide-react";
 import {
   Card,
   CardContent,
@@ -121,7 +112,6 @@ export default function HeroUnallocatedTab() {
     Record<string, Record<string, number>>
   >({});
   const [bundleReservedQty, setBundleReservedQty] = useState<number | "">(0);
-  const [pendencyQty, setPendencyQty] = useState<number | "">(0);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingContext, setIsLoadingContext] = useState(false);
 
@@ -215,7 +205,6 @@ export default function HeroUnallocatedTab() {
 
   const handleOpenAlloc = async (skuData: SkuData) => {
     setSelectedSkuForAlloc(skuData);
-    setPendencyQty(0);
     setBundleReservedQty(0);
     setTargetAllocMatrix({});
     setAllocContext(null);
@@ -234,8 +223,19 @@ export default function HeroUnallocatedTab() {
     }
   };
 
-  const handleUpdateMatrix = (month: string, channel: string, val: string) => {
-    const num = Number(val);
+  const handleUpdateMatrix = (
+    month: string,
+    channel: string,
+    val: string,
+    remaining: number,
+  ) => {
+    // Never let a channel be allocated past what its target still needs.
+    const num = Math.max(0, Math.min(Number(val) || 0, Math.max(0, remaining)));
+    if (Number(val) > remaining) {
+      toast.error(
+        `${channel} ${month}: only ${remaining} left against the target.`,
+      );
+    }
     setTargetAllocMatrix((prev) => ({
       ...prev,
       [month]: {
@@ -257,19 +257,11 @@ export default function HeroUnallocatedTab() {
       });
     });
 
-    const pendencyRequested = Number(pendencyQty) || 0;
     const bundleRequested = allocContext.is_bundle_component
       ? Number(bundleReservedQty) || 0
       : 0;
     const totalTarget = targetAllocations.reduce((acc, row) => acc + row.qty, 0);
-    const totalRequested = pendencyRequested + bundleRequested + totalTarget;
-
-    if (pendencyRequested > allocContext.pendency.total_qty) {
-      toast.error(
-        `Cannot allocate more to pendency (${pendencyRequested}) than total pending orders (${allocContext.pendency.total_qty}).`,
-      );
-      return;
-    }
+    const totalRequested = bundleRequested + totalTarget;
 
     if (totalRequested > selectedSkuForAlloc.total_unallocated) {
       toast.error(
@@ -287,7 +279,6 @@ export default function HeroUnallocatedTab() {
     try {
       const res = await HeroPlannerService.allocateStock({
         sku: selectedSkuForAlloc.sku,
-        pendency_qty: Number(pendencyQty) || 0,
         bundle_reserved_qty: allocContext.is_bundle_component
           ? Number(bundleReservedQty) || 0
           : undefined,
@@ -339,7 +330,7 @@ export default function HeroUnallocatedTab() {
   };
 
   const calculateTotalRequested = () => {
-    let total = Number(pendencyQty) || 0;
+    let total = 0;
     Object.values(targetAllocMatrix).forEach((channels) => {
       Object.values(channels).forEach((qty) => {
         total += qty || 0;
@@ -407,7 +398,7 @@ export default function HeroUnallocatedTab() {
               </CardTitle>
               <CardDescription className="mt-1">
                 Manage physical stock received via Gate Entry or Production Tickets
-                that hasn't been allocated to open orders or sales targets yet.
+                that has not been allocated to current or future month targets yet.
               </CardDescription>
               <div className="flex gap-4 mt-3">
                 <Badge
@@ -678,95 +669,16 @@ export default function HeroUnallocatedTab() {
           {isLoadingContext ? (
             <div className="py-20 text-center text-muted-foreground flex flex-col items-center justify-center gap-4">
               <Loader2 className="h-8 w-8 animate-spin text-amber-500" />
-              <p>Analyzing context, fetching pendency and targets...</p>
+              <p>Analyzing context, fetching targets...</p>
             </div>
           ) : allocContext ? (
             <div className="space-y-8 mt-6">
-              {/* Section 1: Pendency */}
-              <div className="space-y-4">
-                <div className="flex items-center gap-2">
-                  <ListOrdered className="h-5 w-5 text-blue-500" />
-                  <h3 className="font-semibold text-lg">1. Pendency Allocation</h3>
-                </div>
-                {allocContext.pendency.total_qty === 0 ? (
-                  <div className="text-sm text-muted-foreground p-4 text-center bg-muted/20 border rounded-md border-dashed border-border">
-                    No open pending orders for this SKU.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
-                    <div className="lg:col-span-2 border border-border rounded-md overflow-hidden text-sm flex flex-col">
-                      <div className="max-h-[220px] overflow-y-auto">
-                        <Table>
-                          <TableHeader className="bg-muted/30 sticky top-0 z-10 shadow-sm">
-                            <TableRow>
-                              <TableHead>Order #</TableHead>
-                              <TableHead>Date</TableHead>
-                              <TableHead className="w-[80px]">Priority</TableHead>
-                              <TableHead className="text-right">Open Qty</TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {allocContext.pendency.orders.map(
-                              (o: any, idx: number) => (
-                                <TableRow key={idx} className="hover:bg-muted/10">
-                                  <TableCell className="font-medium">
-                                    {o.order_no}
-                                  </TableCell>
-                                  <TableCell className="text-muted-foreground">
-                                    {o.order_date?.split("T")[0]}
-                                  </TableCell>
-                                  <TableCell>
-                                    {o.priority ? (
-                                      <Badge variant="destructive">High</Badge>
-                                    ) : (
-                                      <Badge variant="secondary">Normal</Badge>
-                                    )}
-                                  </TableCell>
-                                  <TableCell className="text-right text-rose-600 dark:text-rose-400 font-semibold">
-                                    {o.pending_qty}
-                                  </TableCell>
-                                </TableRow>
-                              ),
-                            )}
-                          </TableBody>
-                        </Table>
-                      </div>
-                      <div className="bg-muted/10 p-2 text-center text-xs text-muted-foreground border-t border-border mt-auto">
-                        Total Pending Orders: {allocContext.pendency.orders.length}{" "}
-                        (Total: {allocContext.pendency.total_qty} units)
-                      </div>
-                    </div>
-                    <div className="bg-muted/20 p-4 rounded-lg border border-border">
-                      <label className="text-sm font-medium mb-2 block">
-                        Quantity to Allocate
-                      </label>
-                      <p className="text-xs text-muted-foreground mb-4">
-                        Total pending is {allocContext.pendency.total_qty}. How much
-                        of the unallocated stock do you want to use for pendency?
-                      </p>
-                      <Input
-                        type="number"
-                        min={0}
-                        value={pendencyQty}
-                        onChange={(e) =>
-                          setPendencyQty(
-                            e.target.value === "" ? "" : Number(e.target.value),
-                          )
-                        }
-                        placeholder="e.g. 50"
-                        className="bg-background text-lg py-6"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Section 2: Bundle Reservation */}
+              {/* Section 1: Bundle Reservation */}
               {allocContext.is_bundle_component && (
                 <div className="space-y-4">
                   <div className="flex items-center gap-2">
                     <PackageOpen className="h-5 w-5 text-indigo-500" />
-                    <h3 className="font-semibold text-lg">2. Bundle Reservation</h3>
+                    <h3 className="font-semibold text-lg">1. Bundle Reservation</h3>
                   </div>
                   <div className="bg-indigo-500/5 p-4 rounded-lg border border-indigo-500/20 flex gap-6 items-center">
                     <div className="flex-1">
@@ -800,7 +712,7 @@ export default function HeroUnallocatedTab() {
                 </div>
               )}
 
-              {/* Section 3: Target Matrix */}
+              {/* Section 2: Target Matrix */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -885,6 +797,10 @@ export default function HeroUnallocatedTab() {
                                     const totalAchieved =
                                       ch.allocated_qty + currentInput;
                                     const isMet = totalAchieved >= ch.target_inv;
+                                    const remaining = Math.max(
+                                      0,
+                                      ch.target_inv - ch.allocated_qty,
+                                    );
                                     return (
                                       <TableRow
                                         key={ch.channel_name}
@@ -916,7 +832,8 @@ export default function HeroUnallocatedTab() {
                                           <Input
                                             type="number"
                                             min={0}
-                                            disabled={!unlocked}
+                                            max={remaining}
+                                            disabled={!unlocked || remaining <= 0}
                                             value={
                                               targetAllocMatrix[
                                                 targetMonth.month
@@ -927,6 +844,7 @@ export default function HeroUnallocatedTab() {
                                                 targetMonth.month,
                                                 ch.channel_name,
                                                 e.target.value,
+                                                remaining,
                                               )
                                             }
                                             className={`w-[100px] ml-auto text-right ${
@@ -934,7 +852,11 @@ export default function HeroUnallocatedTab() {
                                                 ? "border-emerald-500 ring-emerald-500/20 focus-visible:ring-emerald-500"
                                                 : ""
                                             }`}
-                                            placeholder="Qty"
+                                            placeholder={
+                                              remaining > 0
+                                                ? `Max ${remaining}`
+                                                : "Met"
+                                            }
                                           />
                                         </TableCell>
                                       </TableRow>

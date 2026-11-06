@@ -50,6 +50,8 @@ import {
   Minimize2,
   RefreshCw,
   ChevronRight,
+  Filter,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -497,10 +499,51 @@ type ComponentTargetMonthSplit = {
   qty: number;
 };
 
+/** One bundle's contribution to a component's allocated / unallocated cover. */
+type ComponentCoverBreakdown = {
+  bundleSku: string;
+  bomQty: number;
+  bundleQty: number;
+  componentTotal: number;
+};
+
 type ComponentTargetData = {
   totalQty: number;
   breakdown: ComponentTargetBreakdown[];
   byMonth: ComponentTargetMonthSplit[];
+  /** Exploded from each bundle's virtually-allocated qty (month-scoped). */
+  allocatedQty: number;
+  allocatedBreakdown: ComponentCoverBreakdown[];
+  allocatedByMonth: ComponentTargetMonthSplit[];
+  /** Exploded from each bundle's live unallocated bucket balance (pool-wide). */
+  unallocatedQty: number;
+  unallocatedBreakdown: ComponentCoverBreakdown[];
+  /** Open PO + unreleased PR, or net open tickets — read off the component. */
+  committedQty: number;
+  isInhouse: boolean;
+  /** max(0, target − allocated − unallocated − committed). */
+  shortageQty: number;
+};
+
+/** Sortable columns in the shared components table. */
+type CompSortKey =
+  | "sku"
+  | "target"
+  | "allocated"
+  | "unallocated"
+  | "committed"
+  | "shortage";
+
+/** Maps a sort key onto the numeric field it reads from ComponentTargetData. */
+const COMP_SORT_FIELD: Record<
+  Exclude<CompSortKey, "sku">,
+  "totalQty" | "allocatedQty" | "unallocatedQty" | "committedQty" | "shortageQty"
+> = {
+  target: "totalQty",
+  allocated: "allocatedQty",
+  unallocated: "unallocatedQty",
+  committed: "committedQty",
+  shortage: "shortageQty",
 };
 
 /** "2026-11" -> "Nov 2026" (falls back to the raw key if unparseable). */
@@ -773,6 +816,127 @@ const InfoTip = ({
   );
 };
 
+/** "40%" — one decimal only when it would otherwise read as 0%. */
+const formatPct = (pct: number) => {
+  if (!isFinite(pct) || pct <= 0) return "0%";
+  if (pct < 1) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+};
+
+/** A cell in the components table's coverage summary row. */
+const CompPctHead = ({
+  top,
+  label,
+  value,
+  tone,
+  colSpan,
+  className,
+  sticky = false,
+}: {
+  top: number;
+  label: string;
+  value: string;
+  tone?: string;
+  colSpan?: number;
+  className?: string;
+  sticky?: boolean;
+}) => (
+  <TableHead
+    colSpan={colSpan}
+    style={{ top }}
+    className={cn(
+      "sticky z-20 bg-muted/95 border-b h-auto py-1.5 px-2 text-center",
+      sticky && "bg-muted/95",
+      className,
+    )}
+  >
+    <div className="flex flex-col items-center leading-tight">
+      <span className={cn("text-sm font-semibold", tone)}>{value}</span>
+      <span className="text-[10px] font-normal text-muted-foreground normal-case">
+        {label}
+      </span>
+    </div>
+  </TableHead>
+);
+
+/** Stacked bar showing cover / committed / shortage against the target. */
+const CoverageBar = ({
+  coveredPct,
+  committedPct,
+  shortagePct,
+}: {
+  coveredPct: number;
+  committedPct: number;
+  shortagePct: number;
+}) => {
+  const clamp = (v: number) => Math.max(0, Math.min(100, v));
+  const a = clamp(coveredPct);
+  const b = clamp(committedPct);
+  const c = clamp(shortagePct);
+  const total = a + b + c || 1;
+  const scale = total > 100 ? 100 / total : 1;
+  return (
+    <div
+      className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted-foreground/15"
+      data-tip={`Allocated + Unallocated ${formatPct(
+        coveredPct,
+      )} · Committed ${formatPct(committedPct)} · Shortage ${formatPct(
+        shortagePct,
+      )}`}
+    >
+      <div className="bg-emerald-500/80" style={{ width: `${a * scale}%` }} />
+      <div className="bg-violet-500/80" style={{ width: `${b * scale}%` }} />
+      <div className="bg-red-500/80" style={{ width: `${c * scale}%` }} />
+    </div>
+  );
+};
+
+/** Sortable numeric column header for the shared components table. */
+const CompNumHead = ({
+  label,
+  tip,
+  sortKey,
+  activeKey,
+  dir,
+  onSort,
+  className,
+}: {
+  label: string;
+  tip: string;
+  sortKey: Exclude<CompSortKey, "sku">;
+  activeKey: CompSortKey;
+  dir: "asc" | "desc";
+  onSort: (key: CompSortKey) => void;
+  className?: string;
+}) => (
+  <TableHead
+    className={cn(
+      "text-center min-w-[110px] max-w-[110px] sticky top-0 bg-muted z-20 p-0 border-b",
+      className,
+    )}
+  >
+    <InfoTip side="bottom" content={tip}>
+      <button
+        onClick={() => onSort(sortKey)}
+        className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-semibold text-xs"
+      >
+        {label}
+        <span className="text-[10px] text-muted-foreground">
+          {activeKey === sortKey ? (
+            dir === "asc" ? (
+              "↑"
+            ) : (
+              "↓"
+            )
+          ) : (
+            <span className="opacity-30">↕</span>
+          )}
+        </span>
+      </button>
+    </InfoTip>
+  </TableHead>
+);
+
 /** Rich tooltip body for the Total Target column. */
 const TargetTipContent = ({
   data,
@@ -828,6 +992,107 @@ const TargetTipContent = ({
     )}
 
     <TipFooter>Hero SKU Targets (inventory qty) × BOM qty per unit</TipFooter>
+  </TipShell>
+);
+
+/** Rich tooltip body for the Allocated / Unallocated columns. */
+const CoverTipContent = ({
+  title,
+  total,
+  sub,
+  breakdown,
+  byMonth,
+  activeMonth,
+  footer,
+}: {
+  title: string;
+  total: number;
+  sub?: string;
+  breakdown: ComponentCoverBreakdown[];
+  byMonth?: ComponentTargetMonthSplit[];
+  activeMonth?: string;
+  footer: string;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader label={title} value={total.toLocaleString()} sub={sub} />
+
+    {byMonth && byMonth.length > 0 && (
+      <TipSection title="Month-wise split" scroll={byMonth.length > 7}>
+        {byMonth.map((m) => (
+          <TipRow
+            key={m.month}
+            left={m.label}
+            right={`${m.qty.toLocaleString()} pcs`}
+            active={activeMonth !== "ALL" && m.month === activeMonth}
+          />
+        ))}
+      </TipSection>
+    )}
+
+    {breakdown.length > 0 && (
+      <TipSection title="Contributed by" scroll={breakdown.length > 7}>
+        {breakdown.map((b) => (
+          <TipRow
+            key={b.bundleSku}
+            left={<span className="font-mono">{b.bundleSku}</span>}
+            right={
+              <>
+                <span className="text-muted-foreground">
+                  {b.bomQty} × {b.bundleQty.toLocaleString()}
+                </span>
+                <span className="font-semibold ml-1">
+                  = {b.componentTotal.toLocaleString()}
+                </span>
+              </>
+            }
+          />
+        ))}
+      </TipSection>
+    )}
+
+    <TipFooter>{footer}</TipFooter>
+  </TipShell>
+);
+
+/** Rich tooltip body for the Shortage column — shows the full arithmetic. */
+const ShortageTipContent = ({
+  data,
+  scopeLabel,
+}: {
+  data: ComponentTargetData;
+  scopeLabel?: string;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader
+      label="Shortage to Raise"
+      value={data.shortageQty.toLocaleString()}
+      sub={`pcs${scopeLabel ? ` · ${scopeLabel}` : ""}`}
+    />
+    <TipSection title="Working">
+      <TipRow left="Total Target" right={data.totalQty.toLocaleString()} />
+      <TipRow
+        left="− Allocated"
+        right={`(${data.allocatedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left="− Unallocated"
+        right={`(${data.unallocatedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left={data.isInhouse ? "− Committed (tickets)" : "− Committed (PO + PR)"}
+        right={`(${data.committedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left={<span className="font-semibold">Shortage</span>}
+        right={
+          <span className="font-bold">{data.shortageQty.toLocaleString()}</span>
+        }
+        active
+      />
+    </TipSection>
+    <TipFooter>
+      Floored at zero. Unallocated and Committed are pool-wide, not month-scoped.
+    </TipFooter>
   </TipShell>
 );
 
@@ -974,6 +1239,46 @@ const LiveMaxProdTipContent = ({
   </TipShell>
 );
 
+/** Numeric body cell for the components table; renders an em dash at zero. */
+const CompNumCell = ({
+  value,
+  tipKeyValue,
+  tipText,
+  className,
+  cellClassName,
+}: {
+  value: number;
+  tipKeyValue?: string;
+  tipText?: string;
+  className?: string;
+  cellClassName?: string;
+}) => (
+  <TableCell
+    className={cn(
+      "text-center min-w-[110px] max-w-[110px] border-b",
+      cellClassName,
+    )}
+  >
+    {value <= 0 ? (
+      <span className="text-muted-foreground/35 font-mono text-xs select-none">
+        —
+      </span>
+    ) : (
+      <div
+        data-tip-key={tipKeyValue}
+        data-tip={tipKeyValue ? undefined : tipText}
+        className={cn(
+          "text-center text-sm select-none py-1 font-semibold",
+          (tipKeyValue || tipText) && "cursor-help",
+          className,
+        )}
+      >
+        {value.toLocaleString()}
+      </div>
+    )}
+  </TableCell>
+);
+
 interface ComponentRowProps {
   comp: BomComponent;
   displayedDrops: PlannerDrop[];
@@ -982,6 +1287,8 @@ interface ComponentRowProps {
   receiptsForComp: Record<number, number>;
   receiptMetaForComp?: Record<number, PlannerReceipt>;
   targetData?: ComponentTargetData;
+  isFilterActive?: boolean;
+  onToggleFilter?: (sku: string) => void;
 }
 
 const ComponentRow = React.memo(
@@ -993,15 +1300,40 @@ const ComponentRow = React.memo(
     receiptsForComp,
     receiptMetaForComp,
     targetData,
+    isFilterActive = false,
+    onToggleFilter,
   }: ComponentRowProps) {
+    const handleFilter = onToggleFilter
+      ? () => onToggleFilter(comp.component_sku)
+      : undefined;
+    const filterTip = isFilterActive
+      ? "Click to show all deliveries again"
+      : "Click to show only the deliveries this component arrives in";
     return (
-      <TableRow className="hover:bg-muted/20">
-        <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
+      <TableRow
+        className={cn(
+          "hover:bg-muted/20",
+          isFilterActive && "bg-primary/10 hover:bg-primary/15",
+        )}
+      >
+        <TableCell
+          onClick={handleFilter}
+          className={cn(
+            "sticky left-0 z-20 min-w-[140px] max-w-[140px] border-b transition-colors",
+            isFilterActive ? "bg-primary/15" : "bg-card",
+            handleFilter && "cursor-pointer hover:bg-primary/15",
+          )}
+        >
           <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
         </TableCell>
         <TableCell
-          data-tip={comp.component_name || undefined}
-          className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b cursor-default"
+          onClick={handleFilter}
+          data-tip={handleFilter ? filterTip : comp.component_name || undefined}
+          className={cn(
+            "text-sm sticky left-[140px] z-20 min-w-[220px] max-w-[220px] truncate border-b transition-colors",
+            isFilterActive ? "bg-primary/15" : "bg-card",
+            handleFilter ? "cursor-pointer hover:bg-primary/15" : "cursor-default",
+          )}
         >
           {comp.component_name}
         </TableCell>
@@ -1019,6 +1351,45 @@ const ComponentRow = React.memo(
             </div>
           )}
         </TableCell>
+        <CompNumCell
+          value={targetData?.allocatedQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.allocatedQty > 0
+              ? tipKey("alloc", comp.component_sku)
+              : undefined
+          }
+          className="text-emerald-700 dark:text-emerald-400"
+        />
+        <CompNumCell
+          value={targetData?.unallocatedQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.unallocatedQty > 0
+              ? tipKey("unalloc", comp.component_sku)
+              : undefined
+          }
+          className="text-sky-700 dark:text-sky-400"
+        />
+        <CompNumCell
+          value={targetData?.committedQty ?? 0}
+          tipText={
+            targetData && targetData.committedQty > 0
+              ? targetData.isInhouse
+                ? "In-house — net qty on open production tickets (requested − completed)"
+                : "Procured — open PO balance + unreleased PR qty"
+              : undefined
+          }
+          className="text-violet-700 dark:text-violet-400"
+        />
+        <CompNumCell
+          value={targetData?.shortageQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.shortageQty > 0
+              ? tipKey("shr", comp.component_sku)
+              : undefined
+          }
+          className="font-bold text-red-600 dark:text-red-400"
+          cellClassName="border-r-2 border-border"
+        />
         {isCalendarView ? (
           calendarColumns.map((col) => {
             const drop = col.drop;
@@ -1078,7 +1449,9 @@ const ComponentRow = React.memo(
       prev.calendarColumns !== next.calendarColumns ||
       prev.receiptsForComp !== next.receiptsForComp ||
       prev.receiptMetaForComp !== next.receiptMetaForComp ||
-      prev.targetData !== next.targetData
+      prev.targetData !== next.targetData ||
+      prev.isFilterActive !== next.isFilterActive ||
+      prev.onToggleFilter !== next.onToggleFilter
     ) {
       return false;
     }
@@ -1841,7 +2214,16 @@ const BeautySkuPlanner = () => {
   } | null>(null);
 
   // Sorting state for the component receiving table
-  const [compSortKey, setCompSortKey] = useState<"sku" | "target">("sku");
+  const [compSortKey, setCompSortKey] = useState<CompSortKey>("sku");
+  // Measured height of the components table's column-header row, so the
+  // summary row underneath can stick directly below it. The row's height
+  // changes with view mode (calendar headers are two lines), so it is measured
+  // rather than hardcoded.
+  const compHeadRowObs = useRef<ResizeObserver | null>(null);
+  const [compHeadRowH, setCompHeadRowH] = useState(45);
+  // Click-to-filter on the components grid: at most one of these is set.
+  const [dropFilterId, setDropFilterId] = useState<number | null>(null);
+  const [compFilterSku, setCompFilterSku] = useState<string | null>(null);
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -2140,6 +2522,13 @@ const BeautySkuPlanner = () => {
         totalQty: number;
         breakdown: ComponentTargetBreakdown[];
         monthTotals: Record<string, number>;
+        allocatedQty: number;
+        allocatedBreakdown: ComponentCoverBreakdown[];
+        allocatedMonthTotals: Record<string, number>;
+        unallocatedQty: number;
+        unallocatedBreakdown: ComponentCoverBreakdown[];
+        committedQty: number;
+        isInhouse: boolean;
       }
     > = {};
 
@@ -2159,19 +2548,51 @@ const BeautySkuPlanner = () => {
           ? Object.values(perMonth).reduce((a, b) => a + b, 0)
           : perMonth[selectedMonth] || 0;
 
+      // Virtual allocation booked against this bundle, per target month.
+      const allocPerMonth = bundle.allocated_by_month || {};
+      const scopedAllocated =
+        selectedMonth === "ALL"
+          ? Object.values(allocPerMonth).reduce((a, b) => a + (b || 0), 0)
+          : allocPerMonth[selectedMonth] || 0;
+
+      // Live bucket balance is a single pool with no month dimension.
+      const bundleUnallocated = bundle.unallocated_qty || 0;
+
       bundle.bom_components.forEach((c) => {
         const bomQty = c.required_qty || 0;
         if (bomQty <= 0) return;
 
         if (!acc[c.component_sku]) {
-          acc[c.component_sku] = { totalQty: 0, breakdown: [], monthTotals: {} };
+          acc[c.component_sku] = {
+            totalQty: 0,
+            breakdown: [],
+            monthTotals: {},
+            allocatedQty: 0,
+            allocatedBreakdown: [],
+            allocatedMonthTotals: {},
+            unallocatedQty: 0,
+            unallocatedBreakdown: [],
+            committedQty: c.committed_qty || 0,
+            isInhouse: Boolean(c.is_inhouse),
+          };
         }
         const entry = acc[c.component_sku];
 
-        // Month split always spans every target month, regardless of scope
+        // Committed is a property of the component itself, not of the bundle,
+        // so it is read once rather than summed across parents.
+        entry.committedQty = c.committed_qty || 0;
+        entry.isInhouse = Boolean(c.is_inhouse);
+
+        // Month splits always span every target month, regardless of scope
         Object.entries(perMonth).forEach(([m, qty]) => {
           if (qty > 0) {
             entry.monthTotals[m] = (entry.monthTotals[m] || 0) + qty * bomQty;
+          }
+        });
+        Object.entries(allocPerMonth).forEach(([m, qty]) => {
+          if (qty > 0) {
+            entry.allocatedMonthTotals[m] =
+              (entry.allocatedMonthTotals[m] || 0) + qty * bomQty;
           }
         });
 
@@ -2185,22 +2606,62 @@ const BeautySkuPlanner = () => {
             componentTotal: compTotal,
           });
         }
+
+        if (scopedAllocated > 0) {
+          const compAlloc = bomQty * scopedAllocated;
+          entry.allocatedQty += compAlloc;
+          entry.allocatedBreakdown.push({
+            bundleSku: bundle.sku,
+            bomQty,
+            bundleQty: scopedAllocated,
+            componentTotal: compAlloc,
+          });
+        }
+
+        if (bundleUnallocated > 0) {
+          const compUnalloc = bomQty * bundleUnallocated;
+          entry.unallocatedQty += compUnalloc;
+          entry.unallocatedBreakdown.push({
+            bundleSku: bundle.sku,
+            bomQty,
+            bundleQty: bundleUnallocated,
+            componentTotal: compUnalloc,
+          });
+        }
       });
     });
+
+    const toMonthSplit = (totals: Record<string, number>) =>
+      Object.entries(totals)
+        .filter(([, qty]) => qty > 0)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, qty]) => ({
+          month,
+          label: formatMonthLabel(month),
+          qty,
+        }));
 
     const map: Record<string, ComponentTargetData> = {};
     Object.entries(acc).forEach(([compSku, v]) => {
       map[compSku] = {
         totalQty: v.totalQty,
         breakdown: v.breakdown.sort((a, b) => b.componentTotal - a.componentTotal),
-        byMonth: Object.entries(v.monthTotals)
-          .filter(([, qty]) => qty > 0)
-          .sort(([a], [b]) => a.localeCompare(b))
-          .map(([month, qty]) => ({
-            month,
-            label: formatMonthLabel(month),
-            qty,
-          })),
+        byMonth: toMonthSplit(v.monthTotals),
+        allocatedQty: v.allocatedQty,
+        allocatedBreakdown: v.allocatedBreakdown.sort(
+          (a, b) => b.componentTotal - a.componentTotal,
+        ),
+        allocatedByMonth: toMonthSplit(v.allocatedMonthTotals),
+        unallocatedQty: v.unallocatedQty,
+        unallocatedBreakdown: v.unallocatedBreakdown.sort(
+          (a, b) => b.componentTotal - a.componentTotal,
+        ),
+        committedQty: v.committedQty,
+        isInhouse: v.isInhouse,
+        shortageQty: Math.max(
+          0,
+          v.totalQty - v.allocatedQty - v.unallocatedQty - v.committedQty,
+        ),
       };
     });
 
@@ -2214,8 +2675,9 @@ const BeautySkuPlanner = () => {
       if (compSortKey === "sku") {
         cmp = a.component_sku.localeCompare(b.component_sku);
       } else {
-        const aVal = componentTargetMap[a.component_sku]?.totalQty ?? 0;
-        const bVal = componentTargetMap[b.component_sku]?.totalQty ?? 0;
+        const field = COMP_SORT_FIELD[compSortKey];
+        const aVal = componentTargetMap[a.component_sku]?.[field] ?? 0;
+        const bVal = componentTargetMap[b.component_sku]?.[field] ?? 0;
         cmp = aVal - bVal;
       }
       return compSortDir === "asc" ? cmp : -cmp;
@@ -2298,6 +2760,135 @@ const BeautySkuPlanner = () => {
     bundleDetails,
   ]);
 
+  // Callback ref rather than useEffect: the components section mounts and
+  // unmounts with the data, so the observer has to follow the node itself.
+  const compHeadRowRef = useCallback((el: HTMLTableRowElement | null) => {
+    compHeadRowObs.current?.disconnect();
+    compHeadRowObs.current = null;
+    if (!el) return;
+    setCompHeadRowH(el.offsetHeight || 45);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setCompHeadRowH(el.offsetHeight || 45));
+    ro.observe(el);
+    compHeadRowObs.current = ro;
+  }, []);
+
+  useEffect(() => () => compHeadRowObs.current?.disconnect(), []);
+
+  // --- Click-to-filter: one drop column, or one component's drops ---
+  // The two are mutually exclusive; together they would collapse the grid to a
+  // single cell.
+  const toggleDropFilter = useCallback((dropId: number) => {
+    setCompFilterSku(null);
+    setDropFilterId((prev) => (prev === dropId ? null : dropId));
+  }, []);
+
+  const toggleCompFilter = useCallback((sku: string) => {
+    setDropFilterId(null);
+    setCompFilterSku((prev) => (prev === sku ? null : sku));
+  }, []);
+
+  const clearCompTableFilters = useCallback(() => {
+    setDropFilterId(null);
+    setCompFilterSku(null);
+  }, []);
+
+  // Drop the filters whenever the thing they point at can no longer exist.
+  useEffect(() => {
+    setDropFilterId(null);
+    setCompFilterSku(null);
+  }, [selectedMonth, isCalendarView]);
+
+  useEffect(() => {
+    if (dropFilterId === null && !compFilterSku) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearCompTableFilters();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dropFilterId, compFilterSku, clearCompTableFilters]);
+
+  // Rows: narrowed to the components arriving in the clicked drop.
+  const displayedComponents = useMemo(() => {
+    if (dropFilterId === null) return filteredUniqueComponents;
+    return filteredUniqueComponents.filter(
+      (c) => (receipts[c.component_sku]?.[dropFilterId] || 0) > 0,
+    );
+  }, [filteredUniqueComponents, dropFilterId, receipts]);
+
+  const activeCompFilterLabel = useMemo(() => {
+    if (compFilterSku) return compFilterSku;
+    if (dropFilterId !== null) {
+      const drop = monthDrops.find((d) => d.id === dropFilterId);
+      const when = drop?.expected_date
+        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+        : "this delivery";
+      return `Arriving ${when}`;
+    }
+    return null;
+  }, [compFilterSku, dropFilterId, monthDrops]);
+
+  // Columns: narrowed to the drops the clicked component actually arrives in.
+  const visibleDrops = useMemo(() => {
+    if (!compFilterSku) return monthDrops;
+    const forComp = receipts[compFilterSku] || EMPTY_RECEIPTS_MAP;
+    return monthDrops.filter((d) => (forComp[d.id] || 0) > 0);
+  }, [monthDrops, compFilterSku, receipts]);
+
+  const visibleCalendarColumns = useMemo(() => {
+    if (!compFilterSku) return calendarColumns;
+    const allowed = new Set(visibleDrops.map((d) => d.id));
+    return calendarColumns.filter((c) => c.drop && allowed.has(c.drop.id));
+  }, [calendarColumns, compFilterSku, visibleDrops]);
+
+  // --- Coverage summary across the components currently on screen ---
+  // Total Target is the base; the rest are expressed as a share of it so the
+  // header reads as a status line. Note this sums across components with
+  // different BOM multipliers and units, so treat it as a coverage indicator
+  // rather than a physical quantity.
+  const coverageSummary = useMemo(() => {
+    // Clicking a component scopes the summary to it, so its own Total Target
+    // becomes the 100% base and the rest read as a share of that one SKU.
+    // Otherwise the base is every component currently on screen.
+    const scoped = compFilterSku
+      ? displayedComponents.filter((c) => c.component_sku === compFilterSku)
+      : displayedComponents;
+
+    let target = 0;
+    let allocated = 0;
+    let unallocated = 0;
+    let committed = 0;
+    let shortage = 0;
+
+    scoped.forEach((comp) => {
+      const d = componentTargetMap[comp.component_sku];
+      if (!d) return;
+      target += d.totalQty;
+      allocated += d.allocatedQty;
+      unallocated += d.unallocatedQty;
+      committed += d.committedQty;
+      shortage += d.shortageQty;
+    });
+
+    const pct = (v: number) => (target > 0 ? (v / target) * 100 : 0);
+    const covered = allocated + unallocated;
+
+    return {
+      target,
+      allocated,
+      unallocated,
+      covered,
+      committed,
+      shortage,
+      coveredPct: pct(covered),
+      committedPct: pct(committed),
+      shortagePct: pct(shortage),
+      hasData: target > 0,
+      scopeLabel: compFilterSku || null,
+      scopedCount: scoped.length,
+    };
+  }, [displayedComponents, componentTargetMap, compFilterSku]);
+
   // Pre-calculate status counts for filter pills (dynamically scoped to selectedMonth)
   const statusCounts = useMemo(() => {
     const counts = {
@@ -2370,6 +2961,42 @@ const BeautySkuPlanner = () => {
         );
       }
 
+      if (kind === "alloc") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return (
+          <CoverTipContent
+            title="Allocated Qty"
+            total={data.allocatedQty}
+            sub={`pcs${targetScopeLabel ? ` · ${targetScopeLabel}` : ""}`}
+            breakdown={data.allocatedBreakdown}
+            byMonth={data.allocatedByMonth}
+            activeMonth={selectedMonth}
+            footer="Virtual allocation booked against hero targets × BOM qty per unit"
+          />
+        );
+      }
+
+      if (kind === "unalloc") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return (
+          <CoverTipContent
+            title="Unallocated Qty"
+            total={data.unallocatedQty}
+            sub="pcs · live bucket"
+            breakdown={data.unallocatedBreakdown}
+            footer="Unallocated bucket balance × BOM qty per unit — one pool, not month-scoped"
+          />
+        );
+      }
+
+      if (kind === "shr") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return <ShortageTipContent data={data} scopeLabel={targetScopeLabel} />;
+      }
+
       if (kind === "sku") {
         const row = savedSkus.find((x) => x.sku === a);
         if (!row) return null;
@@ -2414,7 +3041,7 @@ const BeautySkuPlanner = () => {
     [componentTargetMap, targetScopeLabel, selectedMonth, savedSkus, bundleDetails],
   );
 
-  const handleCompSort = (key: "sku" | "target") => {
+  const handleCompSort = (key: CompSortKey) => {
     if (compSortKey === key) {
       setCompSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -2985,12 +3612,23 @@ const BeautySkuPlanner = () => {
                     Expected Receiving at Warehouse
                   </h2>
                   <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                    {filteredUniqueComponents.length}
-                    {filteredUniqueComponents.length !== uniqueComponents.length
+                    {displayedComponents.length}
+                    {displayedComponents.length !== uniqueComponents.length
                       ? ` of ${uniqueComponents.length}`
                       : ""}{" "}
                     components
                   </span>
+                  {activeCompFilterLabel && (
+                    <button
+                      onClick={clearCompTableFilters}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-colors"
+                      data-tip="Clear this filter (Esc)"
+                    >
+                      <Filter className="h-3 w-3" />
+                      {activeCompFilterLabel}
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
                   {isComponentsFullscreen && (
                     <span className="text-[11px] font-semibold bg-primary/15 text-primary px-2 py-0.5 rounded-full border border-primary/30">
                       Fullscreen Review
@@ -3226,7 +3864,7 @@ const BeautySkuPlanner = () => {
             >
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-muted/20">
+                  <TableRow className="bg-muted/20" ref={compHeadRowRef}>
                     <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 top-0 bg-muted z-30 p-0 border-b">
                       <button
                         onClick={() => handleCompSort("sku")}
@@ -3273,18 +3911,66 @@ const BeautySkuPlanner = () => {
                         </button>
                       </InfoTip>
                     </TableHead>
+                    <CompNumHead
+                      label="Allocated"
+                      tip={`Virtually allocated against hero targets (${targetScopeLabel}), exploded through each bundle's BOM. Allocation reserves a target, not physical stock.`}
+                      sortKey="allocated"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Unallocated"
+                      tip="Live unallocated bucket balance (month-end stock snapshot plus inwards, less what is already reserved), exploded through each bundle's BOM. This is a single pool, not month-specific."
+                      sortKey="unallocated"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Committed"
+                      tip="Already committed for this component: open PO balance plus unreleased PR when procured, or net open production tickets when in-house."
+                      sortKey="committed"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Shortage"
+                      tip="Total Target − Allocated − Unallocated − Committed, floored at zero. This is the qty still to be raised."
+                      sortKey="shortage"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                      className="border-r-2 border-border bg-muted"
+                    />
                     {isCalendarView ? (
-                      calendarColumns.map((col) => {
+                      visibleCalendarColumns.map((col) => {
                         const hasDrop = Boolean(col.drop);
                         const drop = col.drop;
+                        const isDropActive = Boolean(
+                          drop && dropFilterId === drop.id,
+                        );
                         return (
                           <TableHead
                             key={col.dateStr}
-                            className={cn(
-                              "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 cursor-default transition-colors",
+                            onClick={
+                              drop ? () => toggleDropFilter(drop.id) : undefined
+                            }
+                            data-tip={
                               hasDrop
-                                ? "bg-primary/10 border-l border-primary/30"
-                                : "bg-muted/60 text-muted-foreground/70 border-l border-border/30",
+                                ? isDropActive
+                                  ? "Click to clear this delivery filter"
+                                  : "Click to show only what arrives on this date"
+                                : undefined
+                            }
+                            className={cn(
+                              "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 transition-colors",
+                              hasDrop
+                                ? "bg-primary/10 border-l border-primary/30 cursor-pointer hover:bg-primary/20"
+                                : "bg-muted/60 text-muted-foreground/70 border-l border-border/30 cursor-default",
+                              isDropActive &&
+                                "bg-primary/30 ring-2 ring-inset ring-primary/60",
                             )}
                           >
                             <div className="flex flex-col items-center justify-center">
@@ -3314,15 +4000,27 @@ const BeautySkuPlanner = () => {
                           </TableHead>
                         );
                       })
-                    ) : monthDrops.length === 0 ? (
+                    ) : visibleDrops.length === 0 ? (
                       <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
-                        No deliveries scheduled in this month
+                        {compFilterSku
+                          ? "No deliveries for this component in this month"
+                          : "No deliveries scheduled in this month"}
                       </TableHead>
                     ) : (
-                      monthDrops.map((drop) => (
+                      visibleDrops.map((drop) => (
                         <TableHead
                           key={drop.id}
-                          className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
+                          onClick={() => toggleDropFilter(drop.id)}
+                          data-tip={
+                            dropFilterId === drop.id
+                              ? "Click to clear this delivery filter"
+                              : "Click to show only what arrives on this date"
+                          }
+                          className={cn(
+                            "text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-pointer transition-colors hover:bg-primary/15",
+                            dropFilterId === drop.id &&
+                              "bg-primary/25 ring-2 ring-inset ring-primary/60",
+                          )}
                         >
                           <div className="font-bold text-sm text-foreground">
                             {drop.expected_date
@@ -3338,15 +4036,90 @@ const BeautySkuPlanner = () => {
                       ))
                     )}
                   </TableRow>
+
+                  {/* Coverage summary — Total Target is the base (100%) */}
+                  {coverageSummary.hasData && (
+                    <TableRow className="bg-muted/60 hover:bg-muted/60">
+                      <TableHead
+                        colSpan={2}
+                        style={{ top: compHeadRowH }}
+                        data-tip={
+                          coverageSummary.scopeLabel
+                            ? `Percentages are against ${coverageSummary.scopeLabel}'s own Total Target`
+                            : `Percentages are against the Total Target of all ${coverageSummary.scopedCount} components shown`
+                        }
+                        className="sticky left-0 z-30 bg-muted/95 border-b h-auto py-1.5 px-4 cursor-help"
+                      >
+                        <div className="flex flex-col leading-tight">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Coverage
+                          </span>
+                          <span className="text-[10px] font-normal normal-case text-muted-foreground/80 truncate">
+                            {coverageSummary.scopeLabel
+                              ? coverageSummary.scopeLabel
+                              : `${coverageSummary.scopedCount} components`}
+                          </span>
+                        </div>
+                      </TableHead>
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label="Base"
+                        value={coverageSummary.target.toLocaleString()}
+                        tone="text-primary"
+                        className="left-[360px] z-30 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[120px] max-w-[120px]"
+                        sticky
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        colSpan={2}
+                        label={`${formatPct(
+                          coverageSummary.coveredPct,
+                        )} allocated + unallocated`}
+                        value={coverageSummary.covered.toLocaleString()}
+                        tone="text-emerald-700 dark:text-emerald-400"
+                        className="min-w-[220px]"
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label={`${formatPct(
+                          coverageSummary.committedPct,
+                        )} committed`}
+                        value={coverageSummary.committed.toLocaleString()}
+                        tone="text-violet-700 dark:text-violet-400"
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label={`${formatPct(coverageSummary.shortagePct)} short`}
+                        value={coverageSummary.shortage.toLocaleString()}
+                        tone="text-red-600 dark:text-red-400 font-bold"
+                        className="border-r-2 border-border"
+                      />
+                      <TableHead
+                        colSpan={
+                          isCalendarView
+                            ? visibleCalendarColumns.length
+                            : Math.max(1, visibleDrops.length)
+                        }
+                        style={{ top: compHeadRowH }}
+                        className="sticky z-10 bg-muted/60 border-b h-auto py-1.5 px-3"
+                      >
+                        <CoverageBar
+                          coveredPct={coverageSummary.coveredPct}
+                          committedPct={coverageSummary.committedPct}
+                          shortagePct={coverageSummary.shortagePct}
+                        />
+                      </TableHead>
+                    </TableRow>
+                  )}
                 </TableHeader>
                 <TableBody>
-                  {filteredUniqueComponents.length === 0 ? (
+                  {displayedComponents.length === 0 ? (
                     <TableRow>
                       <TableCell
                         colSpan={
                           (isCalendarView
-                            ? calendarColumns.length
-                            : Math.max(1, monthDrops.length)) + 3
+                            ? visibleCalendarColumns.length
+                            : Math.max(1, visibleDrops.length)) + 7
                         }
                         className="text-center py-8 text-muted-foreground text-sm"
                       >
@@ -3364,18 +4137,20 @@ const BeautySkuPlanner = () => {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    filteredUniqueComponents.map((comp) => (
+                    displayedComponents.map((comp) => (
                       <ComponentRow
                         key={comp.component_sku}
                         comp={comp}
-                        displayedDrops={monthDrops}
+                        displayedDrops={visibleDrops}
                         isCalendarView={isCalendarView}
-                        calendarColumns={calendarColumns}
+                        calendarColumns={visibleCalendarColumns}
                         receiptsForComp={
                           receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
                         }
                         receiptMetaForComp={receiptMeta[comp.component_sku]}
                         targetData={componentTargetMap[comp.component_sku]}
+                        isFilterActive={compFilterSku === comp.component_sku}
+                        onToggleFilter={toggleCompFilter}
                       />
                     ))
                   )}
