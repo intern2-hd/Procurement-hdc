@@ -654,6 +654,13 @@ const TipFooter = ({ children }: { children: React.ReactNode }) => (
  * listener + ONE floating node serves the whole page.
  * ------------------------------------------------------------------ */
 
+/** Fixed row height of the components table, in px. Rows are uniform, which
+ *  is what lets the table window its rows without measuring each one. Keep in
+ *  step with the h-[61px] on ComponentRow's <TableRow>. */
+const COMP_ROW_H = 61;
+/** Rows rendered above and below the viewport to absorb fast scrolling. */
+const COMP_OVERSCAN = 8;
+
 const TIP_ATTR_SELECTOR = "[data-tip],[data-tip-key]";
 const TIP_DELAY_MS = 120;
 
@@ -1312,7 +1319,7 @@ const ComponentRow = React.memo(
     return (
       <TableRow
         className={cn(
-          "hover:bg-muted/20",
+          "h-[61px] hover:bg-muted/20",
           isFilterActive && "bg-primary/10 hover:bg-primary/15",
         )}
       >
@@ -2221,9 +2228,22 @@ const BeautySkuPlanner = () => {
   // rather than hardcoded.
   const compHeadRowObs = useRef<ResizeObserver | null>(null);
   const [compHeadRowH, setCompHeadRowH] = useState(45);
+  // Which components the table lists. "ALL" shows every component of the
+  // visible SKUs, including ones with nothing booked in yet, so their target
+  // and shortage stay visible. "WITH_DROPS" narrows to the ones that actually
+  // have a delivery in scope.
+  const [componentScope, setComponentScope] = useState<"ALL" | "WITH_DROPS">("ALL");
   // Click-to-filter on the components grid: at most one of these is set.
   const [dropFilterId, setDropFilterId] = useState<number | null>(null);
   const [compFilterSku, setCompFilterSku] = useState<string | null>(null);
+  // Row windowing for the components table. Only the visible slice is
+  // rendered; the rest is represented by two spacer rows. At 560 components
+  // the container shows ~10 rows at a time, so rendering all of them costs
+  // ~56x more than the screen needs.
+  const compScrollRef = useRef<HTMLDivElement | null>(null);
+  const compScrollRaf = useRef<number | null>(null);
+  const [compScrollTop, setCompScrollTop] = useState(0);
+  const [compViewportH, setCompViewportH] = useState(620);
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -2688,12 +2708,17 @@ const BeautySkuPlanner = () => {
   const filteredUniqueComponents = useMemo(() => {
     let list = sortedUniqueComponents;
 
-    // 1. When a specific month is selected, only show components that have active drops in that month
-    if (selectedMonth !== "ALL" && monthDropIdSet) {
+    // 1. Optionally narrow to components that actually have a delivery in
+    //    scope. Previously this was implicit whenever a month was selected,
+    //    which hid every component with a target but nothing committed yet —
+    //    exactly the rows you need in order to act on a shortage.
+    if (componentScope === "WITH_DROPS") {
       list = list.filter((comp) => {
         const compReceipts = receiptMeta[comp.component_sku] || {};
         return Object.values(compReceipts).some(
-          (r) => (r.quantity || 0) > 0 && monthDropIdSet.has(r.drop_id),
+          (r) =>
+            (r.quantity || 0) > 0 &&
+            (!monthDropIdSet || monthDropIdSet.has(r.drop_id)),
         );
       });
     }
@@ -2751,7 +2776,7 @@ const BeautySkuPlanner = () => {
     });
   }, [
     sortedUniqueComponents,
-    selectedMonth,
+    componentScope,
     monthDropIdSet,
     componentStatusFilter,
     receiptMeta,
@@ -2774,6 +2799,51 @@ const BeautySkuPlanner = () => {
   }, []);
 
   useEffect(() => () => compHeadRowObs.current?.disconnect(), []);
+
+  // Track the components table's scroll offset and viewport height.
+  //
+  // Everything is wired up in the callback ref rather than an effect: the
+  // components section mounts and unmounts with the data, so the listener has
+  // to follow the node itself. Scroll is coalesced into one state write per
+  // frame; without that, a fast scroll queues a render per scroll event.
+  const compScrollTeardown = useRef<(() => void) | null>(null);
+
+  const compScrollCb = useCallback((el: HTMLDivElement | null) => {
+    compScrollTeardown.current?.();
+    compScrollTeardown.current = null;
+    compScrollRef.current = el;
+    if (!el) return;
+
+    setCompViewportH(el.clientHeight || 620);
+    setCompScrollTop(el.scrollTop);
+
+    const onScroll = () => {
+      if (compScrollRaf.current !== null) return;
+      compScrollRaf.current = window.requestAnimationFrame(() => {
+        compScrollRaf.current = null;
+        const node = compScrollRef.current;
+        if (node) setCompScrollTop(node.scrollTop);
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => setCompViewportH(el.clientHeight || 620));
+      ro.observe(el);
+    }
+
+    compScrollTeardown.current = () => {
+      el.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+      if (compScrollRaf.current !== null) {
+        window.cancelAnimationFrame(compScrollRaf.current);
+        compScrollRaf.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => () => compScrollTeardown.current?.(), []);
 
   // --- Click-to-filter: one drop column, or one component's drops ---
   // The two are mutually exclusive; together they would collapse the grid to a
@@ -2888,6 +2958,72 @@ const BeautySkuPlanner = () => {
       scopedCount: scoped.length,
     };
   }, [displayedComponents, componentTargetMap, compFilterSku]);
+
+  // How many of the visible components have a delivery in scope, so the
+  // toggle can show both counts instead of hiding the difference.
+  const withDropsCount = useMemo(() => {
+    let n = 0;
+    sortedUniqueComponents.forEach((comp) => {
+      const compReceipts = receiptMeta[comp.component_sku] || {};
+      const has = Object.values(compReceipts).some(
+        (r) =>
+          (r.quantity || 0) > 0 &&
+          (!monthDropIdSet || monthDropIdSet.has(r.drop_id)),
+      );
+      if (has) n++;
+    });
+    return n;
+  }, [sortedUniqueComponents, receiptMeta, monthDropIdSet]);
+
+  // --- Row window for the components table ---
+  // displayedComponents stays the full filtered list: the summary, the counts
+  // and every save/export path read it. Only `compWindow.rows` is rendered.
+  const compWindow = useMemo(() => {
+    const total = displayedComponents.length;
+    const first = Math.max(
+      0,
+      Math.floor(compScrollTop / COMP_ROW_H) - COMP_OVERSCAN,
+    );
+    const last = Math.min(
+      total,
+      Math.ceil((compScrollTop + compViewportH) / COMP_ROW_H) + COMP_OVERSCAN,
+    );
+    return {
+      rows: displayedComponents.slice(first, last),
+      padTop: first * COMP_ROW_H,
+      padBottom: Math.max(0, (total - last) * COMP_ROW_H),
+    };
+  }, [displayedComponents, compScrollTop, compViewportH]);
+
+  // Total column count, used by the spacer rows so they span the full width.
+  // 7 fixed columns: SKU, Name, Total Target, Allocated, Unallocated,
+  // Committed, Shortage — matching the empty-state colSpan below.
+  const compColCount = useMemo(
+    () =>
+      7 +
+      (isCalendarView
+        ? visibleCalendarColumns.length
+        : Math.max(1, visibleDrops.length)),
+    [isCalendarView, visibleCalendarColumns.length, visibleDrops.length],
+  );
+
+  // Any change to the row set can leave the scroll offset past the new end,
+  // which would window an empty slice. Jump back to the top instead.
+  useEffect(() => {
+    const el = compScrollRef.current;
+    if (el && el.scrollTop !== 0) el.scrollTop = 0;
+    setCompScrollTop(0);
+  }, [
+    selectedMonth,
+    skuTypeFilter,
+    componentScope,
+    componentStatusFilter,
+    searchTerm,
+    compSortKey,
+    compSortDir,
+    dropFilterId,
+    compFilterSku,
+  ]);
 
   // Pre-calculate status counts for filter pills (dynamically scoped to selectedMonth)
   const statusCounts = useMemo(() => {
@@ -3682,6 +3818,39 @@ const BeautySkuPlanner = () => {
                   </Select>
                 </div>
 
+                {/* Show-all vs deliveries-only toggle */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
+                    Show:
+                  </span>
+                  <div className="flex items-center rounded-md border border-border/70 bg-background p-0.5 shadow-2xs">
+                    <button
+                      onClick={() => setComponentScope("ALL")}
+                      data-tip="Every component of the visible SKUs, including ones with nothing booked in yet"
+                      className={cn(
+                        "px-2.5 py-1 text-[11px] font-semibold rounded transition-colors",
+                        componentScope === "ALL"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      All ({sortedUniqueComponents.length})
+                    </button>
+                    <button
+                      onClick={() => setComponentScope("WITH_DROPS")}
+                      data-tip="Only components that have a delivery scheduled in the selected month"
+                      className={cn(
+                        "px-2.5 py-1 text-[11px] font-semibold rounded transition-colors",
+                        componentScope === "WITH_DROPS"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      With Deliveries ({withDropsCount})
+                    </button>
+                  </div>
+                </div>
+
                 {/* Calendar View Mode Toggle */}
                 <InfoTip
                   content={
@@ -3855,6 +4024,7 @@ const BeautySkuPlanner = () => {
               </div>
             </div>
             <div
+              ref={compScrollCb}
               className={cn(
                 "overflow-y-auto overflow-x-auto scrollbar-thin transition-all duration-300",
                 isComponentsFullscreen
@@ -4131,28 +4301,50 @@ const BeautySkuPlanner = () => {
                                 .toLowerCase()}" status in ${
                                 selectedMonth === "ALL" ? "any month" : "this month"
                               }`
-                            : selectedMonth !== "ALL"
-                              ? "No components with scheduled deliveries in this month"
+                            : componentScope === "WITH_DROPS"
+                              ? selectedMonth === "ALL"
+                                ? "No components have any scheduled delivery — switch to All to see their targets"
+                                : "No components have a delivery in this month — switch to All to see their targets"
                               : "No components found"}
                       </TableCell>
                     </TableRow>
                   ) : (
-                    displayedComponents.map((comp) => (
-                      <ComponentRow
-                        key={comp.component_sku}
-                        comp={comp}
-                        displayedDrops={visibleDrops}
-                        isCalendarView={isCalendarView}
-                        calendarColumns={visibleCalendarColumns}
-                        receiptsForComp={
-                          receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
-                        }
-                        receiptMetaForComp={receiptMeta[comp.component_sku]}
-                        targetData={componentTargetMap[comp.component_sku]}
-                        isFilterActive={compFilterSku === comp.component_sku}
-                        onToggleFilter={toggleCompFilter}
-                      />
-                    ))
+                    <>
+                      {compWindow.padTop > 0 && (
+                        <TableRow aria-hidden className="hover:bg-transparent">
+                          <TableCell
+                            colSpan={compColCount}
+                            className="p-0 border-0"
+                            style={{ height: compWindow.padTop }}
+                          />
+                        </TableRow>
+                      )}
+                      {compWindow.rows.map((comp) => (
+                        <ComponentRow
+                          key={comp.component_sku}
+                          comp={comp}
+                          displayedDrops={visibleDrops}
+                          isCalendarView={isCalendarView}
+                          calendarColumns={visibleCalendarColumns}
+                          receiptsForComp={
+                            receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
+                          }
+                          receiptMetaForComp={receiptMeta[comp.component_sku]}
+                          targetData={componentTargetMap[comp.component_sku]}
+                          isFilterActive={compFilterSku === comp.component_sku}
+                          onToggleFilter={toggleCompFilter}
+                        />
+                      ))}
+                      {compWindow.padBottom > 0 && (
+                        <TableRow aria-hidden className="hover:bg-transparent">
+                          <TableCell
+                            colSpan={compColCount}
+                            className="p-0 border-0"
+                            style={{ height: compWindow.padBottom }}
+                          />
+                        </TableRow>
+                      )}
+                    </>
                   )}
                 </TableBody>
               </Table>
