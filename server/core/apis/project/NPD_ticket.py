@@ -14,6 +14,7 @@ from core import db
 from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark
 from core.models.Project.Creative_Brief import CreativeBrief
 from core.models.Project.NPD_costing import NPDCosting
+from core.models.Project.NPD_margin_calculator import NPDMarginCalculator
 from core.models.product.product import Product
 from core.apis.product.schemas import products_schema
 from core.models.user.user import User
@@ -31,6 +32,9 @@ from core.libs.npd_email import (
     notify_stage2_moodboard_rejected,
     notify_task_assigned,
     notify_task_escalated,
+    notify_margin_calculator_submitted,
+    notify_margin_calculator_approved,
+    notify_margin_calculator_rejected,
 )
 from core.libs.one_drive import (
     ensure_nested_folder,
@@ -1104,5 +1108,229 @@ def save_npd_ticket_costing(user_id, user_role, ticket_id):
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+# ---------------------------------------------------------------------------
+# STAGE 3: MARGIN CALCULATOR ENDPOINTS & APPROVAL WORKFLOW
+# ---------------------------------------------------------------------------
+
+@npd_ticket_resources.route("/margin-calculator/<int:ticket_id>", methods=["GET"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def get_npd_ticket_margin_calculator(user_id, user_role, ticket_id):
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not margin_calc:
+            return APIResponse.respond({"data": None}, 200)
+
+        return APIResponse.respond({"data": margin_calc.to_dict()}, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
+
+@npd_ticket_resources.route("/margin-calculator/<int:ticket_id>", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def save_npd_ticket_margin_calculator(user_id, user_role, ticket_id):
+    data = request.json
+    if not data:
+        return APIResponse.respond({"message": "No data provided"}, 400)
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
+        calculators_data = data.get("calculators", [])
+
+        if not margin_calc:
+            margin_calc = NPDMarginCalculator(
+                npd_ticket_id=ticket_id,
+                created_by=user_id,
+                status=data.get("status", "Draft"),
+                calculators=calculators_data,
+            )
+            db.session.add(margin_calc)
+        else:
+            if margin_calc.status == "Approved" and user_role not in [1, 7]:
+                # Allow user to update back to draft for revisions
+                margin_calc.status = "Draft"
+            elif "status" in data and margin_calc.status != "Approved":
+                margin_calc.status = data["status"]
+
+            margin_calc.calculators = calculators_data
+            margin_calc.updated_by = user_id
+            margin_calc.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+        return APIResponse.respond(
+            {
+                "message": "Margin calculator saved successfully",
+                "data": margin_calc.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/margin-calculator/<int:ticket_id>/submit", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def submit_margin_calculator(user_id, user_role, ticket_id):
+    data = request.json or {}
+    submission_notes = data.get("submission_notes", "")
+    calculators_data = data.get("calculators")
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not margin_calc:
+            margin_calc = NPDMarginCalculator(
+                npd_ticket_id=ticket_id,
+                created_by=user_id,
+                status="Pending Approval",
+                calculators=calculators_data or [],
+                submitted_by=user_id,
+                submitted_at=helpers.get_ist_now(),
+                submission_notes=submission_notes,
+            )
+            db.session.add(margin_calc)
+        else:
+            if calculators_data is not None:
+                margin_calc.calculators = calculators_data
+            margin_calc.status = "Pending Approval"
+            margin_calc.submitted_by = user_id
+            margin_calc.submitted_at = helpers.get_ist_now()
+            margin_calc.submission_notes = submission_notes
+            margin_calc.updated_by = user_id
+            margin_calc.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        # Send Email Notification to Vivek Sir & Utsav
+        submitter = User.query.get(user_id)
+        try:
+            notify_margin_calculator_submitted(t, margin_calc, submitter, submission_notes)
+        except Exception as mail_err:
+            logging.error(f"[NPD Mail] Failed to dispatch margin submission email: {mail_err}")
+
+        return APIResponse.respond(
+            {
+                "message": "Margin calculator submitted for review & approval. Notifications sent to Vivek Sir & Utsav.",
+                "data": margin_calc.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/margin-calculator/<int:ticket_id>/approve", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def approve_margin_calculator(user_id, user_role, ticket_id):
+    user = User.query.get(user_id)
+    user_email = user.email.lower() if user and user.email else ""
+    is_approver = user_email in ALLOWED_APPROVERS or user_role in [1, 7]
+    if not is_approver:
+        return APIResponse.respond({"message": "Unauthorized. Only authorized approvers can approve margins."}, 403)
+
+    data = request.json or {}
+    approval_remarks = data.get("approval_remarks", "Approved as final margin structure")
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not margin_calc:
+            return APIResponse.respond({"message": "Margin calculator record not found to approve"}, 404)
+
+        margin_calc.status = "Approved"
+        margin_calc.approved_by = user_id
+        margin_calc.approved_at = helpers.get_ist_now()
+        margin_calc.approval_remarks = approval_remarks
+        margin_calc.updated_by = user_id
+        margin_calc.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        # Send Confirmation Email
+        try:
+            notify_margin_calculator_approved(t, margin_calc, user, approval_remarks)
+        except Exception as mail_err:
+            logging.error(f"[NPD Mail] Failed to dispatch margin approval email: {mail_err}")
+
+        return APIResponse.respond(
+            {
+                "message": "Margin calculations approved & finalized successfully!",
+                "data": margin_calc.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/margin-calculator/<int:ticket_id>/reject", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def reject_margin_calculator(user_id, user_role, ticket_id):
+    user = User.query.get(user_id)
+    user_email = user.email.lower() if user and user.email else ""
+    is_approver = user_email in ALLOWED_APPROVERS or user_role in [1, 7]
+    if not is_approver:
+        return APIResponse.respond({"message": "Unauthorized. Only authorized approvers can review margins."}, 403)
+
+    data = request.json or {}
+    rejection_remarks = data.get("approval_remarks") or data.get("rejection_remarks") or "Changes requested"
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
+        if not margin_calc:
+            return APIResponse.respond({"message": "Margin calculator record not found"}, 404)
+
+        margin_calc.status = "Rejected"
+        margin_calc.approval_remarks = rejection_remarks
+        margin_calc.updated_by = user_id
+        margin_calc.updated_at = helpers.get_ist_now()
+
+        db.session.commit()
+
+        # Send Rejection Email
+        try:
+            notify_margin_calculator_rejected(t, margin_calc, user, rejection_remarks)
+        except Exception as mail_err:
+            logging.error(f"[NPD Mail] Failed to dispatch margin rejection email: {mail_err}")
+
+        return APIResponse.respond(
+            {
+                "message": "Margin calculations rejected. Feedback notified to the team.",
+                "data": margin_calc.to_dict(),
+            },
+            200,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
 
 

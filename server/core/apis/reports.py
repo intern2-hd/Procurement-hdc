@@ -2030,8 +2030,9 @@ def send_procurement_dashboard_report():
                     "_filter_overdue": "deadline_date < today",
                     "raised": content_tickets["new_raised"],  # period
                     "closed": content_tickets["closed"],  # cohort closed
-                    "open": content_tickets["main_total"]
-                    + content_tickets["sub_total"],  # all-time (main + active sub)
+                    "open": content_tickets[
+                        "main_total"
+                    ],  # all-time main tickets only
                     "main_open": content_tickets["main_total"],
                     "sub_open": content_tickets["sub_total"],
                     "overdue_open": content_tickets[
