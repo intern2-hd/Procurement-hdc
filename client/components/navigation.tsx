@@ -26,7 +26,7 @@ import {
   dashboardNavLinks,
   procurementNavLinks,
   productionNavLinks,
-  warehouseNavLinks, // Warehouse module navigation links
+  warehouseNavLinks,
   issueNavLinks,
   plannersNavLinks,
   masterTemplateNavLinks,
