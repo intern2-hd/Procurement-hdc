@@ -95,6 +95,8 @@ from core.models.Project.NPD_ticket import (
 )
 from core.models.Project.Creative_Brief import CreativeBrief
 from core.models.Project.NPD_costing import NPDCosting
+from core.models.Project.NPD_margin_calculator import NPDMarginCalculator
+from core.models.Project.Master_calculator_template import MasterCalculatorTemplate
 from core.models.Project.NPD_project import NPDProject
 
 # Planner Models

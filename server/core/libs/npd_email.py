@@ -473,3 +473,137 @@ def notify_task_escalated(task, escalated_by=None):
             action_label="Resolve Task Now",
         )
         dispatch_email(subject, html, recipients)
+
+
+# -------------------------------------------------------------
+# STAGE 3: MARGIN CALCULATOR APPROVAL WORKFLOW NOTIFICATIONS
+# -------------------------------------------------------------
+
+def notify_margin_calculator_submitted(ticket, margin_calc, submitter, submission_notes=None):
+    """
+    Sends email to Vivek Sir and Utsav when a user submits a channel margin calculator for review/approval.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    submitter_name = (submitter.name or submitter.email) if submitter else "Team Member"
+    submitter_email = submitter.email if submitter else ""
+
+    recipients = ["vivek.pawar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+    if submitter_email and submitter_email not in recipients:
+        recipients.append(submitter_email)
+
+    # In-app notification for ticket owner
+    create_in_app_notification(
+        recipient_id=ticket.owner_id,
+        sender_id=submitter.id if submitter else None,
+        event_type="NPD_MARGIN_SUBMITTED",
+        title=f"Margin Calculator Submitted: Ticket #{ticket.id}",
+        message=f"Channel margin calculations submitted by {submitter_name} for review & approval by Vivek Sir.",
+        npd_ticket_id=ticket.id,
+    )
+
+    # Build channel summary snippet
+    calc_list = margin_calc.calculators or []
+    channel_names = ", ".join([c.get("name") or "Channel" for c in calc_list]) if calc_list else "Channel Margins"
+
+    subject = f"Review Required: Margin Calculator Submitted for NPD Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="NPD Margin Calculator Review Request",
+        badge_text="Status: Pending Approval",
+        badge_color="#f59e0b",
+        intro_text=f"<strong>{submitter_name}</strong> has completed channel margin calculations for <strong>{ticket.project_name}</strong> and requested your review & sign-off.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Submitted By": f"{submitter_name} ({submitter_email})",
+            "Configured Channels": f"{len(calc_list)} ({channel_names})",
+            "Submission Remarks": submission_notes or "Ready for approval",
+            "Target Approver": "Vivek Pawar (vivek.pawar@hairdramacompany.com)",
+        },
+        action_url=ticket_url,
+        action_label="Review & Approve Margins",
+    )
+    dispatch_email(subject, html, recipients)
+
+
+def notify_margin_calculator_approved(ticket, margin_calc, approver, approval_remarks=None):
+    """
+    Sends email confirmation when Vivek Sir approves the channel margin calculations.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Vivek Pawar"
+    approver_email = approver.email if approver else "vivek.pawar@hairdramacompany.com"
+
+    recipients = ["vivek.pawar@hairdramacompany.com", "utsav@hairdramacompany.com"]
+    if margin_calc.submitter and margin_calc.submitter.email and margin_calc.submitter.email not in recipients:
+        recipients.append(margin_calc.submitter.email)
+    if ticket.owner and ticket.owner.email and ticket.owner.email not in recipients:
+        recipients.append(ticket.owner.email)
+
+    create_in_app_notification(
+        recipient_id=margin_calc.submitted_by or ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MARGIN_APPROVED",
+        title=f"✅ Margin Calculator Approved: Ticket #{ticket.id}",
+        message=f"Channel margin calculations for '{ticket.project_name}' approved by {approver_name}.",
+        npd_ticket_id=ticket.id,
+    )
+
+    subject = f"✅ Approved: Margin Calculator Signed Off for Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="NPD Margin Calculator Approved",
+        badge_text="Status: APPROVED & FINALIZED",
+        badge_color="#10b981",
+        intro_text=f"The channel margin calculations for <strong>{ticket.project_name}</strong> have been formally approved by <strong>{approver_name}</strong>.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Approved By": f"{approver_name} ({approver_email})",
+            "Approval Remarks": approval_remarks or "Approved as final margin structure",
+            "Approved At": helpers.get_ist_now().strftime("%d-%b-%Y %I:%M %p"),
+        },
+        action_url=ticket_url,
+        action_label="View Final Approved Margins",
+    )
+    dispatch_email(subject, html, recipients)
+
+
+def notify_margin_calculator_rejected(ticket, margin_calc, approver, rejection_remarks=None):
+    """
+    Sends email when changes/revisions are requested for the margin calculations.
+    """
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+    approver_name = (approver.name or approver.email) if approver else "Approver"
+
+    recipients = ["utsav@hairdramacompany.com"]
+    if margin_calc.submitter and margin_calc.submitter.email and margin_calc.submitter.email not in recipients:
+        recipients.append(margin_calc.submitter.email)
+    if ticket.owner and ticket.owner.email and ticket.owner.email not in recipients:
+        recipients.append(ticket.owner.email)
+
+    create_in_app_notification(
+        recipient_id=margin_calc.submitted_by or ticket.owner_id,
+        sender_id=approver.id if approver else None,
+        event_type="NPD_MARGIN_REJECTED",
+        title=f"Revision Requested: Margin Calculator for Ticket #{ticket.id}",
+        message=f"Margins for '{ticket.project_name}' returned for revision by {approver_name}. Notes: {rejection_remarks or 'Review inputs'}",
+        npd_ticket_id=ticket.id,
+    )
+
+    subject = f"Revision Needed: Margin Calculator for Ticket #{ticket.id} ({ticket.project_name})"
+    html = _render_email_template(
+        header_title="Margin Calculator Revision Required",
+        badge_text="Status: Revision Requested",
+        badge_color="#dc2626",
+        intro_text=f"The channel margin calculations for <strong>{ticket.project_name}</strong> have been reviewed by <strong>{approver_name}</strong> and returned with revision notes.",
+        details_dict={
+            "Ticket ID": f"#{ticket.id}",
+            "Product / Project": ticket.project_name,
+            "Reviewed By": approver_name,
+            "Feedback / Notes": rejection_remarks or "Please revise calculations and re-submit",
+            "Next Steps": "Update values/formulas in Margin Calculator and re-submit for review",
+        },
+        action_url=ticket_url,
+        action_label="Revise Margin Calculator",
+    )
+    dispatch_email(subject, html, recipients)
+
