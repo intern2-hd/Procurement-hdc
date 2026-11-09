@@ -83,7 +83,7 @@ interface SkuQty {
 }
 
 interface SkuCompletionQty {
-  assigned_qty: number;
+  assigned_qty?: number;
   sku_id: number;
   qty: number; // This represents the completion_qty
   bin?: string;
@@ -91,6 +91,13 @@ interface SkuCompletionQty {
   received_qty?: number; // NEW
   product_tally_voucher_no?: string | null;
   // is_final?: boolean;
+}
+
+interface OpenManufacturingPlan {
+  id: number;
+  plan_name: string;
+  plan_month: number;
+  plan_year: number;
 }
 
 import type { TicketPagination } from "@/app/project-house/Tickets/page";
@@ -283,8 +290,8 @@ export default function TicketPreview({
   // mfg plan states and all ../
 
   const [mode, setMode] = useState("existing"); // "existing" | "new"
-  const [plans, setPlans] = useState([]);
-  const [selectedPlanId, setSelectedPlanId] = useState(null);
+  const [plans, setPlans] = useState<OpenManufacturingPlan[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState<number | null>(null);
 
   const [newPlanName, setNewPlanName] = useState("");
 
@@ -320,6 +327,9 @@ export default function TicketPreview({
     if (mode === "new" && !newPlanName.trim()) {
       return toast.error("Please enter a new plan name");
     }
+    if (viewTicketId === null) {
+      return toast.error("Ticket could not be identified");
+    }
 
     const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
     if (selectedSkusToSync.length === 0) {
@@ -329,7 +339,7 @@ export default function TicketPreview({
     setIsSubmitting(true);
 
     try {
-      const currentTicket = tickets.find(t => t.project_id === viewTicketId || t.ticket_id === viewTicketId);
+      const currentTicket = tickets.find((t) => t.project_id === viewTicketId);
       const ticketLocation = currentTicket?.location;
 
       const payload = {
@@ -340,7 +350,7 @@ export default function TicketPreview({
         items: selectedSkusToSync.map((s) => ({
           sku_id: s.sku_id,
           qty: s.qty,
-          ticket_id: viewTicketId, // ✅ IMPORTANT
+          ticket_id: viewTicketId,
           remark: `Synced from Ticket #${viewTicketId}`,
         })),
       };
@@ -397,6 +407,7 @@ export default function TicketPreview({
     ticketId: number,
     patch: Partial<TicketBifurcation>,
   ) => {
+    // Update the UI and lock the ticket after the save succeeds.
     setStatusTickets((prev) =>
       prev.map((t) => (t.project_id === ticketId ? { ...t, ...patch } : t)),
     );
@@ -896,10 +907,10 @@ export default function TicketPreview({
   };
 
   const handleSaveCompletionSkus = async (payload: {
-    is_final: boolean;
+    is_final: boolean | null;
     tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
-  }) => {
+  }): Promise<boolean> => {
     const assemblingTicket = statusTickets.find(
       (t) => t.project_id === selectedCompletionTicketId,
     );
@@ -946,10 +957,9 @@ export default function TicketPreview({
 
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
-        payload,
+        { ...payload, is_final: is_final ?? false },
       );
 
-      // 🔒 Update UI + lock ticket
       setStatusTickets((prev) =>
         prev.map((t) =>
           t.project_id === selectedCompletionTicketId
@@ -1561,7 +1571,10 @@ export default function TicketPreview({
       console.error("Excel download failed:", error);
     }
   };
-  const handleSaveSentSkus = async (payload) => {
+  const handleSaveSentSkus = async (payload: {
+    is_final: boolean | null;
+    sent_skus: { sku_id: number; sent_qty: number }[];
+  }) => {
     await TicketServices.updateTicketSentSkus(selectedCompletionTicketId, payload);
 
     setStatusTickets((prev) =>
@@ -2869,7 +2882,7 @@ export default function TicketPreview({
                           <div className="relative flex-1">
                             <select
                               value={selectedPlanId || ""}
-                              onChange={(e) => setSelectedPlanId(e.target.value)}
+                              onChange={(e) => setSelectedPlanId(Number(e.target.value) || null)}
                               className="w-full border border-gray-300 dark:border-gray-600 rounded-lg px-3 py-1.5 text-xs bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
                             >
                               <option value="">-- Select Existing Plan to Link --</option>

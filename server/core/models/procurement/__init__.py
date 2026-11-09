@@ -19,6 +19,7 @@ from .mr_payment_timeline import MRPaymentTimeline
 from .job_work import JobWork
 from .pr import PR
 from .porter import Porter, PorterReceipt
+from .service_invoice import ServiceInvoice
 from .po_delivery_monitoring import (
     PurchaseOrder,
     POLine,
@@ -28,4 +29,3 @@ from .po_delivery_monitoring import (
     AuditLog,
     DataIssueLog,
 )
-

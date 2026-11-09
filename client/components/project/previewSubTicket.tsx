@@ -62,12 +62,13 @@ interface SubTicketPreviewProps {
 }
 
 interface SkuCompletionQty {
-  assigned_qty: number;
+  assigned_qty?: number;
   sku_id: number;
   qty: number;
   bin?: string;
   sent_qty?: number;
   received_qty?: number;
+  product_tally_voucher_no?: string | null;
   // is_final?: boolean;
 }
 
@@ -278,6 +279,9 @@ export default function PreviewSubTicket({
     }
     if (mode === "new" && !newPlanName.trim()) {
       return toast.error("Please enter a new plan name");
+    }
+    if (viewTicketId === null) {
+      return toast.error("Ticket could not be identified");
     }
 
     const selectedSkusToSync = viewSkus.filter((s) => selectedSkuIds.includes(s.sku_id));
@@ -683,7 +687,7 @@ export default function PreviewSubTicket({
   };
 
   const handleSaveCompletionSkus = async (payload: {
-    is_final: boolean;
+    is_final: boolean | null;
     tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
   }) => {
@@ -782,7 +786,7 @@ export default function PreviewSubTicket({
 
       await TicketServices.updateTicketCompletionSkus(
         selectedCompletionTicketId,
-        payload,
+        { ...payload, is_final: is_final ?? false },
       );
 
       // 🔒 Update UI + lock ticket

@@ -512,11 +512,11 @@ const CombinedDashboardPage = () => {
           <MultiSelect
             options={procurementTypes.map((type) => ({
               value: String(type.id),
-              label: type.name,
+              label: String(type.name ?? ""),
             }))}
             selected={filterSelections.procurement_type_ids.map((id) => {
               const type = procurementTypes.find((t) => t.id === id);
-              return { value: String(id), label: type?.name || String(id) };
+              return { value: String(id), label: String(type?.name ?? String(id)) };
             })}
             onChange={(selectedOptions) =>
               handleFilterChange(
