@@ -66,14 +66,21 @@ function displayDate(value: string | null | undefined) {
   }
 }
 
+function containsSearchTerms(value: string, search: string) {
+  const normalizedValue = value.toLowerCase();
+  const searchTerms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  return searchTerms.every((term) => normalizedValue.includes(term));
+}
+
 function ServiceInvoiceTrackerPage() {
   const [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [filter, setFilter] = useState<StatusFilter>("All");
+  const [invoiceSearch, setInvoiceSearch] = useState("");
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [paymentDueDate, setPaymentDueDate] = useState("");
+  const [purchaseBookingDueDate, setPurchaseBookingDueDate] = useState("");
   const [isUploading, setIsUploading] = useState(false);
   const [vendors, setVendors] = useState<string[]>([]);
   const [isLoadingVendors, setIsLoadingVendors] = useState(false);
@@ -87,10 +94,9 @@ function ServiceInvoiceTrackerPage() {
   const [details, setDetails] = useState<ServiceInvoiceDetails>(EMPTY_DETAILS);
   const [editingDueDate, setEditingDueDate] = useState("");
   const [isSavingDetails, setIsSavingDetails] = useState(false);
-  const [payingInvoice, setPayingInvoice] = useState<ServiceInvoice | null>(null);
-  const [paymentTransactionId, setPaymentTransactionId] = useState("");
-  const [paymentMode, setPaymentMode] = useState("");
-  const [isMarkingPaid, setIsMarkingPaid] = useState(false);
+  const [bookingInvoice, setBookingInvoice] = useState<ServiceInvoice | null>(null);
+  const [bookingVoucherNumber, setBookingVoucherNumber] = useState("");
+  const [isMarkingBooked, setIsMarkingBooked] = useState(false);
   const [openingFileId, setOpeningFileId] = useState<number | null>(null);
   const [deletingInvoiceId, setDeletingInvoiceId] = useState<number | null>(null);
 
@@ -166,15 +172,27 @@ function ServiceInvoiceTrackerPage() {
 
   const pendingCount = invoices.filter((invoice) => invoice.status === "Pending").length;
   const doneCount = invoices.filter((invoice) => invoice.status === "Done").length;
-  const filteredInvoices = useMemo(
-    () => invoices.filter((invoice) => filter === "All" || invoice.status === filter),
-    [filter, invoices],
-  );
+  const filteredInvoices = useMemo(() => {
+    const search = invoiceSearch.trim().toLowerCase();
+    return invoices.filter((invoice) => {
+      const matchesStatus = filter === "All" || invoice.status === filter;
+      const searchableText = [
+        invoice.bill_to_name,
+        invoice.sold_by,
+        invoice.vendor_name,
+        invoice.invoice_number,
+        invoice.purchase_order_number,
+      ].filter(Boolean).join(" ");
+      const matchesSearch = !search
+        || containsSearchTerms(searchableText, search);
+      return matchesStatus && matchesSearch;
+    });
+  }, [filter, invoiceSearch, invoices]);
   const filteredVendorSuggestions = useMemo(() => {
     const search = vendorSearch.trim().toLowerCase();
     if (!search) return [];
     return vendors
-      .filter((vendor) => vendor.toLowerCase().includes(search))
+      .filter((vendor) => containsSearchTerms(vendor, search))
       .slice(0, 8);
   }, [vendorSearch, vendors]);
   const filteredPurchaseOrders = purchaseOrders.filter((purchaseOrder) => {
@@ -186,29 +204,29 @@ function ServiceInvoiceTrackerPage() {
 
   const handleUpload = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!selectedFile || !paymentDueDate || !selectedVendor || !selectedPurchaseOrder) {
-      toast.error("Choose a vendor, purchase order, invoice, and payment due date");
+    if (!selectedFile || !purchaseBookingDueDate || !selectedVendor || !selectedPurchaseOrder) {
+      toast.error("Choose a vendor, purchase order, invoice, and purchase booking due date");
       return;
     }
     setIsUploading(true);
     try {
       const created = await ServiceInvoiceService.create(
         selectedFile,
-        paymentDueDate,
+        purchaseBookingDueDate,
         selectedVendor,
         selectedPurchaseOrder,
       );
       setInvoices((previous) => [created, ...previous]);
       setIsUploadOpen(false);
       setSelectedFile(null);
-      setPaymentDueDate("");
+      setPurchaseBookingDueDate("");
       setVendorSearch("");
       setSelectedPurchaseOrder("");
       setPurchaseOrderSearch("");
       setIsPurchaseOrderListOpen(false);
       toast.success(`Invoice #${created.id} created`);
       setEditingInvoice(created);
-      setEditingDueDate(created.payment_due_date);
+      setEditingDueDate(created.purchase_booking_due_date);
       setDetails({
         invoice_number: created.invoice_number || "",
         bill_to_name: created.bill_to_name || "",
@@ -233,7 +251,7 @@ function ServiceInvoiceTrackerPage() {
 
   const openDetails = (invoice: ServiceInvoice) => {
     setEditingInvoice(invoice);
-    setEditingDueDate(invoice.payment_due_date);
+    setEditingDueDate(invoice.purchase_booking_due_date);
     setDetails({
       invoice_number: invoice.invoice_number || "",
       bill_to_name: invoice.bill_to_name || "",
@@ -255,7 +273,7 @@ function ServiceInvoiceTrackerPage() {
     try {
       const updated = await ServiceInvoiceService.update(editingInvoice.id, {
         ...details,
-        payment_due_date: editingDueDate,
+        purchase_booking_due_date: editingDueDate,
       });
       setInvoices((previous) => previous.map((item) => item.id === updated.id ? updated : item));
       setEditingInvoice(null);
@@ -268,24 +286,29 @@ function ServiceInvoiceTrackerPage() {
     }
   };
 
-  const markPaid = async (event: React.FormEvent<HTMLFormElement>) => {
+  const markPurchaseBooked = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!payingInvoice) return;
-    setIsMarkingPaid(true);
+    if (!bookingInvoice) return;
+    const voucherNumber = bookingVoucherNumber.trim();
+    if (!voucherNumber) {
+      toast.error("Enter the purchase booking voucher number");
+      return;
+    }
+    setIsMarkingBooked(true);
     try {
-      const updated = await ServiceInvoiceService.update(payingInvoice.id, {
+      const updated = await ServiceInvoiceService.update(bookingInvoice.id, {
         status: "Done",
-        payment_transaction_id: paymentTransactionId.trim() || payingInvoice.payment_transaction_id || "",
-        payment_mode: paymentMode.trim() || payingInvoice.payment_mode || "",
+        purchase_booking_voucher_number: voucherNumber,
       });
       setInvoices((previous) => previous.map((item) => item.id === updated.id ? updated : item));
-      setPayingInvoice(null);
-      toast.success(`Invoice #${updated.id} marked Done`);
+      setBookingInvoice(null);
+      setBookingVoucherNumber("");
+      toast.success(`Invoice #${updated.id} purchase booked`);
     } catch (error) {
-      console.error("Failed to mark service invoice as paid:", error);
-      toast.error(error instanceof Error ? error.message : "Failed to update payment status");
+      console.error("Failed to mark service invoice as purchase booked:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to update purchase booking status");
     } finally {
-      setIsMarkingPaid(false);
+      setIsMarkingBooked(false);
     }
   };
 
@@ -335,7 +358,7 @@ function ServiceInvoiceTrackerPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Service Invoice Tracker</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Upload service invoices, track payment due dates, and record completed payments.
+            Upload service invoices and track their purchase booking in Tally.
           </p>
         </div>
         <div className="flex gap-2">
@@ -360,14 +383,14 @@ function ServiceInvoiceTrackerPage() {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Pending payment</CardTitle>
+            <CardTitle className="text-sm font-medium">Pending purchase booking</CardTitle>
             <Clock3 className="h-4 w-4 text-amber-600" />
           </CardHeader>
           <CardContent><div className="text-2xl font-bold">{pendingCount}</div></CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Done</CardTitle>
+            <CardTitle className="text-sm font-medium">Purchase booked</CardTitle>
             <FileCheck2 className="h-4 w-4 text-emerald-600" />
           </CardHeader>
           <CardContent><div className="text-2xl font-bold">{doneCount}</div></CardContent>
@@ -377,12 +400,21 @@ function ServiceInvoiceTrackerPage() {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
           <CardTitle>Invoices</CardTitle>
-          <div className="flex gap-2">
-            {(["All", "Pending", "Done"] as const).map((status) => (
-              <Button key={status} size="sm" variant={filter === status ? "default" : "outline"} onClick={() => setFilter(status)}>
-                {status}
-              </Button>
-            ))}
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Input
+              value={invoiceSearch}
+              onChange={(event) => setInvoiceSearch(event.target.value)}
+              placeholder="Search name (contains), vendor, invoice or PO"
+              aria-label="Search invoices by name, vendor, invoice number or purchase order"
+              className="sm:w-72"
+            />
+            <div className="flex gap-2">
+              {(["All", "Pending", "Done"] as const).map((status) => (
+                <Button key={status} size="sm" variant={filter === status ? "default" : "outline"} onClick={() => setFilter(status)}>
+                  {status === "Done" ? "Booked" : status === "Pending" ? "Pending booking" : status}
+                </Button>
+              ))}
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -393,8 +425,10 @@ function ServiceInvoiceTrackerPage() {
           ) : filteredInvoices.length === 0 ? (
             <div className="flex flex-col items-center py-16 text-center">
               <FileText className="mb-3 h-9 w-9 text-muted-foreground" />
-              <p className="font-medium">No {filter === "All" ? "" : `${filter.toLowerCase()} `}invoices yet</p>
-              <p className="mt-1 text-sm text-muted-foreground">Upload a PDF or PNG invoice to create a payment task.</p>
+              <p className="font-medium">
+                No {filter === "All" ? "" : `${filter === "Done" ? "booked" : "pending booking"} `}invoices yet
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">Upload a PDF or PNG invoice to create a purchase booking task.</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -406,14 +440,15 @@ function ServiceInvoiceTrackerPage() {
                     <TableHead>Name / Sold by</TableHead>
                     <TableHead>Invoice date</TableHead>
                     <TableHead>Value</TableHead>
-                    <TableHead>Payment due</TableHead>
+                    <TableHead>Booking due</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Booking voucher</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {filteredInvoices.map((invoice) => {
-                    const overdue = invoice.status === "Pending" && isBefore(parseISO(invoice.payment_due_date), startOfDay(new Date()));
+                    const overdue = invoice.status === "Pending" && isBefore(parseISO(invoice.purchase_booking_due_date), startOfDay(new Date()));
                     return (
                       <TableRow key={invoice.id}>
                         <TableCell>
@@ -431,15 +466,16 @@ function ServiceInvoiceTrackerPage() {
                         <TableCell>{displayDate(invoice.invoice_date)}</TableCell>
                         <TableCell>{invoice.invoice_value == null ? "—" : `₹${Number(invoice.invoice_value).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`}</TableCell>
                         <TableCell className={overdue ? "font-semibold text-red-600" : ""}>
-                          {displayDate(invoice.payment_due_date)}
+                          {displayDate(invoice.purchase_booking_due_date)}
                           {overdue && <div className="text-xs">Overdue</div>}
                         </TableCell>
                         <TableCell>
                           <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${invoice.status === "Done" ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300" : "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"}`}>
                             {invoice.status === "Done" ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Clock3 className="h-3.5 w-3.5" />}
-                            {invoice.status}
+                            {invoice.status === "Done" ? "Purchase booked" : "Pending booking"}
                           </span>
                         </TableCell>
+                        <TableCell>{invoice.purchase_booking_voucher_number || "—"}</TableCell>
                         <TableCell>
                           <div className="flex justify-end gap-2">
                             <Button size="sm" variant="outline" onClick={() => openDetails(invoice)}>Details</Button>
@@ -448,11 +484,10 @@ function ServiceInvoiceTrackerPage() {
                             </Button>
                             {invoice.status === "Pending" && (
                               <Button size="sm" onClick={() => {
-                                setPayingInvoice(invoice);
-                                setPaymentTransactionId(invoice.payment_transaction_id || "");
-                                setPaymentMode(invoice.payment_mode || "");
+                                setBookingInvoice(invoice);
+                                setBookingVoucherNumber(invoice.purchase_booking_voucher_number || "");
                               }}>
-                                Mark paid
+                                Purchase booking
                               </Button>
                             )}
                             <Button
@@ -480,7 +515,7 @@ function ServiceInvoiceTrackerPage() {
           <DialogHeader>
             <DialogTitle>Upload service invoice</DialogTitle>
             <DialogDescription>
-              Select the vendor and purchase order, then upload the invoice and set its payment due date.
+              Select the vendor and purchase order, then upload the invoice and set its purchase booking due date.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleUpload} className="space-y-4">
@@ -595,14 +630,14 @@ function ServiceInvoiceTrackerPage() {
               <p className="text-xs text-muted-foreground">Maximum file size: 25 MB. Detected fields will be prefilled for review.</p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="payment-due-date">Payment due date</Label>
-              <Input id="payment-due-date" type="date" value={paymentDueDate} onChange={(event) => setPaymentDueDate(event.target.value)} required />
+              <Label htmlFor="purchase-booking-due-date">Purchase booking due date</Label>
+              <Input id="purchase-booking-due-date" type="date" value={purchaseBookingDueDate} onChange={(event) => setPurchaseBookingDueDate(event.target.value)} required />
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsUploadOpen(false)}>Cancel</Button>
               <Button type="submit" disabled={isUploading}>
                 {isUploading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4" />}
-                Create payment task
+                Create purchase booking task
               </Button>
             </DialogFooter>
           </form>
@@ -614,7 +649,7 @@ function ServiceInvoiceTrackerPage() {
           <DialogHeader>
             <DialogTitle>Invoice #{editingInvoice?.id} details</DialogTitle>
             <DialogDescription>
-              Review or update the extracted invoice information and payment due date.
+              Review or update the extracted invoice information and purchase booking due date.
             </DialogDescription>
           </DialogHeader>
           {editingInvoice?.extraction_message && (
@@ -623,8 +658,8 @@ function ServiceInvoiceTrackerPage() {
           <form onSubmit={saveDetails} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="edit-payment-due-date">Payment due date</Label>
-                <Input id="edit-payment-due-date" type="date" value={editingDueDate} onChange={(event) => setEditingDueDate(event.target.value)} required />
+                <Label htmlFor="edit-purchase-booking-due-date">Purchase booking due date</Label>
+                <Input id="edit-purchase-booking-due-date" type="date" value={editingDueDate} onChange={(event) => setEditingDueDate(event.target.value)} required />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="invoice-number">Invoice number</Label>
@@ -678,29 +713,30 @@ function ServiceInvoiceTrackerPage() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={payingInvoice !== null} onOpenChange={(open) => { if (!open) setPayingInvoice(null); }}>
+      <Dialog open={bookingInvoice !== null} onOpenChange={(open) => { if (!open) setBookingInvoice(null); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record payment for invoice #{payingInvoice?.id}</DialogTitle>
+            <DialogTitle>Complete purchase booking for invoice #{bookingInvoice?.id}</DialogTitle>
             <DialogDescription>
-              Record payment details and mark this invoice as paid.
+              Enter the voucher number generated in Tally to mark this invoice as purchase booked.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={markPaid} className="space-y-4">
-            <p className="text-sm text-muted-foreground">This marks the payment task as Done and records who completed it.</p>
+          <form onSubmit={markPurchaseBooked} className="space-y-4">
             <div className="space-y-2">
-              <Label htmlFor="paid-transaction-id">Payment transaction ID</Label>
-              <Input id="paid-transaction-id" value={paymentTransactionId} onChange={(event) => setPaymentTransactionId(event.target.value)} placeholder="Optional" />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="paid-payment-mode">Mode of payment</Label>
-              <Input id="paid-payment-mode" value={paymentMode} onChange={(event) => setPaymentMode(event.target.value)} placeholder="UPI, bank transfer, card…" />
+              <Label htmlFor="purchase-booking-voucher-number">Purchase booking voucher number</Label>
+              <Input
+                id="purchase-booking-voucher-number"
+                value={bookingVoucherNumber}
+                onChange={(event) => setBookingVoucherNumber(event.target.value)}
+                maxLength={255}
+                required
+              />
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setPayingInvoice(null)}>Cancel</Button>
-              <Button type="submit" disabled={isMarkingPaid}>
-                {isMarkingPaid && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                Mark Done
+              <Button type="button" variant="outline" onClick={() => setBookingInvoice(null)}>Cancel</Button>
+              <Button type="submit" disabled={isMarkingBooked}>
+                {isMarkingBooked && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Mark purchase booked
               </Button>
             </DialogFooter>
           </form>

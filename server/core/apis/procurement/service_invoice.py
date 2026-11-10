@@ -337,7 +337,7 @@ def create_service_invoice(user_id, user_role):
         return APIResponse.respond({"message": "Insufficient permissions"}, 403)
 
     uploaded_file = request.files.get("invoice")
-    due_date_raw = request.form.get("payment_due_date", "").strip()
+    due_date_raw = request.form.get("purchase_booking_due_date", "").strip()
     vendor_name = request.form.get("vendor_name", "").strip()
     purchase_order_number = request.form.get("purchase_order_number", "").strip()
     if not uploaded_file or not uploaded_file.filename:
@@ -364,7 +364,9 @@ def create_service_invoice(user_id, user_role):
     try:
         due_date = date.fromisoformat(due_date_raw)
     except ValueError:
-        return APIResponse.respond({"message": "A valid payment due date is required"}, 400)
+        return APIResponse.respond(
+            {"message": "A valid purchase booking due date is required"}, 400
+        )
 
     file_bytes = uploaded_file.read(MAX_INVOICE_BYTES + 1)
     if not file_bytes:
@@ -384,7 +386,7 @@ def create_service_invoice(user_id, user_role):
         )
         invoice = ServiceInvoice(
             **extracted_fields,
-            payment_due_date=due_date,
+            purchase_booking_due_date=due_date,
             vendor_name=purchase_order.party_name,
             purchase_order_number=purchase_order.order_number,
             status="Pending",
@@ -424,7 +426,7 @@ def get_service_invoices(user_id, user_role):
     if not _authorized_role(user_role):
         return APIResponse.respond({"message": "Insufficient permissions"}, 403)
     invoices = ServiceInvoice.query.order_by(
-        ServiceInvoice.payment_due_date.asc(), ServiceInvoice.id.desc()
+        ServiceInvoice.purchase_booking_due_date.asc(), ServiceInvoice.id.desc()
     ).all()
     return APIResponse.respond([invoice.to_dict() for invoice in invoices], 200)
 
@@ -455,11 +457,19 @@ def update_service_invoice(user_id, user_role, invoice_id):
         "invoice_time",
         "invoice_value",
         "payment_mode",
+        "purchase_booking_voucher_number",
     }
     try:
         for key in allowed_fields.intersection(data):
             value = data[key]
-            if key == "invoice_date":
+            if key == "purchase_booking_voucher_number":
+                if not isinstance(value, str):
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": "Purchase booking voucher number must be text"}, 400
+                    )
+                value = value.strip() or None
+            elif key == "invoice_date":
                 value = date.fromisoformat(value) if value else None
             elif key == "invoice_time":
                 value = time.fromisoformat(value) if value else None
@@ -472,22 +482,48 @@ def update_service_invoice(user_id, user_role, invoice_id):
                 value = value.strip() or None
             setattr(invoice, key, value)
 
-        if "payment_due_date" in data:
-            if not isinstance(data["payment_due_date"], str) or not data["payment_due_date"]:
+        if "purchase_booking_due_date" in data:
+            if (
+                not isinstance(data["purchase_booking_due_date"], str)
+                or not data["purchase_booking_due_date"]
+            ):
                 db.session.rollback()
-                return APIResponse.respond({"message": "A valid payment due date is required"}, 400)
-            invoice.payment_due_date = date.fromisoformat(data["payment_due_date"])
+                return APIResponse.respond(
+                    {"message": "A valid purchase booking due date is required"}, 400
+                )
+            invoice.purchase_booking_due_date = date.fromisoformat(
+                data["purchase_booking_due_date"]
+            )
 
         if "status" in data:
             if data["status"] != "Done":
                 db.session.rollback()
-                return APIResponse.respond({"message": "Only Pending invoices can be marked Done"}, 400)
-            if invoice.status == "Done":
+                return APIResponse.respond(
+                    {"message": "Only pending invoices can be marked purchase booked"},
+                    400,
+                )
+            if (
+                invoice.status == "Done"
+                and invoice.purchase_booking_voucher_number
+            ):
                 db.session.rollback()
-                return APIResponse.respond({"message": "This invoice is already marked Done"}, 400)
+                return APIResponse.respond(
+                    {"message": "This invoice is already purchase booked"}, 400
+                )
+            voucher_number = (
+                data.get("purchase_booking_voucher_number")
+                or invoice.purchase_booking_voucher_number
+                or ""
+            ).strip()
+            if not voucher_number:
+                db.session.rollback()
+                return APIResponse.respond(
+                    {"message": "A purchase booking voucher number is required"}, 400
+                )
+            invoice.purchase_booking_voucher_number = voucher_number
             invoice.status = "Done"
-            invoice.paid_by = user_id
-            invoice.paid_at = datetime.now()
+            invoice.purchase_booked_by = user_id
+            invoice.purchase_booked_at = datetime.now()
 
         db.session.commit()
         return APIResponse.respond(invoice.to_dict(), 200)

@@ -18,7 +18,8 @@ class ServiceInvoice(db.Model):
     invoice_time = db.Column(db.Time, nullable=True)
     invoice_value = db.Column(db.Numeric(15, 2), nullable=True)
     payment_mode = db.Column(db.String(100), nullable=True)
-    payment_due_date = db.Column(db.Date, nullable=False, index=True)
+    purchase_booking_due_date = db.Column(db.Date, nullable=False, index=True)
+    purchase_booking_voucher_number = db.Column(db.String(255), nullable=True)
     status = db.Column(
         db.String(20), nullable=False, default="Pending", index=True
     )
@@ -28,10 +29,10 @@ class ServiceInvoice(db.Model):
     uploaded_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    paid_by = db.Column(
+    purchase_booked_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    paid_at = db.Column(db.DateTime, nullable=True)
+    purchase_booked_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=helpers.get_ist_now, nullable=False)
     updated_at = db.Column(
         db.DateTime,
@@ -41,9 +42,14 @@ class ServiceInvoice(db.Model):
     )
 
     uploader = db.relationship("User", foreign_keys=[uploaded_by], lazy="joined")
-    payer = db.relationship("User", foreign_keys=[paid_by], lazy="joined")
+    purchase_booker = db.relationship(
+        "User", foreign_keys=[purchase_booked_by], lazy="joined"
+    )
 
     def to_dict(self):
+        is_purchase_booked = (
+            self.status == "Done" and bool(self.purchase_booking_voucher_number)
+        )
         return {
             "id": self.id,
             "invoice_number": self.invoice_number,
@@ -58,8 +64,13 @@ class ServiceInvoice(db.Model):
             "invoice_time": self.invoice_time.strftime("%H:%M:%S") if self.invoice_time else None,
             "invoice_value": float(self.invoice_value) if self.invoice_value is not None else None,
             "payment_mode": self.payment_mode,
-            "payment_due_date": self.payment_due_date.isoformat() if self.payment_due_date else None,
-            "status": self.status,
+            "purchase_booking_due_date": (
+                self.purchase_booking_due_date.isoformat()
+                if self.purchase_booking_due_date
+                else None
+            ),
+            "purchase_booking_voucher_number": self.purchase_booking_voucher_number,
+            "status": "Done" if is_purchase_booked else "Pending",
             "invoice_file_name": self.invoice_file_name,
             "invoice_file_url": f"/procurement/service-invoice/{self.id}/file",
             "invoice_file_storage": self.invoice_file_storage,
@@ -67,9 +78,19 @@ class ServiceInvoice(db.Model):
             "uploaded_by_name": (
                 self.uploader.name or self.uploader.email if self.uploader else None
             ),
-            "paid_by": self.paid_by,
-            "paid_by_name": self.payer.name or self.payer.email if self.payer else None,
-            "paid_at": self.paid_at.isoformat() if self.paid_at else None,
+            "purchase_booked_by": (
+                self.purchase_booked_by if is_purchase_booked else None
+            ),
+            "purchase_booked_by_name": (
+                self.purchase_booker.name or self.purchase_booker.email
+                if is_purchase_booked and self.purchase_booker
+                else None
+            ),
+            "purchase_booked_at": (
+                self.purchase_booked_at.isoformat()
+                if is_purchase_booked and self.purchase_booked_at
+                else None
+            ),
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
         }

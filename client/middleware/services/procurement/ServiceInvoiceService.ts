@@ -16,15 +16,16 @@ export interface ServiceInvoice {
   invoice_time: string | null;
   invoice_value: number | null;
   payment_mode: string | null;
-  payment_due_date: string;
+  purchase_booking_due_date: string;
+  purchase_booking_voucher_number: string | null;
   status: "Pending" | "Done";
   invoice_file_name: string;
   invoice_file_url: string;
   uploaded_by: number | null;
   uploaded_by_name: string | null;
-  paid_by: number | null;
-  paid_by_name: string | null;
-  paid_at: string | null;
+  purchase_booked_by: number | null;
+  purchase_booked_by_name: string | null;
+  purchase_booked_at: string | null;
   created_at: string | null;
   extraction_message?: string | null;
   storage_message?: string | null;
@@ -84,13 +85,13 @@ export class ServiceInvoiceService {
 
   public static create(
     file: File,
-    paymentDueDate: string,
+    purchaseBookingDueDate: string,
     vendorName: string,
     purchaseOrderNumber: string,
   ): CancelablePromise<ServiceInvoice> {
     const formData = new FormData();
     formData.append("invoice", file);
-    formData.append("payment_due_date", paymentDueDate);
+    formData.append("purchase_booking_due_date", purchaseBookingDueDate);
     formData.append("vendor_name", vendorName);
     formData.append("purchase_order_number", purchaseOrderNumber);
     return __request(OpenAPI, {
@@ -98,7 +99,7 @@ export class ServiceInvoiceService {
       url: "/procurement/service-invoice/create",
       body: formData,
       errors: {
-        400: "Invalid invoice or payment due date",
+        400: "Invalid invoice or purchase booking due date",
         403: "Insufficient permissions",
         413: "Invoice file is too large",
         500: "Failed to save invoice",
@@ -109,8 +110,9 @@ export class ServiceInvoiceService {
   public static update(
     id: number,
     data: Partial<ServiceInvoiceDetails> & {
-      payment_due_date?: string;
+      purchase_booking_due_date?: string;
       status?: "Done";
+      purchase_booking_voucher_number?: string;
     },
   ): CancelablePromise<ServiceInvoice> {
     return __request(OpenAPI, {
