@@ -92,6 +92,7 @@ function ServiceInvoiceTrackerPage() {
   const [paymentMode, setPaymentMode] = useState("");
   const [isMarkingPaid, setIsMarkingPaid] = useState(false);
   const [openingFileId, setOpeningFileId] = useState<number | null>(null);
+  const [deletingInvoiceId, setDeletingInvoiceId] = useState<number | null>(null);
 
   const fetchInvoices = useCallback(async (refresh = false) => {
     if (refresh) setIsRefreshing(true);
@@ -169,6 +170,13 @@ function ServiceInvoiceTrackerPage() {
     () => invoices.filter((invoice) => filter === "All" || invoice.status === filter),
     [filter, invoices],
   );
+  const filteredVendorSuggestions = useMemo(() => {
+    const search = vendorSearch.trim().toLowerCase();
+    if (!search) return [];
+    return vendors
+      .filter((vendor) => vendor.toLowerCase().includes(search))
+      .slice(0, 8);
+  }, [vendorSearch, vendors]);
   const filteredPurchaseOrders = purchaseOrders.filter((purchaseOrder) => {
     const search = purchaseOrderSearch.trim().toLowerCase();
     return !search
@@ -293,6 +301,26 @@ function ServiceInvoiceTrackerPage() {
       toast.error("Unable to open invoice file");
     } finally {
       setOpeningFileId(null);
+    }
+  };
+
+  const removeInvoice = async (invoice: ServiceInvoice) => {
+    const confirmed = window.confirm(
+      `Remove invoice #${invoice.id} for ${invoice.vendor_name || "this vendor"}? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    setDeletingInvoiceId(invoice.id);
+    try {
+      await ServiceInvoiceService.delete(invoice.id);
+      setInvoices((previous) => previous.filter((item) => item.id !== invoice.id));
+      if (editingInvoice?.id === invoice.id) setEditingInvoice(null);
+      toast.success(`Invoice #${invoice.id} removed`);
+    } catch (error) {
+      console.error("Failed to remove service invoice:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to remove invoice");
+    } finally {
+      setDeletingInvoiceId(null);
     }
   };
 
@@ -427,6 +455,14 @@ function ServiceInvoiceTrackerPage() {
                                 Mark paid
                               </Button>
                             )}
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              onClick={() => void removeInvoice(invoice)}
+                              disabled={deletingInvoiceId === invoice.id}
+                            >
+                              {deletingInvoiceId === invoice.id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Remove"}
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -452,7 +488,6 @@ function ServiceInvoiceTrackerPage() {
               <Label htmlFor="service-invoice-vendor">Vendor name</Label>
               <Input
                 id="service-invoice-vendor"
-                list="service-invoice-vendors"
                 value={vendorSearch}
                 onChange={(event) => {
                   setVendorSearch(event.target.value);
@@ -460,18 +495,36 @@ function ServiceInvoiceTrackerPage() {
                   setIsPurchaseOrderListOpen(false);
                   setPurchaseOrderSearch("");
                 }}
-                placeholder="Search for a vendor"
+                placeholder="Type vendor name"
                 autoComplete="off"
                 required
               />
-              <datalist id="service-invoice-vendors">
-                {vendors.map((vendor) => <option key={vendor} value={vendor} />)}
-              </datalist>
               {isLoadingVendors && (
                 <p className="text-xs text-muted-foreground">Loading vendors…</p>
               )}
-              {vendorSearch && !selectedVendor && (
-                <p className="text-xs text-muted-foreground">Choose a vendor name from the suggestions to load its purchase orders.</p>
+              {vendorSearch.trim() && filteredVendorSuggestions.length > 0 && (
+                <div className="rounded-md border bg-background p-2">
+                  <div className="max-h-40 space-y-1 overflow-y-auto">
+                    {filteredVendorSuggestions.map((vendor) => (
+                      <button
+                        key={vendor}
+                        type="button"
+                        className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-accent"
+                        onClick={() => {
+                          setVendorSearch(vendor);
+                          setSelectedPurchaseOrder("");
+                          setPurchaseOrderSearch("");
+                          setIsPurchaseOrderListOpen(false);
+                        }}
+                      >
+                        {vendor}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {vendorSearch && !selectedVendor && !isLoadingVendors && filteredVendorSuggestions.length === 0 && (
+                <p className="text-xs text-muted-foreground">No matching vendor found. Type the exact vendor name to continue.</p>
               )}
             </div>
             <div className="space-y-2">

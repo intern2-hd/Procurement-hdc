@@ -500,6 +500,27 @@ def update_service_invoice(user_id, user_role, invoice_id):
         return HDCoError.server_error(error=exc)
 
 
+@service_invoice_resources.route("/<int:invoice_id>", methods=["DELETE"], strict_slashes=False)
+@check_jwt
+def delete_service_invoice(user_id, user_role, invoice_id):
+    if not _authorized_role(user_role):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    invoice = db.session.get(ServiceInvoice, invoice_id)
+    if not invoice:
+        return APIResponse.respond({"message": "Service invoice not found"}, 404)
+
+    try:
+        _cleanup_invoice_file(invoice.invoice_file_path, invoice.invoice_file_storage)
+        db.session.delete(invoice)
+        db.session.commit()
+        return APIResponse.respond({"message": "Service invoice removed"}, 200)
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.exception("Failed to delete service invoice %s", invoice_id)
+        return HDCoError.server_error(error=exc)
+
+
 @service_invoice_resources.route("/<int:invoice_id>/file", methods=["GET"], strict_slashes=False)
 @check_jwt
 def get_service_invoice_file(user_id, user_role, invoice_id):

@@ -137,4 +137,16 @@ export class ServiceInvoiceService {
       },
     });
   }
+
+  public static delete(id: number): CancelablePromise<{ message: string }> {
+    return __request(OpenAPI, {
+      method: "DELETE",
+      url: `/procurement/service-invoice/${id}`,
+      errors: {
+        403: "Insufficient permissions",
+        404: "Service invoice not found",
+        500: "Failed to delete invoice",
+      },
+    });
+  }
 }
