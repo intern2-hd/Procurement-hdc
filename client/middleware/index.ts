@@ -40,7 +40,9 @@ export { ServiceInvoiceService } from "./services/procurement/ServiceInvoiceServ
 export type {
   ServiceInvoice,
   ServiceInvoiceDetails,
+  ServiceInvoiceMessage,
   ServiceInvoicePurchaseOrder,
+  ServiceInvoiceUser,
 } from "./services/procurement/ServiceInvoiceService";
 export { IssueService } from "./services/issueService";
 export { NpdProjectServices } from "./services/product-master/NpdProjectServices";

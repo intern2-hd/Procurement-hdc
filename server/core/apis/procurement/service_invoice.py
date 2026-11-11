@@ -20,7 +20,11 @@ from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
 from core.libs.response import APIResponse
 from core.models.procurement.open_purchase_order import OpenPurchaseOrder
-from core.models.procurement.service_invoice import ServiceInvoice
+from core.models.procurement.service_invoice import (
+    ServiceInvoice,
+    ServiceInvoiceMessage,
+)
+from core.models.user.user import User
 from sqlalchemy import func
 
 
@@ -270,6 +274,26 @@ def _authorized_role(user_role):
     return int(user_role) in ALLOWED_ROLES
 
 
+@service_invoice_resources.route("/users", methods=["GET"], strict_slashes=False)
+@check_jwt
+def get_service_invoice_users(user_id, user_role):
+    if not _authorized_role(user_role):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    users = (
+        User.query.filter(User.role.notin_([6, 13]))
+        .order_by(User.name.asc(), User.email.asc())
+        .all()
+    )
+    return APIResponse.respond(
+        [
+            {"id": user.id, "name": user.name, "email": user.email}
+            for user in users
+        ],
+        200,
+    )
+
+
 @service_invoice_resources.route("/vendors", methods=["GET"], strict_slashes=False)
 @check_jwt
 def get_service_invoice_vendors(user_id, user_role):
@@ -394,6 +418,7 @@ def create_service_invoice(user_id, user_role):
             invoice_file_path="pending",
             invoice_file_storage="local",
             uploaded_by=user_id,
+            assigned_to=user_id,
         )
         db.session.add(invoice)
         db.session.flush()
@@ -460,6 +485,22 @@ def update_service_invoice(user_id, user_role, invoice_id):
         "purchase_booking_voucher_number",
     }
     try:
+        if "assigned_to" in data:
+            assigned_to = data["assigned_to"]
+            if assigned_to is not None:
+                if type(assigned_to) is not int:
+                    return APIResponse.respond(
+                        {"message": "Assigned user must be a valid user ID"}, 400
+                    )
+                assignee = User.query.filter(
+                    User.id == assigned_to, User.role.notin_([6, 13])
+                ).first()
+                if not assignee:
+                    return APIResponse.respond(
+                        {"message": "Assigned user does not exist"}, 400
+                    )
+            invoice.assigned_to = assigned_to
+
         for key in allowed_fields.intersection(data):
             value = data[key]
             if key == "purchase_booking_voucher_number":
@@ -533,6 +574,64 @@ def update_service_invoice(user_id, user_role, invoice_id):
     except Exception as exc:
         db.session.rollback()
         app.logger.exception("Failed to update service invoice %s", invoice_id)
+        return HDCoError.server_error(error=exc)
+
+
+@service_invoice_resources.route(
+    "/<int:invoice_id>/messages", methods=["GET"], strict_slashes=False
+)
+@check_jwt
+def get_service_invoice_messages(user_id, user_role, invoice_id):
+    if not _authorized_role(user_role):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    invoice = db.session.get(ServiceInvoice, invoice_id)
+    if not invoice:
+        return APIResponse.respond({"message": "Service invoice not found"}, 404)
+
+    messages = ServiceInvoiceMessage.query.filter_by(invoice_id=invoice_id).order_by(
+        ServiceInvoiceMessage.created_at.asc(), ServiceInvoiceMessage.id.asc()
+    ).all()
+    return APIResponse.respond([message.to_dict() for message in messages], 200)
+
+
+@service_invoice_resources.route(
+    "/<int:invoice_id>/messages", methods=["POST"], strict_slashes=False
+)
+@check_jwt
+def add_service_invoice_message(user_id, user_role, invoice_id):
+    if not _authorized_role(user_role):
+        return APIResponse.respond({"message": "Insufficient permissions"}, 403)
+
+    invoice = db.session.get(ServiceInvoice, invoice_id)
+    if not invoice:
+        return APIResponse.respond({"message": "Service invoice not found"}, 404)
+
+    data = request.get_json(silent=True)
+    message_text = data.get("message") if isinstance(data, dict) else None
+    if not isinstance(message_text, str) or not message_text.strip():
+        return APIResponse.respond({"message": "Message text is required"}, 400)
+    message_text = message_text.strip()
+    if len(message_text) > 5000:
+        return APIResponse.respond(
+            {"message": "Messages must be 5000 characters or fewer"}, 400
+        )
+
+    try:
+        message = ServiceInvoiceMessage(
+            invoice_id=invoice_id,
+            user_id=user_id,
+            message=message_text,
+        )
+        db.session.add(message)
+        invoice.assigned_to = invoice.uploaded_by
+        db.session.commit()
+        return APIResponse.respond(
+            {"message": message.to_dict(), "invoice": invoice.to_dict()}, 201
+        )
+    except Exception as exc:
+        db.session.rollback()
+        app.logger.exception("Failed to add a message to service invoice %s", invoice_id)
         return HDCoError.server_error(error=exc)
 
 

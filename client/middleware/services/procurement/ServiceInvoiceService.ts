@@ -23,6 +23,9 @@ export interface ServiceInvoice {
   invoice_file_url: string;
   uploaded_by: number | null;
   uploaded_by_name: string | null;
+  assigned_to: number | null;
+  assigned_to_name: string | null;
+  assigned_to_email: string | null;
   purchase_booked_by: number | null;
   purchase_booked_by_name: string | null;
   purchase_booked_at: string | null;
@@ -35,6 +38,22 @@ export interface ServiceInvoicePurchaseOrder {
   order_number: string;
   vendor_name: string;
   item_names: string[];
+}
+
+export interface ServiceInvoiceUser {
+  id: number;
+  name: string | null;
+  email: string | null;
+}
+
+export interface ServiceInvoiceMessage {
+  id: number;
+  invoice_id: number;
+  user_id: number | null;
+  user_name: string | null;
+  user_email: string | null;
+  message: string;
+  created_at: string;
 }
 
 export type ServiceInvoiceDetails = Pick<
@@ -52,6 +71,14 @@ export type ServiceInvoiceDetails = Pick<
 >;
 
 export class ServiceInvoiceService {
+  public static getUsers(): CancelablePromise<ServiceInvoiceUser[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: "/procurement/service-invoice/users",
+      errors: { 403: "Insufficient permissions", 500: "Internal Server Error" },
+    });
+  }
+
   public static getVendors(): CancelablePromise<string[]> {
     return __request(OpenAPI, {
       method: "GET",
@@ -110,6 +137,7 @@ export class ServiceInvoiceService {
   public static update(
     id: number,
     data: Partial<ServiceInvoiceDetails> & {
+      assigned_to?: number | null;
       purchase_booking_due_date?: string;
       status?: "Done";
       purchase_booking_voucher_number?: string;
@@ -124,6 +152,37 @@ export class ServiceInvoiceService {
         403: "Insufficient permissions",
         404: "Service invoice not found",
         500: "Failed to update invoice",
+      },
+    });
+  }
+
+  public static getMessages(
+    id: number,
+  ): CancelablePromise<ServiceInvoiceMessage[]> {
+    return __request(OpenAPI, {
+      method: "GET",
+      url: `/procurement/service-invoice/${id}/messages`,
+      errors: {
+        403: "Insufficient permissions",
+        404: "Service invoice not found",
+        500: "Failed to load invoice messages",
+      },
+    });
+  }
+
+  public static addMessage(
+    id: number,
+    message: string,
+  ): CancelablePromise<{ message: ServiceInvoiceMessage; invoice: ServiceInvoice }> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/procurement/service-invoice/${id}/messages`,
+      body: { message },
+      errors: {
+        400: "Invalid message",
+        403: "Insufficient permissions",
+        404: "Service invoice not found",
+        500: "Failed to post invoice message",
       },
     });
   }

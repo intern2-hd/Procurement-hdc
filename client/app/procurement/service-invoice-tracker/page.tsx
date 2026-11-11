@@ -8,8 +8,10 @@ import {
   FileCheck2,
   FileText,
   Loader2,
+  MessageSquare,
   Plus,
   RefreshCw,
+  Send,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -37,10 +39,19 @@ import {
 } from "@/components/ui/table";
 import {
   ServiceInvoiceService,
+  type ServiceInvoiceMessage,
   type ServiceInvoice,
   type ServiceInvoiceDetails,
   type ServiceInvoicePurchaseOrder,
+  type ServiceInvoiceUser,
 } from "@/middleware";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type StatusFilter = "All" | "Pending" | "Done";
 
@@ -66,6 +77,14 @@ function displayDate(value: string | null | undefined) {
   }
 }
 
+function displayMessageTime(value: string) {
+  try {
+    return format(parseISO(value), "dd MMM yyyy, h:mm a");
+  } catch {
+    return value;
+  }
+}
+
 function containsSearchTerms(value: string, search: string) {
   const normalizedValue = value.toLowerCase();
   const searchTerms = search.toLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -76,6 +95,7 @@ function ServiceInvoiceTrackerPage() {
   const [invoices, setInvoices] = useState<ServiceInvoice[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [users, setUsers] = useState<ServiceInvoiceUser[]>([]);
   const [filter, setFilter] = useState<StatusFilter>("All");
   const [invoiceSearch, setInvoiceSearch] = useState("");
   const [isUploadOpen, setIsUploadOpen] = useState(false);
@@ -99,6 +119,12 @@ function ServiceInvoiceTrackerPage() {
   const [isMarkingBooked, setIsMarkingBooked] = useState(false);
   const [openingFileId, setOpeningFileId] = useState<number | null>(null);
   const [deletingInvoiceId, setDeletingInvoiceId] = useState<number | null>(null);
+  const [conversationInvoice, setConversationInvoice] = useState<ServiceInvoice | null>(null);
+  const [conversationMessages, setConversationMessages] = useState<ServiceInvoiceMessage[]>([]);
+  const [isLoadingMessages, setIsLoadingMessages] = useState(false);
+  const [isUpdatingAssignee, setIsUpdatingAssignee] = useState(false);
+  const [newMessage, setNewMessage] = useState("");
+  const [isSendingMessage, setIsSendingMessage] = useState(false);
 
   const fetchInvoices = useCallback(async (refresh = false) => {
     if (refresh) setIsRefreshing(true);
@@ -117,6 +143,52 @@ function ServiceInvoiceTrackerPage() {
   useEffect(() => {
     void fetchInvoices();
   }, [fetchInvoices]);
+
+  useEffect(() => {
+    let cancelled = false;
+    ServiceInvoiceService.getUsers()
+      .then((result) => {
+        if (cancelled) return;
+        setUsers(
+          result.sort((first, second) =>
+            (first.name?.trim() || first.email || "").localeCompare(
+              second.name?.trim() || second.email || "",
+            ),
+          ),
+        );
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error("Failed to load service invoice assignees:", error);
+        toast.error("Failed to load users for invoice assignment");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const conversationId = conversationInvoice?.id;
+  useEffect(() => {
+    if (!conversationId) return;
+    let cancelled = false;
+    setConversationMessages([]);
+    setIsLoadingMessages(true);
+    ServiceInvoiceService.getMessages(conversationId)
+      .then((result) => {
+        if (!cancelled) setConversationMessages(result);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        console.error("Failed to load service invoice conversation:", error);
+        toast.error("Failed to load invoice messages");
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingMessages(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
 
   const selectedVendor = vendors.find(
     (vendor) => vendor.toLowerCase() === vendorSearch.trim().toLowerCase(),
@@ -286,6 +358,57 @@ function ServiceInvoiceTrackerPage() {
     }
   };
 
+  const updateAssignee = async (value: string) => {
+    if (!conversationInvoice) return;
+    const assignedTo = value === "unassigned" ? null : Number(value);
+    if (assignedTo !== null && !Number.isInteger(assignedTo)) {
+      toast.error("Choose a valid user");
+      return;
+    }
+
+    setIsUpdatingAssignee(true);
+    try {
+      const updated = await ServiceInvoiceService.update(conversationInvoice.id, {
+        assigned_to: assignedTo,
+      });
+      setInvoices((previous) =>
+        previous.map((item) => item.id === updated.id ? updated : item),
+      );
+      setConversationInvoice(updated);
+      toast.success("Invoice assignment updated");
+    } catch (error) {
+      console.error("Failed to update service invoice assignee:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to assign invoice");
+    } finally {
+      setIsUpdatingAssignee(false);
+    }
+  };
+
+  const sendMessage = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!conversationInvoice || !newMessage.trim()) return;
+
+    setIsSendingMessage(true);
+    try {
+      const result = await ServiceInvoiceService.addMessage(
+        conversationInvoice.id,
+        newMessage.trim(),
+      );
+      setConversationMessages((previous) => [...previous, result.message]);
+      setInvoices((previous) =>
+        previous.map((item) => item.id === result.invoice.id ? result.invoice : item),
+      );
+      setConversationInvoice(result.invoice);
+      setNewMessage("");
+      toast.success("Reply sent and invoice returned to the original uploader");
+    } catch (error) {
+      console.error("Failed to send service invoice message:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to send reply");
+    } finally {
+      setIsSendingMessage(false);
+    }
+  };
+
   const markPurchaseBooked = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!bookingInvoice) return;
@@ -443,6 +566,7 @@ function ServiceInvoiceTrackerPage() {
                     <TableHead>Booking due</TableHead>
                     <TableHead>Status</TableHead>
                     <TableHead>Booking voucher</TableHead>
+                    <TableHead>Assigned to</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -476,9 +600,17 @@ function ServiceInvoiceTrackerPage() {
                           </span>
                         </TableCell>
                         <TableCell>{invoice.purchase_booking_voucher_number || "—"}</TableCell>
+                        <TableCell>{invoice.assigned_to_name || "Unassigned"}</TableCell>
                         <TableCell>
                           <div className="flex justify-end gap-2">
                             <Button size="sm" variant="outline" onClick={() => openDetails(invoice)}>Details</Button>
+                            <Button size="sm" variant="outline" onClick={() => {
+                              setNewMessage("");
+                              setConversationInvoice(invoice);
+                            }}>
+                              <MessageSquare className="mr-1.5 h-4 w-4" />
+                              Chat
+                            </Button>
                             <Button size="sm" variant="outline" onClick={() => void openInvoiceFile(invoice)} disabled={openingFileId === invoice.id}>
                               {openingFileId === invoice.id ? <Loader2 className="h-4 w-4 animate-spin" /> : "Invoice"}
                             </Button>
@@ -710,6 +842,104 @@ function ServiceInvoiceTrackerPage() {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={conversationInvoice !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConversationInvoice(null);
+            setConversationMessages([]);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-[640px]">
+          <DialogHeader>
+            <DialogTitle>Invoice #{conversationInvoice?.id} conversation</DialogTitle>
+            <DialogDescription>
+              Messages stay with this invoice. Sending a reply automatically reassigns it to the original uploader.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="service-invoice-assignee">Assigned user</Label>
+              <Select
+                value={conversationInvoice?.assigned_to ? String(conversationInvoice.assigned_to) : "unassigned"}
+                onValueChange={(value) => void updateAssignee(value)}
+                disabled={isUpdatingAssignee || !users.length}
+              >
+                <SelectTrigger id="service-invoice-assignee">
+                  <SelectValue placeholder={users.length ? "Select a user" : "No users available"} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unassigned">Unassigned</SelectItem>
+                  {users.map((user) => (
+                    <SelectItem key={user.id} value={String(user.id)}>
+                      {user.name?.trim() || user.email || `User #${user.id}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                The user’s name is shown when available; email is used only when no name is set.
+              </p>
+            </div>
+
+            <div className="max-h-[320px] min-h-32 space-y-3 overflow-y-auto rounded-md border p-3">
+              {isLoadingMessages ? (
+                <div className="flex items-center justify-center py-10 text-sm text-muted-foreground">
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading conversation…
+                </div>
+              ) : conversationMessages.length ? (
+                conversationMessages.map((message) => (
+                  <div key={message.id} className="rounded-md bg-muted/60 p-3">
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-medium">
+                        {message.user_name?.trim() || message.user_email || "Former user"}
+                      </span>
+                      <span className="text-muted-foreground">
+                        {displayMessageTime(message.created_at)}
+                      </span>
+                    </div>
+                    <p className="whitespace-pre-wrap break-words text-sm">{message.message}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  No messages yet. Start the conversation for this invoice.
+                </p>
+              )}
+            </div>
+
+            <form onSubmit={sendMessage} className="space-y-3">
+              <Textarea
+                value={newMessage}
+                onChange={(event) => setNewMessage(event.target.value)}
+                placeholder="Write a reply…"
+                maxLength={5000}
+                rows={3}
+                required
+              />
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {newMessage.length}/5000 characters
+                </span>
+                <Button
+                  type="submit"
+                  disabled={isLoadingMessages || isSendingMessage || !newMessage.trim()}
+                >
+                  {isSendingMessage ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="mr-2 h-4 w-4" />
+                  )}
+                  Send reply
+                </Button>
+              </div>
+            </form>
+          </div>
         </DialogContent>
       </Dialog>
 

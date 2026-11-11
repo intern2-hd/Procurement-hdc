@@ -1,5 +1,6 @@
 from core import db
 from core.libs import helpers
+from core.models.user.user import User
 
 
 class ServiceInvoice(db.Model):
@@ -29,6 +30,9 @@ class ServiceInvoice(db.Model):
     uploaded_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    assigned_to = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     purchase_booked_by = db.Column(
         db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -42,8 +46,15 @@ class ServiceInvoice(db.Model):
     )
 
     uploader = db.relationship("User", foreign_keys=[uploaded_by], lazy="joined")
+    assignee = db.relationship("User", foreign_keys=[assigned_to], lazy="joined")
     purchase_booker = db.relationship(
         "User", foreign_keys=[purchase_booked_by], lazy="joined"
+    )
+    messages = db.relationship(
+        "ServiceInvoiceMessage",
+        back_populates="invoice",
+        cascade="all, delete-orphan",
+        order_by="ServiceInvoiceMessage.created_at",
     )
 
     def to_dict(self):
@@ -78,6 +89,11 @@ class ServiceInvoice(db.Model):
             "uploaded_by_name": (
                 self.uploader.name or self.uploader.email if self.uploader else None
             ),
+            "assigned_to": self.assigned_to,
+            "assigned_to_name": (
+                self.assignee.name or self.assignee.email if self.assignee else None
+            ),
+            "assigned_to_email": self.assignee.email if self.assignee else None,
             "purchase_booked_by": (
                 self.purchase_booked_by if is_purchase_booked else None
             ),
@@ -93,4 +109,37 @@ class ServiceInvoice(db.Model):
             ),
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+        }
+
+
+class ServiceInvoiceMessage(db.Model):
+    __tablename__ = "service_invoice_messages"
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    invoice_id = db.Column(
+        db.Integer,
+        db.ForeignKey("service_invoices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    message = db.Column(db.Text, nullable=False)
+    created_at = db.Column(db.DateTime, default=helpers.get_ist_now, nullable=False)
+
+    invoice = db.relationship("ServiceInvoice", back_populates="messages")
+    user = db.relationship("User", foreign_keys=[user_id], lazy="joined")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "invoice_id": self.invoice_id,
+            "user_id": self.user_id,
+            "user_name": (
+                (self.user.name or self.user.email) if self.user else None
+            ),
+            "user_email": self.user.email if self.user else None,
+            "message": self.message,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
         }
