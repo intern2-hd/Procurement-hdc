@@ -191,17 +191,14 @@ This module empowers procurement follow-up executives to monitor delivery delays
 
 ## Service Invoice Tracker
 
-Procurement users can upload service invoices, track purchase booking due dates, review extracted invoice details, and record Tally purchase booking voucher numbers.
-When creating an invoice, select a vendor and one of that vendor's purchase orders; both are saved with the invoice.
-Each invoice has an ongoing message thread and an assignable user; sending a reply returns the invoice assignment to its original uploader. User names are shown when available, with email used as the fallback.
+Procurement users can upload service invoices with a manually entered vendor, purchase order, invoice file, payment due date, assignee, status, and optional comment. Selecting an invoice opens its editable assignment, status, purchase-booking, and payment details alongside its comments. Users can reassign an invoice while posting a comment.
 
 - **Route (Frontend):** `/procurement/service-invoice-tracker`
 - **API Base:** `/procurement/service-invoice`
 - **Supported files:** PDF and PNG, up to 25 MB
-- **Invoice fields:** invoice number, bill-to name and address, seller, transaction ID, invoice date/time/value, and payment mode
-- **Purchase booking tracking:** due date, pending/booked status, Tally voucher number, and the user/time that completed the booking
-- **Invoice conversations:** persistent per-invoice messages and user assignment; replies reassign the invoice to its uploader
-- **Extraction:** PDF text and PNG/scanned-PDF OCR are best-effort; review and correct extracted fields before relying on them. OCR requires Tesseract, included in the server Docker image.
+- **Invoice fields:** vendor, purchase order, invoice file, payment due date, purchase booking voucher number, payment number, UTR, amount, and date
+- **Invoice statuses:** Invoice Uploaded, Purchase Booking Complete, and Payment Complete
+- **Invoice comments:** persistent per-invoice conversation; a comment can keep the current assignment, unassign the invoice, or assign it to another user
 - **Database migration:** `flask --app core/server.py db upgrade`
 
 ## License

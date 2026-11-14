@@ -3,6 +3,18 @@ from core.libs import helpers
 from core.models.user.user import User
 
 
+def service_invoice_user_display_name(user):
+    if user is None:
+        return None
+
+    name = (user.name or "").strip()
+    if name and "@" not in name:
+        return name
+
+    email_name = (user.email or "").strip().split("@", 1)[0].strip()
+    return email_name or (name.split("@", 1)[0].strip() if name else "Unnamed user")
+
+
 class ServiceInvoice(db.Model):
     __tablename__ = "service_invoices"
 
@@ -21,8 +33,12 @@ class ServiceInvoice(db.Model):
     payment_mode = db.Column(db.String(100), nullable=True)
     purchase_booking_due_date = db.Column(db.Date, nullable=False, index=True)
     purchase_booking_voucher_number = db.Column(db.String(255), nullable=True)
+    payment_number = db.Column(db.String(255), nullable=True)
+    payment_utr = db.Column(db.String(255), nullable=True)
+    payment_amount = db.Column(db.Numeric(15, 2), nullable=True)
+    payment_date = db.Column(db.Date, nullable=True)
     status = db.Column(
-        db.String(20), nullable=False, default="Pending", index=True
+        db.String(40), nullable=False, default="Invoice Uploaded", index=True
     )
     invoice_file_name = db.Column(db.String(500), nullable=False)
     invoice_file_path = db.Column(db.String(1200), nullable=False)
@@ -58,9 +74,10 @@ class ServiceInvoice(db.Model):
     )
 
     def to_dict(self):
-        is_purchase_booked = (
-            self.status == "Done" and bool(self.purchase_booking_voucher_number)
-        )
+        booking_complete = self.status in {
+            "Purchase Booking Complete",
+            "Payment Complete",
+        }
         return {
             "id": self.id,
             "invoice_number": self.invoice_number,
@@ -81,30 +98,33 @@ class ServiceInvoice(db.Model):
                 else None
             ),
             "purchase_booking_voucher_number": self.purchase_booking_voucher_number,
-            "status": "Done" if is_purchase_booked else "Pending",
+            "payment_number": self.payment_number,
+            "payment_utr": self.payment_utr,
+            "payment_amount": (
+                float(self.payment_amount) if self.payment_amount is not None else None
+            ),
+            "payment_date": self.payment_date.isoformat() if self.payment_date else None,
+            "status": self.status,
             "invoice_file_name": self.invoice_file_name,
             "invoice_file_url": f"/procurement/service-invoice/{self.id}/file",
             "invoice_file_storage": self.invoice_file_storage,
             "uploaded_by": self.uploaded_by,
             "uploaded_by_name": (
-                self.uploader.name or self.uploader.email if self.uploader else None
+                service_invoice_user_display_name(self.uploader)
             ),
             "assigned_to": self.assigned_to,
-            "assigned_to_name": (
-                self.assignee.name or self.assignee.email if self.assignee else None
-            ),
-            "assigned_to_email": self.assignee.email if self.assignee else None,
+            "assigned_to_name": service_invoice_user_display_name(self.assignee),
             "purchase_booked_by": (
-                self.purchase_booked_by if is_purchase_booked else None
+                self.purchase_booked_by if booking_complete else None
             ),
             "purchase_booked_by_name": (
-                self.purchase_booker.name or self.purchase_booker.email
-                if is_purchase_booked and self.purchase_booker
+                self.purchase_booker.name
+                if booking_complete and self.purchase_booker
                 else None
             ),
             "purchase_booked_at": (
                 self.purchase_booked_at.isoformat()
-                if is_purchase_booked and self.purchase_booked_at
+                if booking_complete and self.purchase_booked_at
                 else None
             ),
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -136,10 +156,7 @@ class ServiceInvoiceMessage(db.Model):
             "id": self.id,
             "invoice_id": self.invoice_id,
             "user_id": self.user_id,
-            "user_name": (
-                (self.user.name or self.user.email) if self.user else None
-            ),
-            "user_email": self.user.email if self.user else None,
+            "user_name": service_invoice_user_display_name(self.user),
             "message": self.message,
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }

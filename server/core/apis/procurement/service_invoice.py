@@ -15,6 +15,7 @@ from PIL import Image, UnidentifiedImageError
 from werkzeug.utils import secure_filename
 
 from core import app, db
+from core.libs import helpers
 from core.libs.azure_blob import delete_blob, get_sas_url, upload_file_bytes
 from core.libs.exceptions import HDCoError
 from core.libs.jwt import check_jwt
@@ -23,6 +24,7 @@ from core.models.procurement.open_purchase_order import OpenPurchaseOrder
 from core.models.procurement.service_invoice import (
     ServiceInvoice,
     ServiceInvoiceMessage,
+    service_invoice_user_display_name,
 )
 from core.models.user.user import User
 from sqlalchemy import func
@@ -32,6 +34,11 @@ service_invoice_resources = Blueprint("service_invoice_resources", __name__)
 ALLOWED_ROLES = {1, 2, 4, 7, 10}
 MAX_INVOICE_BYTES = 25 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".pdf", ".png"}
+SERVICE_INVOICE_STATUSES = {
+    "Invoice Uploaded",
+    "Purchase Booking Complete",
+    "Payment Complete",
+}
 
 
 def _extract_labeled_value(text, labels):
@@ -282,14 +289,11 @@ def get_service_invoice_users(user_id, user_role):
 
     users = (
         User.query.filter(User.role.notin_([6, 13]))
-        .order_by(User.name.asc(), User.email.asc())
+        .order_by(User.name.asc(), User.id.asc())
         .all()
     )
     return APIResponse.respond(
-        [
-            {"id": user.id, "name": user.name, "email": user.email}
-            for user in users
-        ],
+        [{"id": user.id, "name": service_invoice_user_display_name(user)} for user in users],
         200,
     )
 
@@ -364,12 +368,32 @@ def create_service_invoice(user_id, user_role):
     due_date_raw = request.form.get("purchase_booking_due_date", "").strip()
     vendor_name = request.form.get("vendor_name", "").strip()
     purchase_order_number = request.form.get("purchase_order_number", "").strip()
+    status = request.form.get("status", "Invoice Uploaded").strip()
+    assigned_to_raw = request.form.get("assigned_to")
+    assigned_to = user_id if assigned_to_raw is None else None
+    if assigned_to_raw and assigned_to_raw.strip():
+        try:
+            assigned_to = int(assigned_to_raw)
+        except ValueError:
+            return APIResponse.respond(
+                {"message": "Assigned user must be a valid user ID"}, 400
+            )
+        assignee = User.query.filter(
+            User.id == assigned_to, User.role.notin_([6, 13])
+        ).first()
+        if not assignee:
+            return APIResponse.respond(
+                {"message": "Assigned user does not exist"}, 400
+            )
+
     if not uploaded_file or not uploaded_file.filename:
         return APIResponse.respond({"message": "An invoice PDF or PNG is required"}, 400)
     if not vendor_name or not purchase_order_number:
         return APIResponse.respond(
             {"message": "A vendor and purchase order are required"}, 400
         )
+    if status not in SERVICE_INVOICE_STATUSES:
+        return APIResponse.respond({"message": "Invalid invoice status"}, 400)
     purchase_order = OpenPurchaseOrder.query.filter(
         OpenPurchaseOrder.order_number == purchase_order_number,
         func.lower(func.trim(OpenPurchaseOrder.party_name)) == vendor_name.lower(),
@@ -389,7 +413,7 @@ def create_service_invoice(user_id, user_role):
         due_date = date.fromisoformat(due_date_raw)
     except ValueError:
         return APIResponse.respond(
-            {"message": "A valid purchase booking due date is required"}, 400
+            {"message": "A valid payment due date is required"}, 400
         )
 
     file_bytes = uploaded_file.read(MAX_INVOICE_BYTES + 1)
@@ -411,14 +435,14 @@ def create_service_invoice(user_id, user_role):
         invoice = ServiceInvoice(
             **extracted_fields,
             purchase_booking_due_date=due_date,
-            vendor_name=purchase_order.party_name,
+            vendor_name=vendor_name,
             purchase_order_number=purchase_order.order_number,
-            status="Pending",
+            status=status,
             invoice_file_name=filename,
             invoice_file_path="pending",
             invoice_file_storage="local",
             uploaded_by=user_id,
-            assigned_to=user_id,
+            assigned_to=assigned_to,
         )
         db.session.add(invoice)
         db.session.flush()
@@ -471,19 +495,29 @@ def update_service_invoice(user_id, user_role, invoice_id):
         data = {}
     if not isinstance(data, dict):
         return APIResponse.respond({"message": "Invoice updates must be a JSON object"}, 400)
-    allowed_fields = {
-        "invoice_number",
-        "bill_to_name",
-        "billing_address",
-        "sold_by",
-        "seller_address",
-        "payment_transaction_id",
-        "invoice_date",
-        "invoice_time",
-        "invoice_value",
-        "payment_mode",
+    editable_fields = {
+        "assigned_to",
+        "status",
         "purchase_booking_voucher_number",
+        "payment_number",
+        "payment_utr",
+        "payment_amount",
+        "payment_date",
     }
+    unsupported_fields = set(data) - editable_fields
+    if unsupported_fields:
+        return APIResponse.respond(
+            {
+                "message": "Invoice fields cannot be edited",
+                "fields": sorted(unsupported_fields),
+            },
+            400,
+        )
+    if not data:
+        return APIResponse.respond(
+            {"message": "An invoice update is required"}, 400
+        )
+
     try:
         if "assigned_to" in data:
             assigned_to = data["assigned_to"]
@@ -501,76 +535,89 @@ def update_service_invoice(user_id, user_role, invoice_id):
                     )
             invoice.assigned_to = assigned_to
 
-        for key in allowed_fields.intersection(data):
-            value = data[key]
-            if key == "purchase_booking_voucher_number":
-                if not isinstance(value, str):
-                    db.session.rollback()
-                    return APIResponse.respond(
-                        {"message": "Purchase booking voucher number must be text"}, 400
-                    )
-                value = value.strip() or None
-            elif key == "invoice_date":
-                value = date.fromisoformat(value) if value else None
-            elif key == "invoice_time":
-                value = time.fromisoformat(value) if value else None
-            elif key == "invoice_value":
-                value = Decimal(str(value)) if value not in (None, "") else None
-                if value is not None and value < 0:
-                    db.session.rollback()
-                    return APIResponse.respond({"message": "Invoice value cannot be negative"}, 400)
-            elif isinstance(value, str):
-                value = value.strip() or None
-            setattr(invoice, key, value)
-
-        if "purchase_booking_due_date" in data:
+        if "status" in data:
             if (
-                not isinstance(data["purchase_booking_due_date"], str)
-                or not data["purchase_booking_due_date"]
+                not isinstance(data["status"], str)
+                or data["status"] not in SERVICE_INVOICE_STATUSES
             ):
                 db.session.rollback()
                 return APIResponse.respond(
-                    {"message": "A valid purchase booking due date is required"}, 400
+                    {"message": "Invalid invoice status"}, 400
                 )
-            invoice.purchase_booking_due_date = date.fromisoformat(
-                data["purchase_booking_due_date"]
-            )
+            invoice.status = data["status"]
+            if (
+                data["status"] == "Purchase Booking Complete"
+                and invoice.purchase_booked_at is None
+            ):
+                invoice.purchase_booked_by = user_id
+                invoice.purchase_booked_at = helpers.get_ist_now_datetime()
 
-        if "status" in data:
-            if data["status"] != "Done":
+        text_fields = {
+            "purchase_booking_voucher_number": 255,
+            "payment_number": 255,
+            "payment_utr": 255,
+        }
+        for field, max_length in text_fields.items():
+            if field not in data:
+                continue
+            value = data[field]
+            if value is not None and not isinstance(value, str):
+                db.session.rollback()
+                return APIResponse.respond({"message": f"{field} must be text"}, 400)
+            value = value.strip() if value else None
+            if value and len(value) > max_length:
                 db.session.rollback()
                 return APIResponse.respond(
-                    {"message": "Only pending invoices can be marked purchase booked"},
+                    {"message": f"{field} must be {max_length} characters or fewer"},
                     400,
                 )
-            if (
-                invoice.status == "Done"
-                and invoice.purchase_booking_voucher_number
-            ):
+            setattr(invoice, field, value)
+
+        if "payment_amount" in data:
+            amount = data["payment_amount"]
+            if amount in (None, ""):
+                invoice.payment_amount = None
+            elif isinstance(amount, bool) or not isinstance(amount, (int, float, str)):
                 db.session.rollback()
                 return APIResponse.respond(
-                    {"message": "This invoice is already purchase booked"}, 400
+                    {"message": "Payment amount must be a non-negative number"}, 400
                 )
-            voucher_number = (
-                data.get("purchase_booking_voucher_number")
-                or invoice.purchase_booking_voucher_number
-                or ""
-            ).strip()
-            if not voucher_number:
+            else:
+                try:
+                    parsed_amount = Decimal(str(amount))
+                    if not parsed_amount.is_finite() or parsed_amount < 0:
+                        raise InvalidOperation
+                    parsed_amount = parsed_amount.quantize(Decimal("0.01"))
+                    if parsed_amount.adjusted() > 12:
+                        raise InvalidOperation
+                    invoice.payment_amount = parsed_amount
+                except (InvalidOperation, ValueError):
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": "Payment amount must be a non-negative number"},
+                        400,
+                    )
+
+        if "payment_date" in data:
+            payment_date = data["payment_date"]
+            if payment_date in (None, ""):
+                invoice.payment_date = None
+            elif not isinstance(payment_date, str):
                 db.session.rollback()
                 return APIResponse.respond(
-                    {"message": "A purchase booking voucher number is required"}, 400
+                    {"message": "Payment date must be a valid ISO date"}, 400
                 )
-            invoice.purchase_booking_voucher_number = voucher_number
-            invoice.status = "Done"
-            invoice.purchase_booked_by = user_id
-            invoice.purchase_booked_at = datetime.now()
+            else:
+                try:
+                    invoice.payment_date = date.fromisoformat(payment_date)
+                except ValueError:
+                    db.session.rollback()
+                    return APIResponse.respond(
+                        {"message": "Payment date must be a valid ISO date"}, 400
+                    )
 
         db.session.commit()
         return APIResponse.respond(invoice.to_dict(), 200)
-    except (ValueError, InvalidOperation) as exc:
-        db.session.rollback()
-        return APIResponse.respond({"message": f"Invalid invoice field: {exc}"}, 400)
     except Exception as exc:
         db.session.rollback()
         app.logger.exception("Failed to update service invoice %s", invoice_id)
@@ -608,7 +655,18 @@ def add_service_invoice_message(user_id, user_role, invoice_id):
         return APIResponse.respond({"message": "Service invoice not found"}, 404)
 
     data = request.get_json(silent=True)
-    message_text = data.get("message") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return APIResponse.respond({"message": "A message object is required"}, 400)
+    unsupported_fields = set(data) - {"message", "assigned_to"}
+    if unsupported_fields:
+        return APIResponse.respond(
+            {
+                "message": "Unsupported message fields",
+                "fields": sorted(unsupported_fields),
+            },
+            400,
+        )
+    message_text = data.get("message")
     if not isinstance(message_text, str) or not message_text.strip():
         return APIResponse.respond({"message": "Message text is required"}, 400)
     message_text = message_text.strip()
@@ -617,14 +675,30 @@ def add_service_invoice_message(user_id, user_role, invoice_id):
             {"message": "Messages must be 5000 characters or fewer"}, 400
         )
 
+    assignee = None
+    if "assigned_to" in data and data["assigned_to"] is not None:
+        assigned_to = data["assigned_to"]
+        if type(assigned_to) is not int:
+            return APIResponse.respond(
+                {"message": "Assigned user must be a valid user ID"}, 400
+            )
+        assignee = User.query.filter(
+            User.id == assigned_to, User.role.notin_([6, 13])
+        ).first()
+        if not assignee:
+            return APIResponse.respond(
+                {"message": "Assigned user does not exist"}, 400
+            )
+
     try:
+        if "assigned_to" in data:
+            invoice.assignee = assignee
         message = ServiceInvoiceMessage(
             invoice_id=invoice_id,
             user_id=user_id,
             message=message_text,
         )
         db.session.add(message)
-        invoice.assigned_to = invoice.uploaded_by
         db.session.commit()
         return APIResponse.respond(
             {"message": message.to_dict(), "invoice": invoice.to_dict()}, 201
