@@ -19,6 +19,7 @@ import {
   FileText,
   FileEdit,
   Edit2,
+  Edit3,
   AlertTriangle,
   MessageSquare,
   Plus,
@@ -41,6 +42,10 @@ import {
   Percent,
   Search,
   Mail,
+  Filter,
+  ArrowUpDown,
+  SlidersHorizontal,
+  PlusCircle,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -50,6 +55,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Combobox } from "@/components/ui/combobox";
 import NpdCostingTab from "@/components/project/NpdCostingTab";
 import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
+
+const STANDARD_TASK_PRESETS = [
+  "Fabric & Trim Sourcing",
+  "Pattern & Sample Making",
+  "Packaging Artwork & Dielines",
+  "BOM & Costing Finalization",
+  "Fit, Wear & QC Testing",
+  "PDP Photography & Assets",
+  "Product Barcoding & Master Setup",
+];
 
 const ALLOWED_APPROVERS = [
   "vivek.pawar@hairdramacompany.com",
@@ -125,9 +140,11 @@ export default function NpdTicketDetailPage() {
   const [previewMedia, setPreviewMedia] = useState<{ url: string; name: string; isVideo: boolean } | null>(null);
 
   // Task Filter state
-  const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "overdue" | "completed">("all");
+  const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
+  const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
+  const [taskHasImagesOnly, setTaskHasImagesOnly] = useState<boolean>(false);
 
   // Reminder Dialog State
   const [isReminderDialogOpen, setIsReminderDialogOpen] = useState(false);
@@ -238,9 +255,11 @@ export default function NpdTicketDetailPage() {
   const taskCounts = useMemo(() => {
     const total = tasks.length;
     const completed = tasks.filter((t: any) => t.status === "Completed").length;
+    const inProgress = tasks.filter((t: any) => t.status === "In Progress").length;
     const overdue = tasks.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated").length;
-    const pending = tasks.filter((t: any) => t.status !== "Completed").length;
-    return { total, completed, overdue, pending };
+    const pending = tasks.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress")).length;
+    const withImages = tasks.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0).length;
+    return { total, completed, inProgress, overdue, pending, withImages };
   }, [tasks]);
 
   // Unique owners present in the actual tasks list
@@ -299,17 +318,23 @@ export default function NpdTicketDetailPage() {
   };
 
   const filteredTasks = useMemo(() => {
-    let result = tasks;
+    let result = [...tasks];
     if (taskFilter === "completed") {
       result = result.filter((t: any) => t.status === "Completed");
+    } else if (taskFilter === "in_progress") {
+      result = result.filter((t: any) => t.status === "In Progress");
     } else if (taskFilter === "overdue") {
       result = result.filter((t: any) => t.is_overdue || t.status === "Overdue" || t.status === "Escalated");
     } else if (taskFilter === "pending") {
-      result = result.filter((t: any) => t.status !== "Completed");
+      result = result.filter((t: any) => t.status === "Pending" || (t.status !== "Completed" && t.status !== "In Progress"));
     }
 
     if (taskOwnerFilter !== "all") {
       result = result.filter((t: any) => String(t.owner_id) === taskOwnerFilter);
+    }
+
+    if (taskHasImagesOnly) {
+      result = result.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0);
     }
 
     if (taskSearchQuery.trim()) {
@@ -330,8 +355,25 @@ export default function NpdTicketDetailPage() {
       });
     }
 
+    // Sort order
+    if (taskSortBy === "deadline_asc") {
+      result.sort((a: any, b: any) => {
+        const dateA = a.revised_deadline || a.deadline || "9999-99-99";
+        const dateB = b.revised_deadline || b.deadline || "9999-99-99";
+        return dateA.localeCompare(dateB);
+      });
+    } else if (taskSortBy === "deadline_desc") {
+      result.sort((a: any, b: any) => {
+        const dateA = a.revised_deadline || a.deadline || "";
+        const dateB = b.revised_deadline || b.deadline || "";
+        return dateB.localeCompare(dateA);
+      });
+    } else {
+      result.sort((a: any, b: any) => (Number(a.stage_order) || 0) - (Number(b.stage_order) || 0));
+    }
+
     return result;
-  }, [tasks, taskFilter, taskOwnerFilter, taskSearchQuery]);
+  }, [tasks, taskFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
@@ -1572,105 +1614,189 @@ export default function NpdTicketDetailPage() {
       {/* TAB 2: TRACK PROGRESS & TASKS */}
       {activeTab === "tasks" && (
             <div className="space-y-6">
-              {/* Metrics Summary Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+              {/* Metrics Summary Strip with Active Highlighting */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                 <div
                   onClick={() => setTaskFilter("all")}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                    taskFilter === "all" ? "ring-2 ring-blue-500 bg-blue-50/40 dark:bg-blue-950/20" : "bg-gray-50 dark:bg-gray-800/40"
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    taskFilter === "all" ? "ring-2 ring-blue-500 bg-blue-50/50 dark:bg-blue-950/30 border-blue-300" : "bg-gray-50 dark:bg-gray-800/40 border-gray-200 dark:border-gray-800 hover:bg-gray-100/60"
                   }`}
                 >
-                  <span className="text-[10px] uppercase font-bold text-gray-400 block">Total Tasks</span>
-                  <span className="text-2xl font-black text-gray-900 dark:text-white mt-1 block">{taskCounts.total}</span>
+                  <span className="text-[10px] uppercase font-bold text-gray-400 block">All Tasks</span>
+                  <span className="text-xl font-black text-gray-900 dark:text-white mt-0.5 block">{taskCounts.total}</span>
                 </div>
 
                 <div
                   onClick={() => setTaskFilter("pending")}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                    taskFilter === "pending" ? "ring-2 ring-amber-500 bg-amber-50/40 dark:bg-amber-950/20" : "bg-gray-50 dark:bg-gray-800/40"
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    taskFilter === "pending" ? "ring-2 ring-amber-500 bg-amber-50/50 dark:bg-amber-950/30 border-amber-300" : "bg-gray-50 dark:bg-gray-800/40 border-gray-200 dark:border-gray-800 hover:bg-gray-100/60"
                   }`}
                 >
-                  <span className="text-[10px] uppercase font-bold text-amber-600 block">Who's Work is Pending</span>
-                  <span className="text-2xl font-black text-amber-600 mt-1 block">{taskCounts.pending}</span>
+                  <span className="text-[10px] uppercase font-bold text-amber-600 block">Pending</span>
+                  <span className="text-xl font-black text-amber-600 mt-0.5 block">{taskCounts.pending}</span>
+                </div>
+
+                <div
+                  onClick={() => setTaskFilter("in_progress")}
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    taskFilter === "in_progress" ? "ring-2 ring-blue-500 bg-blue-50/50 dark:bg-blue-950/30 border-blue-300" : "bg-gray-50 dark:bg-gray-800/40 border-gray-200 dark:border-gray-800 hover:bg-gray-100/60"
+                  }`}
+                >
+                  <span className="text-[10px] uppercase font-bold text-blue-600 block">In Progress</span>
+                  <span className="text-xl font-black text-blue-600 mt-0.5 block">{taskCounts.inProgress}</span>
                 </div>
 
                 <div
                   onClick={() => setTaskFilter("overdue")}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                    taskFilter === "overdue" ? "ring-2 ring-rose-500 bg-rose-50/40 dark:bg-rose-950/20" : "bg-gray-50 dark:bg-gray-800/40"
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    taskFilter === "overdue" ? "ring-2 ring-rose-500 bg-rose-50/50 dark:bg-rose-950/30 border-rose-300" : "bg-gray-50 dark:bg-gray-800/40 border-gray-200 dark:border-gray-800 hover:bg-gray-100/60"
                   }`}
                 >
                   <span className="text-[10px] uppercase font-bold text-rose-600 block flex items-center gap-1">
-                    <Flame size={12} /> Deadline Passed / Escalated
+                    <Flame size={12} /> Overdue / Escalated
                   </span>
-                  <span className="text-2xl font-black text-rose-600 mt-1 block">{taskCounts.overdue}</span>
+                  <span className="text-xl font-black text-rose-600 mt-0.5 block">{taskCounts.overdue}</span>
                 </div>
 
                 <div
                   onClick={() => setTaskFilter("completed")}
-                  className={`p-4 rounded-xl border cursor-pointer transition-all ${
-                    taskFilter === "completed" ? "ring-2 ring-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20" : "bg-gray-50 dark:bg-gray-800/40"
+                  className={`p-3.5 rounded-xl border cursor-pointer transition-all ${
+                    taskFilter === "completed" ? "ring-2 ring-emerald-500 bg-emerald-50/50 dark:bg-emerald-950/30 border-emerald-300" : "bg-gray-50 dark:bg-gray-800/40 border-gray-200 dark:border-gray-800 hover:bg-gray-100/60"
                   }`}
                 >
-                  <span className="text-[10px] uppercase font-bold text-emerald-600 block">Tasks Passed / Completed</span>
-                  <span className="text-2xl font-black text-emerald-600 mt-1 block">{taskCounts.completed}</span>
+                  <span className="text-[10px] uppercase font-bold text-emerald-600 block">Completed</span>
+                  <span className="text-xl font-black text-emerald-600 mt-0.5 block">{taskCounts.completed}</span>
                 </div>
               </div>
 
-              {/* Task Search & Owner Filter Bar */}
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-gray-50/80 dark:bg-gray-800/40 p-3 rounded-xl border border-gray-200 dark:border-gray-800">
-                <div className="flex-1 flex items-center gap-2 relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                  <input
-                    type="text"
-                    value={taskSearchQuery}
-                    onChange={(e) => setTaskSearchQuery(e.target.value)}
-                    placeholder="Search tasks by details, owner, or status..."
-                    className="w-full pl-9 pr-8 py-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 dark:text-gray-100 placeholder-gray-400"
-                  />
-                  {taskSearchQuery && (
+              {/* Advanced Filter Toolbar */}
+              <div className="bg-gray-50/80 dark:bg-gray-800/40 p-3 rounded-2xl border border-gray-200 dark:border-gray-800 space-y-3">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                  {/* Search Bar */}
+                  <div className="flex-1 flex items-center gap-2 relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                    <input
+                      type="text"
+                      value={taskSearchQuery}
+                      onChange={(e) => setTaskSearchQuery(e.target.value)}
+                      placeholder="Search tasks by details, owner name, or status..."
+                      className="w-full pl-9 pr-8 py-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 dark:text-gray-100 placeholder-gray-400 shadow-xs"
+                    />
+                    {taskSearchQuery && (
+                      <button
+                        onClick={() => setTaskSearchQuery("")}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs w-4 h-4 flex items-center justify-center rounded-full hover:bg-gray-100 dark:hover:bg-gray-800"
+                        title="Clear search"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Filter Dropdowns & Toggles */}
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Owner Selector */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <UserIcon size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskOwnerFilter}
+                        onChange={(e) => setTaskOwnerFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">All Owners ({tasks.length})</option>
+                        {uniqueTaskOwners.map((owner) => {
+                          const count = tasks.filter((t: any) => String(t.owner_id) === owner.id).length;
+                          return (
+                            <option key={owner.id} value={owner.id}>
+                              {owner.name} ({count})
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    {/* Sort Dropdown */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <ArrowUpDown size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskSortBy}
+                        onChange={(e: any) => setTaskSortBy(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="order">Sort: Sequence Order</option>
+                        <option value="deadline_asc">Sort: Earliest Deadline</option>
+                        <option value="deadline_desc">Sort: Latest Deadline</option>
+                      </select>
+                    </div>
+
+                    {/* Has Images Toggle */}
                     <button
-                      onClick={() => setTaskSearchQuery("")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs"
+                      type="button"
+                      onClick={() => setTaskHasImagesOnly(!taskHasImagesOnly)}
+                      className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all border shadow-xs ${
+                        taskHasImagesOnly
+                          ? "bg-purple-600 text-white border-purple-600 shadow-purple-500/20"
+                          : "bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-700 hover:bg-gray-50"
+                      }`}
+                      title="Filter tasks that have reference images attached"
                     >
-                      ✕
+                      <ImageIcon size={13} />
+                      <span>Has Images ({taskCounts.withImages})</span>
                     </button>
-                  )}
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <div className="flex items-center gap-1.5 text-xs text-gray-500 font-semibold whitespace-nowrap">
-                    <UserIcon size={14} className="text-gray-400" /> Owner:
-                  </div>
-                  <select
-                    value={taskOwnerFilter}
-                    onChange={(e) => setTaskOwnerFilter(e.target.value)}
-                    className="px-3 py-2 text-xs bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-800 dark:text-gray-200 font-medium"
-                  >
-                    <option value="all">All Owners ({tasks.length})</option>
-                    {uniqueTaskOwners.map((owner) => {
-                      const count = tasks.filter((t: any) => String(t.owner_id) === owner.id).length;
-                      return (
-                        <option key={owner.id} value={owner.id}>
-                          {owner.name} ({count})
-                        </option>
-                      );
-                    })}
-                  </select>
+                {/* Filter Summary & Active Filter Chips */}
+                {(taskOwnerFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
+                        <Filter size={11} /> Showing {filteredTasks.length} of {tasks.length} tasks:
+                      </span>
 
-                  {(taskOwnerFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all") && (
+                      {taskFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                          Status: {taskFilter === "in_progress" ? "In Progress" : taskFilter}
+                          <button onClick={() => setTaskFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+
+                      {taskOwnerFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300">
+                          Owner: {uniqueTaskOwners.find((o) => o.id === taskOwnerFilter)?.name || "Selected"}
+                          <button onClick={() => setTaskOwnerFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+
+                      {taskHasImagesOnly && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          Has Images
+                          <button onClick={() => setTaskHasImagesOnly(false)} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+
+                      {taskSearchQuery.trim() && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-gray-200 text-gray-800 dark:bg-gray-800 dark:text-gray-200">
+                          Search: "{taskSearchQuery}"
+                          <button onClick={() => setTaskSearchQuery("")} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+                    </div>
+
                     <button
                       onClick={() => {
                         setTaskOwnerFilter("all");
                         setTaskSearchQuery("");
                         setTaskFilter("all");
+                        setTaskHasImagesOnly(false);
+                        setTaskSortBy("order");
                       }}
-                      className="px-2.5 py-2 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg transition-colors font-medium whitespace-nowrap"
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 hover:underline cursor-pointer"
                     >
-                      Clear Filters
+                      Reset All Filters
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
               {/* Tasks Table */}
@@ -2212,25 +2338,60 @@ export default function NpdTicketDetailPage() {
 
       {/* ── CREATE TASK MODAL ── */}
       <Dialog open={isCreateTaskOpen} onOpenChange={setIsCreateTaskOpen}>
-        <DialogContent className="sm:max-w-[560px]">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-black">Create & Assign NPD Task</DialogTitle>
+        <DialogContent className="sm:max-w-[620px] p-6 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl shadow-2xl">
+          <DialogHeader className="pb-3 border-b border-gray-100 dark:border-gray-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <PlusCircle size={22} />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-black text-gray-900 dark:text-white">
+                  Create & Assign NPD Task
+                </DialogTitle>
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                  NPD Ticket #{ticket.id} &bull; {ticket.project_name}
+                </p>
+              </div>
+            </div>
           </DialogHeader>
-          <form onSubmit={handleCreateTask} className="space-y-4 pt-2">
+
+          <form onSubmit={handleCreateTask} className="space-y-4 pt-3">
+            {/* Task Details / Presets */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-500 uppercase">Task Details / Name *</label>
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center justify-between">
+                <span>Task Details / Deliverable *</span>
+                <span className="text-[10px] font-normal text-gray-400">Click a preset below or type custom</span>
+              </label>
               <input
                 type="text"
                 required
                 value={taskForm.task_details}
                 onChange={(e) => setTaskForm({ ...taskForm, task_details: e.target.value })}
                 placeholder="e.g. Sourcing fabric swatches & BOM setup..."
-                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2.5 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               />
+
+              {/* Quick Preset Buttons */}
+              <div className="flex items-center gap-1.5 flex-wrap pt-1">
+                <span className="text-[10px] uppercase font-bold text-gray-400">Presets:</span>
+                {STANDARD_TASK_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setTaskForm({ ...taskForm, task_details: preset })}
+                    className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900 transition-colors"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+              </div>
             </div>
 
+            {/* Owner Combobox */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-500 uppercase">Task Owner (Assignee) *</label>
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                Assigned Task Owner *
+              </label>
               <Combobox
                 options={userOptions}
                 value={taskForm.owner_id}
@@ -2239,80 +2400,90 @@ export default function NpdTicketDetailPage() {
                 searchPlaceholder="Type name or email..."
                 emptyMessage="No matching users found."
                 widthClass="w-full"
-                className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
+                className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-xs h-10 font-medium"
               />
             </div>
 
+            {/* Target Deadline & Sequence Order */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Target Deadline *</label>
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center gap-1">
+                  <Calendar size={13} className="text-blue-500" /> Target Deadline *
+                </label>
                 <input
                   type="date"
                   required
                   value={taskForm.deadline}
                   onChange={(e) => setTaskForm({ ...taskForm, deadline: e.target.value })}
-                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Stage / Sequence Order</label>
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Stage Sequence Order
+                </label>
                 <input
                   type="number"
                   min="1"
                   value={taskForm.stage_order}
                   onChange={(e) => setTaskForm({ ...taskForm, stage_order: Number(e.target.value) })}
-                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                 />
+                <p className="text-[10px] text-gray-400">Position in workflow sequence</p>
               </div>
             </div>
 
             {/* Reference Images Section */}
-            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+            <div className="space-y-2.5 pt-3 border-t border-gray-100 dark:border-gray-800">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1.5">
-                  <ImageIcon size={14} className="text-blue-500" /> Reference Images (Multiple)
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <ImageIcon size={14} className="text-purple-500" /> Reference Images
                 </label>
-                <span className="text-[11px] text-gray-400">
-                  {taskForm.reference_images?.length || 0} image(s) attached
+                <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
+                  {taskForm.reference_images?.length || 0} image(s)
                 </span>
               </div>
 
-              <div className="flex items-center gap-3">
-                <label className="cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-100/50 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-all">
-                  <Upload size={14} />
-                  <span>Attach Images</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleUploadTaskImages}
-                    disabled={isUploadingTaskImages}
-                  />
-                </label>
-                {isUploadingTaskImages && (
-                  <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse font-medium">
-                    Uploading images...
-                  </span>
-                )}
+              {/* Upload Dropzone */}
+              <div className="border-2 border-dashed border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-600 rounded-2xl p-4 bg-gray-50/50 dark:bg-gray-800/20 text-center transition-all">
+                <div className="flex flex-col items-center justify-center gap-1.5">
+                  <ImageIcon size={22} className="text-blue-500 opacity-80" />
+                  <p className="text-xs font-bold text-gray-700 dark:text-gray-300">
+                    Upload design sketches, techpack samples, or visual references
+                  </p>
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all mt-1">
+                    <Upload size={13} />
+                    <span>{isUploadingTaskImages ? "Uploading..." : "Attach Reference Images"}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleUploadTaskImages}
+                      disabled={isUploadingTaskImages}
+                    />
+                  </label>
+                </div>
               </div>
 
+              {/* Attached Thumbnails Preview Grid */}
               {taskForm.reference_images && taskForm.reference_images.length > 0 && (
-                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-32 overflow-y-auto p-1.5 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-36 overflow-y-auto p-2 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
                   {taskForm.reference_images.map((img: any, idx: number) => {
                     const imgUrl = typeof img === "string" ? img : img?.url;
                     const imgName = typeof img === "string" ? `Image ${idx + 1}` : (img?.name || `Image ${idx + 1}`);
                     return (
                       <div
                         key={idx}
-                        className="relative group w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0"
+                        className="relative group w-16 h-16 rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0 shadow-xs"
                       >
                         <img
                           src={imgUrl}
                           alt={imgName}
-                          className="w-full h-full object-cover cursor-pointer"
+                          className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
                           onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                          title="Click to view full preview"
                         />
                         <button
                           type="button"
@@ -2322,7 +2493,7 @@ export default function NpdTicketDetailPage() {
                               reference_images: prev.reference_images.filter((_, i) => i !== idx),
                             }));
                           }}
-                          className="absolute top-0.5 right-0.5 bg-rose-600 text-white rounded-full p-0.5 opacity-90 hover:opacity-100 shadow-sm"
+                          className="absolute top-1 right-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full p-1 opacity-90 hover:opacity-100 shadow-md transition-all"
                           title="Remove image"
                         >
                           <XCircle size={12} />
@@ -2334,20 +2505,20 @@ export default function NpdTicketDetailPage() {
               )}
             </div>
 
-            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800">
+            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsCreateTaskOpen(false)}
-                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold"
+                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={isUploadingTaskImages}
-                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all disabled:opacity-50"
+                className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
               >
-                Save & Assign Task
+                <Plus size={14} /> Save & Assign Task
               </button>
             </DialogFooter>
           </form>
@@ -2356,24 +2527,38 @@ export default function NpdTicketDetailPage() {
 
       {/* ── EDIT TASK MODAL ── */}
       <Dialog open={isEditTaskOpen} onOpenChange={setIsEditTaskOpen}>
-        <DialogContent className="sm:max-w-[560px]">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-black">Edit Task Details</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={handleSaveEditTask} className="space-y-4 pt-2">
+        <DialogContent className="sm:max-w-[580px] p-0 overflow-hidden border-gray-200 dark:border-gray-800 shadow-2xl">
+          <div className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 px-6 py-4 text-white">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-white/15 backdrop-blur-xs flex items-center justify-center border border-white/20">
+                <Edit3 size={18} className="text-white" />
+              </div>
+              <div>
+                <h3 className="text-base font-black tracking-tight text-white">Edit NPD Task Details</h3>
+                <p className="text-[11px] text-blue-100 font-medium">Update assignment, deadlines, status, or reference images</p>
+              </div>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveEditTask} className="p-6 space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-500 uppercase">Task Details</label>
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                Task Title / Description *
+              </label>
               <input
                 type="text"
                 required
                 value={taskForm.task_details}
                 onChange={(e) => setTaskForm({ ...taskForm, task_details: e.target.value })}
-                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="e.g. Fabric Sourcing, Pattern Making, Fit Sample Review"
+                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-500 uppercase">Task Owner *</label>
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                Assignee / Task Owner *
+              </label>
               <Combobox
                 options={userOptions}
                 value={taskForm.owner_id}
@@ -2386,89 +2571,97 @@ export default function NpdTicketDetailPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Target Deadline</label>
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Target Deadline
+                </label>
                 <input
                   type="date"
                   value={taskForm.deadline}
                   onChange={(e) => setTaskForm({ ...taskForm, deadline: e.target.value })}
-                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Revised Deadline</label>
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                  Revised Deadline
+                </label>
                 <input
                   type="date"
                   value={taskForm.revised_deadline}
                   onChange={(e) => setTaskForm({ ...taskForm, revised_deadline: e.target.value })}
-                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-gray-500 uppercase">Status</label>
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">
+                Current Status
+              </label>
               <select
                 value={taskForm.status}
                 onChange={(e) => setTaskForm({ ...taskForm, status: e.target.value })}
-                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3 py-2.5 text-xs text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-bold"
               >
-                <option value="Pending">Pending</option>
-                <option value="In Progress">In Progress</option>
-                <option value="Completed">Completed</option>
-                <option value="Overdue">Overdue / Escalated</option>
-                <option value="On Hold">On Hold</option>
+                <option value="Pending">⏳ Pending</option>
+                <option value="In Progress">⚡ In Progress</option>
+                <option value="Completed">✅ Completed</option>
+                <option value="Overdue">🚨 Overdue / Escalated</option>
+                <option value="On Hold">⏸️ On Hold</option>
               </select>
             </div>
 
             {/* Reference Images in Edit Modal */}
-            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+            <div className="space-y-2.5 pt-3 border-t border-gray-100 dark:border-gray-800">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1.5">
-                  <ImageIcon size={14} className="text-blue-500" /> Reference Images
+                <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <ImageIcon size={14} className="text-purple-500" /> Reference Images
                 </label>
-                <span className="text-[11px] text-gray-400">
+                <span className="text-[11px] font-bold text-purple-600 dark:text-purple-400 bg-purple-50 dark:bg-purple-950/40 px-2 py-0.5 rounded-full border border-purple-200 dark:border-purple-800">
                   {taskForm.reference_images?.length || 0} image(s) attached
                 </span>
               </div>
 
-              <div className="flex items-center gap-3">
-                <label className="cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-100/50 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-all">
-                  <Upload size={14} />
-                  <span>Attach More Images</span>
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleUploadTaskImages}
-                    disabled={isUploadingTaskImages}
-                  />
-                </label>
-                {isUploadingTaskImages && (
-                  <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse font-medium">
-                    Uploading images...
-                  </span>
-                )}
+              {/* Upload Dropzone */}
+              <div className="border-2 border-dashed border-gray-200 dark:border-gray-700 hover:border-blue-400 dark:hover:border-blue-600 rounded-2xl p-3.5 bg-gray-50/50 dark:bg-gray-800/20 text-center transition-all">
+                <div className="flex items-center justify-center gap-3">
+                  <p className="text-xs text-gray-600 dark:text-gray-400 font-medium">
+                    Upload additional design or sample reference images
+                  </p>
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-xl text-xs font-bold shadow-xs active:scale-95 transition-all">
+                    <Upload size={13} />
+                    <span>{isUploadingTaskImages ? "Uploading..." : "Attach Images"}</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      className="hidden"
+                      onChange={handleUploadTaskImages}
+                      disabled={isUploadingTaskImages}
+                    />
+                  </label>
+                </div>
               </div>
 
               {taskForm.reference_images && taskForm.reference_images.length > 0 && (
-                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-36 overflow-y-auto p-1.5 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-36 overflow-y-auto p-2 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
                   {taskForm.reference_images.map((img: any, idx: number) => {
                     const imgUrl = typeof img === "string" ? img : img?.url;
                     const imgName = typeof img === "string" ? `Image ${idx + 1}` : (img?.name || `Image ${idx + 1}`);
                     return (
                       <div
                         key={idx}
-                        className="relative group w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0"
+                        className="relative group w-16 h-16 rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shrink-0 shadow-xs"
                       >
                         <img
                           src={imgUrl}
                           alt={imgName}
-                          className="w-full h-full object-cover cursor-pointer"
+                          className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
                           onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                          title="Click to view full preview"
                         />
                         <button
                           type="button"
@@ -2478,7 +2671,7 @@ export default function NpdTicketDetailPage() {
                               reference_images: prev.reference_images.filter((_, i) => i !== idx),
                             }));
                           }}
-                          className="absolute top-0.5 right-0.5 bg-rose-600 text-white rounded-full p-0.5 opacity-90 hover:opacity-100 shadow-sm"
+                          className="absolute top-1 right-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full p-1 opacity-90 hover:opacity-100 shadow-md transition-all"
                           title="Remove image"
                         >
                           <XCircle size={12} />
@@ -2490,11 +2683,11 @@ export default function NpdTicketDetailPage() {
               )}
             </div>
 
-            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800">
+            <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800 flex items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setIsEditTaskOpen(false)}
-                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold"
+                className="px-4 py-2 border border-gray-200 dark:border-gray-700 rounded-xl text-xs font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-all"
               >
                 Cancel
               </button>
