@@ -54,6 +54,7 @@ from core.models.procurement.QC_Batch import (
     QCReviewImage,
 )
 from core.models.procurement.porter import Porter, PorterReceipt
+from core.models.procurement.service_invoice import ServiceInvoice
 from core.models.warehouse.packing import PackingOrder, PackingOrderItem
 from core.models.warehouse.cycle_count import (
     ProductBinStock,

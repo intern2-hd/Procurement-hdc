@@ -69,14 +69,14 @@ const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000"
 
 // Allowed PO Types for PO Delivery Timeline Monitoring:
 // Packaging Material, Raw Material, Finished Goods, Job Work
-export const ALLOWED_PO_TYPES = [
+const ALLOWED_PO_TYPES = [
   "Packaging Material",
   "Raw Material",
   "Finished Goods",
   "Job Work",
-] as const;
+];
 
-export const isAllowedPoType = (type?: string) => {
+const isAllowedPoType = (type?: string) => {
   if (!type) return false;
   const clean = type.trim().toLowerCase();
   return (

@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useEffect, useState, useMemo, useCallback, useRef } from "react";
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+} from "react";
 import useStore from "@/stores/authStore";
 import useSearchStore from "@/stores/searchStore";
 import {
@@ -42,6 +49,9 @@ import {
   Maximize2,
   Minimize2,
   RefreshCw,
+  ChevronRight,
+  Filter,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -68,12 +78,6 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import {
   Dialog,
   DialogContent,
@@ -220,15 +224,16 @@ function DispatchInput({
         }}
       />
       {isOverLimit && (
-        <button
-          type="button"
-          onClick={() => onChange(maxP)}
-          className="text-[9px] font-bold text-destructive hover:underline cursor-pointer flex items-center gap-0.5"
-          title={`Click to adjust to available limit (${maxP})`}
-        >
-          <AlertCircle className="h-2.5 w-2.5" />
-          <span>Set {maxP}</span>
-        </button>
+        <InfoTip content={`Click to adjust to available limit (${maxP})`}>
+          <button
+            type="button"
+            onClick={() => onChange(maxP)}
+            className="text-[9px] font-bold text-destructive hover:underline cursor-pointer flex items-center gap-0.5"
+          >
+            <AlertCircle className="h-2.5 w-2.5" />
+            <span>Set {maxP}</span>
+          </button>
+        </InfoTip>
       )}
     </div>
   );
@@ -410,8 +415,8 @@ const ReceiptInput = React.memo(function ReceiptInput({
 
   return (
     <div
+      data-tip={tooltipText || undefined}
       className="relative inline-block cursor-default select-none"
-      title={tooltipText}
     >
       <div
         className={cn(
@@ -439,13 +444,7 @@ const renderInAssemblyCell = (
   actual: number,
   system: number,
   isBundleComponent: boolean,
-  breakdown?: Array<{
-    bundleSku: string;
-    bundleName?: string;
-    bomQty: number;
-    inAssemblyQty: number;
-    componentTotal: number;
-  }>,
+  tipKeyAttr?: string,
 ) => {
   if (!isBundleComponent) {
     return (
@@ -455,28 +454,11 @@ const renderInAssemblyCell = (
     );
   }
 
-  const diff = actual - system;
-  const bdLines = (breakdown || []).map(
-    (b) =>
-      `  • ${b.bundleSku}: ${b.bomQty} BOM × ${b.inAssemblyQty} in assembly = ${b.componentTotal} pcs`,
-  );
-  const tooltipText = [
-    `In Assembly Area:`,
-    `• Actual (from Open Assembling Tickets): ${actual.toLocaleString()} pcs`,
-    ...(bdLines.length > 0 ? [`  Breakdown:`, ...bdLines] : []),
-    `• System (Godown Ahmedabad): ${system.toLocaleString()} pcs`,
-    diff === 0
-      ? `• Status: Actual & System match in sync (${actual.toLocaleString()} pcs)`
-      : `• Status: Discrepancy of ${
-          diff > 0 ? `+${diff.toLocaleString()}` : diff.toLocaleString()
-        } pcs`,
-  ].join("\n");
-
   if (actual === system) {
     return (
       <div
+        data-tip-key={tipKeyAttr}
         className="text-center font-semibold text-foreground text-xs select-none py-1 cursor-help"
-        title={tooltipText}
       >
         {actual.toLocaleString()}
       </div>
@@ -485,8 +467,8 @@ const renderInAssemblyCell = (
 
   return (
     <div
+      data-tip-key={tipKeyAttr}
       className="flex flex-col items-center justify-center py-0.5 select-none cursor-help leading-tight"
-      title={tooltipText}
     >
       <span className="text-xs font-bold text-amber-600 dark:text-amber-400 flex items-center gap-0.5">
         {actual.toLocaleString()}
@@ -504,6 +486,806 @@ const renderInAssemblyCell = (
   );
 };
 
+type ComponentTargetBreakdown = {
+  bundleSku: string;
+  bomQty: number;
+  targetQty: number;
+  componentTotal: number;
+};
+
+type ComponentTargetMonthSplit = {
+  month: string;
+  label: string;
+  qty: number;
+};
+
+/** One bundle's contribution to a component's allocated / unallocated cover. */
+type ComponentCoverBreakdown = {
+  bundleSku: string;
+  bomQty: number;
+  bundleQty: number;
+  componentTotal: number;
+};
+
+type ComponentTargetData = {
+  totalQty: number;
+  breakdown: ComponentTargetBreakdown[];
+  byMonth: ComponentTargetMonthSplit[];
+  /** Exploded from each bundle's virtually-allocated qty (month-scoped). */
+  allocatedQty: number;
+  allocatedBreakdown: ComponentCoverBreakdown[];
+  allocatedByMonth: ComponentTargetMonthSplit[];
+  /** Exploded from each bundle's live unallocated bucket balance (pool-wide). */
+  unallocatedQty: number;
+  unallocatedBreakdown: ComponentCoverBreakdown[];
+  /** Open PO + unreleased PR, or net open tickets — read off the component. */
+  committedQty: number;
+  isInhouse: boolean;
+  /** max(0, target − allocated − unallocated − committed). */
+  shortageQty: number;
+};
+
+/** Sortable columns in the shared components table. */
+type CompSortKey =
+  | "sku"
+  | "target"
+  | "allocated"
+  | "unallocated"
+  | "committed"
+  | "shortage";
+
+/** Maps a sort key onto the numeric field it reads from ComponentTargetData. */
+const COMP_SORT_FIELD: Record<
+  Exclude<CompSortKey, "sku">,
+  "totalQty" | "allocatedQty" | "unallocatedQty" | "committedQty" | "shortageQty"
+> = {
+  target: "totalQty",
+  allocated: "allocatedQty",
+  unallocated: "unallocatedQty",
+  committed: "committedQty",
+  shortage: "shortageQty",
+};
+
+/** "2026-11" -> "Nov 2026" (falls back to the raw key if unparseable). */
+const formatMonthLabel = (month: string) => {
+  try {
+    const parsed = parseISO(`${month}-01`);
+    if (isValid(parsed)) return format(parsed, "MMM yyyy");
+  } catch {}
+  return month;
+};
+
+/* ------------------------------------------------------------------ *
+ * Styled tooltip primitives — replaces the browser's native `title`
+ * tooltips so every hover on this page shares one look.
+ * ------------------------------------------------------------------ */
+
+/** Shared chrome for rich tooltip bodies. */
+const TipShell = ({
+  children,
+  className,
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) => (
+  <div className={cn("min-w-[200px] max-w-[320px]", className)}>{children}</div>
+);
+
+const TipHeader = ({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value?: React.ReactNode;
+  sub?: string;
+}) => (
+  <div className="px-3 py-2 bg-muted/50 border-b border-border/60">
+    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+      {label}
+    </p>
+    {value !== undefined && (
+      <p className="text-base font-bold text-foreground leading-tight mt-0.5">
+        {value}
+        {sub && (
+          <span className="text-[11px] font-medium text-muted-foreground ml-1.5">
+            {sub}
+          </span>
+        )}
+      </p>
+    )}
+  </div>
+);
+
+const TipSection = ({
+  title,
+  children,
+  scroll,
+}: {
+  title?: string;
+  children: React.ReactNode;
+  scroll?: boolean;
+}) => (
+  <div className="px-3 py-2 border-b border-border/60 last:border-b-0">
+    {title && (
+      <p className="text-[9px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+        {title}
+      </p>
+    )}
+    <div className={cn("space-y-1", scroll && "max-h-[168px] overflow-y-auto")}>
+      {children}
+    </div>
+  </div>
+);
+
+const TipRow = ({
+  left,
+  right,
+  active,
+}: {
+  left: React.ReactNode;
+  right: React.ReactNode;
+  active?: boolean;
+}) => (
+  <div
+    className={cn(
+      "flex items-baseline justify-between gap-4 text-[11px] leading-snug",
+      active ? "font-bold text-primary" : "text-foreground",
+    )}
+  >
+    <span className="truncate">{left}</span>
+    <span className="font-mono whitespace-nowrap shrink-0">{right}</span>
+  </div>
+);
+
+const TipFooter = ({ children }: { children: React.ReactNode }) => (
+  <div className="px-3 py-1.5 bg-muted/40 border-t border-border/60">
+    <p className="text-[9px] text-muted-foreground leading-snug">{children}</p>
+  </div>
+);
+
+/* ------------------------------------------------------------------ *
+ * Delegated tooltips.
+ *
+ * A table this size cannot afford a Tooltip component per cell — that
+ * created thousands of React trees that re-reconcile on every render.
+ * Instead each trigger just carries a `data-tip` (plain text) or
+ * `data-tip-key` (rich, resolved by the page) attribute, and ONE
+ * listener + ONE floating node serves the whole page.
+ * ------------------------------------------------------------------ */
+
+/** Fixed row height of the components table, in px. Rows are uniform, which
+ *  is what lets the table window its rows without measuring each one. Keep in
+ *  step with the h-[61px] on ComponentRow's <TableRow>. */
+const COMP_ROW_H = 61;
+/** Rows rendered above and below the viewport to absorb fast scrolling. */
+const COMP_OVERSCAN = 8;
+
+const TIP_ATTR_SELECTOR = "[data-tip],[data-tip-key]";
+const TIP_DELAY_MS = 120;
+
+type TipState = {
+  content: React.ReactNode;
+  rich: boolean;
+  anchor: DOMRect;
+};
+
+const TooltipLayer = ({
+  resolveRich,
+}: {
+  resolveRich: (key: string) => React.ReactNode;
+}) => {
+  const [tip, setTip] = useState<TipState | null>(null);
+  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
+  const nodeRef = useRef<HTMLDivElement | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const resolveRef = useRef(resolveRich);
+  resolveRef.current = resolveRich;
+
+  useEffect(() => {
+    const clearTimer = () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+    const hide = () => {
+      clearTimer();
+      setTip(null);
+      setCoords(null);
+    };
+
+    const show = (el: HTMLElement) => {
+      const key = el.getAttribute("data-tip-key");
+      const text = el.getAttribute("data-tip");
+      if (!key && !text) return;
+      clearTimer();
+      timerRef.current = window.setTimeout(() => {
+        const content = key ? resolveRef.current(key) : text;
+        if (!content) return;
+        setTip({
+          content,
+          rich: Boolean(key),
+          anchor: el.getBoundingClientRect(),
+        });
+      }, TIP_DELAY_MS);
+    };
+
+    const onOver = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest) return;
+      const el = target.closest(TIP_ATTR_SELECTOR) as HTMLElement | null;
+      if (el) show(el);
+    };
+    const onOut = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest) return;
+      if (target.closest(TIP_ATTR_SELECTOR)) hide();
+    };
+
+    document.addEventListener("mouseover", onOver, true);
+    document.addEventListener("mouseout", onOut, true);
+    document.addEventListener("focusin", onOver, true);
+    document.addEventListener("focusout", onOut, true);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("resize", hide, true);
+    document.addEventListener("keydown", (e) => {
+      if ((e as KeyboardEvent).key === "Escape") hide();
+    });
+    return () => {
+      clearTimer();
+      document.removeEventListener("mouseover", onOver, true);
+      document.removeEventListener("mouseout", onOut, true);
+      document.removeEventListener("focusin", onOver, true);
+      document.removeEventListener("focusout", onOut, true);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("resize", hide, true);
+    };
+  }, []);
+
+  // Position after the body is measurable: prefer above, flip below, clamp to viewport.
+  useLayoutEffect(() => {
+    if (!tip || !nodeRef.current) return;
+    const pad = 10;
+    const box = nodeRef.current.getBoundingClientRect();
+    const a = tip.anchor;
+
+    let top = a.top - box.height - 8;
+    if (top < pad) top = a.bottom + 8;
+    if (top + box.height > window.innerHeight - pad) {
+      top = Math.max(pad, window.innerHeight - box.height - pad);
+    }
+
+    let left = a.left + a.width / 2 - box.width / 2;
+    left = Math.min(
+      Math.max(pad, left),
+      Math.max(pad, window.innerWidth - box.width - pad),
+    );
+
+    setCoords({ top, left });
+  }, [tip]);
+
+  if (!tip) return null;
+
+  return (
+    <div
+      ref={nodeRef}
+      role="tooltip"
+      className={cn(
+        "fixed z-[300] pointer-events-none rounded-md border border-border/80 bg-popover text-popover-foreground shadow-xl",
+        "animate-in fade-in-0 zoom-in-95 duration-100",
+        tip.rich
+          ? "overflow-hidden p-0"
+          : "max-w-[280px] px-3 py-1.5 text-xs leading-snug whitespace-pre-line",
+      )}
+      style={{
+        top: coords?.top ?? -9999,
+        left: coords?.left ?? -9999,
+        visibility: coords ? "visible" : "hidden",
+      }}
+    >
+      {tip.content}
+    </div>
+  );
+};
+
+/** Builds a rich-tooltip key. Pipe-separated: SKUs never contain "|". */
+const tipKey = (...parts: (string | number)[]) => parts.join("|");
+
+/**
+ * Drop-in replacement for a native `title` on LOW-FREQUENCY elements
+ * (buttons, headers, badges). It only clones the child to add the
+ * `data-tip` attribute, so it adds no listeners and no floating node.
+ *
+ * High-frequency cells set `data-tip` / `data-tip-key` inline instead —
+ * see ComponentRow and BundlePlanCard.
+ */
+const InfoTip = ({
+  content,
+  children,
+  rich = false,
+}: {
+  content?: React.ReactNode;
+  children: React.ReactNode;
+  rich?: boolean;
+  /** @deprecated kept so existing call sites stay valid; placement is automatic */
+  side?: "top" | "right" | "bottom" | "left";
+  align?: "start" | "center" | "end";
+  delay?: number;
+}) => {
+  if (content === undefined || content === null || content === "") {
+    return <>{children}</>;
+  }
+  if (!React.isValidElement(children)) return <>{children}</>;
+  return React.cloneElement(
+    children as React.ReactElement<Record<string, unknown>>,
+    rich ? { "data-tip-key": String(content) } : { "data-tip": String(content) },
+  );
+};
+
+/** "40%" — one decimal only when it would otherwise read as 0%. */
+const formatPct = (pct: number) => {
+  if (!isFinite(pct) || pct <= 0) return "0%";
+  if (pct < 1) return `${pct.toFixed(1)}%`;
+  return `${Math.round(pct)}%`;
+};
+
+/** A cell in the components table's coverage summary row. */
+const CompPctHead = ({
+  top,
+  label,
+  value,
+  tone,
+  colSpan,
+  className,
+  sticky = false,
+}: {
+  top: number;
+  label: string;
+  value: string;
+  tone?: string;
+  colSpan?: number;
+  className?: string;
+  sticky?: boolean;
+}) => (
+  <TableHead
+    colSpan={colSpan}
+    style={{ top }}
+    className={cn(
+      "sticky z-20 bg-muted/95 border-b h-auto py-1.5 px-2 text-center",
+      sticky && "bg-muted/95",
+      className,
+    )}
+  >
+    <div className="flex flex-col items-center leading-tight">
+      <span className={cn("text-sm font-semibold", tone)}>{value}</span>
+      <span className="text-[10px] font-normal text-muted-foreground normal-case">
+        {label}
+      </span>
+    </div>
+  </TableHead>
+);
+
+/** Stacked bar showing cover / committed / shortage against the target. */
+const CoverageBar = ({
+  coveredPct,
+  committedPct,
+  shortagePct,
+}: {
+  coveredPct: number;
+  committedPct: number;
+  shortagePct: number;
+}) => {
+  const clamp = (v: number) => Math.max(0, Math.min(100, v));
+  const a = clamp(coveredPct);
+  const b = clamp(committedPct);
+  const c = clamp(shortagePct);
+  const total = a + b + c || 1;
+  const scale = total > 100 ? 100 / total : 1;
+  return (
+    <div
+      className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted-foreground/15"
+      data-tip={`Allocated + Unallocated ${formatPct(
+        coveredPct,
+      )} · Committed ${formatPct(committedPct)} · Shortage ${formatPct(
+        shortagePct,
+      )}`}
+    >
+      <div className="bg-emerald-500/80" style={{ width: `${a * scale}%` }} />
+      <div className="bg-violet-500/80" style={{ width: `${b * scale}%` }} />
+      <div className="bg-red-500/80" style={{ width: `${c * scale}%` }} />
+    </div>
+  );
+};
+
+/** Sortable numeric column header for the shared components table. */
+const CompNumHead = ({
+  label,
+  tip,
+  sortKey,
+  activeKey,
+  dir,
+  onSort,
+  className,
+}: {
+  label: string;
+  tip: string;
+  sortKey: Exclude<CompSortKey, "sku">;
+  activeKey: CompSortKey;
+  dir: "asc" | "desc";
+  onSort: (key: CompSortKey) => void;
+  className?: string;
+}) => (
+  <TableHead
+    className={cn(
+      "text-center min-w-[110px] max-w-[110px] sticky top-0 bg-muted z-20 p-0 border-b",
+      className,
+    )}
+  >
+    <InfoTip side="bottom" content={tip}>
+      <button
+        onClick={() => onSort(sortKey)}
+        className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-semibold text-xs"
+      >
+        {label}
+        <span className="text-[10px] text-muted-foreground">
+          {activeKey === sortKey ? (
+            dir === "asc" ? (
+              "↑"
+            ) : (
+              "↓"
+            )
+          ) : (
+            <span className="opacity-30">↕</span>
+          )}
+        </span>
+      </button>
+    </InfoTip>
+  </TableHead>
+);
+
+/** Rich tooltip body for the Total Target column. */
+const TargetTipContent = ({
+  data,
+  scopeLabel,
+  activeMonth,
+}: {
+  data: ComponentTargetData;
+  scopeLabel?: string;
+  activeMonth?: string;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader
+      label="Total Target Qty"
+      value={data.totalQty.toLocaleString()}
+      sub={`pcs${scopeLabel ? ` · ${scopeLabel}` : ""}`}
+    />
+
+    {data.byMonth.length > 0 && (
+      <TipSection title="Month-wise split" scroll={data.byMonth.length > 7}>
+        {data.byMonth.map((m) => (
+          <TipRow
+            key={m.month}
+            left={m.label}
+            right={`${m.qty.toLocaleString()} pcs`}
+            active={activeMonth !== "ALL" && m.month === activeMonth}
+          />
+        ))}
+      </TipSection>
+    )}
+
+    {data.breakdown.length > 0 && (
+      <TipSection
+        title={`Required by${scopeLabel ? ` — ${scopeLabel}` : ""}`}
+        scroll={data.breakdown.length > 7}
+      >
+        {data.breakdown.map((b) => (
+          <TipRow
+            key={b.bundleSku}
+            left={<span className="font-mono">{b.bundleSku}</span>}
+            right={
+              <>
+                <span className="text-muted-foreground">
+                  {b.bomQty} × {b.targetQty.toLocaleString()}
+                </span>
+                <span className="font-semibold ml-1">
+                  = {b.componentTotal.toLocaleString()}
+                </span>
+              </>
+            }
+          />
+        ))}
+      </TipSection>
+    )}
+
+    <TipFooter>Hero SKU Targets (inventory qty) × BOM qty per unit</TipFooter>
+  </TipShell>
+);
+
+/** Rich tooltip body for the Allocated / Unallocated columns. */
+const CoverTipContent = ({
+  title,
+  total,
+  sub,
+  breakdown,
+  byMonth,
+  activeMonth,
+  footer,
+}: {
+  title: string;
+  total: number;
+  sub?: string;
+  breakdown: ComponentCoverBreakdown[];
+  byMonth?: ComponentTargetMonthSplit[];
+  activeMonth?: string;
+  footer: string;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader label={title} value={total.toLocaleString()} sub={sub} />
+
+    {byMonth && byMonth.length > 0 && (
+      <TipSection title="Month-wise split" scroll={byMonth.length > 7}>
+        {byMonth.map((m) => (
+          <TipRow
+            key={m.month}
+            left={m.label}
+            right={`${m.qty.toLocaleString()} pcs`}
+            active={activeMonth !== "ALL" && m.month === activeMonth}
+          />
+        ))}
+      </TipSection>
+    )}
+
+    {breakdown.length > 0 && (
+      <TipSection title="Contributed by" scroll={breakdown.length > 7}>
+        {breakdown.map((b) => (
+          <TipRow
+            key={b.bundleSku}
+            left={<span className="font-mono">{b.bundleSku}</span>}
+            right={
+              <>
+                <span className="text-muted-foreground">
+                  {b.bomQty} × {b.bundleQty.toLocaleString()}
+                </span>
+                <span className="font-semibold ml-1">
+                  = {b.componentTotal.toLocaleString()}
+                </span>
+              </>
+            }
+          />
+        ))}
+      </TipSection>
+    )}
+
+    <TipFooter>{footer}</TipFooter>
+  </TipShell>
+);
+
+/** Rich tooltip body for the Shortage column — shows the full arithmetic. */
+const ShortageTipContent = ({
+  data,
+  scopeLabel,
+}: {
+  data: ComponentTargetData;
+  scopeLabel?: string;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader
+      label="Shortage to Raise"
+      value={data.shortageQty.toLocaleString()}
+      sub={`pcs${scopeLabel ? ` · ${scopeLabel}` : ""}`}
+    />
+    <TipSection title="Working">
+      <TipRow left="Total Target" right={data.totalQty.toLocaleString()} />
+      <TipRow
+        left="− Allocated"
+        right={`(${data.allocatedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left="− Unallocated"
+        right={`(${data.unallocatedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left={data.isInhouse ? "− Committed (tickets)" : "− Committed (PO + PR)"}
+        right={`(${data.committedQty.toLocaleString()})`}
+      />
+      <TipRow
+        left={<span className="font-semibold">Shortage</span>}
+        right={
+          <span className="font-bold">{data.shortageQty.toLocaleString()}</span>
+        }
+        active
+      />
+    </TipSection>
+    <TipFooter>
+      Floored at zero. Unallocated and Committed are pool-wide, not month-scoped.
+    </TipFooter>
+  </TipShell>
+);
+
+/** Rich tooltip body for an In Assembly cell inside a bundle card. */
+const AssemblyTipContent = ({
+  actual,
+  system,
+}: {
+  actual: number;
+  system: number;
+}) => {
+  const diff = actual - system;
+  return (
+    <TipShell className="w-[280px]">
+      <TipHeader label="In Assembly Area" />
+      <TipSection>
+        <TipRow
+          left="Actual — open assembling tickets"
+          right={`${actual.toLocaleString()} pcs`}
+        />
+        <TipRow
+          left="System — Godown Ahmedabad"
+          right={`${system.toLocaleString()} pcs`}
+        />
+      </TipSection>
+      <TipFooter>
+        {diff === 0
+          ? `Actual & System in sync (${actual.toLocaleString()} pcs)`
+          : `Discrepancy of ${
+              diff > 0 ? `+${diff.toLocaleString()}` : diff.toLocaleString()
+            } pcs between actual and system`}
+      </TipFooter>
+    </TipShell>
+  );
+};
+
+type LiveMaxProd = {
+  qty: number;
+  limiting: Array<{ sku: string; required: number; available: number }>;
+  isBundle: boolean;
+};
+
+/**
+ * Max produceable from LIVE STOCK only — ignores drops and incoming receipts.
+ * min over components of floor(live stock / qty per unit).
+ */
+const computeLiveMaxProd = (bundle: BundleProduct): LiveMaxProd => {
+  if (!bundle.is_bundle || !bundle.bom_components?.length) {
+    return { qty: bundle.available_qty ?? 0, limiting: [], isBundle: false };
+  }
+  let qty = Infinity;
+  for (const c of bundle.bom_components) {
+    const req = c.required_qty || 0;
+    if (req <= 0) continue;
+    const can = Math.floor((c.available_qty ?? 0) / req);
+    if (can < qty) qty = can;
+  }
+  if (!isFinite(qty)) qty = 0;
+  const limiting = (bundle.bom_components || [])
+    .filter((c) => {
+      const req = c.required_qty || 0;
+      return req > 0 && Math.floor((c.available_qty ?? 0) / req) === qty;
+    })
+    .map((c) => ({
+      sku: c.component_sku,
+      required: c.required_qty || 0,
+      available: c.available_qty ?? 0,
+    }));
+  return { qty, limiting, isBundle: true };
+};
+
+/** Rich tooltip body for the header's Max Produceable pill. */
+const LiveMaxProdTipContent = ({
+  data,
+  bundle,
+}: {
+  data: LiveMaxProd;
+  bundle: BundleProduct;
+}) => (
+  <TipShell className="w-[300px]">
+    <TipHeader
+      label="Max Produceable — live stock"
+      value={data.qty.toLocaleString()}
+      sub="units"
+    />
+    {!data.isBundle ? (
+      <TipSection>
+        <TipRow left="Available stock" right={data.qty.toLocaleString()} />
+      </TipSection>
+    ) : (
+      <>
+        <TipSection title="Limiting component(s)" scroll={data.limiting.length > 7}>
+          {data.limiting.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">None</p>
+          ) : (
+            data.limiting.map((l) => (
+              <TipRow
+                key={l.sku}
+                left={<span className="font-mono">{l.sku}</span>}
+                right={
+                  <span className="text-muted-foreground">
+                    {l.available.toLocaleString()} ÷ {l.required}
+                  </span>
+                }
+              />
+            ))
+          )}
+        </TipSection>
+        <TipSection
+          title="All components"
+          scroll={(bundle.bom_components || []).length > 7}
+        >
+          {(bundle.bom_components || []).map((c) => {
+            const req = c.required_qty || 0;
+            const can = req > 0 ? Math.floor((c.available_qty ?? 0) / req) : 0;
+            return (
+              <TipRow
+                key={c.component_sku}
+                left={<span className="font-mono">{c.component_sku}</span>}
+                right={
+                  <>
+                    <span className="text-muted-foreground">
+                      {(c.available_qty ?? 0).toLocaleString()} ÷ {req}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-semibold ml-1",
+                        can === data.qty && "text-amber-600 dark:text-amber-400",
+                      )}
+                    >
+                      = {can.toLocaleString()}
+                    </span>
+                  </>
+                }
+              />
+            );
+          })}
+        </TipSection>
+      </>
+    )}
+    <TipFooter>
+      Live component stock only — incoming drops are not counted
+    </TipFooter>
+  </TipShell>
+);
+
+/** Numeric body cell for the components table; renders an em dash at zero. */
+const CompNumCell = ({
+  value,
+  tipKeyValue,
+  tipText,
+  className,
+  cellClassName,
+}: {
+  value: number;
+  tipKeyValue?: string;
+  tipText?: string;
+  className?: string;
+  cellClassName?: string;
+}) => (
+  <TableCell
+    className={cn(
+      "text-center min-w-[110px] max-w-[110px] border-b",
+      cellClassName,
+    )}
+  >
+    {value <= 0 ? (
+      <span className="text-muted-foreground/35 font-mono text-xs select-none">
+        —
+      </span>
+    ) : (
+      <div
+        data-tip-key={tipKeyValue}
+        data-tip={tipKeyValue ? undefined : tipText}
+        className={cn(
+          "text-center text-sm select-none py-1 font-semibold",
+          (tipKeyValue || tipText) && "cursor-help",
+          className,
+        )}
+      >
+        {value.toLocaleString()}
+      </div>
+    )}
+  </TableCell>
+);
+
 interface ComponentRowProps {
   comp: BomComponent;
   displayedDrops: PlannerDrop[];
@@ -511,18 +1293,9 @@ interface ComponentRowProps {
   calendarColumns: CalendarColumn[];
   receiptsForComp: Record<number, number>;
   receiptMetaForComp?: Record<number, PlannerReceipt>;
-  inAssemblyData?: {
-    actualQty: number;
-    systemQty: number;
-    isBundleComponent: boolean;
-    breakdown?: Array<{
-      bundleSku: string;
-      bundleName?: string;
-      bomQty: number;
-      inAssemblyQty: number;
-      componentTotal: number;
-    }>;
-  };
+  targetData?: ComponentTargetData;
+  isFilterActive?: boolean;
+  onToggleFilter?: (sku: string) => void;
 }
 
 const ComponentRow = React.memo(
@@ -533,30 +1306,97 @@ const ComponentRow = React.memo(
     calendarColumns,
     receiptsForComp,
     receiptMetaForComp,
-    inAssemblyData,
+    targetData,
+    isFilterActive = false,
+    onToggleFilter,
   }: ComponentRowProps) {
+    const handleFilter = onToggleFilter
+      ? () => onToggleFilter(comp.component_sku)
+      : undefined;
+    const filterTip = isFilterActive
+      ? "Click to show all deliveries again"
+      : "Click to show only the deliveries this component arrives in";
     return (
-      <TableRow className="hover:bg-muted/20">
-        <TableCell className="sticky left-0 bg-card z-20 min-w-[140px] max-w-[140px] border-b">
+      <TableRow
+        className={cn(
+          "h-[61px] hover:bg-muted/20",
+          isFilterActive && "bg-primary/10 hover:bg-primary/15",
+        )}
+      >
+        <TableCell
+          onClick={handleFilter}
+          className={cn(
+            "sticky left-0 z-20 min-w-[140px] max-w-[140px] border-b transition-colors",
+            isFilterActive ? "bg-primary/15" : "bg-card",
+            handleFilter && "cursor-pointer hover:bg-primary/15",
+          )}
+        >
           <SkuHoverImage sku={comp.component_sku} imageUrl={comp.image_url} />
         </TableCell>
         <TableCell
-          className="text-sm sticky left-[140px] bg-card z-20 min-w-[220px] max-w-[220px] truncate border-b cursor-default"
-          title={comp.component_name || ""}
+          onClick={handleFilter}
+          data-tip={handleFilter ? filterTip : comp.component_name || undefined}
+          className={cn(
+            "text-sm sticky left-[140px] z-20 min-w-[220px] max-w-[220px] truncate border-b transition-colors",
+            isFilterActive ? "bg-primary/15" : "bg-card",
+            handleFilter ? "cursor-pointer hover:bg-primary/15" : "cursor-default",
+          )}
         >
           {comp.component_name}
         </TableCell>
-        <TableCell className="text-center font-semibold text-primary sticky left-[360px] bg-card z-20 min-w-[90px] max-w-[90px] border-b">
-          {comp.available_qty}
-        </TableCell>
-        <TableCell className="text-center sticky left-[450px] bg-card z-20 min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
-          {renderInAssemblyCell(
-            inAssemblyData?.actualQty || 0,
-            inAssemblyData?.systemQty || 0,
-            inAssemblyData?.isBundleComponent ?? true,
-            inAssemblyData?.breakdown,
+        <TableCell className="text-center sticky left-[360px] bg-card z-20 min-w-[120px] max-w-[120px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+          {!targetData || targetData.totalQty <= 0 ? (
+            <span className="text-muted-foreground/35 font-mono text-xs select-none">
+              —
+            </span>
+          ) : (
+            <div
+              data-tip-key={tipKey("tgt", comp.component_sku)}
+              className="text-center font-semibold text-primary text-sm select-none py-1 cursor-help"
+            >
+              {targetData.totalQty.toLocaleString()}
+            </div>
           )}
         </TableCell>
+        <CompNumCell
+          value={targetData?.allocatedQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.allocatedQty > 0
+              ? tipKey("alloc", comp.component_sku)
+              : undefined
+          }
+          className="text-emerald-700 dark:text-emerald-400"
+        />
+        <CompNumCell
+          value={targetData?.unallocatedQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.unallocatedQty > 0
+              ? tipKey("unalloc", comp.component_sku)
+              : undefined
+          }
+          className="text-sky-700 dark:text-sky-400"
+        />
+        <CompNumCell
+          value={targetData?.committedQty ?? 0}
+          tipText={
+            targetData && targetData.committedQty > 0
+              ? targetData.isInhouse
+                ? "In-house — net qty on open production tickets (requested − completed)"
+                : "Procured — open PO balance + unreleased PR qty"
+              : undefined
+          }
+          className="text-violet-700 dark:text-violet-400"
+        />
+        <CompNumCell
+          value={targetData?.shortageQty ?? 0}
+          tipKeyValue={
+            targetData && targetData.shortageQty > 0
+              ? tipKey("shr", comp.component_sku)
+              : undefined
+          }
+          className="font-bold text-red-600 dark:text-red-400"
+          cellClassName="border-r-2 border-border"
+        />
         {isCalendarView ? (
           calendarColumns.map((col) => {
             const drop = col.drop;
@@ -575,11 +1415,11 @@ const ComponentRow = React.memo(
             return (
               <TableCell
                 key={col.dateStr}
-                className="p-1 text-center border-l border-border/20 text-muted-foreground/30 text-xs select-none"
-                title={`No delivery scheduled on ${format(
+                data-tip={`No delivery scheduled on ${format(
                   col.dateObj,
                   "dd-MMM-yyyy",
                 )}`}
+                className="p-1 text-center border-l border-border/20 text-muted-foreground/30 text-xs select-none"
               >
                 <div className="h-8 flex items-center justify-center text-muted-foreground/25 text-xs font-mono">
                   —
@@ -616,7 +1456,9 @@ const ComponentRow = React.memo(
       prev.calendarColumns !== next.calendarColumns ||
       prev.receiptsForComp !== next.receiptsForComp ||
       prev.receiptMetaForComp !== next.receiptMetaForComp ||
-      prev.inAssemblyData !== next.inAssemblyData
+      prev.targetData !== next.targetData ||
+      prev.isFilterActive !== next.isFilterActive ||
+      prev.onToggleFilter !== next.onToggleFilter
     ) {
       return false;
     }
@@ -633,24 +1475,22 @@ const SkuPriorityBadge = ({
 }) => {
   if (priority === "DIAMOND") {
     return (
-      <span
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 shadow-sm shrink-0"
-        title="Diamond Priority"
-      >
-        <Gem className="h-3 w-3 text-blue-500 fill-blue-500 shrink-0" />
-        Diamond
-      </span>
+      <InfoTip content="Diamond Priority">
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800 shadow-sm shrink-0">
+          <Gem className="h-3 w-3 text-blue-500 fill-blue-500 shrink-0" />
+          Diamond
+        </span>
+      </InfoTip>
     );
   }
   if (priority === "HERO") {
     return (
-      <span
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 shadow-sm shrink-0"
-        title="Hero Priority"
-      >
-        <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />
-        Hero
-      </span>
+      <InfoTip content="Hero Priority">
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 shadow-sm shrink-0">
+          <Star className="h-3 w-3 text-yellow-500 fill-yellow-500 shrink-0" />
+          Hero
+        </span>
+      </InfoTip>
     );
   }
   if (showNormal) {
@@ -678,6 +1518,8 @@ interface BundlePlanCardProps {
     React.SetStateAction<Record<string, Record<number, number>>>
   >;
   onOpenTargetDetails: (sku: PlannerSavedSku) => void;
+  isExpanded: boolean;
+  onToggleExpand: (sku: string) => void;
 }
 
 const BundlePlanCard = React.memo(
@@ -694,8 +1536,24 @@ const BundlePlanCard = React.memo(
     canEdit,
     setDispatches,
     onOpenTargetDetails,
+    isExpanded,
+    onToggleExpand,
   }: BundlePlanCardProps) {
     const [smartFilterActive, setSmartFilterActive] = useState<boolean>(true);
+
+    // Keep the body mounted through the closing animation, then drop it so a
+    // collapsed card costs nothing but its header.
+    const [bodyMounted, setBodyMounted] = useState(isExpanded);
+    useEffect(() => {
+      if (isExpanded) {
+        setBodyMounted(true);
+        return;
+      }
+      const t = window.setTimeout(() => setBodyMounted(false), 260);
+      return () => window.clearTimeout(t);
+    }, [isExpanded]);
+
+    const liveMaxProd = useMemo(() => computeLiveMaxProd(bundle), [bundle]);
 
     // Compute active/relevant drops for this bundle using fast O(1) shared IDs
     const relevantDrops = useMemo(() => {
@@ -742,11 +1600,36 @@ const BundlePlanCard = React.memo(
         style={{ contentVisibility: "auto", containIntrinsicSize: "0 450px" }}
       >
         {/* Bundle Header - NOT INSIDE horizontal scroll so it stays permanently pinned */}
-        <div className="bg-primary/10 px-5 py-3 border-b flex justify-between items-center gap-3 min-w-0 flex-wrap sm:flex-nowrap">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={isExpanded}
+          onClick={() => onToggleExpand(s.sku)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              onToggleExpand(s.sku);
+            }
+          }}
+          className={cn(
+            "bg-primary/10 px-5 py-3 flex justify-between items-center gap-x-3 gap-y-2 min-w-0 flex-wrap",
+            "cursor-pointer select-none hover:bg-primary/15 transition-colors",
+            isExpanded && "border-b",
+          )}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1 basis-[280px]">
+            <ChevronRight
+              className={cn(
+                "h-4 w-4 shrink-0 text-primary/70 transition-transform duration-200",
+                isExpanded && "rotate-90",
+              )}
+            />
             <HoverCard openDelay={100} closeDelay={100}>
               <HoverCardTrigger asChild>
-                <div className="h-8 w-8 rounded border bg-white overflow-hidden shrink-0 cursor-zoom-in">
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="h-8 w-8 rounded border bg-white overflow-hidden shrink-0 cursor-zoom-in"
+                >
                   <img
                     src={bundle.image_url || "https://placehold.co/100x100?text=NA"}
                     alt={s.sku}
@@ -790,54 +1673,70 @@ const BundlePlanCard = React.memo(
                   SKU
                 </span>
               )}
-              <TooltipProvider delayDuration={150}>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span
-                      className="text-sm font-medium text-foreground ml-1 truncate min-w-0 cursor-default"
-                      title={s.name || ""}
-                    >
-                      {s.name}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="bottom"
-                    align="start"
-                    className="max-w-md break-words shadow-xl z-[100]"
-                  >
-                    <p className="font-bold text-xs text-primary">{s.sku}</p>
-                    <p className="text-xs text-foreground mt-0.5">{s.name}</p>
-                  </TooltipContent>
-                </Tooltip>
-              </TooltipProvider>
+              <InfoTip
+                rich
+                side="bottom"
+                align="start"
+                content={
+                  <TipShell className="w-[300px]">
+                    <TipHeader label="SKU" value={s.sku} />
+                    <TipSection>
+                      <p className="text-[11px] text-foreground leading-snug break-words">
+                        {s.name}
+                      </p>
+                    </TipSection>
+                  </TipShell>
+                }
+              >
+                <span className="text-sm font-medium text-foreground ml-1 truncate min-w-0 cursor-default">
+                  {s.name}
+                </span>
+              </InfoTip>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Smart Filter Toggle */}
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(
-                "h-7 text-xs px-2.5 gap-1.5 transition-colors border",
-                smartFilterActive
-                  ? "border-primary/40 bg-primary/10 text-primary font-medium"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => setSmartFilterActive(!smartFilterActive)}
-              title={
-                smartFilterActive
-                  ? `Showing ${relevantDrops.length} active delivery date(s) connected to this SKU. Click to show all ${sortedDrops.length} dates.`
-                  : "Showing all dates. Click to show only active/connected dates."
-              }
+          <div
+            className="flex items-center justify-end gap-2 flex-wrap shrink-0 max-w-full"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Max Produceable from LIVE STOCK (independent of drops) */}
+            <span
+              data-tip-key={tipKey("mxp", s.sku)}
+              className="text-xs font-bold text-amber-800 dark:text-amber-300 bg-amber-100/80 dark:bg-amber-950/60 px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-800 shadow-sm flex items-center gap-1.5 cursor-help"
             >
-              <Sparkles className="h-3 w-3" />
-              <span>
-                {smartFilterActive
-                  ? `Smart View (${relevantDrops.length}/${sortedDrops.length})`
-                  : `All Dates (${sortedDrops.length})`}
-              </span>
-            </Button>
+              <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>Max Produceable: {liveMaxProd.qty.toLocaleString()}</span>
+            </span>
+
+            {/* Smart Filter Toggle — only meaningful while the table is open */}
+            {isExpanded && (
+              <InfoTip
+                content={
+                  smartFilterActive
+                    ? `Showing ${relevantDrops.length} active delivery date(s) connected to this SKU. Click to show all ${sortedDrops.length} dates.`
+                    : "Showing all dates. Click to show only active/connected dates."
+                }
+              >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className={cn(
+                    "h-7 text-xs px-2.5 gap-1.5 transition-colors border",
+                    smartFilterActive
+                      ? "border-primary/40 bg-primary/10 text-primary font-medium"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setSmartFilterActive(!smartFilterActive)}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    {smartFilterActive
+                      ? `Smart View (${relevantDrops.length}/${sortedDrops.length})`
+                      : `All Dates (${sortedDrops.length})`}
+                  </span>
+                </Button>
+              </InfoTip>
+            )}
 
             {/* Dynamic Stock Pill (Assembled Stock if bundle, Available Stock if individual SKU) */}
             <span className="text-xs font-semibold text-primary/80 bg-primary/5 px-2.5 py-1 rounded-md border border-primary/20 shadow-sm">
@@ -847,13 +1746,12 @@ const BundlePlanCard = React.memo(
 
             {/* In Assembly Process Pill (Derived from open assembling tickets) */}
             {bundle.is_bundle && (
-              <span
-                className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-800 shadow-sm flex items-center gap-1.5"
-                title="Units currently in assembly process (requested - completed from open assembly tickets)"
-              >
-                <Layers className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span>In Assembly: {bundle.in_assembly_qty ?? 0}</span>
-              </span>
+              <InfoTip content="Units currently in assembly process (requested − completed from open assembly tickets)">
+                <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-2.5 py-1 rounded-md border border-amber-200 dark:border-amber-800 shadow-sm flex items-center gap-1.5">
+                  <Layers className="h-3 w-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>In Assembly: {bundle.in_assembly_qty ?? 0}</span>
+                </span>
+              </InfoTip>
             )}
 
             {/* Total Targeted Inventory Qty Badge + HoverCard + Click to open detailed Dialog */}
@@ -863,7 +1761,6 @@ const BundlePlanCard = React.memo(
                   type="button"
                   onClick={() => onOpenTargetDetails(s)}
                   className="text-xs font-semibold text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 px-2.5 py-1 rounded-md border border-indigo-200 dark:border-indigo-800 flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-                  title="Hover for ready schedule, click to view full target and date breakdown"
                 >
                   <Target className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                   <span>
@@ -979,231 +1876,230 @@ const BundlePlanCard = React.memo(
           </div>
         </div>
 
-        {/* Table scroll wrapper */}
-        <div className="overflow-x-auto scrollbar-thin">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40">
-                <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 z-30 bg-muted/95 border-b">
-                  Component SKU
-                </TableHead>
-                <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] z-30 bg-muted/95 border-b">
-                  Component Name
-                </TableHead>
-                <TableHead className="text-center min-w-[60px] max-w-[60px] sticky left-[360px] z-30 bg-muted/95 border-b">
-                  BOM
-                </TableHead>
-                <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b">
-                  Live Stock
-                </TableHead>
-                <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-1">
-                  In Assembly
-                </TableHead>
-                {relevantDrops.map((drop) => (
-                  <TableHead
-                    key={drop.id}
-                    colSpan={2}
-                    className="text-center border-l-2 border-muted min-w-[180px] p-0"
-                  >
-                    <div className="py-1 cursor-default">
-                      <div className="font-bold text-sm text-foreground">
-                        {drop.expected_date
-                          ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                          : "—"}
-                      </div>
-                      <div className="text-[10px] text-muted-foreground pb-0.5">
-                        {drop.expected_date
-                          ? format(parseISO(drop.expected_date), "EEEE")
-                          : "Delivery"}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
-                      <div className="py-1 text-slate-400 dark:text-slate-500">
-                        SOH
-                      </div>
-                      <div
-                        className="py-1 text-primary"
-                        title="Quantity (SOH + Incoming Receipt)"
-                      >
-                        QTY (SOH+Recv)
-                      </div>
-                    </div>
-                  </TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {/* Component rows */}
-              {bundle.bom_components?.map((comp) => {
-                return (
-                  <TableRow key={comp.component_sku} className="hover:bg-muted/10">
-                    <TableCell className="sticky left-0 z-20 bg-card min-w-[140px] max-w-[140px] border-b">
-                      <SkuHoverImage
-                        sku={comp.component_sku}
-                        imageUrl={comp.image_url}
-                      />
-                    </TableCell>
-                    <TableCell
-                      className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b cursor-default"
-                      title={comp.component_name || ""}
-                    >
-                      {comp.component_name}
-                    </TableCell>
-                    <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
-                      {comp.required_qty}
-                    </TableCell>
-                    <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b">
-                      {comp.available_qty}
-                    </TableCell>
-                    <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
-                      {renderInAssemblyCell(
-                        comp.in_assembly_actual_qty ?? 0,
-                        comp.in_assembly_system_qty ?? 0,
-                        comp.is_bundle_component !== false,
-                      )}
-                    </TableCell>
-                    {relevantDrops.map((drop) => {
-                      const dd = calculatedData[drop.id]?.bundles[s.sku];
-                      const soh = dd?.compSOH[comp.component_sku] ?? 0;
-                      const eta = dd?.compETA[comp.component_sku] ?? 0;
-                      const isLimiting = dd?.limitingComponents?.includes(
-                        comp.component_sku,
-                      );
+        {/* Collapsible body: grid-rows 0fr -> 1fr animates without knowing the height */}
+        <div
+          className={cn(
+            "grid transition-[grid-template-rows] duration-250 ease-out motion-reduce:transition-none",
+            isExpanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+          )}
+        >
+          <div className="overflow-hidden min-h-0">
+            {bodyMounted && (
+              <div className="overflow-x-auto scrollbar-thin">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/40">
+                      <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 z-30 bg-muted/95 border-b">
+                        Component SKU
+                      </TableHead>
+                      <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] z-30 bg-muted/95 border-b">
+                        Component Name
+                      </TableHead>
+                      <TableHead className="text-center min-w-[60px] max-w-[60px] sticky left-[360px] z-30 bg-muted/95 border-b">
+                        BOM
+                      </TableHead>
+                      <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[420px] z-30 bg-muted/95 border-b">
+                        Live Stock
+                      </TableHead>
+                      <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[510px] z-30 bg-muted/95 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] text-xs font-semibold px-1">
+                        In Assembly
+                      </TableHead>
+                      {relevantDrops.map((drop) => (
+                        <TableHead
+                          key={drop.id}
+                          colSpan={2}
+                          className="text-center border-l-2 border-muted min-w-[180px] p-0"
+                        >
+                          <div className="py-1 cursor-default">
+                            <div className="font-bold text-sm text-foreground">
+                              {drop.expected_date
+                                ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                                : "—"}
+                            </div>
+                            <div className="text-[10px] text-muted-foreground pb-0.5">
+                              {drop.expected_date
+                                ? format(parseISO(drop.expected_date), "EEEE")
+                                : "Delivery"}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-2 divide-x divide-muted border-t text-[10px] font-bold bg-muted/40 uppercase">
+                            <div className="py-1 text-slate-400 dark:text-slate-500">
+                              SOH
+                            </div>
+                            <InfoTip content="Quantity (SOH + Incoming Receipt)">
+                              <div className="py-1 text-primary cursor-help">
+                                QTY (SOH+Recv)
+                              </div>
+                            </InfoTip>
+                          </div>
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {/* Component rows */}
+                    {bundle.bom_components?.map((comp) => {
                       return (
-                        <React.Fragment key={drop.id}>
-                          <TableCell
-                            className={cn(
-                              "text-center border-l-2 border-muted text-sm",
-                              soh < 0
-                                ? "text-destructive font-bold bg-destructive/10"
-                                : "text-slate-400 dark:text-slate-500",
-                              isLimiting &&
-                                soh >= 0 &&
-                                "bg-amber-500/10 dark:bg-amber-500/5",
-                            )}
-                          >
-                            {soh}
+                        <TableRow
+                          key={comp.component_sku}
+                          className="hover:bg-muted/10"
+                        >
+                          <TableCell className="sticky left-0 z-20 bg-card min-w-[140px] max-w-[140px] border-b">
+                            <SkuHoverImage
+                              sku={comp.component_sku}
+                              imageUrl={comp.image_url}
+                            />
                           </TableCell>
                           <TableCell
-                            className={cn(
-                              "text-center text-sm",
-                              eta < 0
-                                ? "text-destructive font-bold bg-destructive/15"
-                                : "",
-                              isLimiting && eta >= 0
-                                ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
-                                : "text-foreground",
-                            )}
-                            title={(() => {
-                              const rMeta =
-                                receiptMeta?.[comp.component_sku]?.[drop.id];
-                              const rawIncoming =
-                                receipts[comp.component_sku]?.[drop.id] || 0;
-                              const isConf = isConfirmedReceipt(
-                                rMeta,
-                                drop.vendor_dispatch_date,
-                              );
-                              if (!isConf && rawIncoming > 0) {
-                                return `${eta} confirmed (+${rawIncoming} promised pending vendor dispatch)`;
-                              }
-                              return undefined;
-                            })()}
+                            data-tip={comp.component_name || undefined}
+                            className="text-sm sticky left-[140px] z-20 bg-card min-w-[220px] max-w-[220px] truncate border-b cursor-default"
                           >
-                            {eta}
-                            {(() => {
-                              const rMeta =
-                                receiptMeta?.[comp.component_sku]?.[drop.id];
-                              const rawIncoming =
-                                receipts[comp.component_sku]?.[drop.id] || 0;
-                              const isConf = isConfirmedReceipt(
-                                rMeta,
-                                drop.vendor_dispatch_date,
-                              );
-                              if (!isConf && rawIncoming > 0) {
-                                return (
-                                  <span
-                                    className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ml-0.5"
-                                    title={`${rawIncoming} pcs promised (pending vendor dispatch)`}
-                                  >
-                                    *
-                                  </span>
-                                );
-                              }
-                              return null;
-                            })()}
+                            {comp.component_name}
                           </TableCell>
-                        </React.Fragment>
+                          <TableCell className="text-center font-bold text-primary sticky left-[360px] z-20 bg-card min-w-[60px] max-w-[60px] border-b">
+                            {comp.required_qty}
+                          </TableCell>
+                          <TableCell className="text-center text-muted-foreground sticky left-[420px] z-20 bg-card min-w-[90px] max-w-[90px] border-b">
+                            {comp.available_qty}
+                          </TableCell>
+                          <TableCell className="sticky left-[510px] z-20 bg-card min-w-[105px] max-w-[105px] border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] p-1 text-center">
+                            {renderInAssemblyCell(
+                              comp.in_assembly_actual_qty ?? 0,
+                              comp.in_assembly_system_qty ?? 0,
+                              comp.is_bundle_component !== false,
+                              tipKey("asmb", s.sku, comp.component_sku),
+                            )}
+                          </TableCell>
+                          {relevantDrops.map((drop) => {
+                            const dd = calculatedData[drop.id]?.bundles[s.sku];
+                            const soh = dd?.compSOH[comp.component_sku] ?? 0;
+                            const eta = dd?.compETA[comp.component_sku] ?? 0;
+                            const isLimiting = dd?.limitingComponents?.includes(
+                              comp.component_sku,
+                            );
+                            const etaRawIncoming =
+                              receipts[comp.component_sku]?.[drop.id] || 0;
+                            const etaUnconfirmed =
+                              !isConfirmedReceipt(
+                                receiptMeta?.[comp.component_sku]?.[drop.id],
+                                drop.vendor_dispatch_date,
+                              ) && etaRawIncoming > 0;
+                            return (
+                              <React.Fragment key={drop.id}>
+                                <TableCell
+                                  className={cn(
+                                    "text-center border-l-2 border-muted text-sm",
+                                    soh < 0
+                                      ? "text-destructive font-bold bg-destructive/10"
+                                      : "text-slate-400 dark:text-slate-500",
+                                    isLimiting &&
+                                      soh >= 0 &&
+                                      "bg-amber-500/10 dark:bg-amber-500/5",
+                                  )}
+                                >
+                                  {soh}
+                                </TableCell>
+                                <TableCell
+                                  data-tip={
+                                    etaUnconfirmed
+                                      ? `${eta} confirmed (+${etaRawIncoming} promised, pending vendor dispatch)`
+                                      : undefined
+                                  }
+                                  className={cn(
+                                    "text-center text-sm",
+                                    eta < 0
+                                      ? "text-destructive font-bold bg-destructive/15"
+                                      : "",
+                                    isLimiting && eta >= 0
+                                      ? "bg-amber-500/20 dark:bg-amber-500/10 font-bold text-amber-700 dark:text-amber-400"
+                                      : "text-foreground",
+                                    etaUnconfirmed && "cursor-help",
+                                  )}
+                                >
+                                  {eta}
+                                  {etaUnconfirmed && (
+                                    <span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold ml-0.5">
+                                      *
+                                    </span>
+                                  )}
+                                </TableCell>
+                              </React.Fragment>
+                            );
+                          })}
+                        </TableRow>
                       );
                     })}
-                  </TableRow>
-                );
-              })}
 
-              {/* Max Produceable row */}
-              <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2">
-                <TableCell
-                  colSpan={5}
-                  className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
-                >
-                  Max Produceable
-                </TableCell>
-                {relevantDrops.map((drop) => {
-                  const maxP =
-                    calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
-                  return (
-                    <TableCell
-                      key={drop.id}
-                      colSpan={2}
-                      className="text-center border-l-2 border-muted"
-                    >
-                      <span className="font-bold text-amber-700 dark:text-amber-400 text-lg">
-                        {maxP}
-                      </span>
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
+                    {/* Max Produceable row */}
+                    <TableRow className="bg-amber-50/70 dark:bg-amber-950/30 border-t-2">
+                      <TableCell
+                        colSpan={5}
+                        className="text-right font-semibold text-amber-700 dark:text-amber-400 pr-4 sticky left-0 z-20 bg-amber-50 dark:bg-amber-950/90 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
+                      >
+                        Max Produceable
+                      </TableCell>
+                      {relevantDrops.map((drop) => {
+                        const maxP =
+                          calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
+                        return (
+                          <TableCell
+                            key={drop.id}
+                            colSpan={2}
+                            className="text-center border-l-2 border-muted"
+                          >
+                            <span className="font-bold text-amber-700 dark:text-amber-400 text-lg">
+                              {maxP}
+                            </span>
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
 
-              {/* Assemble Plan row */}
-              <TableRow className="bg-primary/5 border-t">
-                <TableCell
-                  colSpan={5}
-                  className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
-                >
-                  Assemble Plan
-                </TableCell>
-                {relevantDrops.map((drop) => {
-                  const maxP =
-                    calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
-                  return (
-                    <TableCell
-                      key={drop.id}
-                      colSpan={2}
-                      className="border-l-2 border-muted p-2"
-                    >
-                      <DispatchInput
-                        value={dispatches[String(bundle.id)]?.[drop.id] || 0}
-                        maxP={maxP}
-                        busy={busy}
-                        canEdit={canEdit}
-                        onChange={(qty) => {
-                          if (dispatches[String(bundle.id)]?.[drop.id] === qty)
-                            return;
-                          setDispatches((prev) => ({
-                            ...prev,
-                            [String(bundle.id)]: {
-                              ...(prev[String(bundle.id)] || {}),
-                              [drop.id]: qty,
-                            },
-                          }));
-                        }}
-                      />
-                    </TableCell>
-                  );
-                })}
-              </TableRow>
-            </TableBody>
-          </Table>
+                    {/* Assemble Plan row */}
+                    <TableRow className="bg-primary/5 border-t">
+                      <TableCell
+                        colSpan={5}
+                        className="text-right font-bold text-primary pr-4 sticky left-0 z-20 bg-muted/95 dark:bg-slate-900 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[615px]"
+                      >
+                        Assemble Plan
+                      </TableCell>
+                      {relevantDrops.map((drop) => {
+                        const maxP =
+                          calculatedData[drop.id]?.bundles[s.sku]?.maxProd ?? 0;
+                        return (
+                          <TableCell
+                            key={drop.id}
+                            colSpan={2}
+                            className="border-l-2 border-muted p-2"
+                          >
+                            <DispatchInput
+                              value={dispatches[String(bundle.id)]?.[drop.id] || 0}
+                              maxP={maxP}
+                              busy={busy}
+                              canEdit={canEdit}
+                              onChange={(qty) => {
+                                if (
+                                  dispatches[String(bundle.id)]?.[drop.id] === qty
+                                )
+                                  return;
+                                setDispatches((prev) => ({
+                                  ...prev,
+                                  [String(bundle.id)]: {
+                                    ...(prev[String(bundle.id)] || {}),
+                                    [drop.id]: qty,
+                                  },
+                                }));
+                              }}
+                            />
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -1215,6 +2111,8 @@ const BundlePlanCard = React.memo(
       prev.sortedDrops !== next.sortedDrops ||
       prev.busy !== next.busy ||
       prev.canEdit !== next.canEdit ||
+      prev.isExpanded !== next.isExpanded ||
+      prev.onToggleExpand !== next.onToggleExpand ||
       prev.sharedBundleIds !== next.sharedBundleIds ||
       prev.receiptMeta !== next.receiptMeta
     ) {
@@ -1280,6 +2178,17 @@ const BeautySkuPlanner = () => {
     | "RECEIVED"
   >("ALL");
   const [isComponentsFullscreen, setIsComponentsFullscreen] = useState(false);
+  // Bundle cards start collapsed: a collapsed card renders only its header,
+  // which is what keeps the page light when many SKUs are in view.
+  const [expandedSkus, setExpandedSkus] = useState<Set<string>>(new Set());
+  const toggleExpand = useCallback((sku: string) => {
+    setExpandedSkus((prev) => {
+      const next = new Set(prev);
+      if (next.has(sku)) next.delete(sku);
+      else next.add(sku);
+      return next;
+    });
+  }, []);
   const currentMonthKey = useMemo(() => format(new Date(), "yyyy-MM"), []);
   const [selectedMonth, setSelectedMonth] = useState<string>(() =>
     format(new Date(), "yyyy-MM"),
@@ -1312,9 +2221,29 @@ const BeautySkuPlanner = () => {
   } | null>(null);
 
   // Sorting state for the component receiving table
-  const [compSortKey, setCompSortKey] = useState<
-    "sku" | "live_stock" | "in_assembly"
-  >("sku");
+  const [compSortKey, setCompSortKey] = useState<CompSortKey>("sku");
+  // Measured height of the components table's column-header row, so the
+  // summary row underneath can stick directly below it. The row's height
+  // changes with view mode (calendar headers are two lines), so it is measured
+  // rather than hardcoded.
+  const compHeadRowObs = useRef<ResizeObserver | null>(null);
+  const [compHeadRowH, setCompHeadRowH] = useState(45);
+  // Which components the table lists. "ALL" shows every component of the
+  // visible SKUs, including ones with nothing booked in yet, so their target
+  // and shortage stay visible. "WITH_DROPS" narrows to the ones that actually
+  // have a delivery in scope.
+  const [componentScope, setComponentScope] = useState<"ALL" | "WITH_DROPS">("ALL");
+  // Click-to-filter on the components grid: at most one of these is set.
+  const [dropFilterId, setDropFilterId] = useState<number | null>(null);
+  const [compFilterSku, setCompFilterSku] = useState<string | null>(null);
+  // Row windowing for the components table. Only the visible slice is
+  // rendered; the rest is represented by two spacer rows. At 560 components
+  // the container shows ~10 rows at a time, so rendering all of them costs
+  // ~56x more than the screen needs.
+  const compScrollRef = useRef<HTMLDivElement | null>(null);
+  const compScrollRaf = useRef<number | null>(null);
+  const [compScrollTop, setCompScrollTop] = useState(0);
+  const [compViewportH, setCompViewportH] = useState(620);
   const [compSortDir, setCompSortDir] = useState<"asc" | "desc">("asc");
 
   const [isSyncing, setIsSyncing] = useState(false);
@@ -1592,62 +2521,172 @@ const BeautySkuPlanner = () => {
     return Object.values(compMap);
   }, [filteredSavedSkus, bundleDetails]);
 
-  // --- Aggregated In Assembly data across all saved bundles ---
-  const componentInAssemblyMap = useMemo(() => {
-    const map: Record<
+  // --- Label describing which target months the component totals cover ---
+  const targetScopeLabel = useMemo(
+    () =>
+      selectedMonth === "ALL"
+        ? "all target months"
+        : formatMonthLabel(selectedMonth),
+    [selectedMonth],
+  );
+
+  // --- Aggregated Total Target Qty per component across all target SKUs ---
+  // Hero SKU Target inventory qty is exploded through each SKU's BOM
+  // (target qty x qty-per-unit) and summed per component SKU.
+  // Scoped to the selected month so the figure reconciles with the drop
+  // columns on screen; "ALL" uses the full current + future target.
+  const componentTargetMap = useMemo(() => {
+    const acc: Record<
       string,
       {
-        actualQty: number;
-        systemQty: number;
-        isBundleComponent: boolean;
-        breakdown?: Array<{
-          bundleSku: string;
-          bomQty: number;
-          inAssemblyQty: number;
-          componentTotal: number;
-        }>;
+        totalQty: number;
+        breakdown: ComponentTargetBreakdown[];
+        monthTotals: Record<string, number>;
+        allocatedQty: number;
+        allocatedBreakdown: ComponentCoverBreakdown[];
+        allocatedMonthTotals: Record<string, number>;
+        unallocatedQty: number;
+        unallocatedBreakdown: ComponentCoverBreakdown[];
+        committedQty: number;
+        isInhouse: boolean;
       }
     > = {};
 
     savedSkus.forEach((s) => {
       const bundle = bundleDetails[s.sku];
       if (!bundle?.bom_components) return;
-      const bundleInAssembly = bundle.in_assembly_qty ?? 0;
-      const isBundle = bundle.is_bundle !== false;
+
+      // Target qty for this SKU, per target month (summed across channels)
+      const perMonth: Record<string, number> = {};
+      (s.channel_targets || []).forEach((ct) => {
+        if (!ct.month) return;
+        perMonth[ct.month] = (perMonth[ct.month] || 0) + (ct.inventory_qty || 0);
+      });
+
+      const scopedTarget =
+        selectedMonth === "ALL"
+          ? Object.values(perMonth).reduce((a, b) => a + b, 0)
+          : perMonth[selectedMonth] || 0;
+
+      // Virtual allocation booked against this bundle, per target month.
+      const allocPerMonth = bundle.allocated_by_month || {};
+      const scopedAllocated =
+        selectedMonth === "ALL"
+          ? Object.values(allocPerMonth).reduce((a, b) => a + (b || 0), 0)
+          : allocPerMonth[selectedMonth] || 0;
+
+      // Live bucket balance is a single pool with no month dimension.
+      const bundleUnallocated = bundle.unallocated_qty || 0;
 
       bundle.bom_components.forEach((c) => {
-        if (!map[c.component_sku]) {
-          map[c.component_sku] = {
-            actualQty: 0,
-            systemQty: c.in_assembly_system_qty ?? 0,
-            isBundleComponent: false,
+        const bomQty = c.required_qty || 0;
+        if (bomQty <= 0) return;
+
+        if (!acc[c.component_sku]) {
+          acc[c.component_sku] = {
+            totalQty: 0,
             breakdown: [],
+            monthTotals: {},
+            allocatedQty: 0,
+            allocatedBreakdown: [],
+            allocatedMonthTotals: {},
+            unallocatedQty: 0,
+            unallocatedBreakdown: [],
+            committedQty: c.committed_qty || 0,
+            isInhouse: Boolean(c.is_inhouse),
           };
         }
+        const entry = acc[c.component_sku];
 
-        if (isBundle && c.is_bundle_component !== false) {
-          map[c.component_sku].isBundleComponent = true;
-          const bomQty = c.required_qty || 0;
-          const compTotal = bomQty * bundleInAssembly;
-          map[c.component_sku].actualQty += compTotal;
-          if (bundleInAssembly > 0) {
-            map[c.component_sku].breakdown?.push({
-              bundleSku: bundle.sku,
-              bomQty,
-              inAssemblyQty: bundleInAssembly,
-              componentTotal: compTotal,
-            });
+        // Committed is a property of the component itself, not of the bundle,
+        // so it is read once rather than summed across parents.
+        entry.committedQty = c.committed_qty || 0;
+        entry.isInhouse = Boolean(c.is_inhouse);
+
+        // Month splits always span every target month, regardless of scope
+        Object.entries(perMonth).forEach(([m, qty]) => {
+          if (qty > 0) {
+            entry.monthTotals[m] = (entry.monthTotals[m] || 0) + qty * bomQty;
           }
+        });
+        Object.entries(allocPerMonth).forEach(([m, qty]) => {
+          if (qty > 0) {
+            entry.allocatedMonthTotals[m] =
+              (entry.allocatedMonthTotals[m] || 0) + qty * bomQty;
+          }
+        });
+
+        if (scopedTarget > 0) {
+          const compTotal = bomQty * scopedTarget;
+          entry.totalQty += compTotal;
+          entry.breakdown.push({
+            bundleSku: bundle.sku,
+            bomQty,
+            targetQty: scopedTarget,
+            componentTotal: compTotal,
+          });
         }
 
-        if (c.in_assembly_system_qty !== undefined) {
-          map[c.component_sku].systemQty = c.in_assembly_system_qty;
+        if (scopedAllocated > 0) {
+          const compAlloc = bomQty * scopedAllocated;
+          entry.allocatedQty += compAlloc;
+          entry.allocatedBreakdown.push({
+            bundleSku: bundle.sku,
+            bomQty,
+            bundleQty: scopedAllocated,
+            componentTotal: compAlloc,
+          });
+        }
+
+        if (bundleUnallocated > 0) {
+          const compUnalloc = bomQty * bundleUnallocated;
+          entry.unallocatedQty += compUnalloc;
+          entry.unallocatedBreakdown.push({
+            bundleSku: bundle.sku,
+            bomQty,
+            bundleQty: bundleUnallocated,
+            componentTotal: compUnalloc,
+          });
         }
       });
     });
 
+    const toMonthSplit = (totals: Record<string, number>) =>
+      Object.entries(totals)
+        .filter(([, qty]) => qty > 0)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, qty]) => ({
+          month,
+          label: formatMonthLabel(month),
+          qty,
+        }));
+
+    const map: Record<string, ComponentTargetData> = {};
+    Object.entries(acc).forEach(([compSku, v]) => {
+      map[compSku] = {
+        totalQty: v.totalQty,
+        breakdown: v.breakdown.sort((a, b) => b.componentTotal - a.componentTotal),
+        byMonth: toMonthSplit(v.monthTotals),
+        allocatedQty: v.allocatedQty,
+        allocatedBreakdown: v.allocatedBreakdown.sort(
+          (a, b) => b.componentTotal - a.componentTotal,
+        ),
+        allocatedByMonth: toMonthSplit(v.allocatedMonthTotals),
+        unallocatedQty: v.unallocatedQty,
+        unallocatedBreakdown: v.unallocatedBreakdown.sort(
+          (a, b) => b.componentTotal - a.componentTotal,
+        ),
+        committedQty: v.committedQty,
+        isInhouse: v.isInhouse,
+        shortageQty: Math.max(
+          0,
+          v.totalQty - v.allocatedQty - v.unallocatedQty - v.committedQty,
+        ),
+      };
+    });
+
     return map;
-  }, [savedSkus, bundleDetails]);
+  }, [savedSkus, bundleDetails, selectedMonth]);
 
   // --- Sorted view of visible unique components ---
   const sortedUniqueComponents = useMemo(() => {
@@ -1655,27 +2694,31 @@ const BeautySkuPlanner = () => {
       let cmp = 0;
       if (compSortKey === "sku") {
         cmp = a.component_sku.localeCompare(b.component_sku);
-      } else if (compSortKey === "in_assembly") {
-        const aVal = componentInAssemblyMap[a.component_sku]?.actualQty ?? 0;
-        const bVal = componentInAssemblyMap[b.component_sku]?.actualQty ?? 0;
-        cmp = aVal - bVal;
       } else {
-        cmp = a.available_qty - b.available_qty;
+        const field = COMP_SORT_FIELD[compSortKey];
+        const aVal = componentTargetMap[a.component_sku]?.[field] ?? 0;
+        const bVal = componentTargetMap[b.component_sku]?.[field] ?? 0;
+        cmp = aVal - bVal;
       }
       return compSortDir === "asc" ? cmp : -cmp;
     });
-  }, [visibleUniqueComponents, compSortKey, compSortDir, componentInAssemblyMap]);
+  }, [visibleUniqueComponents, compSortKey, compSortDir, componentTargetMap]);
 
   // --- Search, Month & Status filtered components ---
   const filteredUniqueComponents = useMemo(() => {
     let list = sortedUniqueComponents;
 
-    // 1. When a specific month is selected, only show components that have active drops in that month
-    if (selectedMonth !== "ALL" && monthDropIdSet) {
+    // 1. Optionally narrow to components that actually have a delivery in
+    //    scope. Previously this was implicit whenever a month was selected,
+    //    which hid every component with a target but nothing committed yet —
+    //    exactly the rows you need in order to act on a shortage.
+    if (componentScope === "WITH_DROPS") {
       list = list.filter((comp) => {
         const compReceipts = receiptMeta[comp.component_sku] || {};
         return Object.values(compReceipts).some(
-          (r) => (r.quantity || 0) > 0 && monthDropIdSet.has(r.drop_id),
+          (r) =>
+            (r.quantity || 0) > 0 &&
+            (!monthDropIdSet || monthDropIdSet.has(r.drop_id)),
         );
       });
     }
@@ -1733,13 +2776,253 @@ const BeautySkuPlanner = () => {
     });
   }, [
     sortedUniqueComponents,
-    selectedMonth,
+    componentScope,
     monthDropIdSet,
     componentStatusFilter,
     receiptMeta,
     searchTerm,
     filteredSavedSkus,
     bundleDetails,
+  ]);
+
+  // Callback ref rather than useEffect: the components section mounts and
+  // unmounts with the data, so the observer has to follow the node itself.
+  const compHeadRowRef = useCallback((el: HTMLTableRowElement | null) => {
+    compHeadRowObs.current?.disconnect();
+    compHeadRowObs.current = null;
+    if (!el) return;
+    setCompHeadRowH(el.offsetHeight || 45);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setCompHeadRowH(el.offsetHeight || 45));
+    ro.observe(el);
+    compHeadRowObs.current = ro;
+  }, []);
+
+  useEffect(() => () => compHeadRowObs.current?.disconnect(), []);
+
+  // Track the components table's scroll offset and viewport height.
+  //
+  // Everything is wired up in the callback ref rather than an effect: the
+  // components section mounts and unmounts with the data, so the listener has
+  // to follow the node itself. Scroll is coalesced into one state write per
+  // frame; without that, a fast scroll queues a render per scroll event.
+  const compScrollTeardown = useRef<(() => void) | null>(null);
+
+  const compScrollCb = useCallback((el: HTMLDivElement | null) => {
+    compScrollTeardown.current?.();
+    compScrollTeardown.current = null;
+    compScrollRef.current = el;
+    if (!el) return;
+
+    setCompViewportH(el.clientHeight || 620);
+    setCompScrollTop(el.scrollTop);
+
+    const onScroll = () => {
+      if (compScrollRaf.current !== null) return;
+      compScrollRaf.current = window.requestAnimationFrame(() => {
+        compScrollRaf.current = null;
+        const node = compScrollRef.current;
+        if (node) setCompScrollTop(node.scrollTop);
+      });
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => setCompViewportH(el.clientHeight || 620));
+      ro.observe(el);
+    }
+
+    compScrollTeardown.current = () => {
+      el.removeEventListener("scroll", onScroll);
+      ro?.disconnect();
+      if (compScrollRaf.current !== null) {
+        window.cancelAnimationFrame(compScrollRaf.current);
+        compScrollRaf.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => () => compScrollTeardown.current?.(), []);
+
+  // --- Click-to-filter: one drop column, or one component's drops ---
+  // The two are mutually exclusive; together they would collapse the grid to a
+  // single cell.
+  const toggleDropFilter = useCallback((dropId: number) => {
+    setCompFilterSku(null);
+    setDropFilterId((prev) => (prev === dropId ? null : dropId));
+  }, []);
+
+  const toggleCompFilter = useCallback((sku: string) => {
+    setDropFilterId(null);
+    setCompFilterSku((prev) => (prev === sku ? null : sku));
+  }, []);
+
+  const clearCompTableFilters = useCallback(() => {
+    setDropFilterId(null);
+    setCompFilterSku(null);
+  }, []);
+
+  // Drop the filters whenever the thing they point at can no longer exist.
+  useEffect(() => {
+    setDropFilterId(null);
+    setCompFilterSku(null);
+  }, [selectedMonth, isCalendarView]);
+
+  useEffect(() => {
+    if (dropFilterId === null && !compFilterSku) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") clearCompTableFilters();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dropFilterId, compFilterSku, clearCompTableFilters]);
+
+  // Rows: narrowed to the components arriving in the clicked drop.
+  const displayedComponents = useMemo(() => {
+    if (dropFilterId === null) return filteredUniqueComponents;
+    return filteredUniqueComponents.filter(
+      (c) => (receipts[c.component_sku]?.[dropFilterId] || 0) > 0,
+    );
+  }, [filteredUniqueComponents, dropFilterId, receipts]);
+
+  const activeCompFilterLabel = useMemo(() => {
+    if (compFilterSku) return compFilterSku;
+    if (dropFilterId !== null) {
+      const drop = monthDrops.find((d) => d.id === dropFilterId);
+      const when = drop?.expected_date
+        ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+        : "this delivery";
+      return `Arriving ${when}`;
+    }
+    return null;
+  }, [compFilterSku, dropFilterId, monthDrops]);
+
+  // Columns: narrowed to the drops the clicked component actually arrives in.
+  const visibleDrops = useMemo(() => {
+    if (!compFilterSku) return monthDrops;
+    const forComp = receipts[compFilterSku] || EMPTY_RECEIPTS_MAP;
+    return monthDrops.filter((d) => (forComp[d.id] || 0) > 0);
+  }, [monthDrops, compFilterSku, receipts]);
+
+  const visibleCalendarColumns = useMemo(() => {
+    if (!compFilterSku) return calendarColumns;
+    const allowed = new Set(visibleDrops.map((d) => d.id));
+    return calendarColumns.filter((c) => c.drop && allowed.has(c.drop.id));
+  }, [calendarColumns, compFilterSku, visibleDrops]);
+
+  // --- Coverage summary across the components currently on screen ---
+  // Total Target is the base; the rest are expressed as a share of it so the
+  // header reads as a status line. Note this sums across components with
+  // different BOM multipliers and units, so treat it as a coverage indicator
+  // rather than a physical quantity.
+  const coverageSummary = useMemo(() => {
+    // Clicking a component scopes the summary to it, so its own Total Target
+    // becomes the 100% base and the rest read as a share of that one SKU.
+    // Otherwise the base is every component currently on screen.
+    const scoped = compFilterSku
+      ? displayedComponents.filter((c) => c.component_sku === compFilterSku)
+      : displayedComponents;
+
+    let target = 0;
+    let allocated = 0;
+    let unallocated = 0;
+    let committed = 0;
+    let shortage = 0;
+
+    scoped.forEach((comp) => {
+      const d = componentTargetMap[comp.component_sku];
+      if (!d) return;
+      target += d.totalQty;
+      allocated += d.allocatedQty;
+      unallocated += d.unallocatedQty;
+      committed += d.committedQty;
+      shortage += d.shortageQty;
+    });
+
+    const pct = (v: number) => (target > 0 ? (v / target) * 100 : 0);
+    const covered = allocated + unallocated;
+
+    return {
+      target,
+      allocated,
+      unallocated,
+      covered,
+      committed,
+      shortage,
+      coveredPct: pct(covered),
+      committedPct: pct(committed),
+      shortagePct: pct(shortage),
+      hasData: target > 0,
+      scopeLabel: compFilterSku || null,
+      scopedCount: scoped.length,
+    };
+  }, [displayedComponents, componentTargetMap, compFilterSku]);
+
+  // How many of the visible components have a delivery in scope, so the
+  // toggle can show both counts instead of hiding the difference.
+  const withDropsCount = useMemo(() => {
+    let n = 0;
+    sortedUniqueComponents.forEach((comp) => {
+      const compReceipts = receiptMeta[comp.component_sku] || {};
+      const has = Object.values(compReceipts).some(
+        (r) =>
+          (r.quantity || 0) > 0 &&
+          (!monthDropIdSet || monthDropIdSet.has(r.drop_id)),
+      );
+      if (has) n++;
+    });
+    return n;
+  }, [sortedUniqueComponents, receiptMeta, monthDropIdSet]);
+
+  // --- Row window for the components table ---
+  // displayedComponents stays the full filtered list: the summary, the counts
+  // and every save/export path read it. Only `compWindow.rows` is rendered.
+  const compWindow = useMemo(() => {
+    const total = displayedComponents.length;
+    const first = Math.max(
+      0,
+      Math.floor(compScrollTop / COMP_ROW_H) - COMP_OVERSCAN,
+    );
+    const last = Math.min(
+      total,
+      Math.ceil((compScrollTop + compViewportH) / COMP_ROW_H) + COMP_OVERSCAN,
+    );
+    return {
+      rows: displayedComponents.slice(first, last),
+      padTop: first * COMP_ROW_H,
+      padBottom: Math.max(0, (total - last) * COMP_ROW_H),
+    };
+  }, [displayedComponents, compScrollTop, compViewportH]);
+
+  // Total column count, used by the spacer rows so they span the full width.
+  // 7 fixed columns: SKU, Name, Total Target, Allocated, Unallocated,
+  // Committed, Shortage — matching the empty-state colSpan below.
+  const compColCount = useMemo(
+    () =>
+      7 +
+      (isCalendarView
+        ? visibleCalendarColumns.length
+        : Math.max(1, visibleDrops.length)),
+    [isCalendarView, visibleCalendarColumns.length, visibleDrops.length],
+  );
+
+  // Any change to the row set can leave the scroll offset past the new end,
+  // which would window an empty slice. Jump back to the top instead.
+  useEffect(() => {
+    const el = compScrollRef.current;
+    if (el && el.scrollTop !== 0) el.scrollTop = 0;
+    setCompScrollTop(0);
+  }, [
+    selectedMonth,
+    skuTypeFilter,
+    componentScope,
+    componentStatusFilter,
+    searchTerm,
+    compSortKey,
+    compSortDir,
+    dropFilterId,
+    compFilterSku,
   ]);
 
   // Pre-calculate status counts for filter pills (dynamically scoped to selectedMonth)
@@ -1796,7 +3079,105 @@ const BeautySkuPlanner = () => {
     return counts;
   }, [visibleUniqueComponents, receiptMeta, selectedMonth, monthDropIdSet]);
 
-  const handleCompSort = (key: "sku" | "live_stock" | "in_assembly") => {
+  // Resolves a `data-tip-key` into rich tooltip content. One function for the
+  // whole page, called only while a tooltip is actually open.
+  const resolveRichTip = useCallback(
+    (key: string): React.ReactNode => {
+      const [kind, a, b] = key.split("|");
+
+      if (kind === "tgt") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return (
+          <TargetTipContent
+            data={data}
+            scopeLabel={targetScopeLabel}
+            activeMonth={selectedMonth}
+          />
+        );
+      }
+
+      if (kind === "alloc") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return (
+          <CoverTipContent
+            title="Allocated Qty"
+            total={data.allocatedQty}
+            sub={`pcs${targetScopeLabel ? ` · ${targetScopeLabel}` : ""}`}
+            breakdown={data.allocatedBreakdown}
+            byMonth={data.allocatedByMonth}
+            activeMonth={selectedMonth}
+            footer="Virtual allocation booked against hero targets × BOM qty per unit"
+          />
+        );
+      }
+
+      if (kind === "unalloc") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return (
+          <CoverTipContent
+            title="Unallocated Qty"
+            total={data.unallocatedQty}
+            sub="pcs · live bucket"
+            breakdown={data.unallocatedBreakdown}
+            footer="Unallocated bucket balance × BOM qty per unit — one pool, not month-scoped"
+          />
+        );
+      }
+
+      if (kind === "shr") {
+        const data = componentTargetMap[a];
+        if (!data) return null;
+        return <ShortageTipContent data={data} scopeLabel={targetScopeLabel} />;
+      }
+
+      if (kind === "sku") {
+        const row = savedSkus.find((x) => x.sku === a);
+        if (!row) return null;
+        return (
+          <TipShell className="w-[300px]">
+            <TipHeader label="SKU" value={row.sku} />
+            <TipSection>
+              <p className="text-[11px] text-foreground leading-snug break-words">
+                {row.name}
+              </p>
+            </TipSection>
+          </TipShell>
+        );
+      }
+
+      if (kind === "asmb") {
+        const comp = bundleDetails[a]?.bom_components?.find(
+          (c) => c.component_sku === b,
+        );
+        if (!comp) return null;
+        return (
+          <AssemblyTipContent
+            actual={comp.in_assembly_actual_qty ?? 0}
+            system={comp.in_assembly_system_qty ?? 0}
+          />
+        );
+      }
+
+      if (kind === "mxp") {
+        const bundle = bundleDetails[a];
+        if (!bundle) return null;
+        return (
+          <LiveMaxProdTipContent
+            data={computeLiveMaxProd(bundle)}
+            bundle={bundle}
+          />
+        );
+      }
+
+      return null;
+    },
+    [componentTargetMap, targetScopeLabel, selectedMonth, savedSkus, bundleDetails],
+  );
+
+  const handleCompSort = (key: CompSortKey) => {
     if (compSortKey === key) {
       setCompSortDir((d) => (d === "asc" ? "desc" : "asc"));
     } else {
@@ -2248,925 +3629,1139 @@ const BeautySkuPlanner = () => {
   }
 
   return (
-    <div className="p-6 space-y-5 bg-background min-h-screen max-w-full pb-28">
-      {/* Header */}
-      <div className="flex justify-between items-center flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Bundle SKU Planner</h1>
-          <div className="flex items-center gap-x-6 text-[11px] italic text-muted-foreground mt-1">
-            {lastTallySyncTime && (
-              <span>
-                Tally Updated:{" "}
-                {formatDistanceToNow(new Date(lastTallySyncTime), {
-                  addSuffix: true,
-                })}
+    <>
+      <TooltipLayer resolveRich={resolveRichTip} />
+      <div className="p-6 space-y-5 bg-background min-h-screen max-w-full pb-28">
+        {/* Header */}
+        <div className="flex justify-between items-center flex-wrap gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">
+              Bundle SKU Planner
+            </h1>
+            <div className="flex items-center gap-x-6 text-[11px] italic text-muted-foreground mt-1">
+              {lastTallySyncTime && (
+                <span>
+                  Tally Updated:{" "}
+                  {formatDistanceToNow(new Date(lastTallySyncTime), {
+                    addSuffix: true,
+                  })}
+                </span>
+              )}
+              {lastStockSyncTime && (
+                <span>
+                  Vinculum Synced:{" "}
+                  {formatDistanceToNow(new Date(lastStockSyncTime), {
+                    addSuffix: true,
+                  })}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-3 flex-wrap">
+            {!canEdit && (
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-full border">
+                <Lock className="h-3 w-3" />
+                Read-only
               </span>
             )}
-            {lastStockSyncTime && (
-              <span>
-                Vinculum Synced:{" "}
-                {formatDistanceToNow(new Date(lastStockSyncTime), {
-                  addSuffix: true,
-                })}
-              </span>
-            )}
+
+            {/* Force Sync POs Button */}
+            <InfoTip content="Force refresh & sync latest purchase order delivery timelines from procurement">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => loadData(true)}
+                disabled={isSyncing || isLoading}
+                className="h-8 gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground shadow-2xs border-border/70 hover:border-primary/50 transition-colors"
+              >
+                <RefreshCw
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    isSyncing && "animate-spin text-primary",
+                  )}
+                />
+                <span>{isSyncing ? "Syncing..." : "Sync POs"}</span>
+              </Button>
+            </InfoTip>
+
+            {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
+            <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
+              <button
+                onClick={() => setSkuTypeFilter("all")}
+                className={cn(
+                  "px-3 py-1.5 rounded-md font-medium transition-all",
+                  skuTypeFilter === "all"
+                    ? "bg-background text-foreground shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                All ({savedSkus.length})
+              </button>
+              <button
+                onClick={() => setSkuTypeFilter("bundles")}
+                className={cn(
+                  "px-3 py-1.5 rounded-md font-medium transition-all",
+                  skuTypeFilter === "bundles"
+                    ? "bg-background text-primary shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Bundles ({bundleCount})
+              </button>
+              <button
+                onClick={() => setSkuTypeFilter("non-bundles")}
+                className={cn(
+                  "px-3 py-1.5 rounded-md font-medium transition-all",
+                  skuTypeFilter === "non-bundles"
+                    ? "bg-background text-primary shadow-sm font-semibold"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Non-Bundles ({nonBundleCount})
+              </button>
+            </div>
           </div>
         </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          {!canEdit && (
-            <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground bg-muted px-2.5 py-1 rounded-full border">
-              <Lock className="h-3 w-3" />
-              Read-only
-            </span>
-          )}
 
-          {/* Force Sync POs Button */}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => loadData(true)}
-            disabled={isSyncing || isLoading}
-            className="h-8 gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground shadow-2xs border-border/70 hover:border-primary/50 transition-colors"
-            title="Force refresh & sync latest purchase order delivery timelines from procurement"
-          >
-            <RefreshCw
-              className={cn(
-                "h-3.5 w-3.5",
-                isSyncing && "animate-spin text-primary",
-              )}
-            />
-            <span>{isSyncing ? "Syncing..." : "Sync POs"}</span>
-          </Button>
+        {/* Fullscreen Backdrop */}
+        {isComponentsFullscreen && (
+          <div
+            className="fixed inset-0 bg-background/80 backdrop-blur-md z-40 transition-opacity animate-in fade-in duration-200"
+            onClick={() => setIsComponentsFullscreen(false)}
+          />
+        )}
 
-          {/* SKU Type Filter (All | Bundles | Non-Bundles) */}
-          <div className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs shadow-sm">
-            <button
-              onClick={() => setSkuTypeFilter("all")}
-              className={cn(
-                "px-3 py-1.5 rounded-md font-medium transition-all",
-                skuTypeFilter === "all"
-                  ? "bg-background text-foreground shadow-sm font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              All ({savedSkus.length})
-            </button>
-            <button
-              onClick={() => setSkuTypeFilter("bundles")}
-              className={cn(
-                "px-3 py-1.5 rounded-md font-medium transition-all",
-                skuTypeFilter === "bundles"
-                  ? "bg-background text-primary shadow-sm font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Bundles ({bundleCount})
-            </button>
-            <button
-              onClick={() => setSkuTypeFilter("non-bundles")}
-              className={cn(
-                "px-3 py-1.5 rounded-md font-medium transition-all",
-                skuTypeFilter === "non-bundles"
-                  ? "bg-background text-primary shadow-sm font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              Non-Bundles ({nonBundleCount})
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Fullscreen Backdrop */}
-      {isComponentsFullscreen && (
-        <div
-          className="fixed inset-0 bg-background/80 backdrop-blur-md z-40 transition-opacity animate-in fade-in duration-200"
-          onClick={() => setIsComponentsFullscreen(false)}
-        />
-      )}
-
-      {/* ====== SECTION 1: Component Incoming Supply (Filtered by Search term & bundle) ====== */}
-      {uniqueComponents.length > 0 && (
-        <div
-          className={cn(
-            "bg-card shadow-sm transition-all duration-300",
-            isComponentsFullscreen
-              ? "fixed inset-3 md:inset-5 z-50 flex flex-col rounded-2xl shadow-2xl border-2 border-primary/40 overflow-hidden animate-in zoom-in-95 fade-in duration-200"
-              : "rounded-xl border",
-          )}
-        >
-          <div className="bg-muted/50 p-4 border-b flex justify-between items-center flex-wrap gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-semibold">
-                  Expected Receiving at Warehouse
-                </h2>
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                  {filteredUniqueComponents.length}
-                  {filteredUniqueComponents.length !== uniqueComponents.length
-                    ? ` of ${uniqueComponents.length}`
-                    : ""}{" "}
-                  components
-                </span>
-                {isComponentsFullscreen && (
-                  <span className="text-[11px] font-semibold bg-primary/15 text-primary px-2 py-0.5 rounded-full border border-primary/30">
-                    Fullscreen Review
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                Color-coded PO timeline receipts (hover any cell to view PO #, AWB,
-                dispatch &amp; arrival dates)
-              </p>
-            </div>
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Month Selector Dropdown */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
-                  Month:
-                </span>
-                <Select
-                  value={selectedMonth}
-                  onValueChange={(val) => setSelectedMonth(val)}
-                >
-                  <SelectTrigger className="h-8 w-[140px] text-xs font-semibold bg-background shadow-2xs border-border/70 hover:border-primary/50 transition-colors">
-                    <CalendarDays className="h-3.5 w-3.5 text-primary shrink-0 mr-1" />
-                    <SelectValue placeholder="Select Month" />
-                  </SelectTrigger>
-                  <SelectContent className="text-xs">
-                    <SelectItem value="ALL" className="font-semibold text-xs">
-                      All Months
-                    </SelectItem>
-                    {availableMonths.map((mKey) => {
-                      let label = mKey;
-                      try {
-                        const parsed = parseISO(`${mKey}-01`);
-                        if (isValid(parsed)) {
-                          label = format(parsed, "MMM yyyy");
-                        }
-                      } catch {}
-                      const isCurrent = mKey === currentMonthKey;
-                      return (
-                        <SelectItem key={mKey} value={mKey} className="text-xs">
-                          <span className="font-medium">{label}</span>
-                          {isCurrent && (
-                            <span className="ml-1.5 text-[10px] text-primary/80 font-semibold">
-                              (Now)
-                            </span>
-                          )}
-                        </SelectItem>
-                      );
-                    })}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Calendar View Mode Toggle */}
-              <Button
-                variant={isCalendarView ? "default" : "outline"}
-                size="sm"
-                onClick={() => setIsCalendarView((prev) => !prev)}
-                className={cn(
-                  "h-8 gap-1.5 text-xs font-semibold transition-all shadow-2xs",
-                  isCalendarView
-                    ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                    : "border-border/70 hover:bg-primary/10 hover:text-primary text-foreground",
-                )}
-                title={
-                  isCalendarView
-                    ? "Currently showing all calendar dates. Click to view only scheduled drops."
-                    : "Switch to calendar timeline view (shows all dates in the month)."
-                }
-              >
-                <CalendarDays className="h-3.5 w-3.5" />
-                <span>Calendar View</span>
-                {isCalendarView && (
-                  <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-500/30 animate-pulse ml-0.5" />
-                )}
-              </Button>
-
-              {/* Fullscreen Mode Toggle */}
-              <Button
-                variant={isComponentsFullscreen ? "secondary" : "outline"}
-                size="sm"
-                onClick={() => setIsComponentsFullscreen(!isComponentsFullscreen)}
-                className="h-8 gap-1.5 text-xs font-medium border-primary/20 hover:bg-primary/10 hover:text-primary transition-all shadow-sm"
-                title={
-                  isComponentsFullscreen
-                    ? "Exit Fullscreen (Esc)"
-                    : "Expand Components Section to Fullscreen"
-                }
-              >
-                {isComponentsFullscreen ? (
-                  <>
-                    <Minimize2 className="h-3.5 w-3.5" />
-                    <span>Exit Fullscreen</span>
-                    <kbd className="hidden sm:inline-block text-[10px] bg-muted px-1.5 py-0.5 rounded border text-muted-foreground ml-1">
-                      Esc
-                    </kbd>
-                  </>
-                ) : (
-                  <>
-                    <Maximize2 className="h-3.5 w-3.5" />
-                    <span>Fullscreen</span>
-                  </>
-                )}
-              </Button>
-            </div>
-          </div>
-
-          {/* Status Color Filter Bar & Producible Rule Legend */}
-          <div className="px-4 py-2.5 bg-muted/20 border-b flex items-center justify-between gap-3 flex-wrap text-xs">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] font-semibold text-muted-foreground mr-1">
-                Filter Status:
-              </span>
-              <Button
-                variant={componentStatusFilter === "ALL" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setComponentStatusFilter("ALL")}
-                className="h-6 text-[11px] px-2.5 rounded-full"
-              >
-                All ({statusCounts.ALL})
-              </Button>
-              <Button
-                variant={
-                  componentStatusFilter === "PROMISED" ? "default" : "outline"
-                }
-                size="sm"
-                onClick={() => setComponentStatusFilter("PROMISED")}
-                className={cn(
-                  "h-6 text-[11px] px-2.5 rounded-full border-amber-300 dark:border-amber-700/60 transition-colors",
-                  componentStatusFilter === "PROMISED"
-                    ? "bg-amber-500 hover:bg-amber-600 text-white"
-                    : "text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100",
-                )}
-              >
-                <span className="h-2 w-2 rounded-full bg-amber-400 mr-1.5" />
-                Promised ({statusCounts.PROMISED})
-              </Button>
-              <Button
-                variant={
-                  componentStatusFilter === "PROMISED_DELAYED"
-                    ? "default"
-                    : "outline"
-                }
-                size="sm"
-                onClick={() => setComponentStatusFilter("PROMISED_DELAYED")}
-                className={cn(
-                  "h-6 text-[11px] px-2.5 rounded-full border-rose-300 dark:border-rose-700/60 transition-colors",
-                  componentStatusFilter === "PROMISED_DELAYED"
-                    ? "bg-rose-600 hover:bg-rose-700 text-white"
-                    : "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-100",
-                )}
-              >
-                <span className="h-2 w-2 rounded-full bg-rose-600 mr-1.5 animate-pulse" />
-                Promised Delayed ({statusCounts.PROMISED_DELAYED})
-              </Button>
-              <Button
-                variant={
-                  componentStatusFilter === "DISPATCHED" ? "default" : "outline"
-                }
-                size="sm"
-                onClick={() => setComponentStatusFilter("DISPATCHED")}
-                className={cn(
-                  "h-6 text-[11px] px-2.5 rounded-full border-blue-300 dark:border-blue-700/60 transition-colors",
-                  componentStatusFilter === "DISPATCHED"
-                    ? "bg-blue-600 hover:bg-blue-700 text-white"
-                    : "text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100",
-                )}
-              >
-                <span className="h-2 w-2 rounded-full bg-blue-500 mr-1.5" />
-                Dispatched ({statusCounts.DISPATCHED})
-              </Button>
-              <Button
-                variant={
-                  componentStatusFilter === "DELIVERY_DELAYED"
-                    ? "default"
-                    : "outline"
-                }
-                size="sm"
-                onClick={() => setComponentStatusFilter("DELIVERY_DELAYED")}
-                className={cn(
-                  "h-6 text-[11px] px-2.5 rounded-full border-purple-300 dark:border-purple-700/60 transition-colors",
-                  componentStatusFilter === "DELIVERY_DELAYED"
-                    ? "bg-purple-600 hover:bg-purple-700 text-white"
-                    : "text-purple-700 dark:text-purple-300 bg-purple-50/60 dark:bg-purple-950/20 hover:bg-purple-100",
-                )}
-              >
-                <span className="h-2 w-2 rounded-full bg-purple-600 mr-1.5 animate-pulse" />
-                Delivery Delayed ({statusCounts.DELIVERY_DELAYED})
-              </Button>
-              <Button
-                variant={
-                  componentStatusFilter === "RECEIVED" ? "default" : "outline"
-                }
-                size="sm"
-                onClick={() => setComponentStatusFilter("RECEIVED")}
-                className={cn(
-                  "h-6 text-[11px] px-2.5 rounded-full border-emerald-300 dark:border-emerald-700/60 transition-colors",
-                  componentStatusFilter === "RECEIVED"
-                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
-                    : "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 hover:bg-emerald-100",
-                )}
-              >
-                <span className="h-2 w-2 rounded-full bg-emerald-500 mr-1.5" />
-                Received ({statusCounts.RECEIVED})
-              </Button>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-background/80 px-2.5 py-1 rounded-md border shadow-2xs">
-              <Info className="h-3.5 w-3.5 text-blue-500 shrink-0" />
-              <span>
-                <strong className="font-semibold text-foreground">Rule:</strong>{" "}
-                Only <span className="text-blue-600 font-bold">Dispatched</span>{" "}
-                &amp; <span className="text-emerald-600 font-bold">Received</span>{" "}
-                quantities count towards Producible Bundles (SOH + Drop).
-              </span>
-            </div>
-          </div>
+        {/* ====== SECTION 1: Component Incoming Supply (Filtered by Search term & bundle) ====== */}
+        {uniqueComponents.length > 0 && (
           <div
             className={cn(
-              "overflow-y-auto overflow-x-auto scrollbar-thin transition-all duration-300",
-              isComponentsFullscreen ? "flex-1 h-full max-h-none" : "max-h-[620px]",
+              "bg-card shadow-sm transition-all duration-300",
+              isComponentsFullscreen
+                ? "fixed inset-3 md:inset-5 z-50 flex flex-col rounded-2xl shadow-2xl border-2 border-primary/40 overflow-hidden animate-in zoom-in-95 fade-in duration-200"
+                : "rounded-xl border",
             )}
           >
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/20">
-                  <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 top-0 bg-muted z-30 p-0 border-b">
+            <div className="bg-muted/50 p-4 border-b flex justify-between items-center flex-wrap gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold">
+                    Expected Receiving at Warehouse
+                  </h2>
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
+                    {displayedComponents.length}
+                    {displayedComponents.length !== uniqueComponents.length
+                      ? ` of ${uniqueComponents.length}`
+                      : ""}{" "}
+                    components
+                  </span>
+                  {activeCompFilterLabel && (
                     <button
-                      onClick={() => handleCompSort("sku")}
-                      className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
+                      onClick={clearCompTableFilters}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-colors"
+                      data-tip="Clear this filter (Esc)"
                     >
-                      SKU
-                      <span className="text-[10px] text-muted-foreground ml-auto">
-                        {compSortKey === "sku" ? (
-                          compSortDir === "asc" ? (
-                            "↑"
-                          ) : (
-                            "↓"
-                          )
-                        ) : (
-                          <span className="opacity-30">↕</span>
-                        )}
-                      </span>
+                      <Filter className="h-3 w-3" />
+                      {activeCompFilterLabel}
+                      <X className="h-3 w-3" />
                     </button>
-                  </TableHead>
-                  <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] top-0 bg-muted z-30 border-b">
-                    Name
-                  </TableHead>
-                  <TableHead className="text-center min-w-[90px] max-w-[90px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b">
-                    <button
-                      onClick={() => handleCompSort("live_stock")}
-                      className="w-full h-full px-4 py-3 flex items-center justify-center gap-1.5 hover:bg-muted/40 transition-colors font-bold"
-                    >
-                      Live Stock
-                      <span className="text-[10px] text-muted-foreground">
-                        {compSortKey === "live_stock" ? (
-                          compSortDir === "asc" ? (
-                            "↑"
-                          ) : (
-                            "↓"
-                          )
-                        ) : (
-                          <span className="opacity-30">↕</span>
-                        )}
-                      </span>
-                    </button>
-                  </TableHead>
-                  <TableHead className="text-center min-w-[105px] max-w-[105px] sticky left-[450px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
-                    <button
-                      onClick={() => handleCompSort("in_assembly")}
-                      className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-bold text-xs"
-                      title="Units currently in assembly process (open assembly tickets) vs godown system inventory"
-                    >
-                      In Assembly
-                      <span className="text-[10px] text-muted-foreground">
-                        {compSortKey === "in_assembly" ? (
-                          compSortDir === "asc" ? (
-                            "↑"
-                          ) : (
-                            "↓"
-                          )
-                        ) : (
-                          <span className="opacity-30">↕</span>
-                        )}
-                      </span>
-                    </button>
-                  </TableHead>
-                  {isCalendarView ? (
-                    calendarColumns.map((col) => {
-                      const hasDrop = Boolean(col.drop);
-                      const drop = col.drop;
-                      return (
-                        <TableHead
-                          key={col.dateStr}
-                          className={cn(
-                            "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 cursor-default transition-colors",
-                            hasDrop
-                              ? "bg-primary/10 border-l border-primary/30"
-                              : "bg-muted/60 text-muted-foreground/70 border-l border-border/30",
-                          )}
-                        >
-                          <div className="flex flex-col items-center justify-center">
-                            {hasDrop ? (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-primary/20 text-primary uppercase tracking-wider">
-                                Delivery
-                              </span>
-                            ) : (
-                              <span className="text-[9px] text-muted-foreground/30 font-mono">
-                                &middot;
+                  )}
+                  {isComponentsFullscreen && (
+                    <span className="text-[11px] font-semibold bg-primary/15 text-primary px-2 py-0.5 rounded-full border border-primary/30">
+                      Fullscreen Review
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Color-coded PO timeline receipts (hover any cell to view PO #,
+                  AWB, dispatch &amp; arrival dates)
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                {/* Month Selector Dropdown */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
+                    Month:
+                  </span>
+                  <Select
+                    value={selectedMonth}
+                    onValueChange={(val) => setSelectedMonth(val)}
+                  >
+                    <SelectTrigger className="h-8 w-[140px] text-xs font-semibold bg-background shadow-2xs border-border/70 hover:border-primary/50 transition-colors">
+                      <CalendarDays className="h-3.5 w-3.5 text-primary shrink-0 mr-1" />
+                      <SelectValue placeholder="Select Month" />
+                    </SelectTrigger>
+                    <SelectContent className="text-xs">
+                      <SelectItem value="ALL" className="font-semibold text-xs">
+                        All Months
+                      </SelectItem>
+                      {availableMonths.map((mKey) => {
+                        let label = mKey;
+                        try {
+                          const parsed = parseISO(`${mKey}-01`);
+                          if (isValid(parsed)) {
+                            label = format(parsed, "MMM yyyy");
+                          }
+                        } catch {}
+                        const isCurrent = mKey === currentMonthKey;
+                        return (
+                          <SelectItem key={mKey} value={mKey} className="text-xs">
+                            <span className="font-medium">{label}</span>
+                            {isCurrent && (
+                              <span className="ml-1.5 text-[10px] text-primary/80 font-semibold">
+                                (Now)
                               </span>
                             )}
-                            <span
-                              className={cn(
-                                "text-[11px] font-semibold mt-0.5",
-                                hasDrop
-                                  ? "text-foreground font-bold"
-                                  : "text-muted-foreground",
-                              )}
-                            >
-                              {format(col.dateObj, "dd-MMM")}
-                            </span>
-                            <span className="text-[9px] text-muted-foreground/75 font-normal uppercase">
-                              {format(col.dateObj, "EEE")}
-                            </span>
-                          </div>
-                        </TableHead>
-                      );
-                    })
-                  ) : monthDrops.length === 0 ? (
-                    <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
-                      No deliveries scheduled in this month
-                    </TableHead>
-                  ) : (
-                    monthDrops.map((drop) => (
-                      <TableHead
-                        key={drop.id}
-                        className="text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-default"
-                      >
-                        <div className="font-bold text-sm text-foreground">
-                          {drop.expected_date
-                            ? format(parseISO(drop.expected_date), "dd-MMM-yy")
-                            : "—"}
-                        </div>
-                        <div className="text-[10px] font-normal text-muted-foreground">
-                          {drop.expected_date
-                            ? format(parseISO(drop.expected_date), "EEEE")
-                            : "Scheduled"}
-                        </div>
-                      </TableHead>
-                    ))
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredUniqueComponents.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={
-                        (isCalendarView
-                          ? calendarColumns.length
-                          : Math.max(1, monthDrops.length)) + 4
-                      }
-                      className="text-center py-8 text-muted-foreground text-sm"
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* Show-all vs deliveries-only toggle */}
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline-block">
+                    Show:
+                  </span>
+                  <div className="flex items-center rounded-md border border-border/70 bg-background p-0.5 shadow-2xs">
+                    <button
+                      onClick={() => setComponentScope("ALL")}
+                      data-tip="Every component of the visible SKUs, including ones with nothing booked in yet"
+                      className={cn(
+                        "px-2.5 py-1 text-[11px] font-semibold rounded transition-colors",
+                        componentScope === "ALL"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
                     >
-                      {searchTerm
-                        ? `No components match "${searchTerm}"`
-                        : componentStatusFilter !== "ALL"
-                          ? `No components with "${componentStatusFilter
-                              .replace("_", " ")
-                              .toLowerCase()}" status in ${
-                              selectedMonth === "ALL" ? "any month" : "this month"
-                            }`
-                          : selectedMonth !== "ALL"
-                            ? "No components with scheduled deliveries in this month"
-                            : "No components found"}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredUniqueComponents.map((comp) => (
-                    <ComponentRow
-                      key={comp.component_sku}
-                      comp={comp}
-                      displayedDrops={monthDrops}
-                      isCalendarView={isCalendarView}
-                      calendarColumns={calendarColumns}
-                      receiptsForComp={
-                        receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
-                      }
-                      receiptMetaForComp={receiptMeta[comp.component_sku]}
-                      inAssemblyData={componentInAssemblyMap[comp.component_sku]}
-                    />
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
-      )}
+                      All ({sortedUniqueComponents.length})
+                    </button>
+                    <button
+                      onClick={() => setComponentScope("WITH_DROPS")}
+                      data-tip="Only components that have a delivery scheduled in the selected month"
+                      className={cn(
+                        "px-2.5 py-1 text-[11px] font-semibold rounded transition-colors",
+                        componentScope === "WITH_DROPS"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      With Deliveries ({withDropsCount})
+                    </button>
+                  </div>
+                </div>
 
-      {/* ====== SECTION 2: Per-SKU Planning Tables ====== */}
-      {filteredSavedSkus.length === 0 && savedSkus.length > 0 && (
-        <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
-          <p className="text-muted-foreground text-lg mb-1">
-            No {skuTypeFilter !== "all" ? skuTypeFilter : "SKUs"} found
-            {searchTerm ? ` matching "${searchTerm}"` : ""}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {searchTerm
-              ? "Try searching by SKU, name, or component details."
-              : `No SKUs match the "${skuTypeFilter}" filter.`}
-          </p>
-        </div>
-      )}
-
-      {filteredSavedSkus.map((s) => {
-        const bundle = bundleDetails[s.sku];
-        if (!bundle?.bom_components) return null;
-
-        return (
-          <BundlePlanCard
-            key={s.id}
-            s={s}
-            bundle={bundle}
-            sortedDrops={sortedDrops}
-            receipts={receipts}
-            receiptMeta={receiptMeta}
-            sharedBundleIds={sharedPlannerBundlesMap[bundle.id] || []}
-            calculatedData={calculatedData}
-            dispatches={dispatches}
-            busy={busy}
-            canEdit={canEdit}
-            setDispatches={setDispatches}
-            onOpenTargetDetails={handleOpenTargetDetails}
-          />
-        );
-      })}
-
-      {/* Global empty state when hero_sku_targets has no SKUs */}
-      {savedSkus.length === 0 && (
-        <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
-          <p className="text-muted-foreground text-lg mb-2">
-            No SKUs found in Hero SKU Targets
-          </p>
-          <p className="text-sm text-muted-foreground">
-            SKUs planned in Hero SKU Targets for current and future months will
-            automatically appear here.
-          </p>
-        </div>
-      )}
-
-      {/* Cascading Conflict Confirmation on Save */}
-      <AlertDialog
-        open={!!pendingConflict}
-        onOpenChange={(open) => {
-          if (!open) setPendingConflict(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="text-destructive flex items-center gap-2">
-              <AlertCircle className="h-5 w-5" />
-              <span>Cascading Stock Conflicts Detected</span>
-            </AlertDialogTitle>
-            <AlertDialogDescription asChild>
-              <div className="space-y-3">
-                <p>
-                  Planning earlier drops consumes common pool stock, which reduces
-                  availability for subsequent drops below what is currently planned:
-                </p>
-                <ul className="list-disc pl-5 space-y-1.5 text-sm text-foreground max-h-52 overflow-y-auto bg-muted/30 p-2.5 rounded-lg border">
-                  {pendingConflict?.conflicts.map((c, i) => (
-                    <li key={i}>
-                      <span className="font-semibold">{c.bundleSku}</span> on{" "}
-                      {c.dropDate}: Currently Planned{" "}
-                      <span className="text-destructive font-bold">
-                        {c.planned}
-                      </span>{" "}
-                      &rarr; Max Available{" "}
-                      <span className="font-bold text-amber-600">{c.newMax}</span>
-                    </li>
-                  ))}
-                </ul>
-                <p>
-                  Would you like to automatically clamp these planned quantities to
-                  their maximum limits and save now?
-                </p>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel onClick={() => setPendingConflict(null)}>
-              Review Edits
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={async () => {
-                if (!pendingConflict) return;
-                const adjustedDispatches = { ...dispatches };
-                pendingConflict.conflicts.forEach((c) => {
-                  if (!adjustedDispatches[String(c.bundleId)]) {
-                    adjustedDispatches[String(c.bundleId)] = {};
+                {/* Calendar View Mode Toggle */}
+                <InfoTip
+                  content={
+                    isCalendarView
+                      ? "Currently showing all calendar dates. Click to view only scheduled drops."
+                      : "Switch to calendar timeline view (shows all dates in the month)."
                   }
-                  adjustedDispatches[String(c.bundleId)] = {
-                    ...adjustedDispatches[String(c.bundleId)],
-                    [c.dropId]: c.newMax,
-                  };
-                });
-                setDispatches(adjustedDispatches);
-                setPendingConflict(null);
-                await executeSave(receipts, adjustedDispatches);
-              }}
-            >
-              Yes, Auto-Adjust &amp; Save
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+                >
+                  <Button
+                    variant={isCalendarView ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => setIsCalendarView((prev) => !prev)}
+                    className={cn(
+                      "h-8 gap-1.5 text-xs font-semibold transition-all shadow-2xs",
+                      isCalendarView
+                        ? "bg-primary text-primary-foreground font-bold shadow-sm"
+                        : "border-border/70 hover:bg-primary/10 hover:text-primary text-foreground",
+                    )}
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    <span>Calendar View</span>
+                    {isCalendarView && (
+                      <span className="h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-emerald-500/30 animate-pulse ml-0.5" />
+                    )}
+                  </Button>
+                </InfoTip>
 
-      {/* ── Target Inventory & Ready Dates Detail Dialog ── */}
-      <Dialog
-        open={!!selectedSkuTargets}
-        onOpenChange={(open) => {
-          if (!open) setSelectedSkuTargets(null);
-        }}
-      >
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-hidden flex flex-col p-0 gap-0 border-2 shadow-2xl">
-          {/* Header */}
-          <DialogHeader className="p-5 border-b bg-muted/20">
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <DialogTitle className="text-xl font-bold text-foreground">
-                    {selectedSkuTargets?.sku}
-                  </DialogTitle>
-                  <SkuPriorityBadge priority={selectedSkuTargets?.priority} />
-                  {selectedSkuTargets?.is_bundle ? (
-                    <span className="text-[10px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded border border-violet-200 dark:border-violet-800">
-                      Bundle SKU
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
-                      Individual SKU
-                    </span>
-                  )}
-                </div>
-                <DialogDescription className="text-xs text-muted-foreground font-medium">
-                  {selectedSkuTargets?.name}
-                </DialogDescription>
-              </div>
-
-              {/* Quick Summary Badges */}
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
-                    Target Inventory
-                  </div>
-                  <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400">
-                    {(
-                      selectedSkuTargets?.target_inventory_qty ?? 0
-                    ).toLocaleString()}
-                  </div>
-                </div>
-                <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
-                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">
-                    {selectedSkuTargets?.is_bundle
-                      ? "Assembled Stock"
-                      : "Available Stock"}
-                  </div>
-                  <div className="text-base font-extrabold text-foreground">
-                    {(selectedSkuTargets?.sku
-                      ? bundleDetails[selectedSkuTargets.sku]?.available_qty ?? 0
-                      : 0
-                    ).toLocaleString()}
-                  </div>
-                </div>
+                {/* Fullscreen Mode Toggle */}
+                <InfoTip
+                  content={
+                    isComponentsFullscreen
+                      ? "Exit Fullscreen (Esc)"
+                      : "Expand Components Section to Fullscreen"
+                  }
+                >
+                  <Button
+                    variant={isComponentsFullscreen ? "secondary" : "outline"}
+                    size="sm"
+                    onClick={() =>
+                      setIsComponentsFullscreen(!isComponentsFullscreen)
+                    }
+                    className="h-8 gap-1.5 text-xs font-medium border-primary/20 hover:bg-primary/10 hover:text-primary transition-all shadow-sm"
+                  >
+                    {isComponentsFullscreen ? (
+                      <>
+                        <Minimize2 className="h-3.5 w-3.5" />
+                        <span>Exit Fullscreen</span>
+                        <kbd className="hidden sm:inline-block text-[10px] bg-muted px-1.5 py-0.5 rounded border text-muted-foreground ml-1">
+                          Esc
+                        </kbd>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="h-3.5 w-3.5" />
+                        <span>Fullscreen</span>
+                      </>
+                    )}
+                  </Button>
+                </InfoTip>
               </div>
             </div>
-          </DialogHeader>
 
-          {/* Modal Body with Scrollable Breakdown */}
-          <ScrollArea className="flex-1 overflow-y-auto p-5">
-            <div className="space-y-6">
-              {/* Ready By Dates Section */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CalendarDays className="h-4 w-4 text-primary" />
-                    <h3 className="text-sm font-bold text-foreground">
-                      Inventory Ready By &amp; Scheduled Drops
-                    </h3>
-                  </div>
-                  <span className="text-xs text-muted-foreground">
-                    {selectedSkuTargets?.ready_dates?.length ?? 0} scheduled drop(s)
-                  </span>
-                </div>
+            {/* Status Color Filter Bar & Producible Rule Legend */}
+            <div className="px-4 py-2.5 bg-muted/20 border-b flex items-center justify-between gap-3 flex-wrap text-xs">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[11px] font-semibold text-muted-foreground mr-1">
+                  Filter Status:
+                </span>
+                <Button
+                  variant={componentStatusFilter === "ALL" ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("ALL")}
+                  className="h-6 text-[11px] px-2.5 rounded-full"
+                >
+                  All ({statusCounts.ALL})
+                </Button>
+                <Button
+                  variant={
+                    componentStatusFilter === "PROMISED" ? "default" : "outline"
+                  }
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("PROMISED")}
+                  className={cn(
+                    "h-6 text-[11px] px-2.5 rounded-full border-amber-300 dark:border-amber-700/60 transition-colors",
+                    componentStatusFilter === "PROMISED"
+                      ? "bg-amber-500 hover:bg-amber-600 text-white"
+                      : "text-amber-700 dark:text-amber-300 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100",
+                  )}
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-400 mr-1.5" />
+                  Promised ({statusCounts.PROMISED})
+                </Button>
+                <Button
+                  variant={
+                    componentStatusFilter === "PROMISED_DELAYED"
+                      ? "default"
+                      : "outline"
+                  }
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("PROMISED_DELAYED")}
+                  className={cn(
+                    "h-6 text-[11px] px-2.5 rounded-full border-rose-300 dark:border-rose-700/60 transition-colors",
+                    componentStatusFilter === "PROMISED_DELAYED"
+                      ? "bg-rose-600 hover:bg-rose-700 text-white"
+                      : "text-rose-700 dark:text-rose-300 bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-100",
+                  )}
+                >
+                  <span className="h-2 w-2 rounded-full bg-rose-600 mr-1.5 animate-pulse" />
+                  Promised Delayed ({statusCounts.PROMISED_DELAYED})
+                </Button>
+                <Button
+                  variant={
+                    componentStatusFilter === "DISPATCHED" ? "default" : "outline"
+                  }
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("DISPATCHED")}
+                  className={cn(
+                    "h-6 text-[11px] px-2.5 rounded-full border-blue-300 dark:border-blue-700/60 transition-colors",
+                    componentStatusFilter === "DISPATCHED"
+                      ? "bg-blue-600 hover:bg-blue-700 text-white"
+                      : "text-blue-700 dark:text-blue-300 bg-blue-50/60 dark:bg-blue-950/20 hover:bg-blue-100",
+                  )}
+                >
+                  <span className="h-2 w-2 rounded-full bg-blue-500 mr-1.5" />
+                  Dispatched ({statusCounts.DISPATCHED})
+                </Button>
+                <Button
+                  variant={
+                    componentStatusFilter === "DELIVERY_DELAYED"
+                      ? "default"
+                      : "outline"
+                  }
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("DELIVERY_DELAYED")}
+                  className={cn(
+                    "h-6 text-[11px] px-2.5 rounded-full border-purple-300 dark:border-purple-700/60 transition-colors",
+                    componentStatusFilter === "DELIVERY_DELAYED"
+                      ? "bg-purple-600 hover:bg-purple-700 text-white"
+                      : "text-purple-700 dark:text-purple-300 bg-purple-50/60 dark:bg-purple-950/20 hover:bg-purple-100",
+                  )}
+                >
+                  <span className="h-2 w-2 rounded-full bg-purple-600 mr-1.5 animate-pulse" />
+                  Delivery Delayed ({statusCounts.DELIVERY_DELAYED})
+                </Button>
+                <Button
+                  variant={
+                    componentStatusFilter === "RECEIVED" ? "default" : "outline"
+                  }
+                  size="sm"
+                  onClick={() => setComponentStatusFilter("RECEIVED")}
+                  className={cn(
+                    "h-6 text-[11px] px-2.5 rounded-full border-emerald-300 dark:border-emerald-700/60 transition-colors",
+                    componentStatusFilter === "RECEIVED"
+                      ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                      : "text-emerald-700 dark:text-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 hover:bg-emerald-100",
+                  )}
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 mr-1.5" />
+                  Received ({statusCounts.RECEIVED})
+                </Button>
+              </div>
 
-                {selectedSkuTargets?.ready_dates &&
-                selectedSkuTargets.ready_dates.length > 0 ? (
-                  <div className="rounded-lg border overflow-hidden">
-                    <Table>
-                      <TableHeader>
-                        <TableRow className="bg-muted/50 text-[11px] font-bold">
-                          <TableHead className="py-2">Month</TableHead>
-                          <TableHead className="py-2">Channel</TableHead>
-                          <TableHead className="py-2">Inventory Ready By</TableHead>
-                          <TableHead className="py-2 text-right">
-                            Scheduled Quantity
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {selectedSkuTargets.ready_dates.map((rd, i) => (
-                          <TableRow key={i} className="text-xs hover:bg-muted/30">
-                            <TableCell className="font-semibold py-2">
-                              {rd.month}
-                            </TableCell>
-                            <TableCell className="font-medium py-2">
-                              <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold text-[11px]">
-                                {rd.channel_name}
-                              </span>
-                            </TableCell>
-                            <TableCell className="py-2 text-foreground">
-                              {rd.ready_by_date ? (
-                                <span className="font-mono text-xs">
-                                  {format(
-                                    parseISO(rd.ready_by_date),
-                                    "dd-MMM-yyyy",
-                                  )}
+              <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground bg-background/80 px-2.5 py-1 rounded-md border shadow-2xs">
+                <Info className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                <span>
+                  <strong className="font-semibold text-foreground">Rule:</strong>{" "}
+                  Only <span className="text-blue-600 font-bold">Dispatched</span>{" "}
+                  &amp; <span className="text-emerald-600 font-bold">Received</span>{" "}
+                  quantities count towards Producible Bundles (SOH + Drop).
+                </span>
+              </div>
+            </div>
+            <div
+              ref={compScrollCb}
+              className={cn(
+                "overflow-y-auto overflow-x-auto scrollbar-thin transition-all duration-300",
+                isComponentsFullscreen
+                  ? "flex-1 h-full max-h-none"
+                  : "max-h-[620px]",
+              )}
+            >
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-muted/20" ref={compHeadRowRef}>
+                    <TableHead className="min-w-[140px] max-w-[140px] sticky left-0 top-0 bg-muted z-30 p-0 border-b">
+                      <button
+                        onClick={() => handleCompSort("sku")}
+                        className="w-full h-full px-4 py-3 flex items-center gap-1.5 hover:bg-muted/40 transition-colors font-semibold text-left"
+                      >
+                        SKU
+                        <span className="text-[10px] text-muted-foreground ml-auto">
+                          {compSortKey === "sku" ? (
+                            compSortDir === "asc" ? (
+                              "↑"
+                            ) : (
+                              "↓"
+                            )
+                          ) : (
+                            <span className="opacity-30">↕</span>
+                          )}
+                        </span>
+                      </button>
+                    </TableHead>
+                    <TableHead className="min-w-[220px] max-w-[220px] sticky left-[140px] top-0 bg-muted z-30 border-b">
+                      Name
+                    </TableHead>
+                    <TableHead className="text-center min-w-[120px] max-w-[120px] sticky left-[360px] top-0 bg-muted z-30 p-0 border-b border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                      <InfoTip
+                        side="bottom"
+                        content={`Total target qty required for this component (${targetScopeLabel}). Hero SKU Target inventory qty exploded through each SKU's BOM and summed.`}
+                      >
+                        <button
+                          onClick={() => handleCompSort("target")}
+                          className="w-full h-full px-2 py-3 flex items-center justify-center gap-1 hover:bg-muted/40 transition-colors font-bold text-xs"
+                        >
+                          Total Target
+                          <span className="text-[10px] text-muted-foreground">
+                            {compSortKey === "target" ? (
+                              compSortDir === "asc" ? (
+                                "↑"
+                              ) : (
+                                "↓"
+                              )
+                            ) : (
+                              <span className="opacity-30">↕</span>
+                            )}
+                          </span>
+                        </button>
+                      </InfoTip>
+                    </TableHead>
+                    <CompNumHead
+                      label="Allocated"
+                      tip={`Virtually allocated against hero targets (${targetScopeLabel}), exploded through each bundle's BOM. Allocation reserves a target, not physical stock.`}
+                      sortKey="allocated"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Unallocated"
+                      tip="Live unallocated bucket balance (month-end stock snapshot plus inwards, less what is already reserved), exploded through each bundle's BOM. This is a single pool, not month-specific."
+                      sortKey="unallocated"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Committed"
+                      tip="Already committed for this component: open PO balance plus unreleased PR when procured, or net open production tickets when in-house."
+                      sortKey="committed"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                    />
+                    <CompNumHead
+                      label="Shortage"
+                      tip="Total Target − Allocated − Unallocated − Committed, floored at zero. This is the qty still to be raised."
+                      sortKey="shortage"
+                      activeKey={compSortKey}
+                      dir={compSortDir}
+                      onSort={handleCompSort}
+                      className="border-r-2 border-border bg-muted"
+                    />
+                    {isCalendarView ? (
+                      visibleCalendarColumns.map((col) => {
+                        const hasDrop = Boolean(col.drop);
+                        const drop = col.drop;
+                        const isDropActive = Boolean(
+                          drop && dropFilterId === drop.id,
+                        );
+                        return (
+                          <TableHead
+                            key={col.dateStr}
+                            onClick={
+                              drop ? () => toggleDropFilter(drop.id) : undefined
+                            }
+                            data-tip={
+                              hasDrop
+                                ? isDropActive
+                                  ? "Click to clear this delivery filter"
+                                  : "Click to show only what arrives on this date"
+                                : undefined
+                            }
+                            className={cn(
+                              "text-center min-w-[95px] max-w-[110px] sticky top-0 z-20 border-b p-1 transition-colors",
+                              hasDrop
+                                ? "bg-primary/10 border-l border-primary/30 cursor-pointer hover:bg-primary/20"
+                                : "bg-muted/60 text-muted-foreground/70 border-l border-border/30 cursor-default",
+                              isDropActive &&
+                                "bg-primary/30 ring-2 ring-inset ring-primary/60",
+                            )}
+                          >
+                            <div className="flex flex-col items-center justify-center">
+                              {hasDrop ? (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-primary/20 text-primary uppercase tracking-wider">
+                                  Delivery
                                 </span>
                               ) : (
-                                <span className="text-muted-foreground italic">
-                                  No date
+                                <span className="text-[9px] text-muted-foreground/30 font-mono">
+                                  &middot;
                                 </span>
                               )}
-                            </TableCell>
-                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
-                              {rd.qty.toLocaleString()}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
-                    No specific ready-by dates configured for this SKU in Hero
-                    Targets.
-                  </div>
-                )}
-              </div>
-
-              {/* Monthly Channel Targets Section */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                    <h3 className="text-sm font-bold text-foreground">
-                      Monthly Channel Targets &amp; Priorities
-                    </h3>
-                  </div>
-                  <span className="text-xs text-muted-foreground">
-                    Current &amp; future months (latest revision)
-                  </span>
-                </div>
-
-                {selectedSkuTargets?.channel_targets &&
-                selectedSkuTargets.channel_targets.length > 0 ? (
-                  <div className="rounded-lg border overflow-hidden">
-                    <Table>
-                      <TableHeader>
-                        <TableRow className="bg-muted/50 text-[11px] font-bold">
-                          <TableHead className="py-2">Month</TableHead>
-                          <TableHead className="py-2">Channel</TableHead>
-                          <TableHead className="py-2">Channel Priority</TableHead>
-                          <TableHead className="py-2 text-right">
-                            Target Inventory Qty
+                              <span
+                                className={cn(
+                                  "text-[11px] font-semibold mt-0.5",
+                                  hasDrop
+                                    ? "text-foreground font-bold"
+                                    : "text-muted-foreground",
+                                )}
+                              >
+                                {format(col.dateObj, "dd-MMM")}
+                              </span>
+                              <span className="text-[9px] text-muted-foreground/75 font-normal uppercase">
+                                {format(col.dateObj, "EEE")}
+                              </span>
+                            </div>
                           </TableHead>
-                          <TableHead className="py-2 text-right">
-                            Target Sales Qty
-                          </TableHead>
+                        );
+                      })
+                    ) : visibleDrops.length === 0 ? (
+                      <TableHead className="text-center py-3 text-xs font-normal text-muted-foreground italic min-w-[220px]">
+                        {compFilterSku
+                          ? "No deliveries for this component in this month"
+                          : "No deliveries scheduled in this month"}
+                      </TableHead>
+                    ) : (
+                      visibleDrops.map((drop) => (
+                        <TableHead
+                          key={drop.id}
+                          onClick={() => toggleDropFilter(drop.id)}
+                          data-tip={
+                            dropFilterId === drop.id
+                              ? "Click to clear this delivery filter"
+                              : "Click to show only what arrives on this date"
+                          }
+                          className={cn(
+                            "text-center min-w-[120px] sticky top-0 bg-muted z-20 border-b cursor-pointer transition-colors hover:bg-primary/15",
+                            dropFilterId === drop.id &&
+                              "bg-primary/25 ring-2 ring-inset ring-primary/60",
+                          )}
+                        >
+                          <div className="font-bold text-sm text-foreground">
+                            {drop.expected_date
+                              ? format(parseISO(drop.expected_date), "dd-MMM-yy")
+                              : "—"}
+                          </div>
+                          <div className="text-[10px] font-normal text-muted-foreground">
+                            {drop.expected_date
+                              ? format(parseISO(drop.expected_date), "EEEE")
+                              : "Scheduled"}
+                          </div>
+                        </TableHead>
+                      ))
+                    )}
+                  </TableRow>
+
+                  {/* Coverage summary — Total Target is the base (100%) */}
+                  {coverageSummary.hasData && (
+                    <TableRow className="bg-muted/60 hover:bg-muted/60">
+                      <TableHead
+                        colSpan={2}
+                        style={{ top: compHeadRowH }}
+                        data-tip={
+                          coverageSummary.scopeLabel
+                            ? `Percentages are against ${coverageSummary.scopeLabel}'s own Total Target`
+                            : `Percentages are against the Total Target of all ${coverageSummary.scopedCount} components shown`
+                        }
+                        className="sticky left-0 z-30 bg-muted/95 border-b h-auto py-1.5 px-4 cursor-help"
+                      >
+                        <div className="flex flex-col leading-tight">
+                          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                            Coverage
+                          </span>
+                          <span className="text-[10px] font-normal normal-case text-muted-foreground/80 truncate">
+                            {coverageSummary.scopeLabel
+                              ? coverageSummary.scopeLabel
+                              : `${coverageSummary.scopedCount} components`}
+                          </span>
+                        </div>
+                      </TableHead>
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label="Base"
+                        value={coverageSummary.target.toLocaleString()}
+                        tone="text-primary"
+                        className="left-[360px] z-30 border-r-2 border-border shadow-[4px_0_8px_-2px_rgba(0,0,0,0.08)] min-w-[120px] max-w-[120px]"
+                        sticky
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        colSpan={2}
+                        label={`${formatPct(
+                          coverageSummary.coveredPct,
+                        )} allocated + unallocated`}
+                        value={coverageSummary.covered.toLocaleString()}
+                        tone="text-emerald-700 dark:text-emerald-400"
+                        className="min-w-[220px]"
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label={`${formatPct(
+                          coverageSummary.committedPct,
+                        )} committed`}
+                        value={coverageSummary.committed.toLocaleString()}
+                        tone="text-violet-700 dark:text-violet-400"
+                      />
+                      <CompPctHead
+                        top={compHeadRowH}
+                        label={`${formatPct(coverageSummary.shortagePct)} short`}
+                        value={coverageSummary.shortage.toLocaleString()}
+                        tone="text-red-600 dark:text-red-400 font-bold"
+                        className="border-r-2 border-border"
+                      />
+                      <TableHead
+                        colSpan={
+                          isCalendarView
+                            ? visibleCalendarColumns.length
+                            : Math.max(1, visibleDrops.length)
+                        }
+                        style={{ top: compHeadRowH }}
+                        className="sticky z-10 bg-muted/60 border-b h-auto py-1.5 px-3"
+                      >
+                        <CoverageBar
+                          coveredPct={coverageSummary.coveredPct}
+                          committedPct={coverageSummary.committedPct}
+                          shortagePct={coverageSummary.shortagePct}
+                        />
+                      </TableHead>
+                    </TableRow>
+                  )}
+                </TableHeader>
+                <TableBody>
+                  {displayedComponents.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={
+                          (isCalendarView
+                            ? visibleCalendarColumns.length
+                            : Math.max(1, visibleDrops.length)) + 7
+                        }
+                        className="text-center py-8 text-muted-foreground text-sm"
+                      >
+                        {searchTerm
+                          ? `No components match "${searchTerm}"`
+                          : componentStatusFilter !== "ALL"
+                            ? `No components with "${componentStatusFilter
+                                .replace("_", " ")
+                                .toLowerCase()}" status in ${
+                                selectedMonth === "ALL" ? "any month" : "this month"
+                              }`
+                            : componentScope === "WITH_DROPS"
+                              ? selectedMonth === "ALL"
+                                ? "No components have any scheduled delivery — switch to All to see their targets"
+                                : "No components have a delivery in this month — switch to All to see their targets"
+                              : "No components found"}
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    <>
+                      {compWindow.padTop > 0 && (
+                        <TableRow aria-hidden className="hover:bg-transparent">
+                          <TableCell
+                            colSpan={compColCount}
+                            className="p-0 border-0"
+                            style={{ height: compWindow.padTop }}
+                          />
                         </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {selectedSkuTargets.channel_targets.map((ct, i) => (
-                          <TableRow key={i} className="text-xs hover:bg-muted/30">
-                            <TableCell className="font-semibold py-2">
-                              {ct.month}
-                            </TableCell>
-                            <TableCell className="font-medium py-2">
-                              {ct.channel_name}
-                            </TableCell>
-                            <TableCell className="py-2">
-                              <SkuPriorityBadge priority={ct.priority} showNormal />
-                            </TableCell>
-                            <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
-                              {ct.inventory_qty.toLocaleString()}
-                            </TableCell>
-                            <TableCell className="py-2 text-right font-semibold text-muted-foreground">
-                              {ct.sales_qty.toLocaleString()}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
-                    No channel target breakdown found for this SKU.
-                  </div>
-                )}
-              </div>
+                      )}
+                      {compWindow.rows.map((comp) => (
+                        <ComponentRow
+                          key={comp.component_sku}
+                          comp={comp}
+                          displayedDrops={visibleDrops}
+                          isCalendarView={isCalendarView}
+                          calendarColumns={visibleCalendarColumns}
+                          receiptsForComp={
+                            receipts[comp.component_sku] || EMPTY_RECEIPTS_MAP
+                          }
+                          receiptMetaForComp={receiptMeta[comp.component_sku]}
+                          targetData={componentTargetMap[comp.component_sku]}
+                          isFilterActive={compFilterSku === comp.component_sku}
+                          onToggleFilter={toggleCompFilter}
+                        />
+                      ))}
+                      {compWindow.padBottom > 0 && (
+                        <TableRow aria-hidden className="hover:bg-transparent">
+                          <TableCell
+                            colSpan={compColCount}
+                            className="p-0 border-0"
+                            style={{ height: compWindow.padBottom }}
+                          />
+                        </TableRow>
+                      )}
+                    </>
+                  )}
+                </TableBody>
+              </Table>
             </div>
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
+          </div>
+        )}
 
-      {/* ── Floating Save Bar ── visible when edits are pending in edit mode */}
-      {canEdit && dirtyChanges.isDirty && (
-        <div
-          className={cn(
-            "fixed bottom-6 left-1/2 -translate-x-1/2 z-50",
-            "flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border",
-            "bg-background/95 backdrop-blur-md border-primary/20",
-            "animate-in slide-in-from-bottom-4 duration-300",
-          )}
-          style={{ minWidth: "380px" }}
-        >
-          {/* Pulsing indicator */}
-          <span className="relative flex h-2.5 w-2.5 shrink-0">
-            <span
-              className={cn(
-                "animate-ping absolute inline-flex h-full w-full rounded-full opacity-75",
-                currentConflicts.length > 0 ? "bg-red-400" : "bg-amber-400",
-              )}
-            />
-            <span
-              className={cn(
-                "relative inline-flex rounded-full h-2.5 w-2.5",
-                currentConflicts.length > 0 ? "bg-red-500" : "bg-amber-500",
-              )}
-            />
-          </span>
-
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2">
-              <p className="text-sm font-semibold text-foreground leading-tight">
-                {dirtyChanges.totalCount} unsaved change
-                {dirtyChanges.totalCount !== 1 ? "s" : ""}
-              </p>
-              {currentConflicts.length > 0 && (
-                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-destructive/15 text-destructive border border-destructive/20 animate-pulse">
-                  {currentConflicts.length} over limit
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              Press{" "}
-              <kbd className="inline-flex items-center px-1 py-0.5 rounded border bg-muted text-[10px] font-mono">
-                Ctrl+S
-              </kbd>{" "}
-              to save quickly
+        {/* ====== SECTION 2: Per-SKU Planning Tables ====== */}
+        {filteredSavedSkus.length === 0 && savedSkus.length > 0 && (
+          <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
+            <p className="text-muted-foreground text-lg mb-1">
+              No {skuTypeFilter !== "all" ? skuTypeFilter : "SKUs"} found
+              {searchTerm ? ` matching "${searchTerm}"` : ""}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {searchTerm
+                ? "Try searching by SKU, name, or component details."
+                : `No SKUs match the "${skuTypeFilter}" filter.`}
             </p>
           </div>
+        )}
 
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleDiscardChanges}
-            disabled={isSaving}
-            className="h-8 px-3 text-muted-foreground hover:text-foreground hover:bg-muted/70 shrink-0"
-          >
-            Discard
-          </Button>
+        {filteredSavedSkus.map((s) => {
+          const bundle = bundleDetails[s.sku];
+          if (!bundle?.bom_components) return null;
 
-          <Button
-            size="sm"
-            onClick={handleSave}
-            disabled={isSaving}
+          return (
+            <BundlePlanCard
+              key={s.id}
+              s={s}
+              bundle={bundle}
+              sortedDrops={sortedDrops}
+              receipts={receipts}
+              receiptMeta={receiptMeta}
+              sharedBundleIds={sharedPlannerBundlesMap[bundle.id] || []}
+              calculatedData={calculatedData}
+              dispatches={dispatches}
+              busy={busy}
+              canEdit={canEdit}
+              setDispatches={setDispatches}
+              onOpenTargetDetails={handleOpenTargetDetails}
+              isExpanded={expandedSkus.has(s.sku)}
+              onToggleExpand={toggleExpand}
+            />
+          );
+        })}
+
+        {/* Global empty state when hero_sku_targets has no SKUs */}
+        {savedSkus.length === 0 && (
+          <div className="rounded-xl border-2 border-dashed border-muted p-12 text-center">
+            <p className="text-muted-foreground text-lg mb-2">
+              No SKUs found in Hero SKU Targets
+            </p>
+            <p className="text-sm text-muted-foreground">
+              SKUs planned in Hero SKU Targets for current and future months will
+              automatically appear here.
+            </p>
+          </div>
+        )}
+
+        {/* Cascading Conflict Confirmation on Save */}
+        <AlertDialog
+          open={!!pendingConflict}
+          onOpenChange={(open) => {
+            if (!open) setPendingConflict(null);
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-destructive flex items-center gap-2">
+                <AlertCircle className="h-5 w-5" />
+                <span>Cascading Stock Conflicts Detected</span>
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-3">
+                  <p>
+                    Planning earlier drops consumes common pool stock, which reduces
+                    availability for subsequent drops below what is currently
+                    planned:
+                  </p>
+                  <ul className="list-disc pl-5 space-y-1.5 text-sm text-foreground max-h-52 overflow-y-auto bg-muted/30 p-2.5 rounded-lg border">
+                    {pendingConflict?.conflicts.map((c, i) => (
+                      <li key={i}>
+                        <span className="font-semibold">{c.bundleSku}</span> on{" "}
+                        {c.dropDate}: Currently Planned{" "}
+                        <span className="text-destructive font-bold">
+                          {c.planned}
+                        </span>{" "}
+                        &rarr; Max Available{" "}
+                        <span className="font-bold text-amber-600">{c.newMax}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p>
+                    Would you like to automatically clamp these planned quantities
+                    to their maximum limits and save now?
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel onClick={() => setPendingConflict(null)}>
+                Review Edits
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={async () => {
+                  if (!pendingConflict) return;
+                  const adjustedDispatches = { ...dispatches };
+                  pendingConflict.conflicts.forEach((c) => {
+                    if (!adjustedDispatches[String(c.bundleId)]) {
+                      adjustedDispatches[String(c.bundleId)] = {};
+                    }
+                    adjustedDispatches[String(c.bundleId)] = {
+                      ...adjustedDispatches[String(c.bundleId)],
+                      [c.dropId]: c.newMax,
+                    };
+                  });
+                  setDispatches(adjustedDispatches);
+                  setPendingConflict(null);
+                  await executeSave(receipts, adjustedDispatches);
+                }}
+              >
+                Yes, Auto-Adjust &amp; Save
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        {/* ── Target Inventory & Ready Dates Detail Dialog ── */}
+        <Dialog
+          open={!!selectedSkuTargets}
+          onOpenChange={(open) => {
+            if (!open) setSelectedSkuTargets(null);
+          }}
+        >
+          <DialogContent className="max-w-4xl max-h-[85vh] overflow-hidden flex flex-col p-0 gap-0 border-2 shadow-2xl">
+            {/* Header */}
+            <DialogHeader className="p-5 border-b bg-muted/20">
+              <div className="flex items-start justify-between gap-4 flex-wrap">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <DialogTitle className="text-xl font-bold text-foreground">
+                      {selectedSkuTargets?.sku}
+                    </DialogTitle>
+                    <SkuPriorityBadge priority={selectedSkuTargets?.priority} />
+                    {selectedSkuTargets?.is_bundle ? (
+                      <span className="text-[10px] font-bold uppercase tracking-wider bg-violet-100 dark:bg-violet-950/40 text-violet-700 dark:text-violet-300 px-2 py-0.5 rounded border border-violet-200 dark:border-violet-800">
+                        Bundle SKU
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                        Individual SKU
+                      </span>
+                    )}
+                  </div>
+                  <DialogDescription className="text-xs text-muted-foreground font-medium">
+                    {selectedSkuTargets?.name}
+                  </DialogDescription>
+                </div>
+
+                {/* Quick Summary Badges */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                    <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                      Target Inventory
+                    </div>
+                    <div className="text-base font-extrabold text-indigo-600 dark:text-indigo-400">
+                      {(
+                        selectedSkuTargets?.target_inventory_qty ?? 0
+                      ).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 rounded-lg border bg-background text-right shadow-sm">
+                    <div className="text-[10px] text-muted-foreground uppercase font-semibold">
+                      {selectedSkuTargets?.is_bundle
+                        ? "Assembled Stock"
+                        : "Available Stock"}
+                    </div>
+                    <div className="text-base font-extrabold text-foreground">
+                      {(selectedSkuTargets?.sku
+                        ? bundleDetails[selectedSkuTargets.sku]?.available_qty ?? 0
+                        : 0
+                      ).toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </DialogHeader>
+
+            {/* Modal Body with Scrollable Breakdown */}
+            <ScrollArea className="flex-1 overflow-y-auto p-5">
+              <div className="space-y-6">
+                {/* Ready By Dates Section */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <CalendarDays className="h-4 w-4 text-primary" />
+                      <h3 className="text-sm font-bold text-foreground">
+                        Inventory Ready By &amp; Scheduled Drops
+                      </h3>
+                    </div>
+                    <span className="text-xs text-muted-foreground">
+                      {selectedSkuTargets?.ready_dates?.length ?? 0} scheduled
+                      drop(s)
+                    </span>
+                  </div>
+
+                  {selectedSkuTargets?.ready_dates &&
+                  selectedSkuTargets.ready_dates.length > 0 ? (
+                    <div className="rounded-lg border overflow-hidden">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/50 text-[11px] font-bold">
+                            <TableHead className="py-2">Month</TableHead>
+                            <TableHead className="py-2">Channel</TableHead>
+                            <TableHead className="py-2">
+                              Inventory Ready By
+                            </TableHead>
+                            <TableHead className="py-2 text-right">
+                              Scheduled Quantity
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {selectedSkuTargets.ready_dates.map((rd, i) => (
+                            <TableRow key={i} className="text-xs hover:bg-muted/30">
+                              <TableCell className="font-semibold py-2">
+                                {rd.month}
+                              </TableCell>
+                              <TableCell className="font-medium py-2">
+                                <span className="px-2 py-0.5 rounded bg-primary/10 text-primary font-semibold text-[11px]">
+                                  {rd.channel_name}
+                                </span>
+                              </TableCell>
+                              <TableCell className="py-2 text-foreground">
+                                {rd.ready_by_date ? (
+                                  <span className="font-mono text-xs">
+                                    {format(
+                                      parseISO(rd.ready_by_date),
+                                      "dd-MMM-yyyy",
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="text-muted-foreground italic">
+                                    No date
+                                  </span>
+                                )}
+                              </TableCell>
+                              <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                                {rd.qty.toLocaleString()}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                      No specific ready-by dates configured for this SKU in Hero
+                      Targets.
+                    </div>
+                  )}
+                </div>
+
+                {/* Monthly Channel Targets Section */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Target className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                      <h3 className="text-sm font-bold text-foreground">
+                        Monthly Channel Targets &amp; Priorities
+                      </h3>
+                    </div>
+                    <span className="text-xs text-muted-foreground">
+                      Current &amp; future months (latest revision)
+                    </span>
+                  </div>
+
+                  {selectedSkuTargets?.channel_targets &&
+                  selectedSkuTargets.channel_targets.length > 0 ? (
+                    <div className="rounded-lg border overflow-hidden">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/50 text-[11px] font-bold">
+                            <TableHead className="py-2">Month</TableHead>
+                            <TableHead className="py-2">Channel</TableHead>
+                            <TableHead className="py-2">Channel Priority</TableHead>
+                            <TableHead className="py-2 text-right">
+                              Target Inventory Qty
+                            </TableHead>
+                            <TableHead className="py-2 text-right">
+                              Target Sales Qty
+                            </TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {selectedSkuTargets.channel_targets.map((ct, i) => (
+                            <TableRow key={i} className="text-xs hover:bg-muted/30">
+                              <TableCell className="font-semibold py-2">
+                                {ct.month}
+                              </TableCell>
+                              <TableCell className="font-medium py-2">
+                                {ct.channel_name}
+                              </TableCell>
+                              <TableCell className="py-2">
+                                <SkuPriorityBadge
+                                  priority={ct.priority}
+                                  showNormal
+                                />
+                              </TableCell>
+                              <TableCell className="py-2 text-right font-bold text-indigo-600 dark:text-indigo-400">
+                                {ct.inventory_qty.toLocaleString()}
+                              </TableCell>
+                              <TableCell className="py-2 text-right font-semibold text-muted-foreground">
+                                {ct.sales_qty.toLocaleString()}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  ) : (
+                    <div className="p-4 rounded-lg border border-dashed text-center text-xs text-muted-foreground bg-muted/20">
+                      No channel target breakdown found for this SKU.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </ScrollArea>
+          </DialogContent>
+        </Dialog>
+
+        {/* ── Floating Save Bar ── visible when edits are pending in edit mode */}
+        {canEdit && dirtyChanges.isDirty && (
+          <div
             className={cn(
-              "h-8 px-4 gap-2 text-primary-foreground shadow-md shrink-0",
-              currentConflicts.length > 0
-                ? "bg-amber-600 hover:bg-amber-700"
-                : "bg-primary hover:bg-primary/90",
+              "fixed bottom-6 left-1/2 -translate-x-1/2 z-50",
+              "flex items-center gap-3 px-4 py-3 rounded-2xl shadow-2xl border",
+              "bg-background/95 backdrop-blur-md border-primary/20",
+              "animate-in slide-in-from-bottom-4 duration-300",
             )}
+            style={{ minWidth: "380px" }}
           >
-            {isSaving ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                Saving…
-              </>
-            ) : (
-              <>
-                <Save className="h-3.5 w-3.5" />
-                Save Changes
-              </>
-            )}
-          </Button>
-        </div>
-      )}
-    </div>
+            {/* Pulsing indicator */}
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span
+                className={cn(
+                  "animate-ping absolute inline-flex h-full w-full rounded-full opacity-75",
+                  currentConflicts.length > 0 ? "bg-red-400" : "bg-amber-400",
+                )}
+              />
+              <span
+                className={cn(
+                  "relative inline-flex rounded-full h-2.5 w-2.5",
+                  currentConflicts.length > 0 ? "bg-red-500" : "bg-amber-500",
+                )}
+              />
+            </span>
+
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-foreground leading-tight">
+                  {dirtyChanges.totalCount} unsaved change
+                  {dirtyChanges.totalCount !== 1 ? "s" : ""}
+                </p>
+                {currentConflicts.length > 0 && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-destructive/15 text-destructive border border-destructive/20 animate-pulse">
+                    {currentConflicts.length} over limit
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Press{" "}
+                <kbd className="inline-flex items-center px-1 py-0.5 rounded border bg-muted text-[10px] font-mono">
+                  Ctrl+S
+                </kbd>{" "}
+                to save quickly
+              </p>
+            </div>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleDiscardChanges}
+              disabled={isSaving}
+              className="h-8 px-3 text-muted-foreground hover:text-foreground hover:bg-muted/70 shrink-0"
+            >
+              Discard
+            </Button>
+
+            <Button
+              size="sm"
+              onClick={handleSave}
+              disabled={isSaving}
+              className={cn(
+                "h-8 px-4 gap-2 text-primary-foreground shadow-md shrink-0",
+                currentConflicts.length > 0
+                  ? "bg-amber-600 hover:bg-amber-700"
+                  : "bg-primary hover:bg-primary/90",
+              )}
+            >
+              {isSaving ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Save className="h-3.5 w-3.5" />
+                  Save Changes
+                </>
+              )}
+            </Button>
+          </div>
+        )}
+      </div>
+    </>
   );
 };
 

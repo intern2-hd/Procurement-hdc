@@ -3,19 +3,21 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import UploadInvoiceDialog from '@/components/invoice-upload-dialog';
-import { useRouter } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 
 // This is the main page component for a specific vendor's PO
-export default function VendorInvoicePage({ params }: { params: { poid: string } }) {
+export default function VendorInvoicePage() {
+  const params = useParams<{ poid: string }>();
   const router = useRouter();
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const poId = params.poid ?? '';
 
-  // This is a placeholder for the function that will be called after a successful upload.
+  // This is the placeholder for the function that will be called after a successful upload.
   // The actual backend connection will be added here later.
   const handleUploadSuccess = () => {
-    console.log(`Invoice upload successful for PO ID: ${params.poid}`);
+    console.log(`Invoice upload successful for PO ID: ${poId}`);
     // Here, you would eventually refresh the data on the page
   };
 
@@ -33,15 +35,15 @@ export default function VendorInvoicePage({ params }: { params: { poid: string }
             >
               <ArrowLeft className="h-5 w-5" />
             </Button>
-            <CardTitle>Invoice for PO #{params.poid}</CardTitle>
+            <CardTitle>Invoice for PO #{poId}</CardTitle>
           </div>
-          
+
           {/* Button to open the upload dialog */}
           <Button onClick={() => setIsUploadOpen(true)}>
             Upload Invoice
           </Button>
         </CardHeader>
-        
+
         <CardContent>
           <div className="h-[400px] flex items-center justify-center text-muted-foreground border-2 border-dashed rounded-md">
             {/* This is a placeholder for the invoice table which will be added later */}
@@ -49,12 +51,12 @@ export default function VendorInvoicePage({ params }: { params: { poid: string }
           </div>
         </CardContent>
       </Card>
-      
+
       {/* The invoice upload dialog component */}
       <UploadInvoiceDialog
         open={isUploadOpen}
         onCloseAction={() => setIsUploadOpen(false)}
-        poId={params.poid}
+        poId={poId}
         onUploadSuccessAction={handleUploadSuccess}
       />
     </div>

@@ -51,6 +51,7 @@ from core.apis.backup import backup_resources
 
 from core.apis.procurement.job_work import jobWork_resources
 from core.apis.procurement.porter import porter_resources
+from core.apis.procurement.service_invoice import service_invoice_resources
 from core.apis.dashboard.inventory import inventory_dashboard_bp
 
 from core.apis.procurement.po_processing_invoice import po_processing_invoice_resources
@@ -150,6 +151,7 @@ ALL_API_ROUTES = [
     (backup_resources, "/api/backup"),
     (jobWork_resources, "/procurement/job-work"),
     (porter_resources, "/procurement/porter"),
+    (service_invoice_resources, "/procurement/service-invoice"),
     (po_processing_invoice_resources, "/procurement/po_processing_invoice"),
     (inventory_dashboard_bp, "/api/dashboard"),
     (ticket_resources, "/project/ticket"),

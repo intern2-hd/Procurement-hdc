@@ -303,6 +303,13 @@ class HeroSKUAllocationLog(db.Model):
     )
     channel_name = db.Column(db.String(100), nullable=False, index=True)
     month = db.Column(db.String(7), nullable=False, index=True)
+    # Revision of HeroSKUTarget this allocation was booked against.
+    # Provenance only — readers must NOT filter by it.  Allocation is a virtual
+    # reservation against a target, so a later revision does not release it;
+    # summing across revisions for a (sku, channel, month) is always correct.
+    revision = db.Column(
+        db.Integer, nullable=False, default=0, server_default="0", index=True
+    )
 
     allocated_qty = db.Column(db.Float, nullable=False, default=0.0)
 

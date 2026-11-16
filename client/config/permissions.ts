@@ -266,6 +266,11 @@ export const procurementNavLinks: NavLink[] = [
     url: "/procurement/porter-tracker",
     roles: [1, 2, 4, 7, 10],
   },
+  {
+    name: "Service Invoice Tracker",
+    url: "/procurement/service-invoice-tracker",
+    roles: [1, 2, 4, 7, 10],
+  },
 ];
 
 export const productionNavLinks: NavLink[] = [

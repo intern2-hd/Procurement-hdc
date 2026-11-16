@@ -1,25 +1,21 @@
 'use client';
 
-import React from 'react'; // Add this import
 import { useQuery } from '@tanstack/react-query';
 import { PackageSearch, AlertCircle } from 'lucide-react';
+import { useParams } from 'next/navigation';
 import BomBifurcation from '../../../../components/Production/MFG_components/BomBifurcation';
 import { Skeleton } from "@/components/ui/skeleton";
 import { ManufacturingPlanService } from '@/middleware/services/mfg_plan/mfg_plan_services';
 
-// 1. Update the type to expect a Promise
-export default function BomMaterialPage({ params }: { params: Promise<{ id: string }> }) {
-  
-  // 2. Use React.use() to unwrap the params safely
-  const { id: ticketLinkId } = React.use(params);
+export default function BomMaterialPage() {
+  const params = useParams<{ id: string }>();
+  const ticketLinkId = params.id ?? '';
 
-  // Now you can use ticketLinkId just like before
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['bomClassification', ticketLinkId],
     queryFn: () => ManufacturingPlanService.getBOMClassificationData(Number(ticketLinkId)),
     enabled: !!ticketLinkId,
   });
-  
 
   const scannedData = data?.scanned_pool || [];
   console.log("BOM Classification Data:", data); 

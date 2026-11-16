@@ -36,5 +36,13 @@ export { MRDepartmentService } from "./services/procurement/MRDepartmentService"
 export { PurchaseListService } from "./services/procurement/PurchaseListService";
 export { PorterService } from "./services/procurement/PorterService";
 export type { PorterExpense, PorterReceiptItem } from "./services/procurement/PorterService";
+export { ServiceInvoiceService } from "./services/procurement/ServiceInvoiceService";
+export type {
+  ServiceInvoice,
+  ServiceInvoiceDetails,
+  ServiceInvoiceMessage,
+  ServiceInvoicePurchaseOrder,
+  ServiceInvoiceUser,
+} from "./services/procurement/ServiceInvoiceService";
 export { IssueService } from "./services/issueService";
 export { NpdProjectServices } from "./services/product-master/NpdProjectServices";

@@ -952,6 +952,149 @@ def get_planner_sku_details(user_id, user_role):
 
     product_by_sku = {p.sku: p for p in product_by_id.values()}
 
+    # ── Allocation + Committed aggregates ─────────────────────────────────
+    # Allocated / Unallocated are tracked per hero SKU only: the allocation
+    # bucket is never exploded into components (see
+    # hero_planner._get_targeted_component_skus).  Allocation is a VIRTUAL
+    # reservation against a target, so the component view derives its own
+    # figures by exploding these through the BOM on the client.
+    #
+    # Committed is resolved per SKU directly — for hero SKUs and components
+    # alike — because POs / PRs / tickets are raised against whichever SKU is
+    # actually procured or produced.  The procurement-type split mirrors
+    # hero_planner.get_hero_planning exactly: in-house uses net ticket pending,
+    # procured uses open PO + unreleased PR.  Planned pipeline is deliberately
+    # excluded.
+    from core.models.planner.hero_sku_targets import (
+        HeroAllocationBucket,
+        HeroSKUAllocationLog,
+    )
+    from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.mr import MR
+    from core.models.procurement.pr import PR
+    from core.models.product.product import ProductProcurementType, ProcurementType
+    import datetime as _dt
+
+    current_month_str = _dt.datetime.now().strftime("%Y-%m")
+
+    all_product_ids = list(product_by_id.keys())
+    all_skus = list(product_by_sku.keys())
+    pid_to_sku = {pid: prod.sku for pid, prod in product_by_id.items()}
+
+    # Unallocated = live bucket balance (month-end stock snapshot + inwards,
+    # less what is already reserved).  One row per SKU.
+    unallocated_by_sku = {}
+    if all_skus:
+        for r in db.session.query(
+            HeroAllocationBucket.sku, HeroAllocationBucket.unallocated_qty
+        ).filter(HeroAllocationBucket.sku.in_(all_skus)):
+            unallocated_by_sku[r.sku] = float(r.unallocated_qty or 0)
+
+    # Allocated = current + future months only.  Past months are settled, and
+    # allocations are never filtered by revision (a revision bump is a planning
+    # change, not a release of the reservation).
+    allocated_by_sku = {}
+    allocated_by_sku_month = {}
+    if all_skus:
+        for r in (
+            db.session.query(
+                HeroSKUAllocationLog.sku,
+                HeroSKUAllocationLog.month,
+                func.sum(HeroSKUAllocationLog.allocated_qty).label("qty"),
+            )
+            .filter(HeroSKUAllocationLog.sku.in_(all_skus))
+            .filter(HeroSKUAllocationLog.month >= current_month_str)
+            .group_by(HeroSKUAllocationLog.sku, HeroSKUAllocationLog.month)
+        ):
+            qty = float(r.qty or 0)
+            allocated_by_sku[r.sku] = allocated_by_sku.get(r.sku, 0.0) + qty
+            allocated_by_sku_month.setdefault(r.sku, {})[r.month] = qty
+
+    # Procurement type per SKU — in-house wins when a SKU carries both.
+    sku_is_inhouse = {}
+    if all_product_ids:
+        for pid, pname in (
+            db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+            .join(
+                ProcurementType,
+                ProductProcurementType.procurement_type_id == ProcurementType.id,
+            )
+            .filter(ProductProcurementType.product_id.in_(all_product_ids))
+        ):
+            psku = pid_to_sku.get(pid)
+            if not psku:
+                continue
+            if (pname or "").lower() == "in-house":
+                sku_is_inhouse[psku] = True
+            else:
+                sku_is_inhouse.setdefault(psku, False)
+
+    # Procured: open PO balance (keyed by item_name, which holds the SKU).
+    open_po_by_sku = {}
+    if all_skus:
+        for r in (
+            db.session.query(
+                OpenPurchaseOrder.item_name,
+                func.sum(OpenPurchaseOrder.balance_quantity).label("qty"),
+            )
+            .filter(OpenPurchaseOrder.item_name.in_(all_skus))
+            .filter(OpenPurchaseOrder.is_open == True)
+            .group_by(OpenPurchaseOrder.item_name)
+        ):
+            open_po_by_sku[r.item_name] = float(r.qty or 0)
+
+    # Procured: unreleased PR qty (no MR yet, or MR not yet on a PO drive).
+    pr_pending_by_sku = {}
+    if all_product_ids:
+        for r in (
+            db.session.query(
+                SkuPRBifurcation.skuid,
+                func.sum(SkuPRBifurcation.qty).label("qty"),
+            )
+            .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
+            .join(PR, SkuPRBifurcation.prid == PR.id)
+            .filter(SkuPRBifurcation.skuid.in_(all_product_ids))
+            .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
+            .filter(PR.is_new == True)
+            .group_by(SkuPRBifurcation.skuid)
+        ):
+            psku = pid_to_sku.get(r.skuid)
+            if psku:
+                pr_pending_by_sku[psku] = float(r.qty or 0)
+
+    # In-house: net pending on open production tickets.  Completion qty is
+    # already reflected in live stock, so only (requested - completed) is still
+    # in flight.
+    ticket_pending_by_sku = {}
+    if all_product_ids:
+        for r in (
+            db.session.query(
+                TicketSku.sku_id,
+                func.sum(TicketSku.qty).label("requested_qty"),
+                func.sum(func.coalesce(TicketSku.completion_qty, 0)).label(
+                    "completion_qty"
+                ),
+            )
+            .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
+            .filter(Ticket.ticket_type == "Inventory")
+            .filter(Ticket.assigned_department == "Production")
+            .filter(Ticket.status.notin_(["Completed", "Cancelled"]))
+            .filter(TicketSku.sku_id.in_(all_product_ids))
+            .group_by(TicketSku.sku_id)
+        ):
+            psku = pid_to_sku.get(r.sku_id)
+            if psku:
+                ticket_pending_by_sku[psku] = max(
+                    0.0, float(r.requested_qty or 0) - float(r.completion_qty or 0)
+                )
+
+    def _committed_for(sku_name):
+        """Pipeline already committed for a SKU, scoped by procurement type."""
+        if sku_is_inhouse.get(sku_name):
+            return ticket_pending_by_sku.get(sku_name, 0.0)
+        return open_po_by_sku.get(sku_name, 0.0) + pr_pending_by_sku.get(sku_name, 0.0)
+
     result = []
     for p in products:
         if not p.is_bundle:
@@ -964,6 +1107,9 @@ def get_planner_sku_details(user_id, user_role):
                     "available_qty": p.available_stock or 0,
                     "in_assembly_qty": 0,
                     "calculated_available_qty": p.available_stock or 0,
+                    "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
+                    "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
+                    "unallocated_qty": unallocated_by_sku.get(p.sku, 0.0),
                     "bom_components": [
                         {
                             "component_sku": p.sku,
@@ -973,6 +1119,8 @@ def get_planner_sku_details(user_id, user_role):
                             "in_assembly_actual_qty": 0,
                             "in_assembly_system_qty": 0,
                             "is_bundle_component": False,
+                            "committed_qty": _committed_for(p.sku),
+                            "is_inhouse": bool(sku_is_inhouse.get(p.sku)),
                             "image_url": safe_image_url(p.image_url),
                         }
                     ],
@@ -1008,6 +1156,8 @@ def get_planner_sku_details(user_id, user_role):
                         "in_assembly_actual_qty": req * bundle_in_assembly,
                         "in_assembly_system_qty": sys_qty,
                         "is_bundle_component": True,
+                        "committed_qty": _committed_for(cp.sku),
+                        "is_inhouse": bool(sku_is_inhouse.get(cp.sku)),
                         "image_url": safe_image_url(cp.image_url),
                     }
                 )
@@ -1028,6 +1178,9 @@ def get_planner_sku_details(user_id, user_role):
                 "available_qty": p.available_stock or 0,
                 "in_assembly_qty": bundle_in_assembly,
                 "calculated_available_qty": calc_qty,
+                "allocated_qty": allocated_by_sku.get(p.sku, 0.0),
+                "allocated_by_month": allocated_by_sku_month.get(p.sku, {}),
+                "unallocated_qty": unallocated_by_sku.get(p.sku, 0.0),
                 "bom_components": bom_components,
                 "is_bundle": True,
             }

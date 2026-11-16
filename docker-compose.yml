@@ -21,7 +21,7 @@ services:
       - PG_HOST=aws-0-ap-southeast-1.pooler.supabase.com
       - PG_PORT=6543
       - PG_DATABASE=postgres
-      - PG_USER=postgres
+      - PG_USER=postgres.mxlkzzhyklsmoeqqkjxe
       - PG_PASSWORD=6ykjPxWYD0956PzS
     networks:
       - app-network

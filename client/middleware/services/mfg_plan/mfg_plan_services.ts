@@ -205,13 +205,18 @@ export class ManufacturingPlanService {
   }
 
 public static updatePlanItems(
-    planId: number, 
-    data: { items: Array<{ item_id: number; raw_qty: number; remark?: string }> }
+    planId: number,
+    data: {
+        items: Array<
+            | { item_id: number; raw_qty: number; remark?: string }
+            | { sku_id: number; qty: number; ticket_id?: number; remark?: string }
+        >;
+    }
 ): CancelablePromise<any> {
     return __request(OpenAPI, {
         method: "PUT",
         // FIXED: Added backtick and closed the string correctly
-        url: `/worker/manufacturing-plan/update-plan-items/${planId}`, 
+        url: `/worker/manufacturing-plan/update-plan-items/${planId}`,
         body: data, // No need to spread if the backend expects { items: [...] }
         errors: {
             400: "Bad Request",
