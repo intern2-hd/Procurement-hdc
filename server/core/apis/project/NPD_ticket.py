@@ -35,6 +35,7 @@ from core.libs.npd_email import (
     notify_margin_calculator_submitted,
     notify_margin_calculator_approved,
     notify_margin_calculator_rejected,
+    notify_task_owners_status_reminder,
 )
 from core.libs.one_drive import (
     ensure_nested_folder,
@@ -792,6 +793,7 @@ def create_npd_task(user_id, user_role, ticket_id):
     deadline_str = data.get("deadline")
     designated_manager_id = data.get("designated_manager_id")
     stage_order = data.get("stage_order")
+    reference_images = data.get("reference_images") or []
 
     if not task_details or not str(task_details).strip():
         return APIResponse.respond({"message": "Task details are required"}, 400)
@@ -819,6 +821,7 @@ def create_npd_task(user_id, user_role, ticket_id):
             status="Pending",
             stage_order=int(stage_order) if stage_order else (t.tasks.count() + 1),
             is_standard=False,
+            reference_images=reference_images if isinstance(reference_images, list) else [],
             created_by=user_id,
         )
         db.session.add(new_task)
@@ -873,6 +876,10 @@ def update_npd_task(user_id, user_role, task_id):
 
         if "stage_order" in data and data["stage_order"]:
             task.stage_order = int(data["stage_order"])
+
+        if "reference_images" in data:
+            ref_imgs = data["reference_images"]
+            task.reference_images = ref_imgs if isinstance(ref_imgs, list) else []
 
         if "status" in data:
             new_status = data["status"]
@@ -1023,6 +1030,68 @@ def prefill_standard_tasks(user_id, user_role, ticket_id):
         return HDCoError.server_error(rollback_db=True, error=e)
 
 
+@npd_ticket_resources.route("/tasks/<int:ticket_id>/upload-reference-image", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def upload_npd_task_reference_image(user_id, user_role, ticket_id):
+    """Uploads one or multiple task reference images for an NPD ticket."""
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        files = request.files.getlist("files") or request.files.getlist("images")
+        if not files:
+            files = request.files.getlist("file")
+        if not files and request.files:
+            files = [f for f in request.files.values() if f and getattr(f, "filename", None)]
+
+        files = [f for f in files if f and getattr(f, "filename", None)]
+
+        if not files:
+            return APIResponse.respond({"message": "No file provided"}, 400)
+
+        from core.libs.azure_blob import optimize_and_upload
+
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        uploaded = []
+
+        for file in files:
+            if not file or not file.filename:
+                continue
+            ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else "jpg"
+            unique_name = f"task_ref_{uuid4().hex}.{ext}"
+            temp_path = os.path.join(temp_dir, unique_name)
+            file.save(temp_path)
+
+            blob_name = f"npd_ticket_files/ticket_{ticket_id}/tasks/{unique_name}"
+            optimize_and_upload(blob_name, temp_path)
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+
+            sas_url = get_sas_url(blob_name)
+            uploaded.append({
+                "url": sas_url,
+                "blob_name": blob_name,
+                "name": file.filename,
+            })
+
+        return APIResponse.respond(
+            {
+                "message": f"Successfully uploaded {len(uploaded)} image(s)",
+                "files": uploaded,
+                "url": uploaded[0]["url"] if uploaded else None,
+            },
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
 @npd_ticket_resources.route("/products/<int:ticket_id>", methods=["GET"], strict_slashes=False)
 @check_jwt
 @role_required([1, 2, 3, 4, 5, 7, 9, 10])
@@ -1125,9 +1194,9 @@ def get_npd_ticket_margin_calculator(user_id, user_role, ticket_id):
 
         margin_calc = NPDMarginCalculator.query.filter_by(npd_ticket_id=ticket_id).first()
         if not margin_calc:
-            return APIResponse.respond({"data": None}, 200)
+            return APIResponse.respond(None, 200)
 
-        return APIResponse.respond({"data": margin_calc.to_dict()}, 200)
+        return APIResponse.respond(margin_calc.to_dict(), 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=False, error=e)
@@ -1169,13 +1238,7 @@ def save_npd_ticket_margin_calculator(user_id, user_role, ticket_id):
             margin_calc.updated_at = helpers.get_ist_now()
 
         db.session.commit()
-        return APIResponse.respond(
-            {
-                "message": "Margin calculator saved successfully",
-                "data": margin_calc.to_dict(),
-            },
-            200,
-        )
+        return APIResponse.respond(margin_calc.to_dict(), 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -1225,13 +1288,7 @@ def submit_margin_calculator(user_id, user_role, ticket_id):
         except Exception as mail_err:
             logging.error(f"[NPD Mail] Failed to dispatch margin submission email: {mail_err}")
 
-        return APIResponse.respond(
-            {
-                "message": "Margin calculator submitted for review & approval. Notifications sent to Vivek Sir & Utsav.",
-                "data": margin_calc.to_dict(),
-            },
-            200,
-        )
+        return APIResponse.respond(margin_calc.to_dict(), 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -1274,13 +1331,7 @@ def approve_margin_calculator(user_id, user_role, ticket_id):
         except Exception as mail_err:
             logging.error(f"[NPD Mail] Failed to dispatch margin approval email: {mail_err}")
 
-        return APIResponse.respond(
-            {
-                "message": "Margin calculations approved & finalized successfully!",
-                "data": margin_calc.to_dict(),
-            },
-            200,
-        )
+        return APIResponse.respond(margin_calc.to_dict(), 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
@@ -1321,16 +1372,81 @@ def reject_margin_calculator(user_id, user_role, ticket_id):
         except Exception as mail_err:
             logging.error(f"[NPD Mail] Failed to dispatch margin rejection email: {mail_err}")
 
-        return APIResponse.respond(
-            {
-                "message": "Margin calculations rejected. Feedback notified to the team.",
-                "data": margin_calc.to_dict(),
-            },
-            200,
-        )
+        return APIResponse.respond(margin_calc.to_dict(), 200)
 
     except Exception as e:
         return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route("/<int:ticket_id>/send-task-reminders", methods=["POST"], strict_slashes=False)
+@check_jwt
+@role_required([1, 7])
+def send_npd_task_reminders(user_id, user_role, ticket_id):
+    """
+    Sends consolidated reminder emails to owners with pending tasks on an NPD ticket.
+    Accessible only to Dev (7), Admin (1), or admin@admin / designated admins.
+    """
+    sender = User.query.get(user_id)
+    sender_email = (sender.email or "").lower() if sender else ""
+    is_allowed = user_role in [1, 7] or sender_email in [
+        "admin@admin",
+        "admin@admin.com",
+        "utsav@hairdramacompany.com",
+        "vivek.pawar@hairdramacompany.com",
+    ]
+    if not is_allowed:
+        return APIResponse.respond({"message": "Unauthorized. Only Dev or Admin can send bulk reminders."}, 403)
+
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        # Get all non-completed tasks for this ticket
+        active_tasks = NPDTask.query.filter(
+            NPDTask.npd_ticket_id == ticket_id,
+            NPDTask.status != "Completed",
+        ).all()
+
+        if not active_tasks:
+            return APIResponse.respond({
+                "message": "All tasks are already completed! No reminders needed.",
+                "reminders_sent": 0,
+                "owners": [],
+            }, 200)
+
+        # Group tasks by owner
+        owner_tasks_map = {}
+        for tk in active_tasks:
+            if not tk.owner_id:
+                continue
+            owner_tasks_map.setdefault(tk.owner_id, []).append(tk)
+
+        sent_owners = []
+        for owner_id, task_list in owner_tasks_map.items():
+            owner = User.query.get(owner_id)
+            if not owner or not owner.email:
+                continue
+            try:
+                notify_task_owners_status_reminder(t, owner, task_list, sender=sender)
+                sent_owners.append({
+                    "id": owner.id,
+                    "name": owner.name or owner.email,
+                    "email": owner.email,
+                    "task_count": len(task_list),
+                })
+            except Exception as mail_err:
+                logging.error(f"[NPD Mail] Error dispatching reminder to {owner.email}: {mail_err}")
+
+        return APIResponse.respond({
+            "message": f"Successfully sent task status reminder to {len(sent_owners)} owner(s).",
+            "reminders_sent": len(sent_owners),
+            "owners": sent_owners,
+        }, 200)
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=False, error=e)
+
 
 
 

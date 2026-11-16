@@ -326,6 +326,16 @@ function evaluateAllRows(calc: MarginCalculatorItem): Record<string, { v?: numbe
   return memo;
 }
 
+function extractMarginDoc(raw: any): MarginDocData | null {
+  if (!raw) return null;
+  if (raw.calculators && Array.isArray(raw.calculators)) return raw;
+  if (raw.data) {
+    if (raw.data.calculators && Array.isArray(raw.data.calculators)) return raw.data;
+    if (raw.data.data && Array.isArray(raw.data.data.calculators)) return raw.data.data;
+  }
+  return null;
+}
+
 // ==========================================
 // Main Component
 // ==========================================
@@ -384,10 +394,10 @@ export default function NpdMarginCalculatorTab({
 
   // Query: Get Ticket Margin Calculator Doc
   const {
-    data: marginData,
+    data: rawMarginData,
     isLoading,
     refetch,
-  } = useQuery<MarginDocData>({
+  } = useQuery<any>({
     queryKey: ["npd-margin-calculator", ticketId],
     queryFn: async () => {
       try {
@@ -401,25 +411,27 @@ export default function NpdMarginCalculatorTab({
     staleTime: 1000 * 60 * 2,
   });
 
+  const marginDoc = useMemo(() => extractMarginDoc(rawMarginData), [rawMarginData]);
+
   // Local Calculators state
   const [calculators, setCalculators] = useState<MarginCalculatorItem[]>([]);
 
   // Initialize state from server
   useEffect(() => {
     if (
-      marginData &&
-      marginData.calculators &&
-      Array.isArray(marginData.calculators) &&
-      marginData.calculators.length > 0
+      marginDoc &&
+      marginDoc.calculators &&
+      Array.isArray(marginDoc.calculators) &&
+      marginDoc.calculators.length > 0
     ) {
-      setCalculators(marginData.calculators);
-      if (!activeCalcId || !marginData.calculators.find((c) => c.id === activeCalcId)) {
-        setActiveCalcId(marginData.calculators[0].id);
+      setCalculators(marginDoc.calculators);
+      if (!activeCalcId || !marginDoc.calculators.find((c) => c.id === activeCalcId)) {
+        setActiveCalcId(marginDoc.calculators[0].id);
       }
     }
-  }, [marginData]);
+  }, [marginDoc]);
 
-  const docStatus = marginData?.status || "Draft";
+  const docStatus = marginDoc?.status || "Draft";
   const isSheetLocked = (docStatus === "Pending Approval" || docStatus === "Approved") && !isUnlocked;
 
   // Track active calculator object
@@ -434,8 +446,12 @@ export default function NpdMarginCalculatorTab({
         calculators: payloadCalculators,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       setIsDirty(false);
+      const savedDoc = extractMarginDoc(res);
+      if (savedDoc?.calculators?.length) {
+        setCalculators(savedDoc.calculators);
+      }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
       toast.success("Margin calculations saved successfully");
     },
@@ -451,10 +467,14 @@ export default function NpdMarginCalculatorTab({
         calculators: calculators,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       setSubmitDialogOpen(false);
       setSubmissionNotes("");
       setIsDirty(false);
+      const submittedDoc = extractMarginDoc(res);
+      if (submittedDoc?.calculators?.length) {
+        setCalculators(submittedDoc.calculators);
+      }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
       toast.success("Submitted for review! Email sent to Vivek Sir & Utsav.");
     },
@@ -469,10 +489,14 @@ export default function NpdMarginCalculatorTab({
         approval_remarks: approvalRemarks,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       setApproveDialogOpen(false);
       setApprovalRemarks("");
       setIsUnlocked(false);
+      const approvedDoc = extractMarginDoc(res);
+      if (approvedDoc?.calculators?.length) {
+        setCalculators(approvedDoc.calculators);
+      }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
       toast.success("Margin calculator approved! Confirmation email dispatched.");
     },
@@ -487,9 +511,13 @@ export default function NpdMarginCalculatorTab({
         approval_remarks: rejectRemarks,
       });
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       setRejectDialogOpen(false);
       setRejectRemarks("");
+      const rejectedDoc = extractMarginDoc(res);
+      if (rejectedDoc?.calculators?.length) {
+        setCalculators(rejectedDoc.calculators);
+      }
       queryClient.invalidateQueries({ queryKey: ["npd-margin-calculator", ticketId] });
       toast.success("Revision requested! Notification sent to submitter.");
     },
@@ -839,21 +867,27 @@ export default function NpdMarginCalculatorTab({
               </h2>
 
               <span
-                className={`text-xs font-black px-3 py-1 rounded-full uppercase tracking-wider flex items-center gap-1.5 ${
+                className={`text-xs font-black px-3.5 py-1.5 rounded-full uppercase tracking-wider flex items-center gap-1.5 shadow-sm ${
                   docStatus === "Approved"
                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800"
                     : docStatus === "Pending Approval"
                     ? "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-300 dark:border-amber-800 animate-pulse"
                     : docStatus === "Rejected"
                     ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
-                    : "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border border-gray-300 dark:border-gray-700"
+                    : "bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
                 }`}
               >
-                {docStatus === "Approved" && <CheckCircle2 size={13} />}
-                {docStatus === "Pending Approval" && <Clock size={13} />}
-                {docStatus === "Rejected" && <XCircle size={13} />}
-                {docStatus === "Draft" && <Edit3 size={13} />}
-                {docStatus}
+                {docStatus === "Approved" && <CheckCircle2 size={14} />}
+                {docStatus === "Pending Approval" && <Clock size={14} />}
+                {docStatus === "Rejected" && <XCircle size={14} />}
+                {docStatus === "Draft" && <Edit3 size={14} />}
+                {docStatus === "Approved"
+                  ? "APPROVED TEMPLATE"
+                  : docStatus === "Pending Approval"
+                  ? "PENDING REVIEW"
+                  : docStatus === "Rejected"
+                  ? "CHANGES REQUESTED"
+                  : "DRAFT TEMPLATE"}
               </span>
 
               {isDirty && (
@@ -880,7 +914,7 @@ export default function NpdMarginCalculatorTab({
                     : "text-gray-600 dark:text-gray-400 hover:text-gray-900"
                 }`}
               >
-                <Edit3 size={13} /> Edit Mode
+                <Edit3 size={13} /> Edit Values
               </button>
               <button
                 type="button"
@@ -968,13 +1002,13 @@ export default function NpdMarginCalculatorTab({
           <div className="bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 rounded-xl p-3.5 flex items-center gap-3 text-xs text-emerald-800 dark:text-emerald-200">
             <CheckCircle2 size={18} className="text-emerald-600 flex-shrink-0" />
             <div className="flex-1">
-              <span className="font-bold">Margin Sheet Approved & Finalized!</span>{" "}
+              <span className="font-bold">Approved Template for NPD Ticket #{ticketId}!</span>{" "}
               <span>
-                Approved by {marginData?.approved_by_name || "Vivek Pawar"} on{" "}
-                {marginData?.approved_at ? formatDateGlobal(marginData.approved_at) : "N/A"}.
-                {marginData?.approval_remarks && (
+                Approved by {marginDoc?.approved_by_name || "Approver"} on{" "}
+                {marginDoc?.approved_at ? formatDateGlobal(marginDoc.approved_at) : "N/A"}.
+                {marginDoc?.approval_remarks && (
                   <span className="italic block mt-0.5 text-emerald-700 dark:text-emerald-300">
-                    Remarks: "{marginData.approval_remarks}"
+                    Remarks: "{marginDoc.approval_remarks}"
                   </span>
                 )}
               </span>
@@ -992,13 +1026,13 @@ export default function NpdMarginCalculatorTab({
             <Clock size={18} className="text-amber-600 flex-shrink-0 animate-spin" />
             <div className="flex-1">
               <span className="font-bold">Pending Review & Approval</span> — Submitted by{" "}
-              {marginData?.submitted_by_name || "Team Member"} on{" "}
-              {marginData?.submitted_at ? formatDateGlobal(marginData.submitted_at) : "N/A"}. Vivek Sir (
+              {marginDoc?.submitted_by_name || "Team Member"} on{" "}
+              {marginDoc?.submitted_at ? formatDateGlobal(marginDoc.submitted_at) : "N/A"}. Vivek Sir (
               <code className="text-amber-900 font-mono text-[11px]">vivek.pawar@hairdramacompany.com</code>) & Utsav (
               <code className="text-amber-900 font-mono text-[11px]">utsav@hairdramacompany.com</code>) have been notified.
-              {marginData?.submission_notes && (
+              {marginDoc?.submission_notes && (
                 <span className="block mt-0.5 text-amber-700 italic">
-                  Notes: "{marginData.submission_notes}"
+                  Notes: "{marginDoc.submission_notes}"
                 </span>
               )}
             </div>
@@ -1010,11 +1044,20 @@ export default function NpdMarginCalculatorTab({
             <AlertCircle size={18} className="text-rose-600 flex-shrink-0" />
             <div className="flex-1">
               <span className="font-bold">Revision Requested!</span> Please update the margin parameters and re-submit.
-              {marginData?.approval_remarks && (
+              {marginDoc?.approval_remarks && (
                 <span className="block mt-0.5 text-rose-700 font-semibold">
-                  Feedback from Approver: "{marginData.approval_remarks}"
+                  Feedback from Approver: "{marginDoc.approval_remarks}"
                 </span>
               )}
+            </div>
+          </div>
+        )}
+
+        {docStatus === "Draft" && calculators.length > 0 && (
+          <div className="bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/40 rounded-xl p-3 flex items-center gap-3 text-xs text-purple-900 dark:text-purple-200">
+            <Edit3 size={16} className="text-purple-600 flex-shrink-0" />
+            <div className="flex-1">
+              <span className="font-bold">Draft Margin Sheet for NPD Ticket #{ticketId}</span> — Fill in your channel input parameters (MRP, customer discount %, etc.) in the <b>Value / Result</b> column. Calculation formulas are fixed from the template. Click <b>Save Draft</b> to keep changes or <b>Submit for Review</b> to request management approval.
             </div>
           </div>
         )}
@@ -1153,12 +1196,9 @@ export default function NpdMarginCalculatorTab({
                 <tr className="bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[10px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
                   <th className="px-3 py-3 w-12 text-center">Sl</th>
                   <th className="px-4 py-3">Particulars / Component</th>
-                  {viewMode === "edit" && <th className="px-3 py-3 w-28">Type</th>}
+                  <th className="px-3 py-3 w-28">Type</th>
                   <th className="px-4 py-3 text-right w-44">Value / Result</th>
-                  {viewMode === "edit" && <th className="px-4 py-3 w-80">Calculation / Formula</th>}
-                  {viewMode === "edit" && !isSheetLocked && (
-                    <th className="px-3 py-3 text-right w-36">Actions</th>
-                  )}
+                  <th className="px-4 py-3 w-80">Calculation / Formula</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs text-gray-900 dark:text-gray-100">
@@ -1178,56 +1218,13 @@ export default function NpdMarginCalculatorTab({
                           §
                         </td>
                         <td
-                          colSpan={viewMode === "edit" ? 2 : 1}
-                          className="px-4 py-2"
+                          colSpan={2}
+                          className="px-4 py-2 font-black text-purple-900 dark:text-purple-300 uppercase tracking-wider text-[11px]"
                         >
-                          {viewMode === "edit" && !isSheetLocked ? (
-                            <input
-                              type="text"
-                              value={row.name}
-                              onChange={(e) =>
-                                handleUpdateRow(row.id, { name: e.target.value })
-                              }
-                              placeholder="Section Header (leave blank for divider gap)"
-                              className="w-full bg-transparent font-black text-purple-900 dark:text-purple-300 uppercase tracking-wider text-[11px] outline-none"
-                            />
-                          ) : (
-                            <span className="font-black text-purple-900 dark:text-purple-300 uppercase tracking-wider text-[11px]">
-                              {row.name || "—"}
-                            </span>
-                          )}
+                          {row.name || "—"}
                         </td>
                         <td className="px-4 py-2 text-right"></td>
-                        {viewMode === "edit" && <td className="px-4 py-2"></td>}
-                        {viewMode === "edit" && !isSheetLocked && (
-                          <td className="px-3 py-2 text-right">
-                            <div className="flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                onClick={() => handleMoveRow(row.id, -1)}
-                                disabled={idx === 0}
-                                className="p-1 hover:bg-purple-100 dark:hover:bg-purple-900/40 rounded text-gray-500 disabled:opacity-30"
-                              >
-                                <ArrowUp size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleMoveRow(row.id, 1)}
-                                disabled={idx === activeCalc.rows.length - 1}
-                                className="p-1 hover:bg-purple-100 dark:hover:bg-purple-900/40 rounded text-gray-500 disabled:opacity-30"
-                              >
-                                <ArrowDown size={12} />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteRow(row.id)}
-                                className="p-1 hover:bg-rose-100 text-rose-500 rounded"
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </div>
-                          </td>
-                        )}
+                        <td className="px-4 py-2"></td>
                       </tr>
                     );
                   }
@@ -1241,75 +1238,44 @@ export default function NpdMarginCalculatorTab({
                     >
                       {/* Row Letter Badge */}
                       <td className="px-3 py-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleBadgeClick(row.id)}
-                          title="Click into a formula first, then click here to insert this row"
-                          disabled={isSheetLocked}
-                          className="w-7 h-6 rounded-md bg-gray-100 hover:bg-purple-100 hover:text-purple-700 dark:bg-gray-800 dark:hover:bg-purple-950/60 font-mono font-bold text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 transition-colors inline-flex items-center justify-center cursor-pointer"
-                        >
+                        <span className="w-7 h-6 rounded-md bg-gray-100 dark:bg-gray-800 font-mono font-bold text-[11px] text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700 inline-flex items-center justify-center">
                           {letter}
-                        </button>
+                        </span>
                       </td>
 
-                      {/* Particulars */}
+                      {/* Particulars - FIXED FROM TEMPLATE */}
                       <td className="px-4 py-2.5">
-                        {viewMode === "edit" && !isSheetLocked ? (
-                          <input
-                            type="text"
-                            value={row.name}
-                            onChange={(e) =>
-                              handleUpdateRow(row.id, { name: e.target.value })
-                            }
-                            placeholder="Component / Particulars"
-                            className="w-full bg-transparent border-b border-transparent hover:border-gray-300 focus:border-purple-500 py-0.5 outline-none font-semibold text-gray-900 dark:text-white"
-                          />
-                        ) : (
-                          <span
-                            className={`font-semibold ${
-                              isCalc ? "text-purple-950 dark:text-purple-200 font-bold" : "text-gray-800 dark:text-gray-200"
-                            }`}
-                          >
-                            {row.name}
-                          </span>
-                        )}
+                        <span
+                          className={`font-semibold ${
+                            isCalc
+                              ? "text-purple-950 dark:text-purple-200 font-bold"
+                              : "text-gray-900 dark:text-gray-100"
+                          }`}
+                        >
+                          {row.name}
+                        </span>
                       </td>
 
-                      {/* Type Select */}
-                      {viewMode === "edit" && (
-                        <td className="px-3 py-2.5">
-                          {isSheetLocked ? (
-                            <span className="text-[11px] font-bold text-gray-500 capitalize">
-                              {row.type === "calc" ? "Calculated" : row.type}
-                            </span>
-                          ) : (
-                            <select
-                              value={row.type}
-                              onChange={(e) =>
-                                handleUpdateRow(row.id, {
-                                  type: e.target.value as RowType,
-                                  formula: e.target.value === "calc" ? row.formula || "" : undefined,
-                                  fmt: e.target.value === "calc" ? row.fmt || "num" : undefined,
-                                })
-                              }
-                              className={`text-[11px] font-bold px-2 py-1 rounded-lg border outline-none cursor-pointer ${
-                                row.type === "calc"
-                                  ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300"
-                                  : row.type === "pct"
-                                  ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300"
-                                  : "bg-gray-50 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300"
-                              }`}
-                            >
-                              <option value="value">Value</option>
-                              <option value="pct">% Pct</option>
-                              <option value="calc">Calculated</option>
-                              <option value="section">Section</option>
-                            </select>
-                          )}
-                        </td>
-                      )}
+                      {/* Type - FIXED BADGE */}
+                      <td className="px-3 py-2.5">
+                        <span
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
+                            row.type === "calc"
+                              ? "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300"
+                              : row.type === "pct"
+                              ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300"
+                              : "bg-gray-50 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300"
+                          }`}
+                        >
+                          {row.type === "calc"
+                            ? "Calculated"
+                            : row.type === "pct"
+                            ? "% Pct"
+                            : "Value"}
+                        </span>
+                      </td>
 
-                      {/* Value / Result */}
+                      {/* Value / Result - USER INPUT FOR VALUE/PCT, EVALUATED FOR CALC */}
                       <td className="px-4 py-2.5 text-right font-mono">
                         {isCalc ? (
                           evalRes.e ? (
@@ -1340,7 +1306,7 @@ export default function NpdMarginCalculatorTab({
                                 handleUpdateRow(row.id, { value: e.target.value })
                               }
                               placeholder="0.0"
-                              className="w-24 text-right bg-transparent border-b border-gray-200 dark:border-gray-700 focus:border-purple-500 py-0.5 outline-none font-bold text-gray-900 dark:text-white"
+                              className="w-28 text-right bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 hover:border-purple-400 focus:border-purple-600 rounded-lg px-2 py-1 outline-none font-bold text-gray-900 dark:text-white transition-all shadow-sm"
                             />
                             {row.type === "pct" && (
                               <span className="text-amber-600 font-bold text-xs">%</span>
@@ -1355,97 +1321,29 @@ export default function NpdMarginCalculatorTab({
                         )}
                       </td>
 
-                      {/* Formula & Format */}
-                      {viewMode === "edit" && (
-                        <td className="px-4 py-2.5">
-                          {isCalc ? (
-                            <div className="space-y-1">
-                              <div className="flex items-center gap-1.5">
-                                <input
-                                  type="text"
-                                  disabled={isSheetLocked}
-                                  value={toDisplayFormula(row.formula, activeCalc.rows)}
-                                  onFocus={(e) => {
-                                    activeFormulaRef.current = {
-                                      calcId: activeCalc.id,
-                                      rowId: row.id,
-                                      el: e.target,
-                                    };
-                                  }}
-                                  onChange={(e) => {
-                                    const internal = toInternalFormula(
-                                      e.target.value,
-                                      activeCalc.rows
-                                    );
-                                    handleUpdateRow(row.id, { formula: internal });
-                                  }}
-                                  placeholder="e.g. a - (a * b)"
-                                  className="flex-1 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus:border-purple-500 rounded-lg px-2 py-1 font-mono text-[11px] outline-none"
-                                />
-                                <select
-                                  disabled={isSheetLocked}
-                                  value={row.fmt || "num"}
-                                  onChange={(e) =>
-                                    handleUpdateRow(row.id, {
-                                      fmt: e.target.value as RowFmt,
-                                    })
-                                  }
-                                  className="text-[10px] font-mono font-bold px-1.5 py-1 rounded bg-gray-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 outline-none"
-                                >
-                                  <option value="num">0.0</option>
-                                  <option value="pct">%</option>
-                                </select>
-                              </div>
-                              {evalRes.e && (
-                                <p className="text-[10px] text-rose-500 font-semibold">
-                                  {evalRes.e}
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-gray-400 font-mono text-[11px]">—</span>
-                          )}
-                        </td>
-                      )}
-
-                      {/* Row Actions */}
-                      {viewMode === "edit" && !isSheetLocked && (
-                        <td className="px-3 py-2.5 text-right">
-                          <div className="flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => handleAddRow("value", idx + 1)}
-                              title="Insert row below"
-                              className="px-1.5 py-0.5 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-purple-600 rounded text-[11px] font-bold"
-                            >
-                              + Row
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveRow(row.id, -1)}
-                              disabled={idx === 0}
-                              className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded text-gray-500 disabled:opacity-30"
-                            >
-                              <ArrowUp size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleMoveRow(row.id, 1)}
-                              disabled={idx === activeCalc.rows.length - 1}
-                              className="p-1 hover:bg-gray-100 dark:hover:bg-gray-800 rounded text-gray-500 disabled:opacity-30"
-                            >
-                              <ArrowDown size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRow(row.id)}
-                              className="p-1 hover:bg-rose-50 text-rose-500 rounded"
-                            >
-                              <Trash2 size={12} />
-                            </button>
+                      {/* Formula & Format - LOCKED READ-ONLY TEMPLATE */}
+                      <td className="px-4 py-2.5">
+                        {isCalc ? (
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-purple-700 dark:text-purple-300 shadow-sm">
+                              {toDisplayFormula(row.formula, activeCalc.rows) || "—"}
+                            </span>
+                            <span className="text-[10px] font-mono text-gray-400 font-bold px-1.5 py-0.5 rounded bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700">
+                              {row.fmt === "pct" ? "%" : "0.0"}
+                            </span>
+                            {evalRes.e && (
+                              <span
+                                className="text-[10px] text-rose-500 font-semibold cursor-help"
+                                title={evalRes.e}
+                              >
+                                {evalRes.e}
+                              </span>
+                            )}
                           </div>
-                        </td>
-                      )}
+                        ) : (
+                          <span className="text-gray-400 font-mono text-[11px]">—</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -1453,67 +1351,25 @@ export default function NpdMarginCalculatorTab({
             </table>
           </div>
 
-          {/* Add Row Bar in Edit Mode */}
-          {viewMode === "edit" && !isSheetLocked && (
-            <div className="flex items-center gap-2 pt-2 flex-wrap">
-              <span className="text-[11px] font-black uppercase text-gray-400 tracking-wider">
-                + Add to Bottom:
-              </span>
-              <button
-                type="button"
-                onClick={() => handleAddRow("value")}
-                className="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 rounded-lg text-xs font-bold text-gray-700 dark:text-gray-300 transition-all flex items-center gap-1"
-              >
-                <Plus size={12} /> Value Row
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddRow("pct")}
-                className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 rounded-lg text-xs font-bold text-amber-700 dark:text-amber-300 transition-all flex items-center gap-1"
-              >
-                <Percent size={12} /> % Row
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddRow("calc")}
-                className="px-3 py-1.5 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 rounded-lg text-xs font-bold text-purple-700 dark:text-purple-300 transition-all flex items-center gap-1"
-              >
-                <Calculator size={12} /> Calculated Row
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAddRow("section")}
-                className="px-3 py-1.5 bg-gray-50 hover:bg-gray-100 dark:bg-gray-800/60 rounded-lg text-xs font-bold text-gray-600 dark:text-gray-400 transition-all flex items-center gap-1 border border-dashed border-gray-300"
-              >
-                <Layers size={12} /> Section / Gap
-              </button>
-            </div>
-          )}
-
-          {/* Formula Instructions Helper */}
-          {viewMode === "edit" && (
-            <div className="bg-gray-50 dark:bg-gray-800/40 border border-gray-200 dark:border-gray-800 rounded-xl p-3.5 text-xs text-gray-500 dark:text-gray-400 space-y-1">
-              <div className="flex items-center gap-2 font-bold text-gray-700 dark:text-gray-200">
-                <Info size={14} className="text-purple-600" />
-                How Formula Calculation Works:
+          {/* Template Locked Guidance Helper */}
+          <div className="bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/80 dark:border-purple-900/40 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-purple-900 dark:text-purple-200">
+            <div className="flex items-center gap-2.5">
+              <Lock size={15} className="text-purple-600 flex-shrink-0" />
+              <div>
+                <span className="font-bold">Template Formula & Calculation Rules Locked</span>
+                <p className="text-[11px] text-purple-700 dark:text-purple-300">
+                  Formulas and components are pre-configured by the master template. Enter pricing numbers into the <b>Value / Result</b> column — all margins and selling prices will compute automatically.
+                </p>
               </div>
-              <ul className="list-disc list-inside space-y-0.5 pl-1">
-                <li>
-                  Formulas use row letters (<code className="text-purple-600 font-mono font-bold">a, b, c...</code>), numbers, brackets and operators{" "}
-                  <code className="text-purple-600 font-mono font-bold">+ - * /</code>.
-                </li>
-                <li>
-                  <b>Interactive Insertion:</b> Click inside any calculation input, then tap any row's letter badge to insert it automatically.
-                </li>
-                <li>
-                  <b>% Fields</b> act as fractional decimals inside formulas (e.g. 18% becomes 0.18).
-                </li>
-                <li>
-                  Section rows do not receive a letter, so inserting headers never breaks formula references.
-                </li>
-              </ul>
             </div>
-          )}
+            <Link
+              href="/product-master/templates"
+              target="_blank"
+              className="text-purple-600 dark:text-purple-400 hover:underline font-bold flex items-center gap-1 text-[11px] flex-shrink-0"
+            >
+              Master Templates Library <ExternalLink size={12} />
+            </Link>
+          </div>
         </div>
       ) : (
         /* ========================================================
