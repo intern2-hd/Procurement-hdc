@@ -53,9 +53,10 @@ export interface CostingComponentRow {
   total_gst: number;
   total_inc_gst: number;
   cop_per_unit: number;
+  cop_inc_gst_per_unit?: number;
 }
 
-const DEFAULT_PACKAGING_TEMPLATES: Omit<CostingComponentRow, "id" | "qty" | "total_rate" | "component_gst_amount" | "shipping_total" | "shipping_gst_amount" | "labor_total" | "labor_gst_amount" | "total_cost" | "total_gst" | "total_inc_gst" | "cop_per_unit">[] = [
+const DEFAULT_PACKAGING_TEMPLATES: Omit<CostingComponentRow, "id" | "qty" | "total_rate" | "component_gst_amount" | "shipping_total" | "shipping_gst_amount" | "labor_total" | "labor_gst_amount" | "total_cost" | "total_gst" | "total_inc_gst" | "cop_per_unit" | "cop_inc_gst_per_unit">[] = [
   {
     item_name: "Tags (1 pack of 2 tags)",
     sku_code: "",
@@ -189,6 +190,7 @@ function computeRowCalculations(
   );
   const total_inc_gst = Number((total_cost + total_gst).toFixed(2));
   const cop_per_unit = Number((total_cost / effectiveMoq).toFixed(2));
+  const cop_inc_gst_per_unit = Number((total_inc_gst / effectiveMoq).toFixed(2));
 
   return {
     id: row.id || `row-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -217,6 +219,7 @@ function computeRowCalculations(
     total_gst,
     total_inc_gst,
     cop_per_unit,
+    cop_inc_gst_per_unit,
   };
 }
 
@@ -628,12 +631,20 @@ export default function NpdCostingTab({
           launchMoq > 0
             ? Number((productSubtotals.total_cost / launchMoq).toFixed(2))
             : 0,
+        cop_inc_gst_per_unit:
+          launchMoq > 0
+            ? Number((productSubtotals.total_inc_gst / launchMoq).toFixed(2))
+            : 0,
       },
       packaging: {
         ...packagingSubtotals,
         cop_per_unit:
           launchMoq > 0
             ? Number((packagingSubtotals.total_cost / launchMoq).toFixed(2))
+            : 0,
+        cop_inc_gst_per_unit:
+          launchMoq > 0
+            ? Number((packagingSubtotals.total_inc_gst / launchMoq).toFixed(2))
             : 0,
       },
       grand: {
@@ -903,7 +914,7 @@ export default function NpdCostingTab({
                   <th className="px-3 py-2.5 min-w-[105px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total Cost</th>
                   <th className="px-3 py-2.5 min-w-[95px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total GST</th>
                   <th className="px-3 py-2.5 min-w-[110px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total Inc GST</th>
-                  <th className="px-3 py-2.5 min-w-[100px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Per Unit COP</th>
+                  <th className="px-3 py-2.5 min-w-[130px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300 text-right">Unit Cost (Excl. / Inc. GST)</th>
                   <th className="px-2 py-2.5 w-10 text-center"></th>
                 </tr>
               </thead>
@@ -1161,9 +1172,19 @@ export default function NpdCostingTab({
                         {row.total_inc_gst > 0 ? formatINR(row.total_inc_gst) : ""}
                       </td>
 
-                      {/* Per Unit COP */}
-                      <td className="px-3 py-2 font-mono font-black text-purple-600 dark:text-purple-400 text-right bg-purple-50/30 dark:bg-purple-950/20">
-                        {row.cop_per_unit > 0 ? formatINR(row.cop_per_unit) : ""}
+                      {/* Per Unit COP & Unit Inc GST */}
+                      <td className="px-3 py-2 font-mono text-right bg-purple-50/30 dark:bg-purple-950/20">
+                        <div className="flex flex-col items-end">
+                          <span className="font-black text-gray-900 dark:text-white text-xs">
+                            {row.cop_per_unit > 0 ? formatINR(row.cop_per_unit) : "—"}
+                          </span>
+                          {row.cop_inc_gst_per_unit && row.cop_inc_gst_per_unit > 0 ? (
+                            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                              {formatINR(row.cop_inc_gst_per_unit)}{" "}
+                              <span className="text-[8px] opacity-75">inc. GST</span>
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
 
                       {/* Row Delete Button */}
@@ -1221,8 +1242,16 @@ export default function NpdCostingTab({
                     <td className="px-3 py-3 text-right font-mono text-purple-900 dark:text-purple-200">
                       {formatINR(productSubtotals.total_inc_gst)}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono text-purple-600 dark:text-purple-400">
-                      {formatINR(grandSummary.product.cop_per_unit)}
+                    <td className="px-3 py-3 text-right font-mono">
+                      <div className="flex flex-col items-end">
+                        <span className="text-gray-900 dark:text-white font-black text-xs" title="Products Unit Cost Excl. GST">
+                          {formatINR(grandSummary.product.cop_per_unit)} <span className="text-[9px] font-normal text-gray-500">excl.</span>
+                        </span>
+                        <span className="text-emerald-700 dark:text-emerald-300 font-black text-xs flex items-center gap-1 mt-0.5" title="Products Total Unit Cost Incl. GST">
+                          {formatINR(grandSummary.product.cop_inc_gst_per_unit)}
+                          <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200">inc. GST</span>
+                        </span>
+                      </div>
                     </td>
                     <td></td>
                   </tr>
@@ -1321,7 +1350,7 @@ export default function NpdCostingTab({
                   <th className="px-3 py-2.5 min-w-[105px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total Cost</th>
                   <th className="px-3 py-2.5 min-w-[95px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total GST</th>
                   <th className="px-3 py-2.5 min-w-[110px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Total Inc GST</th>
-                  <th className="px-3 py-2.5 min-w-[100px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300">Per Unit COP</th>
+                  <th className="px-3 py-2.5 min-w-[130px] bg-purple-50/30 dark:bg-purple-950/20 text-purple-700 dark:text-purple-300 text-right">Unit Cost (Excl. / Inc. GST)</th>
                   <th className="px-2 py-2.5 w-10 text-center"></th>
                 </tr>
               </thead>
@@ -1579,9 +1608,19 @@ export default function NpdCostingTab({
                         {row.total_inc_gst > 0 ? formatINR(row.total_inc_gst) : ""}
                       </td>
 
-                      {/* Per Unit COP */}
-                      <td className="px-3 py-2 font-mono font-black text-purple-600 dark:text-purple-400 text-right bg-purple-50/30 dark:bg-purple-950/20">
-                        {row.cop_per_unit > 0 ? formatINR(row.cop_per_unit) : ""}
+                      {/* Per Unit COP & Unit Inc GST */}
+                      <td className="px-3 py-2 font-mono text-right bg-purple-50/30 dark:bg-purple-950/20">
+                        <div className="flex flex-col items-end">
+                          <span className="font-black text-gray-900 dark:text-white text-xs">
+                            {row.cop_per_unit > 0 ? formatINR(row.cop_per_unit) : "—"}
+                          </span>
+                          {row.cop_inc_gst_per_unit && row.cop_inc_gst_per_unit > 0 ? (
+                            <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                              {formatINR(row.cop_inc_gst_per_unit)}{" "}
+                              <span className="text-[8px] opacity-75">inc. GST</span>
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
 
                       {/* Row Delete Button */}
@@ -1639,8 +1678,16 @@ export default function NpdCostingTab({
                     <td className="px-3 py-3 text-right font-mono text-purple-900 dark:text-purple-200">
                       {formatINR(packagingSubtotals.total_inc_gst)}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono text-purple-600 dark:text-purple-400">
-                      {formatINR(grandSummary.packaging.cop_per_unit)}
+                    <td className="px-3 py-3 text-right font-mono">
+                      <div className="flex flex-col items-end">
+                        <span className="text-gray-900 dark:text-white font-black text-xs" title="Packaging Unit Cost Excl. GST">
+                          {formatINR(grandSummary.packaging.cop_per_unit)} <span className="text-[9px] font-normal text-gray-500">excl.</span>
+                        </span>
+                        <span className="text-emerald-700 dark:text-emerald-300 font-black text-xs flex items-center gap-1 mt-0.5" title="Packaging Total Unit Cost Incl. GST">
+                          {formatINR(grandSummary.packaging.cop_inc_gst_per_unit)}
+                          <span className="text-[9px] uppercase px-1 py-0.2 rounded bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200">inc. GST</span>
+                        </span>
+                      </div>
                     </td>
                     <td></td>
                   </tr>

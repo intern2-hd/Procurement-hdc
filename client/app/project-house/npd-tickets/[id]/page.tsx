@@ -2,6 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
+import Link from "next/link";
 import { useState, useMemo, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import {
@@ -39,6 +40,7 @@ import {
   Calculator,
   Percent,
   Search,
+  Mail,
 } from "lucide-react";
 import useStore from "@/stores/authStore";
 import { NpdTicketServices } from "@/middleware/services/project-house/NpdTicketServices";
@@ -55,6 +57,25 @@ const ALLOWED_APPROVERS = [
   "manas@hairdramacompany.com",
   "admin@admin.com",
 ];
+
+// Helper to format task owner name to first name or first word before . or @ in email
+function getTaskOwnerDisplayName(name?: string | null, email?: string | null): string {
+  if (name && name.trim()) {
+    const trimmed = name.trim();
+    if (!trimmed.includes("@")) {
+      const firstWord = trimmed.split(/\s+/)[0];
+      if (firstWord) return firstWord;
+    }
+  }
+  if (email && email.trim()) {
+    const localPart = email.trim().split("@")[0] || "";
+    const firstWord = localPart.split(/[._-]/)[0];
+    if (firstWord) {
+      return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
+    }
+  }
+  return "Unassigned";
+}
 
 const TicketDetailSkeleton = () => (
   <div className="container mx-auto py-8 px-4 space-y-6 animate-pulse">
@@ -75,6 +96,15 @@ export default function NpdTicketDetailPage() {
 
   const user = useStore((state) => state.user);
   const userRole = user?.role;
+  const userEmail = (user?.email || "").toLowerCase().trim();
+  const numericUserRole = Number(userRole);
+  const isDevOrAdmin =
+    numericUserRole === 1 || // Admin
+    numericUserRole === 7 || // Dev
+    userEmail === "admin@admin" ||
+    userEmail === "admin@admin.com" ||
+    userEmail === "utsav@hairdramacompany.com" ||
+    userEmail === "vivek.pawar@hairdramacompany.com";
 
   const [isUploading, setIsUploading] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -86,16 +116,22 @@ export default function NpdTicketDetailPage() {
   const [editRevisedDeadline, setEditRevisedDeadline] = useState("");
   const [editRemarks, setEditRemarks] = useState("");
 
-  // Stage 2 Active Tab: 'moodboard' | 'brief'
+  // Main Unified Workspace Tab: 'tasks' | 'moodboard' | 'costing' | 'margin'
+  const [activeTab, setActiveTab] = useState<"tasks" | "moodboard" | "costing" | "margin">("tasks");
+
+  // Moodboard Tab: 'moodboard' | 'brief'
   const [stage2Tab, setStage2Tab] = useState<"moodboard" | "brief">("moodboard");
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<{ url: string; name: string; isVideo: boolean } | null>(null);
 
-  // Stage 3 Active Tab: 'tasks', 'costing', 'margin', 'skus', 'brief'
-  const [stage3Tab, setStage3Tab] = useState<"tasks" | "costing" | "margin" | "skus" | "brief">("tasks");
+  // Task Filter state
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "overdue" | "completed">("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
+
+  // Reminder Dialog State
+  const [isReminderDialogOpen, setIsReminderDialogOpen] = useState(false);
+  const [isSendingReminders, setIsSendingReminders] = useState(false);
 
   // Task Dialogs State
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
@@ -104,7 +140,16 @@ export default function NpdTicketDetailPage() {
   const [selectedTask, setSelectedTask] = useState<any>(null);
 
   // Task Form State
-  const [taskForm, setTaskForm] = useState({
+  const [taskForm, setTaskForm] = useState<{
+    task_details: string;
+    owner_id: string;
+    designated_manager_id: string;
+    deadline: string;
+    revised_deadline: string;
+    status: string;
+    stage_order: number;
+    reference_images: Array<any>;
+  }>({
     task_details: "",
     owner_id: "",
     designated_manager_id: "",
@@ -112,7 +157,10 @@ export default function NpdTicketDetailPage() {
     revised_deadline: "",
     status: "Pending",
     stage_order: 1,
+    reference_images: [],
   });
+  const [isUploadingTaskImages, setIsUploadingTaskImages] = useState(false);
+  const [activePreviewImage, setActivePreviewImage] = useState<{ url: string; name?: string } | null>(null);
 
   // Remarks Form State
   const [newRemarkText, setNewRemarkText] = useState("");
@@ -203,13 +251,52 @@ export default function NpdTicketDetailPage() {
       if (id && !map.has(id)) {
         map.set(id, {
           id,
-          name: t.owner_name || t.owner_email || `User #${id}`,
+          name: getTaskOwnerDisplayName(t.owner_name, t.owner_email),
           email: t.owner_email || "",
         });
       }
     });
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [tasks]);
+
+  // Tasks & owners with pending work for reminder email dispatch
+  const pendingTasks = useMemo(() => {
+    return tasks.filter((t: any) => t.status !== "Completed");
+  }, [tasks]);
+
+  const ownersWithPendingTasks = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; email: string; taskCount: number }>();
+    pendingTasks.forEach((t: any) => {
+      const id = String(t.owner_id || "");
+      if (id) {
+        if (!map.has(id)) {
+          map.set(id, {
+            id,
+            name: getTaskOwnerDisplayName(t.owner_name, t.owner_email),
+            email: t.owner_email || "",
+            taskCount: 1,
+          });
+        } else {
+          map.get(id)!.taskCount += 1;
+        }
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [pendingTasks]);
+
+  const handleSendReminders = async () => {
+    setIsSendingReminders(true);
+    const toastId = toast.loading("Dispatching reminder emails to task owners...");
+    try {
+      const res = await NpdTicketServices.sendTaskReminders(ticketId);
+      toast.success(res?.message || "Task status reminders sent successfully!", { id: toastId });
+      setIsReminderDialogOpen(false);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send reminders", { id: toastId });
+    } finally {
+      setIsSendingReminders(false);
+    }
+  };
 
   const filteredTasks = useMemo(() => {
     let result = tasks;
@@ -533,6 +620,55 @@ export default function NpdTicketDetailPage() {
   // TASK ACTIONS
   // -------------------------------------------------------------
 
+  const handleUploadTaskImages = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsUploadingTaskImages(true);
+    const toastId = toast.loading(`Uploading ${files.length} reference image(s)...`);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+      }
+      const res = await NpdTicketServices.uploadTaskReferenceImage(ticketId, formData);
+      const uploadedFiles = res?.files || (res?.url ? [{ url: res.url, name: "Reference Image" }] : []);
+      setTaskForm((prev) => ({
+        ...prev,
+        reference_images: [...(prev.reference_images || []), ...uploadedFiles],
+      }));
+      toast.success(`Attached ${uploadedFiles.length} reference image(s)!`, { id: toastId });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to upload reference image(s)", { id: toastId });
+    } finally {
+      setIsUploadingTaskImages(false);
+      e.target.value = "";
+    }
+  };
+
+  const handleQuickTaskImageUpload = async (taskId: number, files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const toastId = toast.loading(`Uploading ${files.length} reference image(s)...`);
+    try {
+      const formData = new FormData();
+      for (let i = 0; i < files.length; i++) {
+        formData.append("files", files[i]);
+      }
+      const res = await NpdTicketServices.uploadTaskReferenceImage(ticketId, formData);
+      const uploadedFiles = res?.files || (res?.url ? [{ url: res.url, name: "Reference Image" }] : []);
+
+      const currentTask = tasks.find((t: any) => t.id === taskId);
+      const existing = currentTask?.reference_images || [];
+      const updatedImages = [...existing, ...uploadedFiles];
+
+      await NpdTicketServices.updateTask(taskId, { reference_images: updatedImages });
+      toast.success("Reference images added to task!", { id: toastId });
+      refetchTasks();
+    } catch (err: any) {
+      toast.error(err.message || "Failed to upload images to task", { id: toastId });
+    }
+  };
+
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!taskForm.task_details.trim() || !taskForm.owner_id || !taskForm.deadline) {
@@ -544,8 +680,8 @@ export default function NpdTicketDetailPage() {
         task_details: taskForm.task_details,
         owner_id: Number(taskForm.owner_id),
         deadline: taskForm.deadline,
-        designated_manager_id: taskForm.designated_manager_id ? Number(taskForm.designated_manager_id) : undefined,
         stage_order: Number(taskForm.stage_order) || tasks.length + 1,
+        reference_images: taskForm.reference_images || [],
       });
       toast.success("NPD Task created and assigned successfully!");
       setIsCreateTaskOpen(false);
@@ -557,6 +693,7 @@ export default function NpdTicketDetailPage() {
         revised_deadline: "",
         status: "Pending",
         stage_order: tasks.length + 2,
+        reference_images: [],
       });
       refetchTasks();
     } catch (err: any) {
@@ -574,6 +711,7 @@ export default function NpdTicketDetailPage() {
       revised_deadline: tk.revised_deadline || "",
       status: tk.status,
       stage_order: tk.stage_order || 1,
+      reference_images: tk.reference_images || [],
     });
     setIsEditTaskOpen(true);
   };
@@ -586,11 +724,11 @@ export default function NpdTicketDetailPage() {
       await NpdTicketServices.updateTask(selectedTask.id, {
         task_details: taskForm.task_details,
         owner_id: Number(taskForm.owner_id),
-        designated_manager_id: taskForm.designated_manager_id ? Number(taskForm.designated_manager_id) : undefined,
         deadline: taskForm.deadline,
         revised_deadline: taskForm.revised_deadline || undefined,
         status: taskForm.status,
         stage_order: Number(taskForm.stage_order),
+        reference_images: taskForm.reference_images || [],
       });
       toast.success("Task updated successfully!");
       setIsEditTaskOpen(false);
@@ -892,56 +1030,173 @@ export default function NpdTicketDetailPage() {
           </div>
         )}
 
-        {/* ── STAGE 2 WORKSPACE (MOODBOARD & CREATIVE BRIEF) ── */}
+        {/* ── UNIFIED NPD WORKSPACE (TABS: MOODBOARD & BRIEF, TASKS, COSTING & SKUS, MARGIN CALCULATOR) ── */}
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-wider bg-blue-50 dark:bg-blue-950/40 px-2.5 py-0.5 rounded-md border border-blue-200 dark:border-blue-900">
-                  Stage 2 Workspace
+            {/* Primary Workspace Navigation Tabs */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab("moodboard")}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  activeTab === "moodboard"
+                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                }`}
+              >
+                <Palette size={15} /> Moodboard & Creative Brief
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                  activeTab === "moodboard" ? "bg-white/20 text-white" : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+                }`}>
+                  {ticket.attachments?.length || 0}
                 </span>
-                {isStage2Complete ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                    <CheckCircle size={13} /> Approved by {ticket.moodboard_approved_by_email?.split("@")[0]}
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                    &bull; Requires Moodboard Assets & Creative Brief
-                  </span>
-                )}
-              </div>
-              <h2 className="text-xl font-black text-gray-900 dark:text-white mt-1">
-                Moodboard & Creative Brief
-              </h2>
-              <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                Upload reference design assets and prepare the 12-section creative brief before Stage 3 signoff.
-              </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("tasks")}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  activeTab === "tasks"
+                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                }`}
+              >
+                <Clock size={15} /> Task Tracker
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                  activeTab === "tasks" ? "bg-white/20 text-white" : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+                }`}>
+                  {tasks.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("costing")}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  activeTab === "costing"
+                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                }`}
+              >
+                <Calculator size={15} /> 💰 Costing, BOM & SKUs
+                <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold ${
+                  activeTab === "costing" ? "bg-white/20 text-white" : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+                }`}>
+                  {linkedProducts.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab("margin")}
+                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
+                  activeTab === "margin"
+                    ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
+                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
+                }`}
+              >
+                <Percent size={15} /> 📊 Margin Calculator (CM)
+              </button>
             </div>
 
-            {/* Stage 2 Tabs */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setStage2Tab("moodboard")}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  stage2Tab === "moodboard"
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/30"
-                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                }`}
-              >
-                <Palette size={15} /> Moodboard Assets ({ticket.attachments?.length || 0})
-              </button>
-              <button
-                onClick={() => setStage2Tab("brief")}
-                className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                  stage2Tab === "brief"
-                    ? "bg-blue-600 text-white shadow-md shadow-blue-500/30"
-                    : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                }`}
-              >
-                <FileEdit size={15} /> 12-Section Creative Brief {existingBrief ? `(${existingBrief.status || "Saved"})` : "(Draft)"}
-              </button>
+            {/* Right side contextual action buttons per tab */}
+            <div className="flex items-center gap-2 flex-wrap">
+              {activeTab === "tasks" && (
+                <>
+                  {isDevOrAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setIsReminderDialogOpen(true)}
+                      className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-indigo-500/20 active:scale-95 transition-all"
+                      title="Send email reminder to owners with pending tasks (Dev & Admin only)"
+                    >
+                      <Mail size={14} /> Send Status Reminder
+                      {pendingTasks.length > 0 && (
+                        <span className="bg-white/25 text-white text-[10px] px-1.5 py-0.5 rounded-full font-black">
+                          {ownersWithPendingTasks.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {tasks.length === 0 && (
+                    <button
+                      onClick={handlePrefillMilestones}
+                      className="px-3 py-1.5 border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 rounded-lg text-xs font-bold hover:bg-purple-100 transition-all flex items-center gap-1.5"
+                    >
+                      <Sparkles size={13} /> Pre-fill Standard Milestones
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      setTaskForm({
+                        task_details: "",
+                        owner_id: String(ticket.owner_id),
+                        designated_manager_id: "",
+                        deadline: ticket.deadline || "",
+                        revised_deadline: "",
+                        status: "Pending",
+                        stage_order: tasks.length + 1,
+                        reference_images: [],
+                      });
+                      setIsCreateTaskOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                  >
+                    <Plus size={15} /> Add Task
+                  </button>
+                </>
+              )}
+
+              {activeTab === "moodboard" && (
+                <div className="flex items-center gap-2">
+                  <div className="flex items-center bg-gray-100 dark:bg-gray-800 p-1 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setStage2Tab("moodboard")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                        stage2Tab === "moodboard"
+                          ? "bg-white dark:bg-gray-700 text-purple-700 dark:text-purple-300 shadow-xs"
+                          : "text-gray-600 dark:text-gray-400 hover:text-gray-900"
+                      }`}
+                    >
+                      <Palette size={13} /> Moodboard Assets ({ticket.attachments?.length || 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStage2Tab("brief")}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                        stage2Tab === "brief"
+                          ? "bg-white dark:bg-gray-700 text-purple-700 dark:text-purple-300 shadow-xs"
+                          : "text-gray-600 dark:text-gray-400 hover:text-gray-900"
+                      }`}
+                    >
+                      <FileEdit size={13} /> 12-Section Brief {existingBrief ? `(${existingBrief.status || "Saved"})` : "(Draft)"}
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => router.push(`/project-house/npd-tickets/${ticketId}/create-brief`)}
+                    className="flex items-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-purple-500/20 active:scale-95 transition-all"
+                  >
+                    <FileEdit size={14} /> {existingBrief ? "Edit Brief" : "Fill Brief"}
+                  </button>
+                </div>
+              )}
+
+              {activeTab === "costing" && (
+                <button
+                  type="button"
+                  onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
+                  className="flex items-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-purple-500/20 active:scale-95 transition-all"
+                >
+                  <Plus size={14} /> Create SKU in Product Master
+                </button>
+              )}
             </div>
           </div>
+
+          {/* TAB 1: MOODBOARD & CREATIVE BRIEF */}
+          {activeTab === "moodboard" && (
+            <div className="space-y-6">
 
           {/* TAB 1: MOODBOARD ASSETS & COPY-PASTE */}
           {stage2Tab === "moodboard" && (
@@ -1312,120 +1567,10 @@ export default function NpdTicketDetailPage() {
             </div>
           )}
         </div>
+      )}
 
-        {/* ── STAGE 3 WORKSPACE (TASK TRACKING, SKUS & BRIEF REFERENCE) ── */}
-        {!isStage2Complete ? (
-          <div className="bg-white dark:bg-gray-900 border border-dashed border-purple-200 dark:border-purple-900/50 p-8 rounded-2xl shadow-sm text-center">
-            <div className="w-12 h-12 rounded-2xl bg-purple-50 dark:bg-purple-950/60 text-purple-600 dark:text-purple-400 flex items-center justify-center mx-auto mb-3">
-              <Lock size={22} />
-            </div>
-            <h3 className="font-extrabold text-base text-gray-900 dark:text-white">
-              Stage 3: Task Execution & SKU Generation (Locked)
-            </h3>
-            <p className="text-xs text-gray-500 max-w-lg mx-auto mt-1.5">
-              Stage 3 unlocks automatically once leadership reviews and approves Stage 2 (Moodboard & Creative Brief).
-              Upon approval, milestone tasks will be automatically prefilled and assignees will be notified.
-            </p>
-          </div>
-        ) : (
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 p-6 rounded-2xl shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setStage3Tab("tasks")}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                    stage3Tab === "tasks"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <Clock size={15} /> Track Progress & Tasks ({tasks.length})
-                </button>
-                <button
-                  onClick={() => setStage3Tab("costing")}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                    stage3Tab === "costing"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <Calculator size={15} /> 💰 Costing & BOM
-                </button>
-                <button
-                  onClick={() => setStage3Tab("margin")}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                    stage3Tab === "margin"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <Percent size={15} /> 📊 Margin Calculator
-                </button>
-                <button
-                  onClick={() => setStage3Tab("skus")}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                    stage3Tab === "skus"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <Layers size={15} /> Created SKUs ({linkedProducts.length})
-                </button>
-                <button
-                  onClick={() => setStage3Tab("brief")}
-                  className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all flex items-center gap-2 ${
-                    stage3Tab === "brief"
-                      ? "bg-purple-600 text-white shadow-md shadow-purple-500/30"
-                      : "bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200"
-                  }`}
-                >
-                  <FileEdit size={15} /> Brief Reference {existingBrief ? `(${existingBrief.status || "Saved"})` : ""}
-                </button>
-              </div>
-
-            <div className="flex items-center gap-2">
-              {stage3Tab === "tasks" && (
-                <>
-                  {tasks.length === 0 && (
-                    <button
-                      onClick={handlePrefillMilestones}
-                      className="px-3 py-1.5 border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 rounded-lg text-xs font-bold hover:bg-purple-100 transition-all flex items-center gap-1.5"
-                    >
-                      <Sparkles size={13} /> Pre-fill Standard Milestones
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      setTaskForm({
-                        task_details: "",
-                        owner_id: String(ticket.owner_id),
-                        designated_manager_id: "",
-                        deadline: ticket.deadline || "",
-                        revised_deadline: "",
-                        status: "Pending",
-                        stage_order: tasks.length + 1,
-                      });
-                      setIsCreateTaskOpen(true);
-                    }}
-                    className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
-                  >
-                    <Plus size={15} /> Add Task
-                  </button>
-                </>
-              )}
-              {stage3Tab === "skus" && (
-                <button
-                  onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
-                  className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
-                >
-                  <Plus size={15} /> + Create SKU in Product Master
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* TAB 1: TRACK PROGRESS & TASKS */}
-          {stage3Tab === "tasks" && (
+      {/* TAB 2: TRACK PROGRESS & TASKS */}
+      {activeTab === "tasks" && (
             <div className="space-y-6">
               {/* Metrics Summary Strip */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
@@ -1534,20 +1679,23 @@ export default function NpdTicketDetailPage() {
                   <table className="w-full text-left border-collapse min-w-[1000px]">
                     <thead>
                       <tr className="bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[10px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
-                        <th className="px-4 py-3.5 w-14 text-center">#</th>
-                        <th className="px-5 py-3.5 font-bold">Task Details</th>
-                        <th className="px-5 py-3.5 font-bold">Assigned Owner</th>
-                        <th className="px-5 py-3.5 font-bold">Escalation Manager</th>
-                        <th className="px-5 py-3.5 font-bold">Target Deadline</th>
-                        <th className="px-5 py-3.5 font-bold">Status</th>
-                        <th className="px-5 py-3.5 font-bold text-center">Remarks</th>
-                        <th className="px-5 py-3.5 font-bold text-right">Actions</th>
+                        <th className="px-4 py-3.5 w-12 text-center">#</th>
+                        <th className="px-5 py-3.5 font-bold min-w-[200px]">Task Details</th>
+                        <th className="px-4 py-3.5 font-bold text-center min-w-[150px]">Reference Images</th>
+                        <th className="px-5 py-3.5 font-bold min-w-[130px]">Assigned Owner</th>
+                        <th className="px-5 py-3.5 font-bold min-w-[130px]">Target Deadline</th>
+                        <th className="px-5 py-3.5 font-bold min-w-[120px]">Status</th>
+                        <th className="px-4 py-3.5 font-bold text-center w-16">Remarks</th>
+                        <th className="px-4 py-3.5 font-bold text-right w-20">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs text-gray-900 dark:text-gray-100">
                       {filteredTasks.length > 0 ? (
                         filteredTasks.map((tk: any, index: number) => {
                           const isOverdue = tk.is_overdue || tk.status === "Overdue" || tk.status === "Escalated";
+                          const ownerDisplayName = getTaskOwnerDisplayName(tk.owner_name, tk.owner_email);
+                          const refImages = Array.isArray(tk.reference_images) ? tk.reference_images : [];
+
                           return (
                             <tr
                               key={tk.id}
@@ -1566,23 +1714,99 @@ export default function NpdTicketDetailPage() {
                                   </span>
                                 )}
                               </td>
+
+                              {/* NEW: Reference Images Column */}
+                              <td className="px-4 py-4 text-center">
+                                <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[180px] mx-auto">
+                                  {refImages.length > 0 ? (
+                                    <>
+                                      {refImages.slice(0, 3).map((img: any, i: number) => {
+                                        const imgUrl = typeof img === "string" ? img : img?.url;
+                                        const imgName = typeof img === "string" ? `Ref Image ${i + 1}` : (img?.name || `Ref Image ${i + 1}`);
+                                        return (
+                                          <button
+                                            key={i}
+                                            type="button"
+                                            onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                                            className="relative group w-8 h-8 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 hover:ring-2 hover:ring-blue-500 transition-all flex-shrink-0 bg-gray-100 dark:bg-gray-800"
+                                            title={imgName}
+                                          >
+                                            <img
+                                              src={imgUrl}
+                                              alt={imgName}
+                                              className="w-full h-full object-cover group-hover:scale-110 transition-transform"
+                                            />
+                                          </button>
+                                        );
+                                      })}
+                                      {refImages.length > 3 && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const firstImg = refImages[0];
+                                            setActivePreviewImage({
+                                              url: typeof firstImg === "string" ? firstImg : firstImg?.url,
+                                              name: `+${refImages.length - 3} more reference image(s)`,
+                                            });
+                                          }}
+                                          className="w-8 h-8 rounded-lg bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-[10px] font-bold text-gray-600 dark:text-gray-300 flex items-center justify-center hover:bg-gray-200 transition-all"
+                                          title={`View all ${refImages.length} images`}
+                                        >
+                                          +{refImages.length - 3}
+                                        </button>
+                                      )}
+                                      <label
+                                        className="w-7 h-7 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-gray-400 hover:text-blue-600 flex items-center justify-center cursor-pointer transition-all"
+                                        title="Upload more reference images"
+                                      >
+                                        <Plus size={13} />
+                                        <input
+                                          type="file"
+                                          multiple
+                                          accept="image/*"
+                                          className="hidden"
+                                          onChange={(e) => handleQuickTaskImageUpload(tk.id, e.target.files)}
+                                        />
+                                      </label>
+                                    </>
+                                  ) : (
+                                    <label
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 hover:border-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30 text-[11px] font-medium text-gray-400 hover:text-blue-600 cursor-pointer transition-all"
+                                      title="Add reference image"
+                                    >
+                                      <ImageIcon size={12} />
+                                      <span>+ Image</span>
+                                      <input
+                                        type="file"
+                                        multiple
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => handleQuickTaskImageUpload(tk.id, e.target.files)}
+                                      />
+                                    </label>
+                                  )}
+                                </div>
+                              </td>
+
+                              {/* Assigned Owner: Displays Only First Name */}
                               <td className="px-5 py-4">
                                 <div className="flex items-center gap-2">
-                                  <div className="w-6 h-6 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 flex items-center justify-center font-bold text-[10px]">
-                                    <UserIcon size={12} />
+                                  <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/40 text-blue-600 flex items-center justify-center font-bold text-xs uppercase shadow-sm">
+                                    {ownerDisplayName.charAt(0)}
                                   </div>
                                   <div>
-                                    <p className="font-semibold">{tk.owner_name || "Unassigned"}</p>
-                                    <p className="text-[10px] text-gray-400">{tk.owner_email}</p>
+                                    <p className="font-bold text-gray-900 dark:text-white text-xs">
+                                      {ownerDisplayName}
+                                    </p>
+                                    {tk.owner_email && (
+                                      <p className="text-[10px] text-gray-400 truncate max-w-[140px]" title={tk.owner_email}>
+                                        {tk.owner_email}
+                                      </p>
+                                    )}
                                   </div>
                                 </div>
                               </td>
-                              <td className="px-5 py-4">
-                                <p className="font-semibold text-gray-700 dark:text-gray-300">
-                                  {tk.designated_manager_name || "Vivek Pawar"}
-                                </p>
-                                <p className="text-[10px] text-gray-400">{tk.designated_manager_email || "vivek.pawar@hairdramacompany.com"}</p>
-                              </td>
+
                               <td className="px-5 py-4">
                                 <div className="space-y-0.5">
                                   <p
@@ -1642,15 +1866,6 @@ export default function NpdTicketDetailPage() {
                               </td>
                               <td className="px-5 py-4 text-right">
                                 <div className="flex items-center justify-end gap-1.5">
-                                  {tk.status !== "Completed" && (
-                                    <button
-                                      onClick={() => handleEscalateTask(tk.id)}
-                                      className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 transition-all"
-                                      title="Escalate Task to Manager & Owner"
-                                    >
-                                      <Flame size={14} />
-                                    </button>
-                                  )}
                                   <button
                                     onClick={() => handleOpenEditTask(tk)}
                                     className="p-1.5 rounded-lg border border-gray-200 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-all"
@@ -1690,119 +1905,105 @@ export default function NpdTicketDetailPage() {
             </div>
           )}
 
-          {/* TAB: COSTING & BOM */}
-          {stage3Tab === "costing" && (
-            <NpdCostingTab
-              ticketId={ticket.id}
-              ticketName={ticket.project_name}
-              isReadOnly={false}
-            />
+          {/* TAB 3: COSTING, BOM & SKUS COMBINED */}
+          {activeTab === "costing" && (
+            <div className="space-y-8">
+              <NpdCostingTab
+                ticketId={ticket.id}
+                ticketName={ticket.project_name}
+                isReadOnly={false}
+              />
+
+              {/* Combined Linked Created SKUs Section */}
+              <div className="pt-6 border-t border-gray-200 dark:border-gray-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-50/70 dark:bg-gray-950/30 p-4 rounded-xl border border-gray-200 dark:border-gray-800">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-extrabold text-gray-900 dark:text-white text-base flex items-center gap-2">
+                        <Layers size={18} className="text-purple-600 dark:text-purple-400" /> Linked Created SKUs
+                      </h3>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200">
+                        {linkedProducts.length} SKU{linkedProducts.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+                      Finished goods & packaging items created in Product Master tagged with this NPD ticket #{ticket.id}.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => refetchProducts()}
+                      className="p-2 rounded-xl border border-gray-200 dark:border-gray-800 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-all text-xs font-bold flex items-center gap-1.5"
+                      title="Refresh Linked SKUs"
+                    >
+                      <RefreshCcw size={13} className={isProductsLoading ? "animate-spin" : ""} /> Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/product-master/product-type?npd_ticket_id=${ticket.id}`)}
+                      className="flex items-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                    >
+                      <Plus size={14} /> + Create New SKU
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border border-gray-200 dark:border-gray-800 rounded-2xl overflow-hidden shadow-sm">
+                  <table className="w-full text-left border-collapse min-w-[700px]">
+                    <thead>
+                      <tr className="bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[10px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
+                        <th className="px-5 py-3.5 font-bold">SKU Code</th>
+                        <th className="px-5 py-3.5 font-bold">Product Name</th>
+                        <th className="px-5 py-3.5 font-bold">Type</th>
+                        <th className="px-5 py-3.5 font-bold">COP / Price</th>
+                        <th className="px-5 py-3.5 font-bold">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs">
+                      {linkedProducts.length > 0 ? (
+                        linkedProducts.map((p: any) => (
+                          <tr key={p.id} className="hover:bg-gray-50/80 dark:hover:bg-gray-800/40 transition-colors">
+                            <td className="px-5 py-4 font-black text-blue-600 dark:text-blue-400">{p.sku}</td>
+                            <td className="px-5 py-4 font-bold text-gray-900 dark:text-white">{p.name || "-"}</td>
+                            <td className="px-5 py-4 uppercase text-[10px] font-bold text-gray-500">{p.type || "FG"}</td>
+                            <td className="px-5 py-4 font-semibold text-gray-700 dark:text-gray-300">
+                              COP: ₹{p.cop || 0} &bull; MRP: ₹{p.mrp || 0}
+                            </td>
+                            <td className="px-5 py-4">
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Active
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      ) : (
+                        <tr>
+                          <td colSpan={5} className="px-6 py-10 text-center text-gray-400">
+                            <Layers size={32} className="mx-auto mb-2 opacity-40" />
+                            <p className="font-bold text-sm uppercase">No SKUs linked to this NPD ticket yet</p>
+                            <p className="text-xs mt-1">
+                              When creating SKUs in Product Master, tag this ticket (NPD Ticket #{ticket.id}).
+                            </p>
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           )}
 
-          {/* TAB: MARGIN CALCULATOR */}
-          {stage3Tab === "margin" && (
+          {/* TAB 4: MARGIN CALCULATOR */}
+          {activeTab === "margin" && (
             <NpdMarginCalculatorTab
               ticketId={ticket.id}
               ticketName={ticket.project_name}
               isReadOnly={false}
             />
           )}
-
-          {/* TAB 2: CREATIVE BRIEF */}
-          {stage3Tab === "brief" && (
-            <div className="space-y-6">
-              <div className="border border-purple-200 dark:border-purple-900 bg-purple-50/40 dark:bg-purple-950/20 p-6 rounded-2xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div>
-                  <h3 className="font-extrabold text-purple-900 dark:text-purple-300 text-base">
-                    12-Section Content & Creative Brief
-                  </h3>
-                  <p className="text-xs text-purple-700 dark:text-purple-400 mt-1">
-                    {existingBrief
-                      ? `Brief status: ${existingBrief.status || "Draft"} (Saved)`
-                      : "No brief submitted yet. Fill the creative brief to capture packaging, PDP, and tone requirements."}
-                  </p>
-                </div>
-                <button
-                  onClick={() => router.push(`/project-house/npd-tickets/${ticketId}/create-brief`)}
-                  className="flex items-center gap-2 bg-purple-600 hover:bg-purple-700 text-white px-5 py-2.5 rounded-xl font-bold text-xs shadow-lg shadow-purple-500/25 active:scale-95 transition-all"
-                >
-                  <FileEdit size={16} /> Open Creative Brief Form
-                </button>
-              </div>
-
-              {existingBrief && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                  <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 space-y-1">
-                    <span className="font-bold text-gray-400 uppercase text-[10px]">Product / Deliverables</span>
-                    <p className="font-bold text-gray-900 dark:text-white">
-                      {existingBrief.product_name || ticket.project_name}
-                    </p>
-                    <p className="text-gray-500">
-                      Deliverables:{" "}
-                      {Array.isArray(existingBrief.deliverable_type)
-                        ? existingBrief.deliverable_type.join(", ")
-                        : "N/A"}
-                    </p>
-                  </div>
-                  <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 space-y-1">
-                    <span className="font-bold text-gray-400 uppercase text-[10px]">Dimensions & Packaging</span>
-                    <p className="font-bold text-gray-900 dark:text-white">{existingBrief.dimensions || "N/A"}</p>
-                    <p className="text-gray-500">Packaging Type: {existingBrief.packaging_type || "N/A"}</p>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* TAB 3: CREATED SKUS LINKED TO NPD */}
-          {stage3Tab === "skus" && (
-            <div className="space-y-4">
-              <div className="border border-gray-200 dark:border-gray-800 rounded-2xl overflow-hidden shadow-sm">
-                <table className="w-full text-left border-collapse min-w-[700px]">
-                  <thead>
-                    <tr className="bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[10px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
-                      <th className="px-5 py-3.5 font-bold">SKU Code</th>
-                      <th className="px-5 py-3.5 font-bold">Product Name</th>
-                      <th className="px-5 py-3.5 font-bold">Type</th>
-                      <th className="px-5 py-3.5 font-bold">COP / Price</th>
-                      <th className="px-5 py-3.5 font-bold">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-gray-800 text-xs">
-                    {linkedProducts.length > 0 ? (
-                      linkedProducts.map((p: any) => (
-                        <tr key={p.id} className="hover:bg-gray-50/80 dark:hover:bg-gray-800/40 transition-colors">
-                          <td className="px-5 py-4 font-black text-blue-600 dark:text-blue-400">{p.sku}</td>
-                          <td className="px-5 py-4 font-bold text-gray-900 dark:text-white">{p.name || "-"}</td>
-                          <td className="px-5 py-4 uppercase text-[10px] font-bold text-gray-500">{p.type || "FG"}</td>
-                          <td className="px-5 py-4 font-semibold text-gray-700 dark:text-gray-300">
-                            COP: ₹{p.cop || 0} &bull; MRP: ₹{p.mrp || 0}
-                          </td>
-                          <td className="px-5 py-4">
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Active
-                            </span>
-                          </td>
-                        </tr>
-                      ))
-                    ) : (
-                      <tr>
-                        <td colSpan={5} className="px-6 py-10 text-center text-gray-400">
-                          <Layers size={32} className="mx-auto mb-2 opacity-40" />
-                          <p className="font-bold text-sm uppercase">No SKUs linked to this NPD ticket yet</p>
-                          <p className="text-xs mt-1">
-                            When creating SKUs in Product Master, tag this ticket (NPD Ticket #{ticket.id}).
-                          </p>
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </div>
-        )}
 
         {/* ── TICKET DETAILS & GOVERNANCE ── */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2011,7 +2212,7 @@ export default function NpdTicketDetailPage() {
 
       {/* ── CREATE TASK MODAL ── */}
       <Dialog open={isCreateTaskOpen} onOpenChange={setIsCreateTaskOpen}>
-        <DialogContent className="sm:max-w-[540px]">
+        <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">Create & Assign NPD Task</DialogTitle>
           </DialogHeader>
@@ -2028,45 +2229,18 @@ export default function NpdTicketDetailPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Task Owner (Assignee) *</label>
-                <Combobox
-                  options={userOptions}
-                  value={taskForm.owner_id}
-                  onChange={(val) => setTaskForm({ ...taskForm, owner_id: val })}
-                  placeholder="Search & select assignee..."
-                  searchPlaceholder="Type name or email..."
-                  emptyMessage="No matching users found."
-                  widthClass="w-full"
-                  className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-500 uppercase">Designated Manager (Escalation)</label>
-                  {taskForm.designated_manager_id && (
-                    <button
-                      type="button"
-                      onClick={() => setTaskForm({ ...taskForm, designated_manager_id: "" })}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline font-semibold"
-                    >
-                      Reset to Default
-                    </button>
-                  )}
-                </div>
-                <Combobox
-                  options={userOptions}
-                  value={taskForm.designated_manager_id}
-                  onChange={(val) => setTaskForm({ ...taskForm, designated_manager_id: val })}
-                  placeholder="Default (Vivek Pawar / Approver)"
-                  searchPlaceholder="Type name or email..."
-                  emptyMessage="No matching users found."
-                  widthClass="w-full"
-                  className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
-                />
-              </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-500 uppercase">Task Owner (Assignee) *</label>
+              <Combobox
+                options={userOptions}
+                value={taskForm.owner_id}
+                onChange={(val) => setTaskForm({ ...taskForm, owner_id: val })}
+                placeholder="Search & select assignee..."
+                searchPlaceholder="Type name or email..."
+                emptyMessage="No matching users found."
+                widthClass="w-full"
+                className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2093,6 +2267,73 @@ export default function NpdTicketDetailPage() {
               </div>
             </div>
 
+            {/* Reference Images Section */}
+            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1.5">
+                  <ImageIcon size={14} className="text-blue-500" /> Reference Images (Multiple)
+                </label>
+                <span className="text-[11px] text-gray-400">
+                  {taskForm.reference_images?.length || 0} image(s) attached
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <label className="cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-100/50 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-all">
+                  <Upload size={14} />
+                  <span>Attach Images</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleUploadTaskImages}
+                    disabled={isUploadingTaskImages}
+                  />
+                </label>
+                {isUploadingTaskImages && (
+                  <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse font-medium">
+                    Uploading images...
+                  </span>
+                )}
+              </div>
+
+              {taskForm.reference_images && taskForm.reference_images.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-32 overflow-y-auto p-1.5 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
+                  {taskForm.reference_images.map((img: any, idx: number) => {
+                    const imgUrl = typeof img === "string" ? img : img?.url;
+                    const imgName = typeof img === "string" ? `Image ${idx + 1}` : (img?.name || `Image ${idx + 1}`);
+                    return (
+                      <div
+                        key={idx}
+                        className="relative group w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={imgName}
+                          className="w-full h-full object-cover cursor-pointer"
+                          onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskForm((prev) => ({
+                              ...prev,
+                              reference_images: prev.reference_images.filter((_, i) => i !== idx),
+                            }));
+                          }}
+                          className="absolute top-0.5 right-0.5 bg-rose-600 text-white rounded-full p-0.5 opacity-90 hover:opacity-100 shadow-sm"
+                          title="Remove image"
+                        >
+                          <XCircle size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800">
               <button
                 type="button"
@@ -2103,7 +2344,8 @@ export default function NpdTicketDetailPage() {
               </button>
               <button
                 type="submit"
-                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                disabled={isUploadingTaskImages}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all disabled:opacity-50"
               >
                 Save & Assign Task
               </button>
@@ -2114,7 +2356,7 @@ export default function NpdTicketDetailPage() {
 
       {/* ── EDIT TASK MODAL ── */}
       <Dialog open={isEditTaskOpen} onOpenChange={setIsEditTaskOpen}>
-        <DialogContent className="sm:max-w-[540px]">
+        <DialogContent className="sm:max-w-[560px]">
           <DialogHeader>
             <DialogTitle className="text-lg font-black">Edit Task Details</DialogTitle>
           </DialogHeader>
@@ -2130,45 +2372,18 @@ export default function NpdTicketDetailPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-500 uppercase">Task Owner *</label>
-                <Combobox
-                  options={userOptions}
-                  value={taskForm.owner_id}
-                  onChange={(val) => setTaskForm({ ...taskForm, owner_id: val })}
-                  placeholder="Search & select assignee..."
-                  searchPlaceholder="Type name or email..."
-                  emptyMessage="No matching users found."
-                  widthClass="w-full"
-                  className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-gray-500 uppercase">Escalation Manager</label>
-                  {taskForm.designated_manager_id && (
-                    <button
-                      type="button"
-                      onClick={() => setTaskForm({ ...taskForm, designated_manager_id: "" })}
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline font-semibold"
-                    >
-                      Reset to Default
-                    </button>
-                  )}
-                </div>
-                <Combobox
-                  options={userOptions}
-                  value={taskForm.designated_manager_id}
-                  onChange={(val) => setTaskForm({ ...taskForm, designated_manager_id: val })}
-                  placeholder="Default Escalation Manager"
-                  searchPlaceholder="Type name or email..."
-                  emptyMessage="No matching users found."
-                  widthClass="w-full"
-                  className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
-                />
-              </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-500 uppercase">Task Owner *</label>
+              <Combobox
+                options={userOptions}
+                value={taskForm.owner_id}
+                onChange={(val) => setTaskForm({ ...taskForm, owner_id: val })}
+                placeholder="Search & select assignee..."
+                searchPlaceholder="Type name or email..."
+                emptyMessage="No matching users found."
+                widthClass="w-full"
+                className="rounded-xl bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-sm h-10 font-medium"
+              />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2208,6 +2423,73 @@ export default function NpdTicketDetailPage() {
               </select>
             </div>
 
+            {/* Reference Images in Edit Modal */}
+            <div className="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold text-gray-500 uppercase flex items-center gap-1.5">
+                  <ImageIcon size={14} className="text-blue-500" /> Reference Images
+                </label>
+                <span className="text-[11px] text-gray-400">
+                  {taskForm.reference_images?.length || 0} image(s) attached
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <label className="cursor-pointer flex items-center gap-2 px-3.5 py-2 rounded-xl border border-dashed border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-100/50 text-blue-600 dark:text-blue-400 text-xs font-semibold transition-all">
+                  <Upload size={14} />
+                  <span>Attach More Images</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleUploadTaskImages}
+                    disabled={isUploadingTaskImages}
+                  />
+                </label>
+                {isUploadingTaskImages && (
+                  <span className="text-xs text-blue-600 dark:text-blue-400 animate-pulse font-medium">
+                    Uploading images...
+                  </span>
+                )}
+              </div>
+
+              {taskForm.reference_images && taskForm.reference_images.length > 0 && (
+                <div className="flex items-center gap-2 flex-wrap pt-1 max-h-36 overflow-y-auto p-1.5 bg-gray-50 dark:bg-gray-800/40 rounded-xl border border-gray-200 dark:border-gray-700">
+                  {taskForm.reference_images.map((img: any, idx: number) => {
+                    const imgUrl = typeof img === "string" ? img : img?.url;
+                    const imgName = typeof img === "string" ? `Image ${idx + 1}` : (img?.name || `Image ${idx + 1}`);
+                    return (
+                      <div
+                        key={idx}
+                        className="relative group w-14 h-14 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 flex-shrink-0"
+                      >
+                        <img
+                          src={imgUrl}
+                          alt={imgName}
+                          className="w-full h-full object-cover cursor-pointer"
+                          onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskForm((prev) => ({
+                              ...prev,
+                              reference_images: prev.reference_images.filter((_, i) => i !== idx),
+                            }));
+                          }}
+                          className="absolute top-0.5 right-0.5 bg-rose-600 text-white rounded-full p-0.5 opacity-90 hover:opacity-100 shadow-sm"
+                          title="Remove image"
+                        >
+                          <XCircle size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             <DialogFooter className="pt-4 border-t border-gray-100 dark:border-gray-800">
               <button
                 type="button"
@@ -2218,7 +2500,8 @@ export default function NpdTicketDetailPage() {
               </button>
               <button
                 type="submit"
-                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all"
+                disabled={isUploadingTaskImages}
+                className="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-xs font-bold shadow-md shadow-blue-500/20 active:scale-95 transition-all disabled:opacity-50"
               >
                 Save Changes
               </button>
@@ -2226,6 +2509,42 @@ export default function NpdTicketDetailPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* ── IMAGE LIGHTBOX / PREVIEW MODAL ── */}
+      {activePreviewImage && (
+        <Dialog open={!!activePreviewImage} onOpenChange={() => setActivePreviewImage(null)}>
+          <DialogContent className="sm:max-w-[700px] p-4 overflow-hidden">
+            <DialogHeader>
+              <DialogTitle className="text-sm font-bold text-gray-800 dark:text-gray-100 truncate">
+                {activePreviewImage.name || "Task Reference Image"}
+              </DialogTitle>
+            </DialogHeader>
+            <div className="relative flex items-center justify-center max-h-[72vh] overflow-auto bg-black/5 dark:bg-black/40 rounded-xl p-2 my-2">
+              <img
+                src={activePreviewImage.url}
+                alt={activePreviewImage.name || "Reference preview"}
+                className="max-h-[68vh] w-auto object-contain rounded-lg shadow-md"
+              />
+            </div>
+            <div className="flex justify-between items-center pt-2 border-t border-gray-100 dark:border-gray-800">
+              <a
+                href={activePreviewImage.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1 font-semibold"
+              >
+                <ExternalLink size={13} /> Open Original in New Tab
+              </a>
+              <button
+                onClick={() => setActivePreviewImage(null)}
+                className="px-4 py-1.5 bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-xs font-bold rounded-lg transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* ── TASK REMARKS MODAL ── */}
       <Dialog open={isRemarksOpen} onOpenChange={setIsRemarksOpen}>
@@ -2308,6 +2627,99 @@ export default function NpdTicketDetailPage() {
               />
             )}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── TASK STATUS REMINDER CONFIRMATION DIALOG ── */}
+      <Dialog open={isReminderDialogOpen} onOpenChange={setIsReminderDialogOpen}>
+        <DialogContent className="max-w-xl p-6 bg-white dark:bg-gray-900 border-gray-200 dark:border-gray-800 rounded-2xl shadow-xl">
+          <DialogHeader className="space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                <Mail size={18} />
+              </div>
+              <div>
+                <DialogTitle className="text-base font-black text-gray-900 dark:text-white">
+                  Send Task Status Reminders
+                </DialogTitle>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  NPD Ticket #{ticket.id} &bull; {ticket.project_name}
+                </p>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <div className="space-y-4 my-2 text-xs">
+            {/* Notice Banner */}
+            <div className="p-3.5 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/50 rounded-xl space-y-1.5">
+              <p className="font-bold text-indigo-900 dark:text-indigo-300">
+                Consolidated 1 Email per Task Owner:
+              </p>
+              <ul className="list-disc list-inside text-indigo-800 dark:text-indigo-400 space-y-0.5 text-[11px]">
+                <li>Shows each owner's pending tasks, deadline, and current status.</li>
+                <li>Directs owners to mark completed in the portal if done, or reply with delay reasons.</li>
+              </ul>
+            </div>
+
+            {/* Recipients List */}
+            <div>
+              <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800">
+                <span className="font-bold uppercase text-[10px] text-gray-400 tracking-wider">
+                  Target Recipients ({ownersWithPendingTasks.length} Owner{ownersWithPendingTasks.length === 1 ? "" : "s"})
+                </span>
+                <span className="font-bold text-[11px] text-gray-700 dark:text-gray-300">
+                  {pendingTasks.length} Pending Task{pendingTasks.length === 1 ? "" : "s"}
+                </span>
+              </div>
+
+              {ownersWithPendingTasks.length > 0 ? (
+                <div className="max-h-56 overflow-y-auto divide-y divide-gray-100 dark:divide-gray-800 mt-2">
+                  {ownersWithPendingTasks.map((owner) => (
+                    <div key={owner.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-7 h-7 rounded-full bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 font-bold text-[11px] flex items-center justify-center shrink-0">
+                          {owner.name.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="truncate">
+                          <p className="font-bold text-gray-900 dark:text-white truncate">{owner.name}</p>
+                          <p className="text-[11px] text-gray-400 truncate">{owner.email || "No email"}</p>
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200 shrink-0">
+                        {owner.taskCount} task{owner.taskCount === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-8 text-center text-gray-400">
+                  <CheckCircle size={28} className="mx-auto mb-1.5 text-emerald-500 opacity-60" />
+                  <p className="font-bold text-xs text-gray-700 dark:text-gray-300">No Pending Tasks</p>
+                  <p className="text-[11px] text-gray-400">All tasks in this ticket have been completed.</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 dark:border-gray-800">
+            <button
+              type="button"
+              onClick={() => setIsReminderDialogOpen(false)}
+              disabled={isSendingReminders}
+              className="px-4 py-2 rounded-xl text-xs font-bold border border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-300 transition-all"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSendReminders}
+              disabled={isSendingReminders || ownersWithPendingTasks.length === 0}
+              className="flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-md shadow-indigo-500/20 active:scale-95"
+            >
+              <Mail size={14} />
+              {isSendingReminders ? "Sending Reminders..." : "Send Reminder Emails"}
+            </button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

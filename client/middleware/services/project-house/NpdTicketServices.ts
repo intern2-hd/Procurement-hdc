@@ -188,6 +188,7 @@ export class NpdTicketServices {
       deadline: string;
       designated_manager_id?: number;
       stage_order?: number;
+      reference_images?: any[];
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -212,6 +213,7 @@ export class NpdTicketServices {
       revised_deadline?: string;
       status?: string;
       stage_order?: number;
+      reference_images?: any[];
     }
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
@@ -220,6 +222,22 @@ export class NpdTicketServices {
       body: data,
       errors: {
         404: "Task not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static uploadTaskReferenceImage(
+    ticketId: number,
+    formData: FormData
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/tasks/${ticketId}/upload-reference-image`,
+      body: formData,
+      errors: {
+        400: "Failed to upload image",
+        404: "Ticket not found",
         500: "Internal server error",
       },
     });
@@ -380,6 +398,20 @@ export class NpdTicketServices {
       },
     });
   }
+
+  public static sendTaskReminders(ticketId: number): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/${ticketId}/send-task-reminders`,
+      errors: {
+        400: "Invalid request",
+        403: "Unauthorized. Dev or Admin role required.",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
 }
+
 
 

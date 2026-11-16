@@ -109,6 +109,7 @@ class NPDTask(db.Model):
     status = db.Column(db.String(50), default="Pending", nullable=False, index=True)
     stage_order = db.Column(db.Integer, default=1, nullable=True)
     is_standard = db.Column(db.Boolean, default=False, nullable=False)
+    reference_images = db.Column(db.JSON, default=list, nullable=True)
     
     completed_at = db.Column(db.DateTime(), nullable=True)
     completed_by = db.Column(db.Integer, db.ForeignKey(User.id), nullable=True)
@@ -186,6 +187,7 @@ class NPDTask(db.Model):
             "created_at": self.created_at.isoformat() if self.created_at else None,
             "updated_by": self.updated_by,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
+            "reference_images": self.reference_images or [],
             "remarks": [r.to_dict() for r in self.remarks_list.all()],
         }
 
