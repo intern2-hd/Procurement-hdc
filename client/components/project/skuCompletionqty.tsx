@@ -65,7 +65,7 @@ interface SkuCompletionQtyEditorProps {
   initialValues?: SkuCompletionQty[];
   initialIsFinal: boolean | null;
   onSave: (payload: {
-    is_final: boolean;
+    is_final: boolean | null;
     tally_voucher_no?: string;
     completion_skus: SkuCompletionQty[];
   }) => Promise<boolean> | void;

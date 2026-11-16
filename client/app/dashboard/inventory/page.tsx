@@ -291,8 +291,8 @@ const InventoryDashboardPage = () => {
   const [gapModalSkus, setGapModalSkus] = useState<any[]>([]);
 
   // Required for modal (same as Pendency page)
-  const [allUsers, setAllUsers] = useState([]);
-  const [allProducts, setAllProducts] = useState([]);
+  const [allUsers, setAllUsers] = useState<any[]>([]);
+  const [allProducts, setAllProducts] = useState<any[]>([]);
 
   const [isTicketModalLoading, setIsTicketModalLoading] = useState(false);
   // Stores ALL selected SKUs from ALL dialogs
@@ -375,7 +375,7 @@ const InventoryDashboardPage = () => {
 
   const handleExport = async () => {
     setIsExporting(true);
-    const queryParams = {
+    const queryParams: any = {
       ...appliedFilters,
       search_term: searchTerm,
       // No pagination params for export
@@ -439,7 +439,7 @@ const InventoryDashboardPage = () => {
     setIsModalLoading(true);
     setModalData({ isOpen: true, title: title, items: [] }); // Open modal immediately with a title
 
-    const queryParams = {
+    const queryParams: any = {
       ...appliedFilters,
       search_term: searchTerm,
       status_filter: status,
@@ -1053,11 +1053,11 @@ const InventoryDashboardPage = () => {
               <MultiSelect
                 options={procurementTypes.map((type) => ({
                   value: String(type.id),
-                  label: type.name,
+                  label: String(type.name ?? ""),
                 }))}
                 selected={filterSelections.procurement_type_ids.map((id) => {
                   const type = procurementTypes.find((t) => t.id === id);
-                  return { value: String(id), label: type?.name || String(id) };
+                  return { value: String(id), label: String(type?.name ?? String(id)) };
                 })}
                 onChange={(selectedOptions) =>
                   handleFilterChange(

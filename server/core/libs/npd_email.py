@@ -607,3 +607,114 @@ def notify_margin_calculator_rejected(ticket, margin_calc, approver, rejection_r
     )
     dispatch_email(subject, html, recipients)
 
+
+def notify_task_owners_status_reminder(ticket, owner, tasks, sender=None):
+    """
+    Sends a consolidated reminder email to a task owner listing all their active tasks
+    for an NPD ticket, asking for status update or reason for delay.
+    """
+    if not owner or not owner.email or not tasks:
+        return
+
+    owner_name = (owner.name or owner.email.split("@")[0].capitalize())
+    sender_name = (sender.name or sender.email) if sender else "Management / Dev Team"
+    ticket_url = f"{PORTAL_BASE_URL}/project-house/npd-tickets/{ticket.id}"
+
+    # Build tasks table rows
+    task_rows_html = ""
+    for idx, tk in enumerate(tasks, start=1):
+        dl_str = tk.deadline.strftime("%d-%b-%Y") if tk.deadline else "No deadline"
+        if tk.revised_deadline:
+            dl_str += f" <span style='color: #ea580c; font-size: 11px;'>(Rev: {tk.revised_deadline.strftime('%d-%b-%Y')})</span>"
+
+        status_color = "#16a34a" if tk.status == "Completed" else "#ea580c" if tk.status == "In-Progress" else "#dc2626" if tk.status in ["Overdue", "Escalated"] else "#64748b"
+        task_rows_html += f"""
+        <tr>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 700; color: #0f172a; width: 50%;">
+                {idx}. {tk.task_details}
+            </td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: 600; color: #334155; white-space: nowrap;">
+                {dl_str}
+            </td>
+            <td style="padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: right; white-space: nowrap;">
+                <span style="display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 800; text-transform: uppercase; color: #ffffff; background-color: {status_color};">
+                    {tk.status}
+                </span>
+            </td>
+        </tr>
+        """
+
+    subject = f"[Action Required] Task Status Reminder: NPD Ticket #{ticket.id} - {ticket.project_name}"
+    intro_text = f"""
+    Hello <strong>{owner_name}</strong>,<br><br>
+    This is a friendly reminder regarding your assigned task(s) for NPD Project <strong>#{ticket.id}: {ticket.project_name}</strong>.<br><br>
+    <div style="background-color: #f1f5f9; border-left: 4px solid #7c3aed; padding: 12px 16px; border-radius: 4px; font-size: 13px; color: #1e293b; line-height: 1.5;">
+        <strong>Next Steps Required:</strong><br>
+        &bull; <strong>If completed:</strong> Please open the ticket portal and update the task status to <strong>Completed</strong>.<br>
+        &bull; <strong>If in-progress or delayed:</strong> Please update the ticket with your latest status and reason for delay, or reply directly to this email.
+    </div>
+    """
+
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <style>
+            body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 24px; }}
+            .container {{ max-width: 650px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); }}
+            .header {{ background: linear-gradient(135deg, #1e1b4b 0%, #312e81 100%); padding: 24px 32px; color: #ffffff; }}
+            .header h1 {{ margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }}
+            .badge {{ display: inline-block; padding: 4px 10px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; margin-top: 8px; background-color: #7c3aed; color: #ffffff; }}
+            .body-content {{ padding: 32px; }}
+            .intro {{ font-size: 14px; color: #334155; line-height: 1.6; margin-top: 0; margin-bottom: 20px; }}
+            .table-box {{ width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; margin-top: 16px; margin-bottom: 24px; }}
+            .table-box th {{ background-color: #f8fafc; padding: 10px 12px; font-size: 11px; text-transform: uppercase; font-weight: 800; color: #64748b; text-align: left; border-bottom: 1px solid #e2e8f0; }}
+            .btn {{ display: inline-block; background-color: #7c3aed; color: #ffffff !important; padding: 12px 28px; border-radius: 10px; font-weight: 700; text-decoration: none; font-size: 14px; box-shadow: 0 4px 10px rgba(124, 58, 237, 0.25); }}
+            .footer {{ background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 16px 32px; font-size: 11px; color: #94a3b8; text-align: center; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="header">
+                <h1>NPD Task Status Check & Reminder</h1>
+                <div class="badge">NPD Ticket #{ticket.id}</div>
+            </div>
+            <div class="body-content">
+                <div class="intro">{intro_text}</div>
+                <table class="table-box">
+                    <thead>
+                        <tr>
+                            <th>Task Description</th>
+                            <th>Deadline</th>
+                            <th style="text-align: right;">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {task_rows_html}
+                    </tbody>
+                </table>
+                <div style="text-align: center; margin-top: 24px; margin-bottom: 8px;">
+                    <a href="{ticket_url}" class="btn" target="_blank">Open Ticket & Update Status</a>
+                </div>
+            </div>
+            <div class="footer">
+                HairDrama Internal Enterprise Portal &bull; New Product Development Task Governance &bull; Sent by {sender_name}
+            </div>
+        </div>
+    </body>
+    </html>
+    """
+
+    create_in_app_notification(
+        recipient_id=owner.id,
+        sender_id=sender.id if sender else None,
+        event_type="NPD_TASK_REMINDER",
+        title=f"Task Status Reminder: Ticket #{ticket.id}",
+        message=f"Reminder to update status or delay reason for your {len(tasks)} assigned task(s) on '{ticket.project_name}'.",
+        npd_ticket_id=ticket.id,
+    )
+
+    dispatch_email(subject, html, [owner.email])
+
+
