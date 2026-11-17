@@ -69,26 +69,47 @@ export interface HeroPlanningItem {
   sku: string;
   name: string;
   image_url: string | null;
-  total_target: number;
-  available_stock: number;
-  open_po_qty: number;
-  pr_pending_qty: number;
-  prior_target_deduction: number;
-  net_required: number;
-  current_net_required?: number;
+  is_bundle?: boolean;
+  has_bom?: boolean;
   procurement_types: string[];
   is_inhouse: boolean;
-  has_bom?: boolean;
+  month_targets?: Record<string, number>;
+  total_target: number;
+  total_required?: number;
+  allocated_qty?: number;
+  allocated_months?: Record<string, number>;
+  unallocated_qty?: number;
+  committed_qty?: number;
+  open_po_qty?: number;
+  pr_pending_qty?: number;
+  ticket_pending_qty?: number;
+  purchase_list_pending_qty?: number;
+  open_pl_qty?: number;
+  shortage_qty?: number;
+  net_required: number;
+  available_stock?: number;
+  prior_target_deduction?: number;
+  current_net_required?: number;
   pr_ids?: number[];
   po_numbers?: string[];
+  ticket_ids?: number[];
+  ticket_requested_qty?: number;
+  ticket_completion_qty?: number;
+  purchase_list_requested_qty?: number;
+  purchase_list_purchased_qty?: number;
+  target_delta?: number;
+  has_target_changes?: boolean;
+  target_change_count?: number;
   planned_qty?: number;
   rm_multipliers?: Record<string, number>;
   priority?: string;
   earliest_ready_by_date?: string | null;
+  ready_by_date?: string | null;
   vendor_lead_time?: number;
   rm_lead_time?: number;
   assembly_lead_time?: number;
   buffer_days?: number;
+  lead_time?: number;
   total_lead_time?: number;
   recommended_start_date?: string | null;
   status_code?: "HOLD" | "PROCURE_NOW" | "PRODUCE_NOW" | "DELAYED";
@@ -251,9 +272,10 @@ export class HeroPlannerService {
   }
 
   public static getPlanningData(
-    months: string,
+    months?: string,
     skus?: string,
   ): CancelablePromise<{
+    months: string[];
     procured: HeroPlanningItem[];
     inhouse: HeroPlanningItem[];
     raw_materials_catalog?: Record<string, any>;
@@ -267,17 +289,6 @@ export class HeroPlannerService {
       method: "GET",
       url: "/hero/planning",
       query: { months, skus },
-    });
-  }
-
-  public static getLockedPlanningData(plan_id: number): CancelablePromise<{
-    procured: HeroPlanningItem[];
-    inhouse: HeroPlanningItem[];
-    warnings: any[];
-  }> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: `/hero/planning/locked-data/${plan_id}`,
     });
   }
 
@@ -317,98 +328,36 @@ export class HeroPlannerService {
     });
   }
 
-  public static lockPlanning(
-    months: string[],
-    plans: any[],
-    status: string,
-    plan_id?: number,
-    plan_name?: string,
-  ): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/hero/planning/lock",
-      body: { months, plans, status, plan_id, plan_name },
-    });
-  }
-
-  public static getLockedPlans(): CancelablePromise<any[]> {
-    return __request(OpenAPI, {
-      method: "GET",
-      url: "/hero/planning/locked",
-    });
-  }
-
-  public static updatePlanStatus(
-    plan_id: number,
-    status: string,
-  ): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "PATCH",
-      url: "/hero/planning/update-status",
-      body: { plan_id, status },
-    });
-  }
-
-  public static linkDocument(
-    plan_id: number,
-    document_type: string,
-    document_id: number,
-  ): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/hero/planning/link-document",
-      body: { plan_id, document_type, document_id },
-    });
-  }
-
   public static raiseHeroPR(
-    plan_id: number,
-    months: string[],
-    plan_name: string,
     items: { sku: string; qty: number }[],
+    remarks?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/planning/raise-pr",
-      body: { plan_id, months, plan_name, items },
+      body: { items, remarks },
     });
   }
 
   public static raiseHeroPurchaseList(
-    plan_id: number,
-    months: string[],
-    plan_name: string,
     items: { sku: string; qty: number }[],
+    remarks?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/planning/raise-purchase-list",
-      body: { plan_id, months, plan_name, items },
+      body: { items, remarks },
     });
   }
 
   public static raiseHeroTicket(
-    plan_id: number,
-    months: string[],
-    plan_name: string,
     items: { sku: string; qty: number }[],
+    remarks?: string,
   ): CancelablePromise<any> {
     return __request(OpenAPI, {
       method: "POST",
       url: "/hero/planning/raise-ticket",
-      body: { plan_id, months, plan_name, items },
-    });
-  }
-
-  public static addSupplementarySku(
-    plan_id: number,
-    sku: string,
-    qty: number,
-  ): CancelablePromise<any> {
-    return __request(OpenAPI, {
-      method: "POST",
-      url: "/hero/planning/add-supplementary-sku",
-      body: { plan_id, sku, qty },
+      body: { items, remarks },
     });
   }
 
@@ -465,10 +414,12 @@ export class HeroPlannerService {
 
   /** Fetch paginated target change logs */
   public static getTargetChangeLogs(params: {
-    month: string;
+    month?: string;
+    months?: string;
     revision?: number;
     sku?: string;
     channel?: string;
+    field_name?: string;
     limit?: number;
     offset?: number;
   }): CancelablePromise<HeroTargetChangeLogsResponse> {
@@ -523,6 +474,7 @@ export interface HeroTargetChangeLogItem {
   field_name: string | null;
   old_value: string | null;
   new_value: string | null;
+  delta?: number | null;
   source: string;
   changed_by: number | null;
   changed_by_name: string | null;

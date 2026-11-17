@@ -10,12 +10,7 @@ from core import db, cache
 from core.models.planner.hero_sku_targets import (
     HeroSKUTarget,
     HeroMonthLock,
-    HeroSKUPlan,
-    HeroSKUPlanItem,
-    HeroSKUPlanDocument,
     HERO_CHANNELS,
-    HeroSKUPlanStatusEnum,
-    HeroSKUPlanItemStatusEnum,
     HeroSKUReadyDate,
     HeroSKUTargetChangeLog,
 )
@@ -1415,22 +1410,34 @@ def get_hero_target_change_logs(user_id, user_role):
         offset (optional): int, default 0
     """
     month = request.args.get("month")
-    if not month:
-        return APIResponse.respond({"error": "month is required"}, 400)
-
+    months = request.args.get("months")
+    field_name = request.args.get("field_name")
     revision = request.args.get("revision")
     sku = request.args.get("sku")
     channel = request.args.get("channel")
     try:
-        limit = max(1, min(100, int(request.args.get("limit", 5))))
+        limit = max(1, min(100, int(request.args.get("limit", 10))))
     except (ValueError, TypeError):
-        limit = 5
+        limit = 10
     try:
         offset = max(0, int(request.args.get("offset", 0)))
     except (ValueError, TypeError):
         offset = 0
 
-    query = HeroSKUTargetChangeLog.query.filter(HeroSKUTargetChangeLog.month == month)
+    query = HeroSKUTargetChangeLog.query
+
+    if month and month.strip() and month.strip().upper() != "ALL":
+        query = query.filter(HeroSKUTargetChangeLog.month == month.strip())
+    elif months:
+        m_list = [m.strip() for m in months.split(",") if m.strip()]
+        if m_list:
+            query = query.filter(HeroSKUTargetChangeLog.month.in_(m_list))
+
+    if field_name:
+        query = query.filter(
+            (HeroSKUTargetChangeLog.field_name == field_name)
+            | (HeroSKUTargetChangeLog.action.in_(["ADDED", "REMOVED"]))
+        )
 
     if (
         revision is not None
@@ -1456,24 +1463,61 @@ def get_hero_target_change_logs(user_id, user_role):
         .all()
     )
 
-    items = [
-        {
-            "id": log.id,
-            "month": log.month,
-            "revision": log.revision,
-            "sku": log.sku,
-            "channel_name": log.channel_name,
-            "action": log.action,
-            "field_name": log.field_name,
-            "old_value": log.old_value,
-            "new_value": log.new_value,
-            "source": log.source,
-            "changed_by": log.changed_by,
-            "changed_by_name": log.changed_by_name,
-            "created_at": log.created_at.isoformat() if log.created_at else None,
-        }
-        for log in logs
-    ]
+    import re
+
+    items = []
+    for log in logs:
+        delta_val = None
+        if log.field_name == "inventory_qty" and log.action == "UPDATED":
+            try:
+                delta_val = round(
+                    float(log.new_value or 0) - float(log.old_value or 0), 2
+                )
+            except (ValueError, TypeError):
+                pass
+        elif log.action == "ADDED":
+            m = re.search(r"Inv:\s*([0-9.]+)", str(log.new_value or ""))
+            if m:
+                try:
+                    delta_val = round(float(m.group(1)), 2)
+                except (ValueError, TypeError):
+                    pass
+            else:
+                try:
+                    delta_val = round(float(log.new_value or 0), 2)
+                except (ValueError, TypeError):
+                    pass
+        elif log.action == "REMOVED":
+            m = re.search(r"Inv:\s*([0-9.]+)", str(log.old_value or ""))
+            if m:
+                try:
+                    delta_val = round(-float(m.group(1)), 2)
+                except (ValueError, TypeError):
+                    pass
+            else:
+                try:
+                    delta_val = round(-float(log.old_value or 0), 2)
+                except (ValueError, TypeError):
+                    pass
+
+        items.append(
+            {
+                "id": log.id,
+                "month": log.month,
+                "revision": log.revision,
+                "sku": log.sku,
+                "channel_name": log.channel_name,
+                "action": log.action,
+                "field_name": log.field_name,
+                "old_value": log.old_value,
+                "new_value": log.new_value,
+                "delta": delta_val,
+                "source": log.source,
+                "changed_by": log.changed_by,
+                "changed_by_name": log.changed_by_name,
+                "created_at": log.created_at.isoformat() if log.created_at else None,
+            }
+        )
 
     return APIResponse.respond(
         {
@@ -2652,46 +2696,51 @@ from core.models.product.product import ProductProcurementType, ProcurementType
 @role_required(ALLOWED_ROLES)
 def get_hero_planning(user_id, user_role):
     """
-    Return hero sku planning data for requested months.
-    Query param `months`: comma separated list of YYYY-MM
+    Return live hero sku planning data without plan locking or snapshot comparisons.
+    Automatically fetches all current and future months that have targets at their highest revisions.
+    Query param `months`: optional comma-separated list of YYYY-MM
+    Query param `skus`: optional comma-separated list of SKUs to filter
     """
-    # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
-    import time as _perf_time
-    import logging as _perf_log
+    import copy
+    import math
+    from datetime import datetime, timedelta
 
-    _hero_perf_t0 = _perf_time.perf_counter()
-    try:
-        import resource as _perf_res
-
-        _hero_rss0_kb = _perf_res.getrusage(_perf_res.RUSAGE_SELF).ru_maxrss
-    except Exception:
-        _hero_rss0_kb = None
-    # --- end instrumentation ---
-    months_param = request.args.get("months")
-    if not months_param:
-        return APIResponse.respond({"error": "months param required"}, 400)
-
-    selected_months = [m.strip() for m in months_param.split(",") if m.strip()]
-    if not selected_months:
-        return APIResponse.respond({"error": "months param cannot be empty"}, 400)
-
-    # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
     _prefetch_all_products()
     _prefetch_all_bom_data()
 
-    # We need to know all past active months to calculate "already planned" quantities.
-    # We define "past active months" as any month in HeroSKUTarget that is strictly LESS than
-    # the earliest selected month.
-    earliest_selected = min(selected_months)
+    curr_month_str = _current_month()
 
-    # 1. Fetch total targets for selected months
-    # sum(target_qty) grouped by sku
+    # Find highest revision for each current and future month
+    subq = (
+        db.session.query(
+            HeroSKUTarget.month.label("sub_month"),
+            func.max(HeroSKUTarget.revision).label("max_rev"),
+        )
+        .filter(HeroSKUTarget.month >= curr_month_str)
+        .group_by(HeroSKUTarget.month)
+        .subquery()
+    )
+
+    active_months_query = (
+        db.session.query(subq.c.sub_month).order_by(subq.c.sub_month.asc()).all()
+    )
+    all_target_months = [r[0] for r in active_months_query if r[0]]
+
+    months_param = request.args.get("months")
+    if months_param:
+        selected_months = [m.strip() for m in months_param.split(",") if m.strip()]
+    else:
+        selected_months = all_target_months
+
+    if not selected_months:
+        selected_months = [curr_month_str]
+
     skus_param = request.args.get("skus")
     filter_skus = (
         [s.strip() for s in skus_param.split(",") if s.strip()] if skus_param else None
     )
 
-    subq = _latest_rev_subquery()
+    # 1. Fetch total targets for selected months at max revision
     selected_targets_query = (
         db.session.query(
             HeroSKUTarget.sku,
@@ -2714,7 +2763,6 @@ def get_hero_planning(user_id, user_role):
         HeroSKUTarget.sku, HeroSKUTarget.month
     ).all()
 
-    # Resolve Bundles into their components
     def _max_priority(p1, p2):
         order = {"DIAMOND": 3, "HERO": 2, "NORMAL": 1}
         return p1 if order.get(p1, 1) > order.get(p2, 1) else p2
@@ -2736,305 +2784,338 @@ def get_hero_planning(user_id, user_role):
     raw_targets = {}
     raw_priorities = {}
     for r in selected_targets_query:
-        if r.sku not in raw_targets:
-            raw_targets[r.sku] = {}
-        raw_targets[r.sku][r.month] = raw_targets[r.sku].get(r.month, 0.0) + float(
-            r.target_qty or 0
-        )
+        raw_targets.setdefault(r.sku, {})[r.month] = float(r.target_qty or 0)
         raw_priorities[r.sku] = _max_priority(
             raw_priorities.get(r.sku, "NORMAL"), _extract_max_priority(r.priorities)
         )
 
-    if filter_skus:
-        for sku in filter_skus:
-            if sku not in raw_targets:
-                raw_targets[sku] = {}
-                raw_priorities[sku] = "NORMAL"
-
     if not raw_targets:
         return APIResponse.respond(
             {
+                "months": selected_months,
                 "procured": [],
                 "inhouse": [],
-                "raw_materials_catalog": [],
-                "warnings": [],
-            },
-            200,
-        )
-    resolved_targets = {}
-    resolved_priorities = {}
-    # resolved_sold tracks total MTD sold qty per component/individual SKU
-    # (bundle_sold × bom_qty summed + individual sold) for display in the UI.
-    resolved_sold = {}
-    target_skus = list(raw_targets.keys())
-    if target_skus:
-        prefetched_prods = Product.query.filter(Product.sku.in_(target_skus)).all()
-        prefetched_prod_ids = [p.id for p in prefetched_prods]
-        from core.models.product.BOMMaterial import BOMMaterial
-
-        prefetched_boms = (
-            BOMMaterial.query.filter(
-                BOMMaterial.parent_id.in_(prefetched_prod_ids)
-            ).all()
-            if prefetched_prod_ids
-            else []
-        )
-
-        if has_request_context():
-            if not hasattr(g, "product_cache_by_sku"):
-                g.product_cache_by_sku = {}
-            if not hasattr(g, "product_cache_by_id"):
-                g.product_cache_by_id = {}
-            if not hasattr(g, "bom_cache_by_parent"):
-                g.bom_cache_by_parent = {}
-
-            for p in prefetched_prods:
-                g.product_cache_by_sku[p.sku] = p
-                g.product_cache_by_id[p.id] = p
-
-            for bom in prefetched_boms:
-                if bom.parent_id not in g.bom_cache_by_parent:
-                    g.bom_cache_by_parent[bom.parent_id] = []
-                g.bom_cache_by_parent[bom.parent_id].append(
-                    {
-                        "component_id": bom.component_id,
-                        "qty_per_unit": float(bom.qty_per_unit or 0),
-                    }
-                )
-
-    # Fetch MTD sold quantities for ALL target SKUs ONLY if current month is in selected_months.
-    # For future months there is no sold data yet (returns 0 from DB).
-    # We only need current-month sold to deduct from the target when the current month is being planned.
-    _curr_month_str = _current_month()
-    if _curr_month_str in selected_months:
-        mtd_sold_rows = (
-            db.session.query(
-                ProductMTDSales.sku,
-                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
-            )
-            .filter(ProductMTDSales.sku.in_(target_skus))
-            .filter(ProductMTDSales.month == _curr_month_str)
-            .group_by(ProductMTDSales.sku)
-            .all()
-        )
-        raw_mtd_sold = {r.sku: float(r.total_sold or 0) for r in mtd_sold_rows}
-    else:
-        raw_mtd_sold = {}
-
-    # Raw-material demand contributed directly by bundle components (bundles can
-    # include raw materials directly, not just finished/semi-finished goods).
-    # Keyed by product_id for merging into raw_reqs; sku map kept for the response
-    # so the frontend can resend it on every recalculation.
-    bundle_rm_demand = {}
-    bundle_rm_sku_by_id = {}
-    bundle_effective_targets = {}
-
-    for sku, month_targets in raw_targets.items():
-        total_bundle_target = sum(month_targets.values())
-        if total_bundle_target <= 0:
-            continue
-        prod = _get_product_by_sku(sku)
-        if not prod:
-            continue
-
-        if prod.is_bundle:
-            bundle_sold = raw_mtd_sold.get(sku, 0.0)
-            bundle_available = float(prod.available_stock or 0)
-            bundle_effective_available = max(0.0, bundle_available)
-
-            # Consume sold and stock chronologically
-            remaining_deduction = bundle_sold + bundle_effective_available
-            effective_targets = {}
-            for m in sorted(month_targets.keys()):
-                tgt = month_targets[m]
-                if remaining_deduction >= tgt:
-                    remaining_deduction -= tgt
-                    effective_targets[m] = 0.0
-                else:
-                    effective_targets[m] = tgt - remaining_deduction
-                    remaining_deduction = 0.0
-
-            if sum(effective_targets.values()) <= 0:
-                continue
-
-            bundle_effective_targets[sku] = effective_targets
-            comps = _get_direct_components_optimized(prod.id, prod.sku)
-            for comp in comps:
-                c_prod = _get_product_by_id(comp["component_id"])
-                if not c_prod:
-                    continue
-                bom_qty = comp["qty_per_unit"] or 1
-                comp_sold = bundle_sold * bom_qty
-
-                if c_prod.type == TypeEnum.raw_material:
-                    total_eff = sum(effective_targets.values()) * bom_qty
-                    bundle_rm_demand[c_prod.id] = (
-                        bundle_rm_demand.get(c_prod.id, 0.0) + total_eff
-                    )
-                    bundle_rm_sku_by_id[c_prod.id] = c_prod.sku
-                else:
-                    if c_prod.sku not in resolved_targets:
-                        resolved_targets[c_prod.sku] = {}
-                    for m, eff_tgt in effective_targets.items():
-                        if eff_tgt > 0:
-                            comp_qty = eff_tgt * bom_qty
-                            resolved_targets[c_prod.sku][m] = (
-                                resolved_targets[c_prod.sku].get(m, 0.0) + comp_qty
-                            )
-
-                    resolved_sold[c_prod.sku] = (
-                        resolved_sold.get(c_prod.sku, 0.0) + comp_sold
-                    )
-                    resolved_priorities[c_prod.sku] = _max_priority(
-                        resolved_priorities.get(c_prod.sku, "NORMAL"),
-                        raw_priorities.get(sku, "NORMAL"),
-                    )
-        else:
-            sku_sold = raw_mtd_sold.get(sku, 0.0)
-            if sku not in resolved_targets:
-                resolved_targets[sku] = {}
-            for m, tgt in month_targets.items():
-                resolved_targets[sku][m] = resolved_targets[sku].get(m, 0.0) + tgt
-            resolved_sold[sku] = resolved_sold.get(sku, 0.0) + sku_sold
-            resolved_priorities[sku] = _max_priority(
-                resolved_priorities.get(sku, "NORMAL"),
-                raw_priorities.get(sku, "NORMAL"),
-            )
-
-    skus = list(resolved_targets.keys())
-    if not skus and not bundle_rm_demand:
-        return APIResponse.respond(
-            {
-                "procured": [],
-                "inhouse": [],
-                "raw_materials_catalog": [],
+                "raw_materials_catalog": {},
                 "bundle_rm_targets": {},
                 "warnings": [],
             },
             200,
         )
 
-    # 1.5 Fetch CONFIRMED but PLANNED (unraised) quantities
+    # 2. Fetch direct allocations from HeroSKUAllocationLog for selected_months
     from core.models.planner.hero_sku_targets import (
-        HeroSKUPlan,
-        HeroSKUPlanItem,
-        HeroSKUPlanStatusEnum,
-        HeroSKUPlanItemStatusEnum,
+        HeroSKUAllocationLog,
+        HeroAllocationBucket,
+        HeroSKUReadyDate,
     )
-    import json
 
-    planned_pipeline_query = (
+    alloc_rows = (
         db.session.query(
-            HeroSKUPlanItem.sku, HeroSKUPlanItem.planned_qty, HeroSKUPlan.months
+            HeroSKUAllocationLog.sku,
+            HeroSKUAllocationLog.month,
+            func.sum(HeroSKUAllocationLog.allocated_qty).label("alloc_qty"),
         )
-        .join(HeroSKUPlan, HeroSKUPlanItem.plan_id == HeroSKUPlan.id)
-        .filter(HeroSKUPlanItem.sku.in_(skus))
-        .filter(HeroSKUPlan.status == HeroSKUPlanStatusEnum.CONFIRMED)
-        .filter(HeroSKUPlanItem.status == HeroSKUPlanItemStatusEnum.PLANNED)
+        .filter(HeroSKUAllocationLog.month.in_(selected_months))
+        .group_by(HeroSKUAllocationLog.sku, HeroSKUAllocationLog.month)
+        .all()
+    )
+    direct_alloc_by_sku_month = {}
+    for r in alloc_rows:
+        direct_alloc_by_sku_month.setdefault(r.sku, {})[r.month] = float(
+            r.alloc_qty or 0
+        )
+
+    # 3. Fetch unallocated bucket balance
+    unalloc_rows = db.session.query(
+        HeroAllocationBucket.sku, HeroAllocationBucket.unallocated_qty
+    ).all()
+    direct_unalloc_map = {r.sku: float(r.unallocated_qty or 0) for r in unalloc_rows}
+
+    # 4. Ready dates lookup for selected_months
+    rd_query = (
+        db.session.query(
+            HeroSKUReadyDate.sku,
+            HeroSKUReadyDate.month,
+            HeroSKUReadyDate.ready_by_date,
+        )
+        .filter(HeroSKUReadyDate.month.in_(selected_months))
+        .all()
+    )
+    ready_date_map = {}
+    for r_sku, r_month, r_date in rd_query:
+        if r_date:
+            ready_date_map.setdefault(r_sku, {})
+            if (
+                r_month not in ready_date_map[r_sku]
+                or r_date < ready_date_map[r_sku][r_month]
+            ):
+                ready_date_map[r_sku][r_month] = r_date
+
+    # 4.5 Target Change Logs lookup for selected_months (inventory_qty changes)
+    from core.models.planner.hero_sku_targets import HeroSKUTargetChangeLog
+
+    target_change_logs = (
+        db.session.query(
+            HeroSKUTargetChangeLog.sku,
+            HeroSKUTargetChangeLog.action,
+            HeroSKUTargetChangeLog.field_name,
+            HeroSKUTargetChangeLog.old_value,
+            HeroSKUTargetChangeLog.new_value,
+        )
+        .filter(HeroSKUTargetChangeLog.month.in_(selected_months))
+        .filter(
+            (HeroSKUTargetChangeLog.field_name == "inventory_qty")
+            | (HeroSKUTargetChangeLog.action.in_(["ADDED", "REMOVED"]))
+        )
         .all()
     )
 
-    planned_pipeline_map = {}
-    current_month_str = _current_month()
+    sku_delta_map = {}
+    sku_change_count_map = {}
+    import re
 
-    for r in planned_pipeline_query:
-        p_months = (
-            r.months if isinstance(r.months, list) else json.loads(r.months or "[]")
-        )
-        has_valid_month = False
-        for m in p_months:
-            if m >= current_month_str:
-                has_valid_month = True
-                break
+    for cl in target_change_logs:
+        sku_k = cl.sku
+        sku_change_count_map[sku_k] = sku_change_count_map.get(sku_k, 0) + 1
+        d = 0.0
+        if cl.action == "UPDATED" and cl.field_name == "inventory_qty":
+            try:
+                d = float(cl.new_value or 0) - float(cl.old_value or 0)
+            except (ValueError, TypeError):
+                d = 0.0
+        elif cl.action == "ADDED":
+            m_match = re.search(r"Inv:\s*([0-9.]+)", str(cl.new_value or ""))
+            if m_match:
+                try:
+                    d = float(m_match.group(1))
+                except (ValueError, TypeError):
+                    d = 0.0
+            else:
+                try:
+                    d = float(cl.new_value or 0)
+                except (ValueError, TypeError):
+                    d = 0.0
+        elif cl.action == "REMOVED":
+            m_match = re.search(r"Inv:\s*([0-9.]+)", str(cl.old_value or ""))
+            if m_match:
+                try:
+                    d = -float(m_match.group(1))
+                except (ValueError, TypeError):
+                    d = 0.0
+            else:
+                try:
+                    d = -float(cl.old_value or 0)
+                except (ValueError, TypeError):
+                    d = 0.0
 
-        if has_valid_month:
-            planned_pipeline_map[r.sku] = planned_pipeline_map.get(r.sku, 0.0) + float(
-                r.planned_qty or 0.0
-            )
+        sku_delta_map[sku_k] = round(sku_delta_map.get(sku_k, 0.0) + d, 2)
 
-    # 2. Fetch targets for ALL PRIOR months for these SKUs to deduct from stock/pipeline
-    prior_targets_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            HeroSKUTarget.month,
-            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
-        )
-        .join(
-            subq,
-            (HeroSKUTarget.month == subq.c.sub_month)
-            & (HeroSKUTarget.revision == subq.c.max_rev),
-        )
-        .filter(HeroSKUTarget.month < earliest_selected)
-        .filter(HeroSKUTarget.sku.in_(skus))
-        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
-        .all()
-    )
-    current_month_str = _current_month()
+    # 5. Explode bundles into components (same logic as bundle-skus page)
+    resolved_items = {}
+    bundle_rm_demand = {}
+    bundle_rm_sku_by_id = {}
+    component_ready_date_map = copy.deepcopy(ready_date_map)
+    component_parent_asm_lt_map = {}
 
-    # Fetch MTD sold for the prior-month SKUs so we can use target - sold
-    # for the current month's prior deduction (instead of a per-day estimate).
-    prior_skus = list({r.sku for r in prior_targets_query})
-    prior_mtd_sold_map: dict = {}
-    if prior_skus:
-        prior_sold_rows = (
-            db.session.query(
-                ProductMTDSales.sku,
-                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
-            )
-            .filter(ProductMTDSales.sku.in_(prior_skus))
-            .filter(ProductMTDSales.month == current_month_str)
-            .group_by(ProductMTDSales.sku)
-            .all()
-        )
-        prior_mtd_sold_map = {r.sku: float(r.total_sold or 0) for r in prior_sold_rows}
+    def _propagate_ready_date_and_asm_lt(
+        parent_id, m, p_date, parent_asm_lt, date_map, asm_map
+    ):
+        comps = _get_direct_components_optimized(parent_id, "")
+        for c in comps:
+            c_prod = _get_product_by_id(c["component_id"])
+            if not c_prod:
+                continue
+            date_map.setdefault(c_prod.sku, {})
+            if p_date:
+                existing = date_map[c_prod.sku].get(m)
+                if existing is None or p_date < existing:
+                    date_map[c_prod.sku][m] = p_date
+            if parent_asm_lt > 0:
+                asm_map.setdefault(c_prod.sku, {})
+                existing_asm = asm_map[c_prod.sku].get(m, 0)
+                if parent_asm_lt > existing_asm:
+                    asm_map[c_prod.sku][m] = parent_asm_lt
+            if c_prod.type not in (TypeEnum.raw_material,):
+                _propagate_ready_date_and_asm_lt(
+                    c_prod.id,
+                    m,
+                    date_map[c_prod.sku].get(m),
+                    asm_map.get(c_prod.sku, {}).get(m, 0),
+                    date_map,
+                    asm_map,
+                )
 
-    prior_target_map = {}
-    for r in prior_targets_query:
-        sku = r.sku
-        month = r.month
-        target_qty = float(r.target_qty or 0)
+    for sku, month_targets in raw_targets.items():
+        total_sku_target = sum(month_targets.values())
+        if total_sku_target <= 0:
+            continue
+        prod = _get_product_by_sku(sku)
+        if not prod:
+            continue
 
-        deduction = 0.0
-        if month < current_month_str:
-            # Past months are fully consumed — no forward deduction needed.
-            deduction = 0.0
-        elif month == current_month_str:
-            # Remaining demand for current month = target minus what's already sold.
-            # This replaces the incorrect per-day proportional estimate.
-            month_sold = prior_mtd_sold_map.get(sku, 0.0)
-            deduction = max(0.0, target_qty - month_sold)
+        alloc_per_month = direct_alloc_by_sku_month.get(sku, {})
+        unalloc_balance = direct_unalloc_map.get(sku, 0.0)
+
+        if prod.is_bundle:
+            for m, tgt in month_targets.items():
+                if tgt > 0:
+                    b_date = ready_date_map.get(sku, {}).get(m)
+                    bundle_asm_lt = (tgt / 1000.0) * 8.0
+                    _propagate_ready_date_and_asm_lt(
+                        prod.id,
+                        m,
+                        b_date,
+                        bundle_asm_lt,
+                        component_ready_date_map,
+                        component_parent_asm_lt_map,
+                    )
+
+            comps = _get_direct_components_optimized(prod.id, prod.sku)
+            for comp in comps:
+                c_prod = _get_product_by_id(comp["component_id"])
+                if not c_prod:
+                    continue
+                bom_qty = float(comp["qty_per_unit"] or 1.0)
+                if bom_qty <= 0:
+                    continue
+
+                if c_prod.type == TypeEnum.raw_material:
+                    total_eff = total_sku_target * bom_qty
+                    bundle_rm_demand[c_prod.id] = (
+                        bundle_rm_demand.get(c_prod.id, 0.0) + total_eff
+                    )
+                    bundle_rm_sku_by_id[c_prod.id] = c_prod.sku
+                else:
+                    if c_prod.sku not in resolved_items:
+                        resolved_items[c_prod.sku] = {
+                            "sku": c_prod.sku,
+                            "product_id": c_prod.id,
+                            "name": c_prod.name,
+                            "image_url": safe_image_url(c_prod.image_url),
+                            "moq": c_prod.moq or 0,
+                            "month_targets": {},
+                            "total_target": 0.0,
+                            "allocated_by_month": {},
+                            "total_allocated": 0.0,
+                            "unallocated_qty": 0.0,
+                            "priority": "NORMAL",
+                            "breakdown": [],
+                        }
+                    entry = resolved_items[c_prod.sku]
+                    entry["priority"] = _max_priority(
+                        entry["priority"], raw_priorities.get(sku, "NORMAL")
+                    )
+
+                    for m, tgt in month_targets.items():
+                        if tgt > 0:
+                            comp_tgt = tgt * bom_qty
+                            entry["month_targets"][m] = (
+                                entry["month_targets"].get(m, 0.0) + comp_tgt
+                            )
+                            entry["total_target"] += comp_tgt
+
+                    for m, a_qty in alloc_per_month.items():
+                        if a_qty > 0:
+                            comp_alloc = a_qty * bom_qty
+                            entry["allocated_by_month"][m] = (
+                                entry["allocated_by_month"].get(m, 0.0) + comp_alloc
+                            )
+                            entry["total_allocated"] += comp_alloc
+
+                    if unalloc_balance > 0:
+                        entry["unallocated_qty"] += unalloc_balance * bom_qty
+
+                    entry["breakdown"].append(
+                        {
+                            "bundle_sku": sku,
+                            "bundle_name": prod.name,
+                            "bom_qty": bom_qty,
+                            "bundle_target": total_sku_target,
+                            "component_total": total_sku_target * bom_qty,
+                        }
+                    )
         else:
-            # Future prior month — full target is still outstanding.
-            deduction = target_qty
+            if sku not in resolved_items:
+                resolved_items[sku] = {
+                    "sku": sku,
+                    "product_id": prod.id,
+                    "name": prod.name,
+                    "image_url": safe_image_url(prod.image_url),
+                    "moq": prod.moq or 0,
+                    "month_targets": {},
+                    "total_target": 0.0,
+                    "allocated_by_month": {},
+                    "total_allocated": 0.0,
+                    "unallocated_qty": unalloc_balance,
+                    "priority": raw_priorities.get(sku, "NORMAL"),
+                    "breakdown": [],
+                }
+            entry = resolved_items[sku]
+            entry["priority"] = _max_priority(
+                entry["priority"], raw_priorities.get(sku, "NORMAL")
+            )
+            for m, tgt in month_targets.items():
+                if tgt > 0:
+                    entry["month_targets"][m] = entry["month_targets"].get(m, 0.0) + tgt
+                    entry["total_target"] += tgt
+            for m, a_qty in alloc_per_month.items():
+                if a_qty > 0:
+                    entry["allocated_by_month"][m] = (
+                        entry["allocated_by_month"].get(m, 0.0) + a_qty
+                    )
+                    entry["total_allocated"] += a_qty
 
-        prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
+    all_resolved_skus = list(resolved_items.keys())
+    all_resolved_prods = Product.query.filter(Product.sku.in_(all_resolved_skus)).all()
+    product_map = {p.sku: p for p in all_resolved_prods}
+    product_id_to_sku = {p.id: p.sku for p in all_resolved_prods}
+    product_ids = list(product_id_to_sku.keys())
 
-    # 3. Fetch live stock for these SKUs
-    products = db.session.query(Product).filter(Product.sku.in_(skus)).all()
-    product_map = {p.sku: p for p in products}
-    product_id_to_sku = {p.id: p.sku for p in products}
+    # 6. Fetch procurement types
+    from core.models.product.product import ProductProcurementType, ProcurementType
 
-    # 4. Fetch open PO balances for these SKUs, collecting PO numbers
+    proc_types = (
+        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
+        .join(
+            ProcurementType,
+            ProductProcurementType.procurement_type_id == ProcurementType.id,
+        )
+        .filter(ProductProcurementType.product_id.in_(product_ids))
+        .all()
+    )
+    sku_proc_types = {}
+    for pt in proc_types:
+        s = product_id_to_sku.get(pt.product_id)
+        if s:
+            sku_proc_types.setdefault(s, []).append(pt.name)
+
+    # 7. Committed Pipeline: Open POs
+    from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+
     open_po_query = (
         db.session.query(
             OpenPurchaseOrder.item_name,
             func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
             func.array_agg(OpenPurchaseOrder.order_number).label("po_numbers"),
         )
-        .filter(OpenPurchaseOrder.item_name.in_(skus))
+        .filter(OpenPurchaseOrder.item_name.in_(all_resolved_skus))
         .filter(OpenPurchaseOrder.is_open == True)
         .group_by(OpenPurchaseOrder.item_name)
         .all()
     )
-    open_po_map = {}
-    for r in open_po_query:
-        open_po_map[r.item_name] = {
+    open_po_map = {
+        r.item_name: {
             "qty": float(r.open_po_qty or 0),
             "numbers": list(set([str(n) for n in (r.po_numbers or []) if n])),
         }
+        for r in open_po_query
+    }
 
-    # 5. Fetch unreleased PR quantities (mrid IS NULL OR MR.po_drive_id IS NULL) + collecting PR IDs
-    product_ids = list(product_id_to_sku.keys())
+    # 8. Committed Pipeline: Pending PRs
+    from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+    from core.models.procurement.mr import MR
+    from core.models.procurement.pr import PR
+
     pr_pending_query = (
         db.session.query(
             SkuPRBifurcation.skuid,
@@ -3049,32 +3130,16 @@ def get_hero_planning(user_id, user_role):
         .group_by(SkuPRBifurcation.skuid)
         .all()
     )
-    pr_pending_map = {}
-    for r in pr_pending_query:
-        sku = product_id_to_sku.get(r.skuid)
-        if sku:
-            pr_pending_map[sku] = {
-                "qty": float(r.pr_pending_qty or 0),
-                "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
-            }
+    pr_pending_map = {
+        product_id_to_sku[r.skuid]: {
+            "qty": float(r.pr_pending_qty or 0),
+            "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
+        }
+        for r in pr_pending_query
+        if r.skuid in product_id_to_sku
+    }
 
-    # 6. Fetch procurement types for these SKUs
-    proc_types = (
-        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
-        .join(
-            ProcurementType,
-            ProductProcurementType.procurement_type_id == ProcurementType.id,
-        )
-        .filter(ProductProcurementType.product_id.in_(product_ids))
-        .all()
-    )
-    sku_proc_types = {}
-    for pt in proc_types:
-        sku = product_id_to_sku[pt.product_id]
-        if sku not in sku_proc_types:
-            sku_proc_types[sku] = []
-        sku_proc_types[sku].append(pt.name)
-
+    # 9. Committed Pipeline: Open Production Tickets
     from core.models.Project.Ticket import Ticket
     from core.models.Project.Ticket_sku import TicketSku
 
@@ -3094,155 +3159,199 @@ def get_hero_planning(user_id, user_role):
         .group_by(TicketSku.sku_id)
         .all()
     )
-    open_tickets_map = {}
-    for r in open_tickets_query:
-        open_tickets_map[product_id_to_sku.get(r.sku_id)] = {
+    open_tickets_map = {
+        product_id_to_sku[r.sku_id]: {
             "requested_qty": float(r.requested_qty or 0),
             "completion_qty": float(r.completion_qty or 0),
+            "pending_qty": max(
+                0.0, float(r.requested_qty or 0) - float(r.completion_qty or 0)
+            ),
             "ids": list(set([int(tid) for tid in (r.ticket_ids or []) if tid])),
         }
-
-    from core.models.procurement.godown_inventory import GodownInventory
-
-    # Fetch Godown Inventory for Assembly Unit Ahmedabad (In Assemble)
-    godown_assembly_query = (
-        db.session.query(
-            GodownInventory.product_id,
-            func.sum(GodownInventory.qty).label("in_assemble_qty"),
-        )
-        .filter(GodownInventory.product_id.in_(product_ids))
-        .filter(
-            GodownInventory.location.in_(
-                ["Assembly Unit Ahmedabad", "Assembly Unit  Ahmedabad"]
-            )
-        )
-        .group_by(GodownInventory.product_id)
-        .all()
-    )
-    in_assemble_map = {
-        product_id_to_sku.get(r.product_id): float(r.in_assemble_qty or 0)
-        for r in godown_assembly_query
-        if product_id_to_sku.get(r.product_id)
+        for r in open_tickets_query
+        if r.sku_id in product_id_to_sku
     }
+
+    # 10. Lead times setup
+    today = datetime.now().date()
+    rm_lead_time_map = {
+        sku: int(prod.vendor_lead_time or 14) for sku, prod in product_map.items()
+    }
+
+    def _compute_subtree_lead_time(prod_id, qty, visited=None):
+        if visited is None:
+            visited = set()
+        if prod_id in visited:
+            return 0.0
+        visited.add(prod_id)
+        c_prod = _get_product_by_id(prod_id)
+        if not c_prod:
+            return 0.0
+        comps = _get_direct_components_optimized(prod_id, "")
+        if not comps:
+            if c_prod.type == TypeEnum.raw_material:
+                return float(
+                    rm_lead_time_map.get(
+                        c_prod.sku,
+                        float(getattr(c_prod, "vendor_lead_time", 14.0) or 14.0),
+                    )
+                )
+            return 0.0
+        max_child_lt = 0.0
+        for c in comps:
+            child_qty = qty * (c["qty_per_unit"] or 1.0)
+            child_lt = _compute_subtree_lead_time(
+                c["component_id"], child_qty, visited.copy()
+            )
+            if child_lt > max_child_lt:
+                max_child_lt = child_lt
+        prod_time_days = qty * float(c_prod.vendor_lead_time or 14.0)
+        return max_child_lt + prod_time_days
 
     procured_list = []
     inhouse_list = []
 
-    all_rm_skus = set()
-    rm_priorities = {}
-
-    for sku, month_targets in resolved_targets.items():
-        total_target = sum(month_targets.values())
-        if total_target <= 0:
-            continue
-
+    for sku, item_data in resolved_items.items():
         p = product_map.get(sku)
         if not p:
             continue
 
-        live_stock = float(p.available_stock or 0)
-        effective_live_stock = max(0.0, live_stock)
-        in_assemble_qty = in_assemble_map.get(sku, 0.0)
-        effective_in_assemble = max(0.0, in_assemble_qty)
+        p_types = sku_proc_types.get(sku, ["Procured"])
+        is_inhouse = any(t.lower() == "in-house" for t in p_types)
 
         po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
         pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
-        ticket_data = open_tickets_map.get(
-            sku, {"requested_qty": 0.0, "completion_qty": 0.0, "ids": []}
+        t_data = open_tickets_map.get(
+            sku,
+            {
+                "requested_qty": 0.0,
+                "completion_qty": 0.0,
+                "pending_qty": 0.0,
+                "ids": [],
+            },
         )
 
-        open_po_qty = po_data["qty"]
-        pr_pending_qty = pr_data["qty"]
-        # Ticket pending = requested - completion (completion qty is already added
-        # to live stock by the production process, so counting it again would
-        # double-count.  Net pending = what is still being worked on.)
-        ticket_requested_qty = ticket_data["requested_qty"]
-        ticket_completion_qty = ticket_data["completion_qty"]
-        ticket_pending_qty = max(0.0, ticket_requested_qty - ticket_completion_qty)
-        planned_pipeline_qty = planned_pipeline_map.get(sku, 0.0)
-
-        # Cumulative Prior-Month Target Deduction
-        prior_target = prior_target_map.get(sku, 0.0)
-
-        p_types = sku_proc_types.get(sku, [])
-        if not p_types:
-            p_types = ["Procured"]
-
-        is_inhouse = any(t.lower() == "in-house" for t in p_types)
-
-        # Pipeline is strictly scoped by procurement type to avoid mixing
-        # procurement artefacts that don't apply to the SKU's flow.
         if is_inhouse:
-            # In-House: ticket pending (req - completion) + planned pipeline.
-            # Open POs and pending PRs are not relevant for in-house production.
-            type_pipeline = ticket_pending_qty + planned_pipeline_qty
+            committed_qty = t_data["pending_qty"]
         else:
-            # Procured: open PO + pending PR + planned pipeline.
-            # Tickets are not raised for procured items.
-            type_pipeline = open_po_qty + pr_pending_qty + planned_pipeline_qty
+            committed_qty = po_data["qty"] + pr_data["qty"]
 
-        # Total pipeline = live stock + effective in-assemble stock + type-specific pipeline
-        total_pipeline = effective_live_stock + effective_in_assemble + type_pipeline
+        total_target = item_data["total_target"]
+        allocated_qty = item_data["total_allocated"]
+        unallocated_qty = item_data["unallocated_qty"]
 
-        # Deduct what was already reserved for prior months
-        effective_pipeline = max(0.0, total_pipeline - prior_target)
+        # Shortage = max(0, Target - Allocated - Unallocated - Committed)
+        shortage_qty = max(
+            0.0,
+            round(total_target - allocated_qty - unallocated_qty - committed_qty, 2),
+        )
 
-        # Net required = remaining demand after deducting sold qty and effective pipeline
-        sold_qty = resolved_sold.get(sku, 0.0)
-        net_required = max(0.0, total_target - sold_qty - effective_pipeline)
+        # Scheduling & Lead time
+        parent_asm_lt = max(
+            [
+                component_parent_asm_lt_map.get(sku, {}).get(m, 0.0)
+                for m in selected_months
+            ]
+            or [0.0]
+        )
+        if is_inhouse:
+            subtree_lt = _compute_subtree_lead_time(
+                p.id, shortage_qty if shortage_qty > 0 else 100.0
+            )
+            tot_lt = math.ceil(subtree_lt + parent_asm_lt + 3.0)
+        else:
+            v_lt = float(p.vendor_lead_time or 14.0)
+            tot_lt = math.ceil(v_lt + parent_asm_lt + 3.0)
 
-        item = {
+        # Earliest ready date
+        sku_dates = [
+            component_ready_date_map.get(sku, {}).get(m)
+            for m in selected_months
+            if component_ready_date_map.get(sku, {}).get(m)
+        ]
+        if sku_dates:
+            earliest_rd = min(sku_dates)
+        else:
+            first_m = selected_months[0]
+            try:
+                y, m_num = map(int, first_m.split("-"))
+                earliest_rd = datetime(y, m_num, 1).date()
+            except Exception:
+                earliest_rd = today
+
+        rec_start = earliest_rd - timedelta(days=tot_lt)
+
+        if shortage_qty <= 0:
+            status_code = "HOLD"
+            status_text = "Hold (Fully Covered)"
+        elif today > rec_start:
+            status_code = "DELAYED"
+            status_text = f"Delayed (Start was {rec_start.strftime('%d %b')})"
+        else:
+            status_code = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
+            status_text = "Produce Now" if is_inhouse else "Procure Now"
+
+        row = {
             "product_id": p.id,
             "sku": sku,
             "name": p.name,
             "image_url": safe_image_url(p.image_url),
             "moq": p.moq or 0,
-            "total_target": total_target,
-            "sold_qty": round(sold_qty, 2),
-            "available_stock": live_stock,
-            "in_assemble_qty": in_assemble_qty,
-            "open_po_qty": open_po_qty,
-            "pr_pending_qty": pr_pending_qty,
-            "planned_pipeline_qty": planned_pipeline_qty,
-            "prior_target_deduction": prior_target,
-            "net_required": net_required,
+            "priority": item_data["priority"],
             "procurement_types": p_types,
-            "priority": resolved_priorities.get(sku, "NORMAL"),
+            "is_inhouse": is_inhouse,
+            "total_target": round(total_target, 2),
+            "month_targets": item_data["month_targets"],
+            "allocated_qty": round(allocated_qty, 2),
+            "allocated_by_month": item_data["allocated_by_month"],
+            "allocated_months": item_data["allocated_by_month"],
+            "unallocated_qty": round(unallocated_qty, 2),
+            "committed_qty": round(committed_qty, 2),
+            "shortage_qty": shortage_qty,
+            "net_required": shortage_qty,
+            "plan_qty": shortage_qty,
+            "ready_by_date": earliest_rd.isoformat() if earliest_rd else None,
+            "earliest_ready_by_date": earliest_rd.isoformat() if earliest_rd else None,
+            "recommended_start_date": rec_start.isoformat() if rec_start else None,
+            "lead_time": tot_lt,
+            "total_lead_time": tot_lt,
+            "vendor_lead_time": float(p.vendor_lead_time or 0.0),
+            "assembly_lead_time": float(parent_asm_lt),
+            "buffer_days": 3,
+            "status_code": status_code,
+            "status_text": status_text,
+            "breakdown": item_data["breakdown"],
+            "target_delta": sku_delta_map.get(sku, 0.0),
+            "has_target_changes": bool(sku_change_count_map.get(sku, 0) > 0),
+            "target_change_count": sku_change_count_map.get(sku, 0),
         }
 
         if is_inhouse:
-            item["is_inhouse"] = True
-
-            # Check if has BOM actually by resolving its direct components (which handles the 3-table fallback)
-            has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
-            item["has_bom"] = has_bom
-
-            item["ticket_requested_qty"] = ticket_requested_qty
-            item["ticket_completion_qty"] = ticket_completion_qty
-            item["ticket_ids"] = ticket_data["ids"]
-
-            # Remove rm_multipliers as it is now computed securely via the bulk raw materials logic
-
-            inhouse_list.append(item)
+            row["has_bom"] = len(_get_direct_components_optimized(p.id, sku)) > 0
+            row["ticket_requested_qty"] = t_data["requested_qty"]
+            row["ticket_completion_qty"] = t_data["completion_qty"]
+            row["ticket_pending_qty"] = t_data["pending_qty"]
+            row["ticket_ids"] = t_data["ids"]
+            inhouse_list.append(row)
         else:
-            item["is_inhouse"] = False
-            item["pr_ids"] = pr_data["ids"]
-            item["po_numbers"] = po_data["numbers"]
-            procured_list.append(item)
+            row["open_po_qty"] = po_data["qty"]
+            row["po_numbers"] = po_data["numbers"]
+            row["pr_pending_qty"] = pr_data["qty"]
+            row["pr_ids"] = pr_data["ids"]
+            procured_list.append(row)
 
+    # 11. Resolve Raw Materials for in-house shortages + bundle RM demand
     raw_materials_catalog = {}
     raw_reqs = {}
     if inhouse_list:
-        skus_with_net_required = {
-            item["sku"]: item["net_required"]
+        skus_with_shortage = {
+            item["sku"]: item["shortage_qty"]
             for item in inhouse_list
-            if item.get("net_required", 0) > 0
+            if item.get("shortage_qty", 0) > 0
         }
-        raw_reqs = _resolve_raw_materials_optimized(skus_with_net_required)
+        if skus_with_shortage:
+            raw_reqs = _resolve_raw_materials_optimized(skus_with_shortage)
 
-    # Merge in raw-material demand contributed directly by bundle components
-    # (bundles can include raw materials directly, not just finished/semi-finished
-    # goods that need further BOM explosion).
     for rm_id, qty in bundle_rm_demand.items():
         raw_reqs[rm_id] = raw_reqs.get(rm_id, 0.0) + qty
 
@@ -3252,15 +3361,10 @@ def get_hero_planning(user_id, user_role):
             PurchaseListItem,
             PurchaseListStatusEnum,
         )
+        from core.models.procurement.godown_inventory import GodownInventory
 
         rm_ids = list(raw_reqs.keys())
         rm_products = Product.query.filter(Product.id.in_(rm_ids)).all()
-
-        # Repopulate all_rm_skus and priorities for metadata fallback
-        for rp in rm_products:
-            all_rm_skus.add(rp.sku)
-            # Just use normal priority or inherit if needed
-            rm_priorities[rp.sku] = "NORMAL"
 
         open_pl_query = (
             db.session.query(
@@ -3275,15 +3379,16 @@ def get_hero_planning(user_id, user_role):
             .group_by(PurchaseListItem.product_id)
             .all()
         )
-        pl_map = {}
-        for r in open_pl_query:
-            pl_map[r.product_id] = {
+        pl_map = {
+            r.product_id: {
                 "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
                 "requested_qty": float(r.requested_qty or 0),
                 "purchased_qty": float(r.purchased_qty or 0),
             }
+            for r in open_pl_query
+        }
 
-        # Fetch Godown Inventory for Manufacturing Unit Ahmedabad (In Production Area)
+        # Godown Inventory for Manufacturing Unit Ahmedabad (In Production Area)
         godown_prod_query = (
             db.session.query(
                 GodownInventory.product_id,
@@ -3308,22 +3413,36 @@ def get_hero_planning(user_id, user_role):
                 {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
             )
             rm_in_prod = in_production_map.get(rm_prod.id, 0.0)
-            effective_in_prod = max(0.0, rm_in_prod)
             avail_stock = float(rm_prod.available_stock or 0)
-            effective_avail_stock = max(0.0, avail_stock)
             total_req = round(raw_reqs.get(rm_prod.id, 0.0), 2)
-            net_req = max(
+            pl_pending = max(
                 0.0,
-                round(
-                    total_req
-                    - (
-                        effective_avail_stock
-                        + effective_in_prod
-                        + pl_data["purchased_qty"]
-                    ),
-                    2,
-                ),
+                float(pl_data["requested_qty"] or 0)
+                - float(pl_data["purchased_qty"] or 0),
             )
+            committed_rm = pl_pending
+            shortage_rm = max(
+                0.0, round(total_req - max(0.0, avail_stock) - committed_rm, 2)
+            )
+
+            rm_dates = [
+                component_ready_date_map.get(rm_prod.sku, {}).get(m)
+                for m in selected_months
+                if component_ready_date_map.get(rm_prod.sku, {}).get(m)
+            ]
+            rm_rd = min(rm_dates) if rm_dates else today
+            rm_lt = int(rm_prod.vendor_lead_time or 14)
+            rm_start = rm_rd - timedelta(days=rm_lt)
+
+            if shortage_rm <= 0:
+                s_code = "HOLD"
+                s_text = "Hold (Fully Covered)"
+            elif today > rm_start:
+                s_code = "DELAYED"
+                s_text = f"Delayed (Start was {rm_start.strftime('%d %b')})"
+            else:
+                s_code = "PROCURE_NOW"
+                s_text = "Procure Now"
 
             raw_materials_catalog[rm_prod.sku] = {
                 "product_id": rm_prod.id,
@@ -3335,452 +3454,55 @@ def get_hero_planning(user_id, user_role):
                 "available_stock": avail_stock,
                 "in_production_qty": rm_in_prod,
                 "total_required": total_req,
-                "net_required": net_req,
+                "committed_qty": committed_rm,
+                "open_pl_qty": committed_rm,
+                "purchase_list_pending_qty": committed_rm,
+                "shortage_qty": shortage_rm,
+                "net_required": shortage_rm,
+                "plan_qty": shortage_rm,
                 "open_purchase_list_ids": pl_data["list_ids"],
                 "purchase_list_requested_qty": pl_data["requested_qty"],
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
-                "priority": rm_priorities.get(rm_prod.sku, "NORMAL"),
+                "priority": "NORMAL",
+                "ready_by_date": rm_rd.isoformat() if rm_rd else None,
+                "earliest_ready_by_date": rm_rd.isoformat() if rm_rd else None,
+                "recommended_start_date": rm_start.isoformat() if rm_start else None,
+                "lead_time": rm_lt,
+                "total_lead_time": rm_lt,
+                "vendor_lead_time": rm_lt,
+                "status_code": s_code,
+                "status_text": s_text,
+                "target_delta": sku_delta_map.get(rm_prod.sku, 0.0),
+                "has_target_changes": bool(
+                    sku_change_count_map.get(rm_prod.sku, 0) > 0
+                ),
+                "target_change_count": sku_change_count_map.get(rm_prod.sku, 0),
             }
 
-    # ── Post-process lead times and replenishment status for procured and in-house lists ──
-    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
-    from datetime import datetime, timedelta
-    import math
+    priority_rank = {"DIAMOND": 0, "HERO": 1, "NORMAL": 2}
+    status_rank = {"DELAYED": 0, "PRODUCE_NOW": 1, "PROCURE_NOW": 1, "HOLD": 2}
 
-    rev_param = request.args.get("revision")
-    rd_query = db.session.query(
-        HeroSKUReadyDate.sku,
-        HeroSKUReadyDate.month,
-        HeroSKUReadyDate.ready_by_date,
-    ).filter(HeroSKUReadyDate.month.in_(selected_months))
-    if rev_param is not None and rev_param.isdigit():
-        rd_query = rd_query.filter(HeroSKUReadyDate.revision == int(rev_param))
-    ready_date_rows = rd_query.all()
-
-    ready_date_map = {}
-    for r_sku, r_month, r_date in ready_date_rows:
-        if r_date:
-            if r_sku not in ready_date_map:
-                ready_date_map[r_sku] = {}
-            if (
-                r_month not in ready_date_map[r_sku]
-                or r_date < ready_date_map[r_sku][r_month]
-            ):
-                ready_date_map[r_sku][r_month] = r_date
-
-    import copy
-
-    component_ready_date_map = copy.deepcopy(ready_date_map)
-    component_parent_asm_lt_map = {}  # sku -> {month: asm_lt}
-
-    def _propagate_ready_date_and_asm_lt(
-        parent_id, m, p_date, parent_asm_lt, date_map, asm_map
-    ):
-        comps = _get_direct_components_optimized(parent_id, "")
-        for c in comps:
-            c_prod = _get_product_by_id(c["component_id"])
-            if not c_prod:
-                continue
-
-            if c_prod.sku not in date_map:
-                date_map[c_prod.sku] = {}
-
-            if p_date:
-                existing = date_map[c_prod.sku].get(m)
-                if existing is None or p_date < existing:
-                    date_map[c_prod.sku][m] = p_date
-
-            if parent_asm_lt > 0:
-                if c_prod.sku not in asm_map:
-                    asm_map[c_prod.sku] = {}
-                existing_asm = asm_map[c_prod.sku].get(m, 0)
-                if parent_asm_lt > existing_asm:
-                    asm_map[c_prod.sku][m] = parent_asm_lt
-
-            if c_prod.type not in (TypeEnum.raw_material,):
-                _propagate_ready_date_and_asm_lt(
-                    c_prod.id,
-                    m,
-                    date_map[c_prod.sku].get(m),
-                    asm_map.get(c_prod.sku, {}).get(m, 0),
-                    date_map,
-                    asm_map,
-                )
-
-    for bundle_sku, month_targets in raw_targets.items():
-        bundle_prod = _get_product_by_sku(bundle_sku)
-        if not bundle_prod or not bundle_prod.is_bundle:
-            continue
-
-        effective_targets = bundle_effective_targets.get(bundle_sku, month_targets)
-        for m, eff_tgt in effective_targets.items():
-            if eff_tgt > 0:
-                b_date = ready_date_map.get(bundle_sku, {}).get(m)
-                # Hardcoded 8 days per 1000 units for bundle assembly
-                bundle_asm_lt = (eff_tgt / 1000.0) * 8.0
-                _propagate_ready_date_and_asm_lt(
-                    bundle_prod.id,
-                    m,
-                    b_date,
-                    bundle_asm_lt,
-                    component_ready_date_map,
-                    component_parent_asm_lt_map,
-                )
-
-    today = datetime.now().date()
-
-    # Collect lead times for all resolved products, plus any raw materials
-    rm_lead_time_map = {
-        sku: int(prod.vendor_lead_time or 14) for sku, prod in product_map.items()
-    }
-    if raw_materials_catalog:
-        rm_skus = list(raw_materials_catalog.keys())
-        rm_prods = Product.query.filter(Product.sku.in_(rm_skus)).all()
-        for rp in rm_prods:
-            rm_lead_time_map[rp.sku] = int(rp.vendor_lead_time or 14)
-
-    def _compute_subtree_lead_time(prod_id, qty, visited=None):
-        if visited is None:
-            visited = set()
-        if prod_id in visited:
-            return 0.0
-        visited.add(prod_id)
-
-        c_prod = _get_product_by_id(prod_id)
-        if not c_prod:
-            return 0.0
-
-        comps = _get_direct_components_optimized(prod_id, "")
-        if not comps:
-            if c_prod.type == TypeEnum.raw_material:
-                return float(
-                    rm_lead_time_map.get(
-                        c_prod.sku,
-                        float(getattr(c_prod, "vendor_lead_time", 14.0) or 14.0),
-                    )
-                )
-            return 0.0
-
-        max_child_lt = 0.0
-        for c in comps:
-            child_qty = qty * (c["qty_per_unit"] or 1.0)
-            child_lt = _compute_subtree_lead_time(
-                c["component_id"], child_qty, visited.copy()
-            )
-            if child_lt > max_child_lt:
-                max_child_lt = child_lt
-
-        prod_time_days = qty * float(c_prod.vendor_lead_time or 14.0)
-        return max_child_lt + prod_time_days
-
-    def _build_month_schedules(item, is_inhouse):
-        p = product_map.get(item["sku"])
-        total_net = item.get("net_required", 0)
-        item["total_net_required"] = total_net
-        month_targets = resolved_targets.get(item["sku"], {})
-        total_target = sum(month_targets.values())
-        deduction_pool = max(0.0, total_target - total_net)
-
-        moq = float(p.moq or 0) if p else 0.0
-        excess_stock = 0.0
-        month_schedules = []
-        actionable_now = 0.0
-        future_qty = 0.0
-        earliest_rec_start = None
-
-        for m in sorted(month_targets.keys()):
-            tgt = month_targets[m]
-
-            if deduction_pool >= tgt:
-                deduction_pool -= tgt
-                net_for_month = 0.0
-            else:
-                net_for_month = tgt - deduction_pool
-                deduction_pool = 0.0
-
-            if excess_stock >= net_for_month:
-                excess_stock -= net_for_month
-                net_for_month = 0.0
-            else:
-                net_for_month -= excess_stock
-                excess_stock = 0.0
-
-            if net_for_month > 0:
-                order_qty = net_for_month
-                if moq > 0 and order_qty < moq:
-                    excess_stock += moq - order_qty
-                    order_qty = moq
-
-                parent_asm_lt = component_parent_asm_lt_map.get(item["sku"], {}).get(
-                    m, 0.0
-                )
-
-                if is_inhouse:
-                    subtree_lt = (
-                        _compute_subtree_lead_time(p.id, order_qty) if p else 0.0
-                    )
-                    tot_lt = math.ceil(subtree_lt + parent_asm_lt + 3.0)
-                else:
-                    v_lt = float(p.vendor_lead_time or 14.0) if p else 14.0
-                    tot_lt = math.ceil(v_lt + parent_asm_lt + 3.0)
-
-                m_date = component_ready_date_map.get(item["sku"], {}).get(m)
-                if not m_date:
-                    year, month = map(int, m.split("-"))
-                    m_date = datetime(year, month, 1).date()
-
-                m_rec_start = m_date - timedelta(days=tot_lt)
-                if earliest_rec_start is None or m_rec_start < earliest_rec_start:
-                    earliest_rec_start = m_rec_start
-
-                if today < m_rec_start:
-                    future_qty += order_qty
-                else:
-                    actionable_now += order_qty
-
-                status_code = "PROCURE_NOW" if not is_inhouse else "PRODUCE_NOW"
-                if today > m_rec_start:
-                    status_code = "DELAYED"
-                elif (m_rec_start - today).days > 0:
-                    status_code = "HOLD"
-
-                month_schedules.append(
-                    {
-                        "month": m,
-                        "target": tgt,
-                        "net_required": net_for_month,
-                        "order_qty": order_qty,
-                        "ready_by_date": m_date.isoformat(),
-                        "start_date": m_rec_start.isoformat(),
-                        "status_code": status_code,
-                        "lead_time": tot_lt,
-                    }
-                )
-
-        merged_schedules = []
-        for ms in month_schedules:
-            if not merged_schedules:
-                merged_schedules.append(ms)
-            else:
-                last = merged_schedules[-1]
-                last_rd = datetime.fromisoformat(last["ready_by_date"]).date()
-                curr_rd = datetime.fromisoformat(ms["ready_by_date"]).date()
-                if abs((curr_rd - last_rd).days) < 5:
-                    last["target"] += ms["target"]
-                    last["net_required"] += ms["net_required"]
-                    last["order_qty"] += ms["order_qty"]
-                    last_start = datetime.fromisoformat(last["start_date"]).date()
-                    curr_start = datetime.fromisoformat(ms["start_date"]).date()
-                    if curr_start < last_start:
-                        last["start_date"] = ms["start_date"]
-                        last["ready_by_date"] = ms["ready_by_date"]
-                        last["status_code"] = ms["status_code"]
-                        last["lead_time"] = ms["lead_time"]
-                else:
-                    merged_schedules.append(ms)
-
-        item["month_schedules"] = merged_schedules
-        item["net_required"] = actionable_now
-        item["future_qty"] = future_qty
-
-        if merged_schedules:
-            item["total_lead_time"] = merged_schedules[0]["lead_time"]
-            item["assembly_lead_time"] = 0
-            item["vendor_lead_time"] = 0
-            item["rm_lead_time"] = 0
-            item["buffer_days"] = 3
-        else:
-            item["total_lead_time"] = 0
-            item["assembly_lead_time"] = 0
-            item["vendor_lead_time"] = 0
-            item["rm_lead_time"] = 0
-            item["buffer_days"] = 3
-
-        if earliest_rec_start:
-            item["recommended_start_date"] = earliest_rec_start.isoformat()
-            if actionable_now > 0:
-                if today > earliest_rec_start:
-                    item["status_code"] = "DELAYED"
-                    item["status_text"] = (
-                        f"Delayed (Start was {earliest_rec_start.strftime('%d %b')})"
-                    )
-                else:
-                    item["status_code"] = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
-                    item["status_text"] = "Produce Now" if is_inhouse else "Procure Now"
-            else:
-                item["status_code"] = "HOLD"
-                item["status_text"] = (
-                    f"Hold (Start by {earliest_rec_start.strftime('%d %b %Y')})"
-                )
-        else:
-            item["recommended_start_date"] = today.isoformat()
-            if actionable_now > 0:
-                item["status_code"] = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
-                item["status_text"] = (
-                    "Produce Now (No Target Date)"
-                    if is_inhouse
-                    else "Procure Now (No Target Date)"
-                )
-            else:
-                item["status_code"] = "HOLD"
-                item["status_text"] = "Hold (Stock Available)"
-
-    for item in procured_list:
-        _build_month_schedules(item, is_inhouse=False)
-
-    for item in inhouse_list:
-        _build_month_schedules(item, is_inhouse=True)
-
-    # ── Add month_schedules to raw materials catalog ──────────────────────────
-    # Each RM inherits ready dates from its parent SKU via component_ready_date_map.
-    # We use vendor_lead_time (flat, per-batch) for procured RMs.
-    for rm_sku, rm_cat in raw_materials_catalog.items():
-        rm_prod_lt = rm_lead_time_map.get(rm_sku, 14.0)
-        rm_moq = float(rm_cat.get("moq", 0) or 0)
-        rm_avail = float(rm_cat.get("available_stock", 0) or 0)
-        rm_pl_qty = float(rm_cat.get("purchase_list_requested_qty", 0) or 0)
-        total_req = float(rm_cat.get("total_required", 0) or 0)
-        net_req = max(0.0, total_req - rm_avail - rm_pl_qty)
-
-        # Collect dates this RM is needed — from component_ready_date_map
-        rm_dates_by_month = component_ready_date_map.get(rm_sku, {})
-
-        if not rm_dates_by_month:
-            # No propagated dates: use selected months defaulting to 1st
-            for m in sorted(selected_months):
-                year_m, mon_m = map(int, m.split("-"))
-                rm_dates_by_month[m] = datetime(year_m, mon_m, 1).date()
-
-        rm_month_schedules = []
-        rm_excess = 0.0
-        deduction_pool = max(0.0, total_req - net_req)
-
-        for m in sorted(rm_dates_by_month.keys()):
-            m_date = rm_dates_by_month[m]
-            # approximate per-month net required (split evenly across months with dates)
-            months_with_dates = [k for k in rm_dates_by_month]
-            approx_net = net_req / max(len(months_with_dates), 1)
-
-            if deduction_pool >= approx_net:
-                deduction_pool -= approx_net
-                net_for_month = 0.0
-            else:
-                net_for_month = approx_net - deduction_pool
-                deduction_pool = 0.0
-
-            if rm_excess >= net_for_month:
-                rm_excess -= net_for_month
-                net_for_month = 0.0
-            else:
-                net_for_month -= rm_excess
-                rm_excess = 0.0
-
-            if net_for_month > 0:
-                order_qty = net_for_month
-                if rm_moq > 0 and order_qty < rm_moq:
-                    rm_excess += rm_moq - order_qty
-                    order_qty = rm_moq
-
-                tot_lt = math.ceil(rm_prod_lt + 3.0)
-                m_rec_start = m_date - timedelta(days=tot_lt)
-
-                if today > m_rec_start:
-                    sc = "DELAYED"
-                elif (m_rec_start - today).days > 0:
-                    sc = "HOLD"
-                else:
-                    sc = "PROCURE_NOW"
-
-                rm_month_schedules.append(
-                    {
-                        "month": m,
-                        "order_qty": round(order_qty, 2),
-                        "ready_by_date": m_date.isoformat(),
-                        "start_date": m_rec_start.isoformat(),
-                        "status_code": sc,
-                        "lead_time": tot_lt,
-                    }
-                )
-
-        # Merge close RM schedules
-        merged_rm = []
-        for ms in rm_month_schedules:
-            if not merged_rm:
-                merged_rm.append(ms)
-            else:
-                last = merged_rm[-1]
-                diff = abs(
-                    (
-                        datetime.fromisoformat(ms["ready_by_date"]).date()
-                        - datetime.fromisoformat(last["ready_by_date"]).date()
-                    ).days
-                )
-                if diff < 5:
-                    last["order_qty"] += ms["order_qty"]
-                    if (
-                        datetime.fromisoformat(ms["start_date"]).date()
-                        < datetime.fromisoformat(last["start_date"]).date()
-                    ):
-                        last["start_date"] = ms["start_date"]
-                        last["ready_by_date"] = ms["ready_by_date"]
-                        last["status_code"] = ms["status_code"]
-                        last["lead_time"] = ms["lead_time"]
-                else:
-                    merged_rm.append(ms)
-
-        rm_cat["month_schedules"] = merged_rm
-        rm_cat["vendor_lead_time"] = rm_prod_lt
-        if merged_rm:
-            earliest_rm = min(
-                datetime.fromisoformat(ms["start_date"]).date() for ms in merged_rm
-            )
-            if today > earliest_rm:
-                rm_cat["status_code"] = "DELAYED"
-                rm_cat["status_text"] = (
-                    f"Delayed (Start was {earliest_rm.strftime('%d %b')})"
-                )
-            else:
-                rm_cat["status_code"] = "PROCURE_NOW"
-                rm_cat["status_text"] = "Procure Now"
-        elif net_req <= 0:
-            rm_cat["status_code"] = "HOLD"
-            rm_cat["status_text"] = "Hold (Stock Available)"
-
-    # --- TEMP Phase-1 memory/latency instrumentation (safe to remove) ---
-    try:
-        _hero_dur_ms = (_perf_time.perf_counter() - _hero_perf_t0) * 1000.0
-        try:
-            import resource as _perf_res
-
-            _hero_rss1_kb = _perf_res.getrusage(_perf_res.RUSAGE_SELF).ru_maxrss
-        except Exception:
-            _hero_rss1_kb = None
-        _perf_log.getLogger("hero.perf").info(
-            "get_hero_planning months=%s skus=%s procured=%d inhouse=%d "
-            "dur_ms=%.1f peak_rss_kb=%s peak_delta_kb=%s",
-            months_param,
-            request.args.get("skus"),
-            len(procured_list),
-            len(inhouse_list),
-            _hero_dur_ms,
-            _hero_rss1_kb,
-            (
-                None
-                if (_hero_rss0_kb is None or _hero_rss1_kb is None)
-                else (_hero_rss1_kb - _hero_rss0_kb)
-            ),
+    procured_list.sort(
+        key=lambda x: (
+            priority_rank.get(x.get("priority"), 2),
+            status_rank.get(x.get("status_code"), 2),
+            -x.get("shortage_qty", 0),
         )
-    except Exception:
-        pass
-    # --- end instrumentation ---
+    )
+    inhouse_list.sort(
+        key=lambda x: (
+            priority_rank.get(x.get("priority"), 2),
+            status_rank.get(x.get("status_code"), 2),
+            -x.get("shortage_qty", 0),
+        )
+    )
+
     return APIResponse.respond(
         {
+            "months": selected_months,
             "procured": procured_list,
             "inhouse": inhouse_list,
             "raw_materials_catalog": raw_materials_catalog,
-            # Raw-material demand contributed directly by bundle components, fixed by
-            # target/months selection (not by any in-house edit). The frontend must
-            # resend this on every calculate-raw-materials call so it isn't dropped.
             "bundle_rm_targets": {
                 bundle_rm_sku_by_id[pid]: qty for pid, qty in bundle_rm_demand.items()
             },
@@ -3918,77 +3640,53 @@ def _build_bom_tree_optimized(
 def _resolve_raw_materials_optimized(skus_with_net_required):
     """
     skus_with_net_required: dict mapping sku -> net_required
-    Returns aggregated raw materials.
+    Returns aggregated raw materials (leaf components / items of type raw_material).
+    component_id -> total_required
     """
     raw_reqs = {}  # component_id -> total_required
-    wip_stock_tracker = {}  # component_id -> remaining_stock
+    wip_stock_tracker = {}  # intermediate subassembly component_id -> remaining_stock
 
-    from core import db
-    from core.models.procurement.godown_inventory import GodownInventory
-    from sqlalchemy import func
-
-    # Pre-fetch Godown Inventory for Assembly and Manufacturing units
-    godown_query = (
-        db.session.query(
-            GodownInventory.product_id,
-            func.sum(GodownInventory.qty).label("total_godown_qty"),
-        )
-        .filter(
-            GodownInventory.location.in_(
-                [
-                    "Assembly Unit Ahmedabad",
-                    "Assembly Unit  Ahmedabad",
-                    "Manufacturing Unit Ahmedabad",
-                    "Manufacturing Unit  Ahmedabad",
-                ]
-            )
-        )
-        .group_by(GodownInventory.product_id)
-        .all()
-    )
-    godown_map = {r.product_id: float(r.total_godown_qty or 0) for r in godown_query}
-
-    def _traverse(prod_id, prod_sku, req_qty, is_root=False):
+    def _traverse(prod_id, prod_sku, req_qty):
         components = _get_direct_components_optimized(prod_id, prod_sku)
-        if not components:
-            if not is_root:
-                # It's a leaf node (raw material)
-                raw_reqs[prod_id] = raw_reqs.get(prod_id, 0.0) + req_qty
-        else:
-            for comp in components:
-                c_qty = comp["qty_per_unit"] or 0
-                comp_id = comp["component_id"]
-                comp_req_qty = req_qty * c_qty
+        for comp in components:
+            c_qty = comp["qty_per_unit"] or 0
+            comp_id = comp["component_id"]
+            comp_prod = _get_product_by_id(comp_id)
+            comp_sku = comp_prod.sku if comp_prod else ""
+            comp_total_req = req_qty * c_qty
 
-                comp_prod = _get_product_by_id(comp_id)
+            sub_components = _get_direct_components_optimized(comp_id, comp_sku)
+            p_type = getattr(comp_prod, "type", None)
+            type_str = str(getattr(p_type, "value", p_type) or "").lower()
+            is_rm = type_str == "raw_material"
 
+            # Intermediate subassembly: has sub-components and is not a leaf raw material
+            if sub_components and not is_rm:
                 if comp_id not in wip_stock_tracker:
-                    comp_avail = (
-                        float(comp_prod.available_stock or 0) if comp_prod else 0.0
-                    )
-                    comp_godown = godown_map.get(comp_id, 0.0)
-                    wip_stock_tracker[comp_id] = max(0.0, comp_avail) + max(
-                        0.0, comp_godown
+                    wip_stock_tracker[comp_id] = max(
+                        0.0, float(getattr(comp_prod, "available_stock", 0) or 0)
                     )
 
-                available_wip = wip_stock_tracker[comp_id]
-
-                if available_wip >= comp_req_qty:
-                    wip_stock_tracker[comp_id] -= comp_req_qty
-                    wip_needed = 0.0
+                avail = wip_stock_tracker[comp_id]
+                if avail >= comp_total_req:
+                    wip_stock_tracker[comp_id] -= comp_total_req
+                    needed = 0.0
                 else:
-                    wip_needed = comp_req_qty - available_wip
+                    needed = comp_total_req - avail
                     wip_stock_tracker[comp_id] = 0.0
 
-                if wip_needed > 0:
-                    _traverse(comp_id, comp_prod.sku if comp_prod else "", wip_needed)
+                if needed > 0:
+                    _traverse(comp_id, comp_sku, needed)
+            else:
+                # Leaf raw material / component: aggregate total required
+                raw_reqs[comp_id] = raw_reqs.get(comp_id, 0.0) + comp_total_req
 
     for sku, net_req in skus_with_net_required.items():
         if net_req <= 0:
             continue
         prod = _get_product_by_sku(sku)
         if prod:
-            _traverse(prod.id, prod.sku, net_req, is_root=True)
+            _traverse(prod.id, prod.sku, net_req)
 
     return raw_reqs
 
@@ -4099,17 +3797,21 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
             )
             rm_in_prod = in_production_map.get(rm_prod.id, 0.0)
-            effective_in_prod = max(0.0, rm_in_prod)
             avail_stock = float(rm_prod.available_stock or 0)
             total_req = round(raw_reqs.get(rm_prod.id, 0.0), 2)
+            open_pl = max(
+                0.0,
+                float(pl_data["requested_qty"] or 0)
+                - float(pl_data["purchased_qty"] or 0),
+            )
             net_req = max(
                 0.0,
                 round(
-                    total_req
-                    - (avail_stock + effective_in_prod + pl_data["purchased_qty"]),
+                    total_req - max(0.0, avail_stock) - open_pl,
                     2,
                 ),
             )
+            rm_lt = int(rm_prod.vendor_lead_time or 14)
 
             raw_materials_catalog[rm_prod.sku] = {
                 "product_id": rm_prod.id,
@@ -4121,1259 +3823,26 @@ def calculate_hero_planning_raw_materials(user_id, user_role):
                 "available_stock": avail_stock,
                 "in_production_qty": rm_in_prod,
                 "total_required": total_req,
+                "committed_qty": open_pl,
+                "open_pl_qty": open_pl,
+                "shortage_qty": net_req,
                 "net_required": net_req,
+                "plan_qty": net_req,
                 "open_purchase_list_ids": pl_data["list_ids"],
                 "purchase_list_requested_qty": pl_data["requested_qty"],
                 "purchase_list_purchased_qty": pl_data["purchased_qty"],
                 "priority": "NORMAL",
+                "lead_time": rm_lt,
+                "total_lead_time": rm_lt,
+                "vendor_lead_time": rm_lt,
+                "status_code": "PROCURE_NOW" if net_req > 0 else "HOLD",
+                "status_text": "Procure Now" if net_req > 0 else "Hold (Fully Covered)",
             }
 
     return APIResponse.respond(raw_materials_catalog, 200)
 
 
-# ── POST /hero/planning/lock ───────────────────────────────────────
-
-
-@hero_planner_bp.route("/planning/lock", methods=["POST"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def lock_hero_planning(user_id, user_role):
-    """
-    Locks or drafts the plan for selected months and SKUs.
-    Body:
-    {
-        "plan_id": optional_int,
-        "status": "DRAFT" | "CONFIRMED",
-        "months": ["2026-06", "2026-07"],
-        "plans": [
-            {
-                "sku": "SKU-1",
-                "calculated_net_required": 100,
-                "planned_qty": 120,
-                "snapshot_available_stock": 50,
-                "snapshot_open_po_qty": 10,
-                "snapshot_pr_pending_qty": 0,
-                "snapshot_prior_target_deduction": 5,
-                "snapshot_ticket_requested_qty": 0,
-                "snapshot_ticket_completion_qty": 0,
-                "snapshot_total_target": 150
-            }
-        ]
-    }
-    """
-    data = request.get_json()
-    months = data.get("months", [])
-    plans = data.get("plans", [])
-    plan_id = data.get("plan_id")
-    status_str = data.get("status", "CONFIRMED")
-
-    if not months or not plans:
-        return APIResponse.respond({"error": "months and plans are required"}, 400)
-
-    import calendar
-
-    month_names = []
-    year = ""
-    for m in months:
-        try:
-            y, mon = m.split("-")
-            month_names.append(calendar.month_abbr[int(mon)].upper())
-            if not year:
-                year = y
-        except:
-            pass
-
-    base_plan_name = (
-        "_".join(month_names) + "_" + str(year)
-        if month_names
-        else data.get("plan_name", "UNKNOWN_PLAN")
-    )
-
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlan,
-        HeroSKUPlanItem,
-        HeroSKUPlanStatusEnum,
-        HeroSKUPlanItemStatusEnum,
-    )
-
-    import json
-
-    plan_status = (
-        HeroSKUPlanStatusEnum.DRAFT
-        if status_str == "DRAFT"
-        else HeroSKUPlanStatusEnum.CONFIRMED
-    )
-
-    from core.models.planner.hero_sku_targets import HeroMonthLock
-
-    locked_rev_records = (
-        db.session.query(
-            HeroMonthLock.month, func.max(HeroMonthLock.revision).label("max_rev")
-        )
-        .filter(HeroMonthLock.month.in_(months))
-        .group_by(HeroMonthLock.month)
-        .all()
-    )
-    rev_map = {r.month: int(r.max_rev) for r in locked_rev_records}
-
-    if plan_id:
-        existing_plan = HeroSKUPlan.query.get(plan_id)
-        if existing_plan:
-            existing_plan.status = plan_status
-            existing_plan.months = months
-            existing_plan.revisions = rev_map
-            # Remove existing items to replace with new snapshot/quantities
-            HeroSKUPlanItem.query.filter_by(plan_id=existing_plan.id).delete()
-            target_plan = existing_plan
-        else:
-            return APIResponse.respond({"error": "Plan not found"}, 404)
-    else:
-        existing_plans = HeroSKUPlan.query.all()
-        supp_count = 0
-        for ep in existing_plans:
-            ep_months = (
-                ep.months
-                if isinstance(ep.months, list)
-                else json.loads(ep.months or "[]")
-            )
-            if set(ep_months) == set(months):
-                supp_count += 1
-
-        plan_name = base_plan_name
-        if supp_count > 0:
-            plan_name = (
-                f"{base_plan_name}_SUPPLEMENTARY_{supp_count}"
-                if supp_count > 1
-                else f"{base_plan_name}_SUPPLEMENTARY"
-            )
-
-        # Create the Plan Container
-        target_plan = HeroSKUPlan(
-            name=plan_name,
-            months=months,
-            revisions=rev_map,
-            status=plan_status,
-            created_by=user_id,
-        )
-        db.session.add(target_plan)
-        db.session.flush()  # To get target_plan.id
-
-    for p in plans:
-        sku = p.get("sku")
-        calc_req = float(p.get("calculated_net_required", 0))
-        planned = float(p.get("planned_qty", 0))
-
-        item = HeroSKUPlanItem(
-            plan_id=target_plan.id,
-            sku=sku,
-            net_required_qty=calc_req,
-            planned_qty=planned,
-            status=HeroSKUPlanItemStatusEnum.PLANNED,
-            snapshot_available_stock=float(p.get("snapshot_available_stock", 0)),
-            snapshot_in_assemble_qty=float(p.get("snapshot_in_assemble_qty", 0)),
-            snapshot_open_po_qty=float(p.get("snapshot_open_po_qty", 0)),
-            snapshot_pr_pending_qty=float(p.get("snapshot_pr_pending_qty", 0)),
-            snapshot_prior_target_deduction=float(
-                p.get("snapshot_prior_target_deduction", 0)
-            ),
-            snapshot_ticket_requested_qty=float(
-                p.get("snapshot_ticket_requested_qty", 0)
-            ),
-            snapshot_ticket_completion_qty=float(
-                p.get("snapshot_ticket_completion_qty", 0)
-            ),
-            snapshot_total_target=float(p.get("snapshot_total_target", 0)),
-        )
-        db.session.add(item)
-
-    # --- Bulk Update SKUs ---
-    # target_skus = [p.get("sku") for p in plans if p.get("sku")]
-    # if target_skus:
-    #     from core.models.product.product import Product, ProductStatusEnum, TypeEnum
-    #
-    #     # 1. Update Procured and In-House SKUs (Target SKUs)
-    #     Product.query.filter(Product.sku.in_(target_skus)).update(
-    #         {
-    #             Product.type: TypeEnum.finished_goods,
-    #             Product.status: ProductStatusEnum.active,
-    #         },
-    #         synchronize_session=False,
-    #     )
-    #
-    #     # 2. Identify Raw Materials for these SKUs
-    #     rm_reqs = _resolve_raw_materials_optimized({sku: 1.0 for sku in target_skus})
-    #     rm_ids = list(rm_reqs.keys())
-    #
-    #     # We need to exclude the target_skus themselves in case they have no BOM
-    #     # and got returned as leaf nodes.
-    #     if rm_ids:
-    #         Product.query.filter(
-    #             Product.id.in_(rm_ids), Product.sku.not_in(target_skus)
-    #         ).update(
-    #             {Product.status: ProductStatusEnum.active}, synchronize_session=False
-    #         )
-
-    db.session.commit()
-    return APIResponse.respond(
-        {
-            "message": f"Plan {status_str.lower()} successfully",
-            "plan_id": target_plan.id,
-        },
-        200,
-    )
-
-
-# ── GET /hero/planning/locked ───────────────────────────────────────
-
-
-@hero_planner_bp.route("/planning/locked", methods=["GET"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def get_locked_hero_planning(user_id, user_role):
-    """
-    Returns locked plans.
-    """
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlan,
-        HeroSKUPlanItem,
-        HeroSKUPlanDocument,
-    )
-
-    from sqlalchemy.orm import joinedload
-
-    plans = (
-        HeroSKUPlan.query.filter(HeroSKUPlan.status != HeroSKUPlanStatusEnum.COMPLETED)
-        .order_by(HeroSKUPlan.created_at.desc())
-        .all()
-    )
-
-    results = []
-    for p in plans:
-        items = (
-            HeroSKUPlanItem.query.options(joinedload(HeroSKUPlanItem.product))
-            .filter_by(plan_id=p.id)
-            .all()
-        )
-        docs = HeroSKUPlanDocument.query.filter_by(plan_id=p.id).all()
-
-        results.append(
-            {
-                "id": p.id,
-                "name": p.name,
-                "months": p.months,
-                "revisions": p.revisions,
-                "status": p.status.name if p.status else "DRAFT",
-                "items": [
-                    {
-                        "sku": i.sku,
-                        "name": i.product.name if i.product else "",
-                        "image_url": (
-                            safe_image_url(i.product.image_url) if i.product else ""
-                        ),
-                        "moq": i.product.moq if i.product else 0,
-                        "calculated_net_required": i.net_required_qty,
-                        "planned_qty": i.planned_qty,
-                        "status": i.status.name if i.status else "PENDING",
-                    }
-                    for i in items
-                ],
-                "documents": [
-                    {
-                        "type": d.document_type.name if d.document_type else "",
-                        "id": d.document_id,
-                    }
-                    for d in docs
-                ],
-            }
-        )
-
-    return APIResponse.respond(results, 200)
-
-
-# ── PATCH /hero/planning/update-status ───────────────────────────────────────
-
-
-# ── GET /hero/planning/locked-data ───────────────────────────────────────
-
-
-def _calculate_live_prior_target_deduction_map(skus, earliest_selected):
-    from sqlalchemy import func
-    from core.models.planner.hero_sku_targets import HeroSKUTarget
-    from core.models.sales.sales_data import ProductMTDSales
-
-    if not skus:
-        return {}
-
-    current_month_str = _current_month()
-    subq = _latest_rev_subquery()
-    prior_targets_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            HeroSKUTarget.month,
-            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
-        )
-        .join(
-            subq,
-            (HeroSKUTarget.month == subq.c.sub_month)
-            & (HeroSKUTarget.revision == subq.c.max_rev),
-        )
-        .filter(HeroSKUTarget.month >= current_month_str)
-        .filter(HeroSKUTarget.month < earliest_selected)
-        .filter(HeroSKUTarget.sku.in_(skus))
-        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
-        .all()
-    )
-
-    # Fetch MTD sold for current month to use target - sold instead of per-day estimate
-    current_month_skus = list(
-        {r.sku for r in prior_targets_query if r.month == current_month_str}
-    )
-    live_mtd_sold_map: dict = {}
-    if current_month_skus:
-        sold_rows = (
-            db.session.query(
-                ProductMTDSales.sku,
-                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
-            )
-            .filter(ProductMTDSales.sku.in_(current_month_skus))
-            .filter(ProductMTDSales.month == current_month_str)
-            .group_by(ProductMTDSales.sku)
-            .all()
-        )
-        live_mtd_sold_map = {r.sku: float(r.total_sold or 0) for r in sold_rows}
-
-    prior_target_map = {}
-    for r in prior_targets_query:
-        sku = r.sku
-        month = r.month
-        target_qty = float(r.target_qty or 0)
-
-        deduction = 0.0
-        if month < current_month_str:
-            deduction = 0.0
-        elif month == current_month_str:
-            # Remaining demand = target - already sold this month (not a per-day estimate)
-            month_sold = live_mtd_sold_map.get(sku, 0.0)
-            deduction = max(0.0, target_qty - month_sold)
-        else:
-            deduction = target_qty
-
-        prior_target_map[sku] = prior_target_map.get(sku, 0.0) + deduction
-
-    return prior_target_map
-
-
-@hero_planner_bp.route("/planning/locked-data/<int:plan_id>", methods=["GET"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def get_locked_planning_data(user_id, user_role, plan_id):
-    """
-    Returns the locked plans grouped by SKU with the same format as /planning
-    so the frontend can render it identically.
-    """
-    from core.models.planner.hero_sku_targets import HeroSKUPlan, HeroSKUPlanItem
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if not plan:
-        return APIResponse.respond({"error": "Plan not found"}, 404)
-
-    # ── Pre-fetch all products + BOM data in bulk (eliminates N+1 queries) ──
-    _prefetch_all_products()
-    _prefetch_all_bom_data()
-
-    items = HeroSKUPlanItem.query.filter_by(plan_id=plan.id).all()
-    skus_locked = {
-        i.sku: {
-            "planned_qty": float(i.planned_qty or 0),
-            "net_required_qty": float(i.net_required_qty or 0),
-            "snapshot_available_stock": float(i.snapshot_available_stock or 0),
-            "snapshot_in_assemble_qty": float(i.snapshot_in_assemble_qty or 0),
-            "snapshot_open_po_qty": float(i.snapshot_open_po_qty or 0),
-            "snapshot_pr_pending_qty": float(i.snapshot_pr_pending_qty or 0),
-            "snapshot_prior_target_deduction": float(
-                i.snapshot_prior_target_deduction or 0
-            ),
-            "snapshot_ticket_requested_qty": float(
-                i.snapshot_ticket_requested_qty or 0
-            ),
-            "snapshot_ticket_completion_qty": float(
-                i.snapshot_ticket_completion_qty or 0
-            ),
-            "snapshot_total_target": float(i.snapshot_total_target or 0),
-        }
-        for i in items
-    }
-
-    if not skus_locked:
-        return APIResponse.respond({"procured": [], "inhouse": [], "warnings": []}, 200)
-
-    import json
-    from core.models.planner.hero_sku_targets import HeroSKUTarget
-
-    plan_months = (
-        plan.months
-        if isinstance(plan.months, list)
-        else json.loads(plan.months or "[]")
-    )
-
-    # Re-calculate targets for these months to show in the locked view
-    subq = _latest_rev_subquery()
-    raw_targets_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            func.sum(HeroSKUTarget.inventory_qty).label("total_qty"),
-            func.array_agg(HeroSKUTarget.priority).label("priorities"),
-        )
-        .join(
-            subq,
-            (HeroSKUTarget.month == subq.c.sub_month)
-            & (HeroSKUTarget.revision == subq.c.max_rev),
-        )
-        .filter(HeroSKUTarget.month.in_(plan_months))
-        .group_by(HeroSKUTarget.sku)
-        .all()
-    )
-
-    # Also fetch per-month targets for schedule building
-    raw_targets_per_month_query = (
-        db.session.query(
-            HeroSKUTarget.sku,
-            HeroSKUTarget.month,
-            func.sum(HeroSKUTarget.inventory_qty).label("target_qty"),
-        )
-        .join(
-            subq,
-            (HeroSKUTarget.month == subq.c.sub_month)
-            & (HeroSKUTarget.revision == subq.c.max_rev),
-        )
-        .filter(HeroSKUTarget.month.in_(plan_months))
-        .group_by(HeroSKUTarget.sku, HeroSKUTarget.month)
-        .all()
-    )
-    # {sku: {month: qty}} — used later for month-wise scheduling
-    raw_targets_by_month = {}
-    for r in raw_targets_per_month_query:
-        raw_targets_by_month.setdefault(r.sku, {})[r.month] = float(r.target_qty or 0)
-
-    def _max_priority(p1, p2):
-        order = {"DIAMOND": 3, "HERO": 2, "NORMAL": 1}
-        return p1 if order.get(p1, 1) > order.get(p2, 1) else p2
-
-    def _extract_max_priority(p_list):
-        if not p_list:
-            return "NORMAL"
-        names = [
-            p.name if hasattr(p, "name") else str(p).replace("HeroSKUPriorityEnum.", "")
-            for p in p_list
-            if p
-        ]
-        if "DIAMOND" in names:
-            return "DIAMOND"
-        if "HERO" in names:
-            return "HERO"
-        return "NORMAL"
-
-    raw_targets = {r.sku: float(r.total_qty or 0) for r in raw_targets_query}
-    raw_priorities = {
-        r.sku: _extract_max_priority(r.priorities) for r in raw_targets_query
-    }
-    resolved_targets = {}
-    resolved_priorities = {}
-    # Raw-material demand contributed directly by bundle components, mirroring
-    # get_hero_planning's handling (keyed by product_id for merging into raw_reqs).
-    bundle_rm_demand = {}
-    for sku, target_qty in raw_targets.items():
-        if target_qty <= 0:
-            continue
-        prod = _get_product_by_sku(sku)
-        if not prod:
-            continue
-        if prod.is_bundle:
-            # Net the bundle's own available_stock before exploding into components,
-            # mirroring get_hero_planning.
-            bundle_available = float(prod.available_stock or 0)
-            effective_target_qty = max(0.0, target_qty - bundle_available)
-            if effective_target_qty <= 0:
-                continue
-            comps = _get_direct_components_optimized(prod.id, prod.sku)
-            for comp in comps:
-                c_prod = _get_product_by_id(comp["component_id"])
-                if not c_prod:
-                    continue
-                comp_qty = effective_target_qty * (comp["qty_per_unit"] or 1)
-                if c_prod.type == TypeEnum.raw_material:
-                    bundle_rm_demand[c_prod.id] = (
-                        bundle_rm_demand.get(c_prod.id, 0.0) + comp_qty
-                    )
-                else:
-                    resolved_targets[c_prod.sku] = (
-                        resolved_targets.get(c_prod.sku, 0.0) + comp_qty
-                    )
-                    resolved_priorities[c_prod.sku] = _max_priority(
-                        resolved_priorities.get(c_prod.sku, "NORMAL"),
-                        raw_priorities.get(sku, "NORMAL"),
-                    )
-        else:
-            resolved_targets[sku] = resolved_targets.get(sku, 0.0) + target_qty
-            resolved_priorities[sku] = _max_priority(
-                resolved_priorities.get(sku, "NORMAL"),
-                raw_priorities.get(sku, "NORMAL"),
-            )
-
-    is_draft = plan.status == HeroSKUPlanStatusEnum.DRAFT
-
-    if is_draft:
-        # For DRAFT plans: active SKUs are all SKUs that have active targets in the latest revision (resolved from direct + bundles)
-        active_plan_skus = [sku for sku, t in resolved_targets.items() if t > 0]
-    else:
-        # For CONFIRMED/LOCKED plans: show all originally locked SKUs + any new SKUs from latest revision
-        active_plan_skus = list(
-            set(
-                list(skus_locked.keys())
-                + [sku for sku, t in resolved_targets.items() if t > 0]
-            )
-        )
-
-    if not active_plan_skus and not bundle_rm_demand:
-        return APIResponse.respond(
-            {"procured": [], "inhouse": [], "raw_materials": [], "warnings": []}, 200
-        )
-
-    earliest_selected = min(plan_months) if plan_months else _current_month()
-    live_prior_target_map = _calculate_live_prior_target_deduction_map(
-        active_plan_skus, earliest_selected
-    )
-
-    # Fetch products for these SKUs
-    products = Product.query.filter(Product.sku.in_(active_plan_skus)).all()
-    product_map = {p.sku: p for p in products}
-    product_ids = [p.id for p in products]
-    # Build the id->sku inverse once
-    product_id_to_sku = {v.id: k for k, v in product_map.items()}
-
-    # Fetch procurement types
-    from core.models.product.product import ProductProcurementType, ProcurementType
-
-    proc_types = (
-        db.session.query(ProductProcurementType.product_id, ProcurementType.name)
-        .join(
-            ProcurementType,
-            ProductProcurementType.procurement_type_id == ProcurementType.id,
-        )
-        .filter(ProductProcurementType.product_id.in_(product_ids))
-        .all()
-    )
-    sku_proc_types = {}
-    for pt in proc_types:
-        sku = product_id_to_sku.get(pt.product_id)
-        if sku:
-            sku_proc_types.setdefault(sku, []).append(pt.name)
-
-    # Fetch live POs
-    open_po_query = (
-        db.session.query(
-            OpenPurchaseOrder.item_name,
-            func.sum(OpenPurchaseOrder.balance_quantity).label("open_po_qty"),
-            func.array_agg(OpenPurchaseOrder.order_number).label("po_numbers"),
-        )
-        .filter(OpenPurchaseOrder.item_name.in_(active_plan_skus))
-        .filter(OpenPurchaseOrder.is_open == True)
-        .group_by(OpenPurchaseOrder.item_name)
-        .all()
-    )
-    open_po_map = {}
-    for r in open_po_query:
-        open_po_map[r.item_name] = {
-            "qty": float(r.open_po_qty or 0),
-            "numbers": list(set([str(n) for n in (r.po_numbers or []) if n])),
-        }
-
-    # Fetch live PRs
-    pr_pending_query = (
-        db.session.query(
-            SkuPRBifurcation.skuid,
-            func.sum(SkuPRBifurcation.qty).label("pr_pending_qty"),
-            func.array_agg(SkuPRBifurcation.prid).label("pr_ids"),
-        )
-        .outerjoin(MR, SkuPRBifurcation.mrid == MR.id)
-        .join(PR, SkuPRBifurcation.prid == PR.id)
-        .filter(SkuPRBifurcation.skuid.in_(product_ids))
-        .filter((SkuPRBifurcation.mrid == None) | (MR.po_drive_id == None))
-        .filter(PR.is_new == True)
-        .group_by(SkuPRBifurcation.skuid)
-        .all()
-    )
-    pr_pending_map = {}
-    for r in pr_pending_query:
-        sku = product_id_to_sku.get(r.skuid)
-        if sku:
-            pr_pending_map[sku] = {
-                "qty": float(r.pr_pending_qty or 0),
-                "ids": list(set([int(pid) for pid in (r.pr_ids or []) if pid])),
-            }
-
-    from core.models.Project.Ticket import Ticket
-    from core.models.Project.Ticket_sku import TicketSku
-
-    open_tickets_query = (
-        db.session.query(
-            TicketSku.sku_id,
-            func.sum(TicketSku.qty).label("requested_qty"),
-            func.sum(TicketSku.completion_qty).label("completion_qty"),
-            func.array_agg(Ticket.project_id).label("ticket_ids"),
-        )
-        .join(Ticket, TicketSku.ticket_id == Ticket.project_id)
-        .filter(Ticket.ticket_type == "Inventory")
-        .filter(Ticket.assigned_department == "Production")
-        .filter(Ticket.status != "Completed")
-        .filter(Ticket.status != "Cancelled")
-        .filter(TicketSku.sku_id.in_(product_ids))
-        .group_by(TicketSku.sku_id)
-        .all()
-    )
-    open_tickets_map = {}
-    for r in open_tickets_query:
-        sku = product_id_to_sku.get(r.sku_id)
-        if sku:
-            open_tickets_map[sku] = {
-                "requested_qty": float(r.requested_qty or 0),
-                "completion_qty": float(r.completion_qty or 0),
-                "ids": list(set([int(tid) for tid in (r.ticket_ids or []) if tid])),
-            }
-
-    # Fetch Godown Inventory for Assembly Unit Ahmedabad (In Assemble)
-    from core.models.procurement.godown_inventory import GodownInventory
-
-    godown_assembly_query = (
-        db.session.query(
-            GodownInventory.product_id,
-            func.sum(GodownInventory.qty).label("in_assemble_qty"),
-        )
-        .filter(GodownInventory.product_id.in_(product_ids))
-        .filter(GodownInventory.location.ilike("%Assembly Unit%"))
-        .group_by(GodownInventory.product_id)
-        .all()
-    )
-    in_assemble_map = {
-        product_id_to_sku.get(r.product_id): float(r.in_assemble_qty or 0)
-        for r in godown_assembly_query
-        if product_id_to_sku.get(r.product_id)
-    }
-
-    procured_list = []
-    inhouse_list = []
-
-    # Fetch live MTD sold ONLY if current month is in plan_months
-    from core.models.sales.sales_data import ProductMTDSales
-
-    _curr_month_str = _current_month()
-    if _curr_month_str in plan_months:
-        locked_sold_rows = (
-            db.session.query(
-                ProductMTDSales.sku,
-                func.sum(ProductMTDSales.qty_mtd).label("total_sold"),
-            )
-            .filter(ProductMTDSales.sku.in_(active_plan_skus))
-            .filter(ProductMTDSales.month == _curr_month_str)
-            .group_by(ProductMTDSales.sku)
-            .all()
-        )
-        live_sold_map = {r.sku: float(r.total_sold or 0) for r in locked_sold_rows}
-    else:
-        live_sold_map = {}
-
-    for sku in active_plan_skus:
-        sku_data = skus_locked.get(sku)
-        p = product_map.get(sku)
-        if not p:
-            continue
-
-        p_types = sku_proc_types.get(sku, [])
-        is_inhouse = any(t.lower() == "in-house" for t in p_types)
-        has_bom = len(_get_direct_components_optimized(p.id, sku)) > 0
-
-        po_data = open_po_map.get(sku, {"qty": 0.0, "numbers": []})
-        pr_data = pr_pending_map.get(sku, {"qty": 0.0, "ids": []})
-        ticket_data = open_tickets_map.get(
-            sku, {"requested_qty": 0.0, "completion_qty": 0.0, "ids": []}
-        )
-
-        live_stock = float(p.available_stock or 0)
-        live_in_assemble = in_assemble_map.get(sku, 0.0)
-        effective_live_in_assemble = max(0.0, live_in_assemble)
-
-        live_po_qty = po_data["qty"]
-        live_pr_qty = pr_data["qty"]
-        live_ticket_req = ticket_data["requested_qty"]
-        live_ticket_comp = ticket_data["completion_qty"]
-        live_ticket_pending = max(0.0, live_ticket_req - live_ticket_comp)
-        live_sold = live_sold_map.get(sku, 0.0)
-
-        snapshot_prior = (
-            sku_data["snapshot_prior_target_deduction"] if sku_data else 0.0
-        )
-        live_prior = live_prior_target_map.get(sku, 0.0)
-
-        # Current net required: procurement-type-aware pipeline, minus sold and prior deduction
-        if is_inhouse:
-            live_type_pipeline = live_ticket_pending
-        else:
-            live_type_pipeline = live_po_qty + live_pr_qty
-
-        live_effective_pipeline = max(
-            0.0,
-            live_stock + effective_live_in_assemble + live_type_pipeline - live_prior,
-        )
-        curr_target = resolved_targets.get(sku, 0.0)
-        current_total_net_req = max(
-            0.0, curr_target - live_sold - live_effective_pipeline
-        )
-
-        if sku_data:
-            planned_qty = sku_data["planned_qty"]
-            net_req = sku_data["net_required_qty"]
-            snap_target = sku_data["snapshot_total_target"]
-            snap_stock = sku_data["snapshot_available_stock"]
-            snap_in_assemble = sku_data.get("snapshot_in_assemble_qty", 0.0)
-            snap_po = sku_data["snapshot_open_po_qty"]
-            snap_pr = sku_data["snapshot_pr_pending_qty"]
-            snap_ticket_req = sku_data["snapshot_ticket_requested_qty"]
-            snap_ticket_comp = sku_data["snapshot_ticket_completion_qty"]
-        else:
-            # Newly added in revision
-            planned_qty = current_total_net_req
-            net_req = current_total_net_req
-            snap_target = 0.0
-            snap_stock = live_stock
-            snap_in_assemble = live_in_assemble
-            snap_po = live_po_qty
-            snap_pr = live_pr_qty
-            snap_ticket_req = live_ticket_req
-            snap_ticket_comp = live_ticket_comp
-
-        item_data = {
-            "product_id": p.id,
-            "sku": sku,
-            "name": p.name,
-            "image_url": safe_image_url(p.image_url),
-            "moq": p.moq or 0,
-            "total_target": (
-                curr_target
-                if is_draft
-                else (snap_target if snap_target > 0 else curr_target)
-            ),
-            "current_total_target": curr_target,
-            "snapshot_total_target": snap_target,
-            "available_stock": (snap_stock if not is_draft else live_stock),
-            "current_available_stock": live_stock,
-            "in_assemble_qty": (snap_in_assemble if not is_draft else live_in_assemble),
-            "current_in_assemble_qty": live_in_assemble,
-            "snapshot_in_assemble_qty": snap_in_assemble,
-            "open_po_qty": (snap_po if not is_draft else live_po_qty),
-            "current_open_po_qty": live_po_qty,
-            "po_numbers": po_data["numbers"],
-            "pr_pending_qty": (snap_pr if not is_draft else live_pr_qty),
-            "current_pr_pending_qty": live_pr_qty,
-            "pr_ids": pr_data["ids"],
-            "ticket_requested_qty": (
-                snap_ticket_req if not is_draft else live_ticket_req
-            ),
-            "current_ticket_requested_qty": live_ticket_req,
-            "ticket_completion_qty": (
-                snap_ticket_comp if not is_draft else live_ticket_comp
-            ),
-            "current_ticket_completion_qty": live_ticket_comp,
-            "ticket_ids": ticket_data["ids"],
-            "prior_target_deduction": snapshot_prior if not is_draft else live_prior,
-            "current_prior_target_deduction": live_prior,
-            "net_required": net_req if not is_draft else current_total_net_req,
-            "total_net_required": (
-                snap_target
-                - snapshot_prior
-                - snap_stock
-                - max(0.0, snap_in_assemble)
-                - snap_po
-                - snap_pr
-                if not is_draft and snap_target > 0
-                else current_total_net_req
-            ),
-            "current_total_net_required": current_total_net_req,
-            "sold_qty": live_sold,
-            "planned_qty": planned_qty,
-            "procurement_types": p_types,
-            "is_inhouse": is_inhouse,
-            "has_bom": has_bom,
-            "priority": resolved_priorities.get(sku, "NORMAL"),
-        }
-
-        if is_inhouse:
-            inhouse_list.append(item_data)
-        else:
-            procured_list.append(item_data)
-
-    # Calculate Raw Materials from In-house Plan
-    inhouse_planned = {}
-    rm_priorities = {}
-    for item in inhouse_list:
-        sku = item["sku"]
-        planned_qty = item["planned_qty"]
-        has_bom = item["has_bom"]
-        if planned_qty > 0 and has_bom:
-            inhouse_planned[sku] = planned_qty
-            parent_priority = item["priority"]
-            rm_multipliers = _resolve_raw_materials_optimized({sku: 1.0})
-            for rm_id in rm_multipliers.keys():
-                rm_prod = _get_product_by_id(rm_id)
-                if rm_prod:
-                    if rm_prod.sku == sku:
-                        continue
-                    rm_priorities[rm_prod.sku] = _max_priority(
-                        rm_priorities.get(rm_prod.sku, "NORMAL"), parent_priority
-                    )
-
-    raw_reqs = _resolve_raw_materials_optimized(inhouse_planned)
-
-    # Merge in raw-material demand contributed directly by bundle components.
-    for rm_id, qty in bundle_rm_demand.items():
-        raw_reqs[rm_id] = raw_reqs.get(rm_id, 0.0) + qty
-
-    comp_ids = list(raw_reqs.keys())
-    pl_map = {}
-    if comp_ids:
-        from core.models.purchase_list.purchase_list import (
-            PurchaseList,
-            PurchaseListItem,
-            PurchaseListStatusEnum,
-        )
-
-        open_pl_query = (
-            db.session.query(
-                PurchaseListItem.product_id,
-                func.array_agg(PurchaseList.id).label("list_ids"),
-                func.sum(PurchaseListItem.requested_qty).label("requested_qty"),
-                func.sum(PurchaseListItem.purchased_qty).label("purchased_qty"),
-            )
-            .join(PurchaseList, PurchaseListItem.purchase_list_id == PurchaseList.id)
-            .filter(PurchaseListItem.product_id.in_(comp_ids))
-            .filter(PurchaseList.status != PurchaseListStatusEnum.COMPLETED)
-            .group_by(PurchaseListItem.product_id)
-            .all()
-        )
-        for r in open_pl_query:
-            pl_map[r.product_id] = {
-                "list_ids": list(set([int(lid) for lid in (r.list_ids or []) if lid])),
-                "requested_qty": float(r.requested_qty or 0),
-                "purchased_qty": float(r.purchased_qty or 0),
-            }
-
-    # Fetch Godown Inventory for Manufacturing Unit Ahmedabad (In Production Area)
-    godown_prod_query = (
-        db.session.query(
-            GodownInventory.product_id,
-            func.sum(GodownInventory.qty).label("in_production_qty"),
-        )
-        .filter(GodownInventory.product_id.in_(comp_ids))
-        .filter(GodownInventory.location.ilike("%Manufacturing Unit%"))
-        .group_by(GodownInventory.product_id)
-        .all()
-    )
-    in_production_map = {
-        r.product_id: float(r.in_production_qty or 0) for r in godown_prod_query
-    }
-
-    raw_materials_list = []
-    for comp_id, total_req in raw_reqs.items():
-        comp_prod = _get_product_by_id(comp_id)
-        if comp_prod:
-            pl_data = pl_map.get(
-                comp_prod.id,
-                {"list_ids": [], "requested_qty": 0.0, "purchased_qty": 0.0},
-            )
-            rm_in_prod = in_production_map.get(comp_prod.id, 0.0)
-            effective_in_prod = max(0.0, rm_in_prod)
-            avail_stock = float(comp_prod.available_stock or 0)
-            net_req = max(
-                0.0,
-                round(
-                    total_req
-                    - (avail_stock + effective_in_prod + pl_data["purchased_qty"]),
-                    2,
-                ),
-            )
-            raw_materials_list.append(
-                {
-                    "product_id": comp_prod.id,
-                    "sku": comp_prod.sku,
-                    "name": comp_prod.name,
-                    "image_url": safe_image_url(comp_prod.image_url),
-                    "uom": comp_prod.unit_of_measure,
-                    "moq": comp_prod.moq or 0,
-                    "total_required": round(total_req, 2),
-                    "available_stock": avail_stock,
-                    "in_production_qty": rm_in_prod,
-                    "net_required": net_req,
-                    "open_purchase_list_ids": pl_data["list_ids"],
-                    "purchase_list_requested_qty": pl_data["requested_qty"],
-                    "purchase_list_purchased_qty": pl_data["purchased_qty"],
-                    "priority": rm_priorities.get(comp_prod.sku, "NORMAL"),
-                }
-            )
-
-    # ── Post-process: add month_schedules to procured/inhouse items ──────────
-    from core.models.planner.hero_sku_targets import HeroSKUReadyDate
-    from datetime import datetime as _dt, timedelta
-    import math as _math
-
-    rd_query_locked = db.session.query(
-        HeroSKUReadyDate.sku,
-        HeroSKUReadyDate.month,
-        HeroSKUReadyDate.ready_by_date,
-    ).filter(HeroSKUReadyDate.month.in_(plan_months))
-    ready_date_rows_locked = rd_query_locked.all()
-
-    ready_date_map_locked = {}
-    for r_sku, r_month, r_date in ready_date_rows_locked:
-        if r_date:
-            ready_date_map_locked.setdefault(r_sku, {})
-            if (
-                r_month not in ready_date_map_locked[r_sku]
-                or r_date < ready_date_map_locked[r_sku][r_month]
-            ):
-                ready_date_map_locked[r_sku][r_month] = r_date
-
-    import copy
-
-    component_ready_date_map_locked = copy.deepcopy(ready_date_map_locked)
-
-    def _propagate_ready_date_locked(parent_id, m, p_date, date_map):
-        comps = _get_direct_components_optimized(parent_id, "")
-        for c in comps:
-            c_prod = _get_product_by_id(c["component_id"])
-            if not c_prod:
-                continue
-            if c_prod.sku not in date_map:
-                date_map[c_prod.sku] = {}
-            if p_date:
-                existing = date_map[c_prod.sku].get(m)
-                if existing is None or p_date < existing:
-                    date_map[c_prod.sku][m] = p_date
-            if c_prod.type not in (TypeEnum.raw_material,):
-                _propagate_ready_date_locked(
-                    c_prod.id, m, date_map[c_prod.sku].get(m), date_map
-                )
-
-    for bundle_sku, month_targets in raw_targets_by_month.items():
-        bundle_prod = product_map.get(bundle_sku) or _get_product_by_sku(bundle_sku)
-        if not bundle_prod or not bundle_prod.is_bundle:
-            continue
-        for m, eff_tgt in month_targets.items():
-            if eff_tgt > 0:
-                b_date = ready_date_map_locked.get(bundle_sku, {}).get(m)
-                _propagate_ready_date_locked(
-                    bundle_prod.id, m, b_date, component_ready_date_map_locked
-                )
-
-    today_locked = _dt.now().date()
-
-    rm_lead_time_map_locked = {}
-    for p in products:
-        rm_lead_time_map_locked[p.sku] = float(p.vendor_lead_time or 14.0)
-
-    def _compute_subtree_lt_locked(prod_id, qty, visited=None):
-        if visited is None:
-            visited = set()
-        if prod_id in visited:
-            return 0.0
-        visited.add(prod_id)
-        c_prod = _get_product_by_id(prod_id)
-        if not c_prod:
-            return 0.0
-        comps = _get_direct_components_optimized(prod_id, "")
-        if not comps:
-            return (
-                float(
-                    rm_lead_time_map_locked.get(
-                        c_prod.sku, float(c_prod.vendor_lead_time or 14.0)
-                    )
-                )
-                if c_prod.type == TypeEnum.raw_material
-                else 0.0
-            )
-        max_child = 0.0
-        for c in comps:
-            child_lt = _compute_subtree_lt_locked(
-                c["component_id"], qty * (c["qty_per_unit"] or 1.0), visited.copy()
-            )
-            if child_lt > max_child:
-                max_child = child_lt
-        return max_child + qty * float(c_prod.vendor_lead_time or 14.0)
-
-    def _add_month_schedules_locked(item, is_inhouse):
-        p = product_map.get(item["sku"])
-        net_req = float(item.get("net_required", 0))
-        month_targets = raw_targets_by_month.get(item["sku"], {})
-        # For bundle components, try parent's month breakdown too
-        if not month_targets and item["sku"] in resolved_targets:
-            # Distribute flat resolved target evenly across plan months
-            flat = float(resolved_targets.get(item["sku"], 0))
-            if flat > 0 and plan_months:
-                per_month = flat / len(plan_months)
-                month_targets = {m: per_month for m in plan_months}
-
-        total_target = (
-            sum(month_targets.values())
-            if month_targets
-            else float(item.get("total_target", 0))
-        )
-        deduction_pool = max(0.0, total_target - net_req)
-        moq = float(p.moq or 0) if p else 0.0
-        excess_stock = 0.0
-        month_schedules = []
-        actionable_now = 0.0
-        future_qty = 0.0
-        earliest_rec_start = None
-
-        for m in sorted(month_targets.keys()):
-            tgt = month_targets[m]
-            if deduction_pool >= tgt:
-                deduction_pool -= tgt
-                net_for_month = 0.0
-            else:
-                net_for_month = tgt - deduction_pool
-                deduction_pool = 0.0
-            if excess_stock >= net_for_month:
-                excess_stock -= net_for_month
-                net_for_month = 0.0
-            else:
-                net_for_month -= excess_stock
-                excess_stock = 0.0
-
-            if net_for_month > 0:
-                order_qty = net_for_month
-                if moq > 0 and order_qty < moq:
-                    excess_stock += moq - order_qty
-                    order_qty = moq
-
-                if is_inhouse:
-                    subtree_lt = (
-                        _compute_subtree_lt_locked(p.id, order_qty) if p else 0.0
-                    )
-                    tot_lt = _math.ceil(subtree_lt + 3.0)
-                else:
-                    v_lt = float(p.vendor_lead_time or 14.0) if p else 14.0
-                    tot_lt = _math.ceil(v_lt + 3.0)
-
-                m_date = component_ready_date_map_locked.get(item["sku"], {}).get(m)
-                if not m_date:
-                    year_m, mon_m = map(int, m.split("-"))
-                    m_date = _dt(year_m, mon_m, 1).date()
-
-                m_rec_start = m_date - timedelta(days=tot_lt)
-                if earliest_rec_start is None or m_rec_start < earliest_rec_start:
-                    earliest_rec_start = m_rec_start
-
-                if today_locked < m_rec_start:
-                    future_qty += order_qty
-                else:
-                    actionable_now += order_qty
-
-                if today_locked > m_rec_start:
-                    sc = "DELAYED"
-                elif (m_rec_start - today_locked).days > 0:
-                    sc = "HOLD"
-                else:
-                    sc = "PRODUCE_NOW" if is_inhouse else "PROCURE_NOW"
-
-                month_schedules.append(
-                    {
-                        "month": m,
-                        "target": tgt,
-                        "net_required": net_for_month,
-                        "order_qty": order_qty,
-                        "ready_by_date": m_date.isoformat(),
-                        "start_date": m_rec_start.isoformat(),
-                        "status_code": sc,
-                        "lead_time": tot_lt,
-                    }
-                )
-
-        # Merge close schedules
-        merged = []
-        for ms in month_schedules:
-            if not merged:
-                merged.append(ms)
-            else:
-                last = merged[-1]
-                diff = abs(
-                    (
-                        _dt.fromisoformat(ms["ready_by_date"]).date()
-                        - _dt.fromisoformat(last["ready_by_date"]).date()
-                    ).days
-                )
-                if diff < 5:
-                    last["target"] += ms["target"]
-                    last["net_required"] += ms["net_required"]
-                    last["order_qty"] += ms["order_qty"]
-                    if (
-                        _dt.fromisoformat(ms["start_date"]).date()
-                        < _dt.fromisoformat(last["start_date"]).date()
-                    ):
-                        last["start_date"] = ms["start_date"]
-                        last["ready_by_date"] = ms["ready_by_date"]
-                        last["status_code"] = ms["status_code"]
-                        last["lead_time"] = ms["lead_time"]
-                else:
-                    merged.append(ms)
-
-        item["month_schedules"] = merged
-        item["future_qty"] = future_qty
-        item["total_lead_time"] = merged[0]["lead_time"] if merged else 0
-
-        if earliest_rec_start:
-            item["recommended_start_date"] = earliest_rec_start.isoformat()
-            if actionable_now > 0:
-                item["status_code"] = (
-                    "DELAYED"
-                    if today_locked > earliest_rec_start
-                    else ("PRODUCE_NOW" if is_inhouse else "PROCURE_NOW")
-                )
-                item["status_text"] = (
-                    f"Delayed (Start was {earliest_rec_start.strftime('%d %b')})"
-                    if today_locked > earliest_rec_start
-                    else ("Produce Now" if is_inhouse else "Procure Now")
-                )
-            else:
-                item["status_code"] = "HOLD"
-                item["status_text"] = (
-                    f"Hold (Start by {earliest_rec_start.strftime('%d %b %Y')})"
-                )
-        else:
-            item["recommended_start_date"] = today_locked.isoformat()
-            item["status_code"] = (
-                ("PRODUCE_NOW" if is_inhouse else "PROCURE_NOW")
-                if actionable_now > 0
-                else "HOLD"
-            )
-            item["status_text"] = (
-                ("Produce Now" if is_inhouse else "Procure Now")
-                if actionable_now > 0
-                else "Hold (Stock Available)"
-            )
-
-    for item in procured_list:
-        _add_month_schedules_locked(item, is_inhouse=False)
-
-    for item in inhouse_list:
-        _add_month_schedules_locked(item, is_inhouse=True)
-
-    return APIResponse.respond(
-        {
-            "procured": procured_list,
-            "inhouse": inhouse_list,
-            "raw_materials": raw_materials_list,
-            "plan_status": plan.status.name if plan.status else None,
-            "plan_revisions": plan.revisions,
-            "warnings": [],
-        },
-        200,
-    )
-
-
-@hero_planner_bp.route("/planning/update-status", methods=["PATCH"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def update_hero_plan_status(user_id, user_role):
-    """
-    Updates the status of a locked plan (e.g. after raising PR)
-    """
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlan,
-        HeroSKUPlanItem,
-        HeroSKUPlanStatusEnum,
-        HeroSKUPlanItemStatusEnum,
-    )
-
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    new_status = data.get("status")
-
-    if not plan_id or not new_status:
-        return APIResponse.respond({"error": "plan_id, status required"}, 400)
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if plan:
-        try:
-            plan.status = HeroSKUPlanStatusEnum(new_status)
-        except ValueError:
-            try:
-                plan.status = HeroSKUPlanStatusEnum[new_status]
-            except KeyError:
-                pass  # Invalid enum value, ignore or handle
-
-    db.session.commit()
-    return APIResponse.respond({"message": "Status updated"}, 200)
-
-
-@hero_planner_bp.route("/planning/link-document", methods=["POST"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def link_hero_plan_document(user_id, user_role):
-    """
-    Links a PR, Ticket, or Purchase List to a Hero Plan.
-    Body:
-    {
-        "plan_id": 1,
-        "document_type": "PR",
-        "document_id": 123
-    }
-    """
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlanDocument,
-        HeroDocumentTypeEnum,
-        HeroSKUPlan,
-        HeroSKUPlanStatusEnum,
-    )
-
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    document_type = data.get("document_type")
-    document_id = data.get("document_id")
-
-    if not plan_id or not document_type or not document_id:
-        return APIResponse.respond(
-            {"error": "plan_id, document_type, document_id required"}, 400
-        )
-
-    try:
-        dt_enum = HeroDocumentTypeEnum(document_type)
-    except ValueError:
-        try:
-            dt_enum = HeroDocumentTypeEnum[document_type]
-        except KeyError:
-            return APIResponse.respond({"error": "Invalid document_type"}, 400)
-
-    new_doc = HeroSKUPlanDocument(
-        plan_id=plan_id,
-        document_type=dt_enum,
-        document_id=document_id,
-        created_by=user_id,
-    )
-    db.session.add(new_doc)
-
-    # Also update the plan status
-    plan = HeroSKUPlan.query.get(plan_id)
-    if plan:
-        if document_type == "PR":
-            plan.status = HeroSKUPlanStatusEnum.PR_RAISED
-        elif document_type == "TICKET":
-            plan.status = HeroSKUPlanStatusEnum.TICKET_RAISED
-        elif document_type == "PURCHASE_LIST":
-            plan.status = HeroSKUPlanStatusEnum.PURCHASE_LIST_RAISED
-
-    db.session.commit()
-    return APIResponse.respond({"message": "Document linked successfully"}, 200)
-
-
+# ── GET /hero/planning/unallocated ─────────────────────────────────────────
 @hero_planner_bp.route("/planning/unallocated", methods=["GET"])
 @check_jwt
 @role_required(ALLOWED_ROLES)  # Strict access as requested
@@ -5583,8 +4052,6 @@ def get_allocation_context(user_id, user_role, sku):
     unallocated_qty = bucket.unallocated_qty if bucket else 0.0
     bundle_reserved_qty = bucket.bundle_reserved_qty if bucket else 0.0
 
-    from core.models.planner.hero_sku_targets import HeroSKUPlan
-
     # 2. Targets Matrix
     subq = _latest_rev_subquery()
     all_future_targets = (
@@ -5598,20 +4065,9 @@ def get_allocation_context(user_id, user_role, sku):
         .all()
     )
 
-    plans = HeroSKUPlan.query.all()
-    planned_months = set()
-    for p in plans:
-        if p.months:
-            for m in p.months:
-                planned_months.add(m)
-
     # A channel with no inventory target has nothing to allocate against, so
     # it is dropped here rather than rendered as an un-fillable row.
-    future_targets = [
-        t
-        for t in all_future_targets
-        if t.month in planned_months and (t.inventory_qty or 0) > 0
-    ]
+    future_targets = [t for t in all_future_targets if (t.inventory_qty or 0) > 0]
 
     months_map = {}
     for t in future_targets:
@@ -5678,7 +4134,6 @@ def allocate_hero_stock(user_id, user_role):
     from core.models.planner.hero_sku_targets import (
         HeroAllocationBucket,
         HeroSKUAllocationLog,
-        HeroSKUPlan,
         HeroSKUTarget,
     )
     import datetime
@@ -5703,21 +4158,6 @@ def allocate_hero_stock(user_id, user_role):
         if t_month < now_month_str:
             return APIResponse.respond(
                 {"error": f"Cannot allocate to past month ({t_month})."}, 400
-            )
-
-        # Lock state is deliberately NOT checked. HeroMonthLock only drives
-        # which revision the UI opens on; allocation works against the latest
-        # revision whether or not it has been locked. Plan membership below
-        # remains the guard.
-        is_planned = False
-        plans = HeroSKUPlan.query.all()
-        for p in plans:
-            if p.months and t_month in p.months:
-                is_planned = True
-                break
-        if not is_planned:
-            return APIResponse.respond(
-                {"error": f"Month {t_month} is not part of any Plan."}, 400
             )
 
         rev = _get_latest_revision_for_month(t_month)
@@ -5912,40 +4352,22 @@ def allocate_hero_stock(user_id, user_role):
 @role_required(ALLOWED_ROLES)
 def get_available_planning_months(user_id, user_role):
     """
-    Returns distinct months for the Planning tab.
+    Returns distinct current and future target months.
     """
     current_month = _current_month()
-    from core.models.planner.hero_sku_targets import HeroSKUPlan
     from sqlalchemy import distinct
-    import json
 
-    # SOURCE OF TRUTH: only distinct months where admin has finalized targets by locking them
-    target_locked_rows = (
-        db.session.query(distinct(HeroMonthLock.month))
-        .filter(HeroMonthLock.month >= current_month)
+    target_months_query = (
+        db.session.query(distinct(HeroSKUTarget.month))
+        .filter(HeroSKUTarget.month >= current_month)
+        .order_by(distinct(HeroSKUTarget.month).asc())
         .all()
     )
-    target_locked_months = sorted([m[0] for m in target_locked_rows if m[0]])
-
-    # Months already committed to a plan in HeroSKUPlan
-    plans = db.session.query(HeroSKUPlan.months).all()
-    planned_set = set()
-    for p in plans:
-        if p.months:
-            p_months = (
-                p.months if isinstance(p.months, list) else json.loads(p.months or "[]")
-            )
-            for m in p_months:
-                if m >= current_month:
-                    planned_set.add(m)
-
-    available = sorted([m for m in target_locked_months if m not in planned_set])
-    planned = sorted([m for m in target_locked_months if m in planned_set])
-
+    available = [m[0] for m in target_months_query if m[0]]
     return APIResponse.respond(
         {
             "available": available,
-            "planned": planned,
+            "planned": [],
         },
         200,
     )
@@ -6018,29 +4440,22 @@ def get_hero_allocations(user_id, user_role):
 @role_required(ALLOWED_ROLES)
 def raise_hero_pr_directly(user_id, user_role):
     """
-    Directly inserts a PR and its bifurcations for the selected Hero Plan items.
+    Directly inserts a PR and its bifurcations for selected items.
     """
     from datetime import timedelta
 
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    plan_name = data.get("plan_name", "")
+    data = request.get_json() or {}
     items = data.get("items", [])
+    remarks = data.get("remarks", "")
 
-    if not plan_id or not items:
-        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+    if not items:
+        return APIResponse.respond({"error": "items are required"}, 400)
 
     from core.models.procurement.pr import PR
     from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
     from core.models.procurement.mr_type import MRType
     from core.models.procurement.mr_department import MRDepartment
     from core.models.procurement.mr_reason import MRReason
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlanDocument,
-        HeroDocumentTypeEnum,
-        HeroSKUPlan,
-        HeroSKUPlanStatusEnum,
-    )
     from core.models.product.product import Product
     from core.libs import helpers
 
@@ -6063,7 +4478,7 @@ def raise_hero_pr_directly(user_id, user_role):
     new_pr = PR(
         owner=user_id,
         is_new=True,
-        remarks="",
+        remarks=remarks,
         location="Ahmedabad",
         type=type_id,
         department=dept_id,
@@ -6092,21 +4507,9 @@ def raise_hero_pr_directly(user_id, user_role):
             skuid=prod.id,
             qty=float(qty),
             delivery_date=now.date() + timedelta(days=30),
-            remarks=f"Raised from the Hero Sku Planner: {plan_name}",
+            remarks=f"Raised from Hero Sku Planner: {remarks}".strip(),
         )
         db.session.add(bif)
-
-    new_doc = HeroSKUPlanDocument(
-        plan_id=plan_id,
-        document_type=HeroDocumentTypeEnum.PR,
-        document_id=new_pr.id,
-        created_by=user_id,
-    )
-    db.session.add(new_doc)
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if plan:
-        plan.status = HeroSKUPlanStatusEnum.PR_RAISED
 
     db.session.commit()
     return APIResponse.respond(
@@ -6121,13 +4524,12 @@ def raise_hero_pr_directly(user_id, user_role):
 @check_jwt
 @role_required(ALLOWED_ROLES)
 def raise_hero_purchase_list_directly(user_id, user_role):
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    plan_name = data.get("plan_name", "")
+    data = request.get_json() or {}
     items = data.get("items", [])
+    remarks = data.get("remarks", "")
 
-    if not plan_id or not items:
-        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+    if not items:
+        return APIResponse.respond({"error": "items are required"}, 400)
 
     from core.models.purchase_list.purchase_list import (
         PurchaseList,
@@ -6138,12 +4540,6 @@ def raise_hero_purchase_list_directly(user_id, user_role):
     from core.models.procurement.mr_department import MRDepartment
     from core.models.procurement.mr_reason import MRReason
     from core.models.procurement.mr_location import MRLocation
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlanDocument,
-        HeroDocumentTypeEnum,
-        HeroSKUPlan,
-        HeroSKUPlanStatusEnum,
-    )
     from core.models.product.product import Product
     from core.libs import helpers
     from datetime import timedelta
@@ -6169,9 +4565,9 @@ def raise_hero_purchase_list_directly(user_id, user_role):
         reason_id=reason_db.id if reason_db else None,
         location_id=loc_db.id if loc_db else None,
         department_id=dept_db.id if dept_db else None,
-        title=f"Hero Plan PL: {plan_name}",
+        title=f"Hero Planner PL - {now.strftime('%d %b %Y')}",
         deadline=deadline,
-        remarks=f"Raised from Hero Sku Planner for plan {plan_name}",
+        remarks=remarks or "Raised from Hero SKU Planner",
         created_by_id=user_id,
         status=PurchaseListStatusEnum.PENDING,
     )
@@ -6193,18 +4589,6 @@ def raise_hero_purchase_list_directly(user_id, user_role):
         )
         db.session.add(list_item)
 
-    new_doc = HeroSKUPlanDocument(
-        plan_id=plan_id,
-        document_type=HeroDocumentTypeEnum.PURCHASE_LIST,
-        document_id=new_pl.id,
-        created_by=user_id,
-    )
-    db.session.add(new_doc)
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if plan:
-        plan.status = HeroSKUPlanStatusEnum.PURCHASE_LIST_RAISED
-
     db.session.commit()
     return APIResponse.respond(
         {
@@ -6222,29 +4606,22 @@ def raise_hero_purchase_list_directly(user_id, user_role):
 @check_jwt
 @role_required(ALLOWED_ROLES)
 def raise_hero_ticket_directly(user_id, user_role):
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    plan_name = data.get("plan_name", "")
+    data = request.get_json() or {}
     items = data.get("items", [])
+    remarks = data.get("remarks", "")
 
-    if not plan_id or not items:
-        return APIResponse.respond({"error": "plan_id and items are required"}, 400)
+    if not items:
+        return APIResponse.respond({"error": "items are required"}, 400)
 
     from core.models.Project.Ticket import Ticket
     from core.models.Project.Ticket_sku import TicketSku
     from core.models.user.user import User
     from core.models.product.product import Product
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlanDocument,
-        HeroDocumentTypeEnum,
-        HeroSKUPlan,
-        HeroSKUPlanStatusEnum,
-    )
     from core.libs import helpers
     from datetime import timedelta
 
     owner = User.query.filter_by(email="preksha@hairdramacompany.com").first()
-    owner_id = owner.id if owner else user_id  # Fallback
+    owner_id = owner.id if owner else user_id
 
     now = helpers.get_ist_now_datetime()
     deadline_date = (now + timedelta(days=30)).strftime("%Y-%m-%d")
@@ -6253,11 +4630,11 @@ def raise_hero_ticket_directly(user_id, user_role):
         requester_id=user_id,
         created_by=user_id,
         updated_by=user_id,
-        project_name=plan_name,
+        project_name=f"Hero Production Ticket - {now.strftime('%d %b %Y')}",
         owner_id=owner_id,
         ticket_type="Inventory",
         deadline_date=deadline_date,
-        remarks=f"Raised from Hero Sku Planner for plan {plan_name}",
+        remarks=remarks or "Raised from Hero SKU Planner",
         assigned_department="Production",
     )
     db.session.add(ticket)
@@ -6278,18 +4655,6 @@ def raise_hero_ticket_directly(user_id, user_role):
         )
         db.session.add(t_sku)
 
-    new_doc = HeroSKUPlanDocument(
-        plan_id=plan_id,
-        document_type=HeroDocumentTypeEnum.TICKET,
-        document_id=ticket.project_id,
-        created_by=user_id,
-    )
-    db.session.add(new_doc)
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if plan:
-        plan.status = HeroSKUPlanStatusEnum.TICKET_RAISED
-
     db.session.commit()
 
     return APIResponse.respond(
@@ -6299,50 +4664,6 @@ def raise_hero_ticket_directly(user_id, user_role):
 
 
 # ── POST /hero/planning/add-supplementary-sku ───────────────────────
-
-
-@hero_planner_bp.route("/planning/add-supplementary-sku", methods=["POST"])
-@check_jwt
-@role_required(ALLOWED_ROLES)
-def add_supplementary_hero_sku(user_id, user_role):
-    data = request.get_json()
-    plan_id = data.get("plan_id")
-    sku = data.get("sku")
-    qty = data.get("qty")
-
-    if not plan_id or not sku or not qty:
-        return APIResponse.respond({"error": "plan_id, sku, and qty are required"}, 400)
-
-    try:
-        qty = float(qty)
-    except:
-        return APIResponse.respond({"error": "qty must be a number"}, 400)
-
-    from core.models.planner.hero_sku_targets import (
-        HeroSKUPlan,
-        HeroSKUPlanItem,
-        HeroSKUPlanItemStatusEnum,
-    )
-
-    plan = HeroSKUPlan.query.get(plan_id)
-    if not plan:
-        return APIResponse.respond({"error": "Plan not found"}, 404)
-
-    existing_item = HeroSKUPlanItem.query.filter_by(plan_id=plan.id, sku=sku).first()
-    if existing_item:
-        existing_item.planned_qty = float(existing_item.planned_qty or 0) + qty
-    else:
-        new_item = HeroSKUPlanItem(
-            plan_id=plan.id,
-            sku=sku,
-            net_required_qty=0.0,
-            planned_qty=qty,
-            status=HeroSKUPlanItemStatusEnum.PLANNED,
-        )
-        db.session.add(new_item)
-
-    db.session.commit()
-    return APIResponse.respond({"message": "Supplementary SKU added successfully"}, 200)
 
 
 # ── ALLOCATION HELPER ─────────────────────────────────────────────────────────
@@ -7341,9 +5662,6 @@ def monthly_report_cron():
         HeroMonthlySnapshot,
         HeroAllocationBucket,
         HeroSKUAllocationLog,
-        HeroSKUPlanItem,
-        HeroSKUPlan,
-        HeroSKUPlanStatusEnum,
         HERO_CHANNELS,
     )
     from core.models.product.product import Product
@@ -7636,28 +5954,9 @@ def monthly_report_cron():
                 }
             )
 
-        # 4. Locked/Planned status
+        # 4. Locked status
         locks = db.session.query(HeroMonthLock.month).all()
         locked_months = set(l.month for l in locks)
-
-        plans = (
-            db.session.query(HeroSKUPlan.months)
-            .filter(
-                HeroSKUPlan.status.in_(
-                    [HeroSKUPlanStatusEnum.CONFIRMED, HeroSKUPlanStatusEnum.DRAFT]
-                )
-            )
-            .all()
-        )
-        import json
-
-        planned_months = set()
-        for p in plans:
-            m_list = (
-                p.months if isinstance(p.months, list) else json.loads(p.months or "[]")
-            )
-            for m in m_list:
-                planned_months.add(m)
 
         # 5. Future targets
         fm_map = {}  # sku -> month -> channel -> {inv, sales}
@@ -7746,29 +6045,8 @@ def monthly_report_cron():
             print("Failed to fetch tickets pipeline for report:", e)
             ticket_map = {}
 
-        # 7. Planned Qty (Not Raised)
-        from core.models.planner.hero_sku_targets import HeroSKUPlanDocument
-
-        planned_qty_query = (
-            db.session.query(
-                HeroSKUPlanItem.sku,
-                func.sum(HeroSKUPlanItem.planned_qty).label("total_planned"),
-            )
-            .join(HeroSKUPlan, HeroSKUPlanItem.plan_id == HeroSKUPlan.id)
-            .outerjoin(
-                HeroSKUPlanDocument, HeroSKUPlan.id == HeroSKUPlanDocument.plan_id
-            )
-            .filter(HeroSKUPlanItem.sku.in_(target_skus_list))
-            .filter(
-                HeroSKUPlan.status.in_(
-                    [HeroSKUPlanStatusEnum.CONFIRMED, HeroSKUPlanStatusEnum.DRAFT]
-                )
-            )
-            .filter(HeroSKUPlanDocument.id == None)
-            .group_by(HeroSKUPlanItem.sku)
-            .all()
-        )
-        planned_map = {r.sku: float(r.total_planned or 0) for r in planned_qty_query}
+        # 7. Planned Qty (Not Raised) — plans have been deprecated
+        planned_map = {}
 
         # Build Rows
         def _get_alloc_pct(sku, channel, alloc_target):
