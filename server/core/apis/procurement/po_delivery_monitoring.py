@@ -1133,13 +1133,30 @@ def get_po_deliveries_for_inward():
 
         from core.models.procurement.job_work import JobWork
         from core.models.procurement.sku_pr_bifurcation import SkuPRBifurcation
+        from core.models.procurement.sku_bifurcation import SkuBifurcation
+
+        sb_rates = {}
+        sbs = SkuBifurcation.query.filter_by(mrid=mr.id).all()
+        for sb in sbs:
+            if sb.rate:
+                sb_rates[sb.skuid] = float(sb.rate)
 
         jw_rates = {}
         pr_links = SkuPRBifurcation.query.filter_by(mrid=mr.id).all()
         for p in pr_links:
             jws = JobWork.query.filter_by(prid=p.prid).all()
             for j in jws:
-                jw_rates[j.skuid] = float(j.Vendor_rate or 0)
+                if j.Vendor_rate:
+                    jw_rates[j.skuid] = float(j.Vendor_rate)
+
+        opo_rates = {}
+        if mr.po_number:
+            from core.models.procurement.open_purchase_order import OpenPurchaseOrder
+            opos = OpenPurchaseOrder.query.filter_by(order_number=mr.po_number).all()
+            for opo in opos:
+                if opo.rate:
+                    item_key = (opo.item_name or "").strip().lower()
+                    opo_rates[item_key] = float(opo.rate)
 
         skuid_list = [t.skuid for t in timelines]
         prods = Product.query.filter(Product.id.in_(skuid_list)).all()
@@ -1176,7 +1193,15 @@ def get_po_deliveries_for_inward():
                     "items": [],
                 }
             prod = prod_map.get(dt.skuid)
-            rate = jw_rates.get(dt.skuid, 0.0)
+            sku_clean = (prod.sku or "").strip().lower() if prod else ""
+            name_clean = (prod.name or "").strip().lower() if prod else ""
+            rate = (
+                jw_rates.get(dt.skuid)
+                or sb_rates.get(dt.skuid)
+                or opo_rates.get(sku_clean)
+                or opo_rates.get(name_clean)
+                or 0.0
+            )
             deliveries_map[dl]["items"].append(
                 {
                     "timeline_id": dt.id,
@@ -1187,7 +1212,7 @@ def get_po_deliveries_for_inward():
                     "planned_qty": float(dt.quantity or 0),
                     "rate": rate,
                     "uom": prod.unit_of_measure if prod else "PCS",
-                    "is_job_work": True,
+                    "is_job_work": bool(dt.skuid in jw_rates),
                 }
             )
 

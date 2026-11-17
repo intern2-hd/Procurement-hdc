@@ -818,6 +818,17 @@ export default function POTimelineMonitoringDashboard() {
     }
   };
 
+  // Read search filter from URL query param on mount (e.g., when directed from Gate Entry)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const sp = new URLSearchParams(window.location.search);
+      const searchParam = sp.get("search");
+      if (searchParam) {
+        setSearchFilter(searchParam);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     fetchDashboardData();
     fetchSchedules();
