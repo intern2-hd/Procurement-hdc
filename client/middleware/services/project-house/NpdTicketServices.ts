@@ -186,6 +186,7 @@ export class NpdTicketServices {
       task_details: string;
       owner_id: number;
       deadline: string;
+      task_type?: string;
       designated_manager_id?: number;
       stage_order?: number;
       reference_images?: any[];
@@ -212,6 +213,7 @@ export class NpdTicketServices {
       deadline?: string;
       revised_deadline?: string;
       status?: string;
+      task_type?: string;
       stage_order?: number;
       reference_images?: any[];
     }
@@ -237,6 +239,22 @@ export class NpdTicketServices {
       body: formData,
       errors: {
         400: "Failed to upload image",
+        404: "Ticket not found",
+        500: "Internal server error",
+      },
+    });
+  }
+
+  public static uploadCreativeBriefReferenceImage(
+    ticketId: number,
+    formData: FormData
+  ): CancelablePromise<any> {
+    return __request(OpenAPI, {
+      method: "POST",
+      url: `/project/npd-ticket/creative-brief/${ticketId}/upload-reference-image`,
+      body: formData,
+      errors: {
+        400: "Failed to upload reference image",
         404: "Ticket not found",
         500: "Internal server error",
       },

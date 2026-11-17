@@ -375,14 +375,16 @@ def get_pending_approval_details(entry):
         approver_role = "Delhi Operations Inward Confirmation"
     elif entry.material_type:
         prefix = str(entry.material_type).split(":")[0].strip()
-        if prefix in ["1", "3", "4"]:
+        if prefix in ["1", "3"]:
             approver_name = "Drashty (Warehouse)"
             approver_email = "sabina.shaikh@hairdramacompany.com"
-            approver_role = "Warehouse Finished Goods / SFG Inward"
-        elif prefix == "2":
+            approver_role = "Warehouse Finished Goods Inward"
+        elif prefix in ["2", "4"]:
             approver_name = "Inventory Team (Ahmedabad)"
             approver_email = "inv.ahmd@hairdramacompany.com"
-            approver_role = "Raw Material Inward"
+            approver_role = (
+                "Raw Material Inward" if prefix == "2" else "Job Work SFG Inward"
+            )
         elif prefix == "5":
             approver_name = "Nagji (Packaging)"
             approver_email = "nagji@hairdramacompany.com"
@@ -2466,10 +2468,7 @@ def update_gate_entry_extra(user_id, user_role, id):
                     "sabina.shaikh@hairdramacompany.com",
                     "utsav@hairdramacompany.com",
                 ],
-                "4": [
-                    "sabina.shaikh@hairdramacompany.com",
-                    "utsav@hairdramacompany.com",
-                ],
+                "4": ["inv.ahmd@hairdramacompany.com"],
                 "5": ["nagji@hairdramacompany.com"],
             }
             # The dropdown will likely send "1: Finished good"
@@ -2509,8 +2508,12 @@ def update_gate_entry_extra(user_id, user_role, id):
                     greeting = ""
                     if entry.location == "Delhi":
                         greeting = "<p>Hi Veerendra,</p>"
-                    elif prefix in ["1", "3", "4"]:
+                    elif prefix in ["1", "3"]:
                         greeting = "<p>Hi Drashty,</p>"
+                    elif prefix in ["2", "4"]:
+                        greeting = "<p>Hi Inventory Team,</p>"
+                    elif prefix == "5":
+                        greeting = "<p>Hi Nagji,</p>"
 
                     # Build email content
                     subject = (
@@ -3930,10 +3933,7 @@ def save_batch_items(user_id, user_role):
                         "sabina.shaikh@hairdramacompany.com",
                         "utsav@hairdramacompany.com",
                     ],
-                    "4": [
-                        "sabina.shaikh@hairdramacompany.com",
-                        "utsav@hairdramacompany.com",
-                    ],
+                    "4": ["inv.ahmd@hairdramacompany.com"],
                     "5": ["nagji@hairdramacompany.com"],
                 }
                 prefix = str(entry.material_type).split(":")[0].strip()
