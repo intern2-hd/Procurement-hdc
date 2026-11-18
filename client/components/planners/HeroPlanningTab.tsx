@@ -1668,6 +1668,7 @@ export default function HeroPlanningTab() {
   // Ref tracking for reactive Raw Materials calculation
   const rawMaterialsRequestIdRef = useRef<number>(0);
   const isUpdatingTypeRef = useRef<boolean>(false);
+  const hasUserEditedInhousePlanQtysRef = useRef<boolean>(false);
 
   // ── Load Planning Data ──────────────────────────────────────────────────────
 
@@ -1677,6 +1678,7 @@ export default function HeroPlanningTab() {
 
     try {
       const data = await HeroPlannerService.getPlanningData();
+      hasUserEditedInhousePlanQtysRef.current = false;
       setMonths(data.months || []);
       setProcuredItems(data.procured || []);
       setInhouseItems(data.inhouse || []);
@@ -1768,6 +1770,11 @@ export default function HeroPlanningTab() {
   // ── Reactive Recalculation of Raw Materials on In-House Qty Change ───────────
 
   useEffect(() => {
+    // Skip recalculation on initial load since GET /hero/planning already computes raw_materials_catalog
+    if (!hasUserEditedInhousePlanQtysRef.current) {
+      return;
+    }
+
     const handler = setTimeout(() => {
       const skusWithNet: Record<string, number> = {};
       let hasDemands = false;
@@ -1958,6 +1965,7 @@ export default function HeroPlanningTab() {
   const handleToggleProcurementType = async (sku: string, newType: string) => {
     if (isUpdatingTypeRef.current) return;
     isUpdatingTypeRef.current = true;
+    hasUserEditedInhousePlanQtysRef.current = true;
     try {
       await HeroPlannerService.updateProcurementType(sku, newType);
       toast.success(`Updated ${sku} to ${newType}`);
@@ -3216,12 +3224,13 @@ export default function HeroPlanningTab() {
                               <TableCell className="text-right">
                                 <RowInput
                                   value={planQty}
-                                  onChange={(val) =>
+                                  onChange={(val) => {
+                                    hasUserEditedInhousePlanQtysRef.current = true;
                                     setInhousePlanQtys((prev) => ({
                                       ...prev,
                                       [item.sku]: val,
-                                    }))
-                                  }
+                                    }));
+                                  }}
                                 />
                               </TableCell>
 
