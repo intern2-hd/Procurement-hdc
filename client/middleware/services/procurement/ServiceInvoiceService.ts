@@ -2,6 +2,14 @@ import type { CancelablePromise } from "../../core/CancelablePromise";
 import { OpenAPI } from "../../core/OpenAPI";
 import { request as __request } from "../../core/request";
 
+export const SERVICE_INVOICE_STATUSES = [
+  "Invoice Uploaded",
+  "Purchase Booking Complete",
+  "Payment Complete",
+] as const;
+
+export type ServiceInvoiceStatus = (typeof SERVICE_INVOICE_STATUSES)[number];
+
 export interface ServiceInvoice {
   id: number;
   invoice_number: string | null;
@@ -16,21 +24,17 @@ export interface ServiceInvoice {
   invoice_time: string | null;
   invoice_value: number | null;
   payment_mode: string | null;
-  purchase_booking_due_date: string;
   purchase_booking_voucher_number: string | null;
-  status: "Pending" | "Done";
+  payment_number: string | null;
+  payment_utr: string | null;
+  payment_amount: number | null;
+  payment_date: string | null;
+  purchase_booking_due_date: string;
+  status: ServiceInvoiceStatus;
   invoice_file_name: string;
-  invoice_file_url: string;
-  uploaded_by: number | null;
-  uploaded_by_name: string | null;
   assigned_to: number | null;
   assigned_to_name: string | null;
-  assigned_to_email: string | null;
-  purchase_booked_by: number | null;
-  purchase_booked_by_name: string | null;
   purchase_booked_at: string | null;
-  created_at: string | null;
-  extraction_message?: string | null;
   storage_message?: string | null;
 }
 
@@ -43,7 +47,6 @@ export interface ServiceInvoicePurchaseOrder {
 export interface ServiceInvoiceUser {
   id: number;
   name: string | null;
-  email: string | null;
 }
 
 export interface ServiceInvoiceMessage {
@@ -51,24 +54,9 @@ export interface ServiceInvoiceMessage {
   invoice_id: number;
   user_id: number | null;
   user_name: string | null;
-  user_email: string | null;
   message: string;
   created_at: string;
 }
-
-export type ServiceInvoiceDetails = Pick<
-  ServiceInvoice,
-  | "invoice_number"
-  | "bill_to_name"
-  | "billing_address"
-  | "sold_by"
-  | "seller_address"
-  | "payment_transaction_id"
-  | "invoice_date"
-  | "invoice_time"
-  | "invoice_value"
-  | "payment_mode"
->;
 
 export class ServiceInvoiceService {
   public static getUsers(): CancelablePromise<ServiceInvoiceUser[]> {
@@ -79,10 +67,11 @@ export class ServiceInvoiceService {
     });
   }
 
-  public static getVendors(): CancelablePromise<string[]> {
+  public static getVendors(search?: string): CancelablePromise<string[]> {
     return __request(OpenAPI, {
       method: "GET",
       url: "/procurement/service-invoice/vendors",
+      query: search ? { search } : undefined,
       errors: { 403: "Insufficient permissions", 500: "Internal Server Error" },
     });
   }
@@ -112,21 +101,27 @@ export class ServiceInvoiceService {
 
   public static create(
     file: File,
-    purchaseBookingDueDate: string,
+    paymentDueDate: string,
     vendorName: string,
     purchaseOrderNumber: string,
+    assignedTo?: number | null,
+    status: ServiceInvoiceStatus = "Invoice Uploaded",
   ): CancelablePromise<ServiceInvoice> {
     const formData = new FormData();
     formData.append("invoice", file);
-    formData.append("purchase_booking_due_date", purchaseBookingDueDate);
+    formData.append("purchase_booking_due_date", paymentDueDate);
     formData.append("vendor_name", vendorName);
     formData.append("purchase_order_number", purchaseOrderNumber);
+    formData.append("status", status);
+    if (assignedTo !== undefined) {
+      formData.append("assigned_to", assignedTo === null ? "" : String(assignedTo));
+    }
     return __request(OpenAPI, {
       method: "POST",
       url: "/procurement/service-invoice/create",
       body: formData,
       errors: {
-        400: "Invalid invoice or purchase booking due date",
+        400: "Invalid invoice, status, or payment due date",
         403: "Insufficient permissions",
         413: "Invoice file is too large",
         500: "Failed to save invoice",
@@ -136,11 +131,14 @@ export class ServiceInvoiceService {
 
   public static update(
     id: number,
-    data: Partial<ServiceInvoiceDetails> & {
+    data: {
       assigned_to?: number | null;
-      purchase_booking_due_date?: string;
-      status?: "Done";
-      purchase_booking_voucher_number?: string;
+      status?: ServiceInvoiceStatus;
+      purchase_booking_voucher_number?: string | null;
+      payment_number?: string | null;
+      payment_utr?: string | null;
+      payment_amount?: number | null;
+      payment_date?: string | null;
     },
   ): CancelablePromise<ServiceInvoice> {
     return __request(OpenAPI, {
@@ -173,11 +171,14 @@ export class ServiceInvoiceService {
   public static addMessage(
     id: number,
     message: string,
+    assignedTo?: number | null,
   ): CancelablePromise<{ message: ServiceInvoiceMessage; invoice: ServiceInvoice }> {
+    const body: { message: string; assigned_to?: number | null } = { message };
+    if (assignedTo !== undefined) body.assigned_to = assignedTo;
     return __request(OpenAPI, {
       method: "POST",
       url: `/procurement/service-invoice/${id}/messages`,
-      body: { message },
+      body,
       errors: {
         400: "Invalid message",
         403: "Insufficient permissions",
