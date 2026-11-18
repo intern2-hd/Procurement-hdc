@@ -1,6 +1,15 @@
+import enum
 from core import db
 from core.libs import helpers
 from core.models.user.user import User
+
+
+class NPDTaskTypeEnum(str, enum.Enum):
+    PROCUREMENT = "Procurement"
+    PRODUCTION = "Production"
+    MARKETING = "Marketing"
+    CREATIVE = "Creative"
+    GENERAL = "General"
 
 class NPDTicket(db.Model):
     __tablename__ = "npd_tickets"
@@ -107,6 +116,12 @@ class NPDTask(db.Model):
     
     # Status: 'Pending', 'In Progress', 'Completed', 'Overdue', 'On Hold'
     status = db.Column(db.String(50), default="Pending", nullable=False, index=True)
+    task_type = db.Column(
+        db.String(50),
+        default=NPDTaskTypeEnum.GENERAL.value,
+        nullable=False,
+        index=True,
+    )
     stage_order = db.Column(db.Integer, default=1, nullable=True)
     is_standard = db.Column(db.Boolean, default=False, nullable=False)
     reference_images = db.Column(db.JSON, default=list, nullable=True)
@@ -169,6 +184,7 @@ class NPDTask(db.Model):
                 else None
             ),
             "status": self.status,
+            "task_type": self.task_type or NPDTaskTypeEnum.GENERAL.value,
             "is_overdue": is_overdue,
             "stage_order": self.stage_order,
             "is_standard": self.is_standard,

@@ -57,14 +57,40 @@ import NpdCostingTab from "@/components/project/NpdCostingTab";
 import NpdMarginCalculatorTab from "@/components/project/NpdMarginCalculatorTab";
 
 const STANDARD_TASK_PRESETS = [
-  "Fabric & Trim Sourcing",
-  "Pattern & Sample Making",
-  "Packaging Artwork & Dielines",
-  "BOM & Costing Finalization",
-  "Fit, Wear & QC Testing",
-  "PDP Photography & Assets",
-  "Product Barcoding & Master Setup",
+  { title: "Fabric & Trim Sourcing", type: "Procurement" },
+  { title: "Pattern & Sample Making", type: "Production" },
+  { title: "Packaging Artwork & Dielines", type: "Creative" },
+  { title: "BOM & Costing Finalization", type: "Procurement" },
+  { title: "Fit, Wear & QC Testing", type: "Production" },
+  { title: "PDP Photography & Assets", type: "Marketing" },
+  { title: "Product Barcoding & Master Setup", type: "Marketing" },
 ];
+
+const TASK_TYPES = [
+  { value: "Procurement", label: "Procurement", color: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800", icon: "🛒" },
+  { value: "Production", label: "Production", color: "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800", icon: "⚙️" },
+  { value: "Marketing", label: "Marketing", color: "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800", icon: "📢" },
+  { value: "Creative", label: "Creative", color: "bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/40 dark:text-pink-300 dark:border-pink-800", icon: "🎨" },
+  { value: "General", label: "General", color: "bg-gray-100 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700", icon: "📋" },
+];
+
+function getTaskTypeBadge(type?: string): string {
+  const t = (type || "").toLowerCase();
+  if (t.includes("procure")) return "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800";
+  if (t.includes("produc") || t.includes("mfg")) return "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800";
+  if (t.includes("market")) return "bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/40 dark:text-purple-300 dark:border-purple-800";
+  if (t.includes("creat") || t.includes("design")) return "bg-pink-50 text-pink-700 border-pink-200 dark:bg-pink-950/40 dark:text-pink-300 dark:border-pink-800";
+  return "bg-gray-100 text-gray-700 border-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:border-gray-700";
+}
+
+function getTaskTypeIcon(type?: string): string {
+  const t = (type || "").toLowerCase();
+  if (t.includes("procure")) return "🛒";
+  if (t.includes("produc") || t.includes("mfg")) return "⚙️";
+  if (t.includes("market")) return "📢";
+  if (t.includes("creat") || t.includes("design")) return "🎨";
+  return "📋";
+}
 
 const ALLOWED_APPROVERS = [
   "vivek.pawar@hairdramacompany.com",
@@ -141,6 +167,7 @@ export default function NpdTicketDetailPage() {
 
   // Task Filter state
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "in_progress" | "overdue" | "completed">("all");
+  const [taskTypeFilter, setTaskTypeFilter] = useState<string>("all");
   const [taskOwnerFilter, setTaskOwnerFilter] = useState<string>("all");
   const [taskSearchQuery, setTaskSearchQuery] = useState<string>("");
   const [taskSortBy, setTaskSortBy] = useState<"order" | "deadline_asc" | "deadline_desc">("order");
@@ -164,6 +191,7 @@ export default function NpdTicketDetailPage() {
     deadline: string;
     revised_deadline: string;
     status: string;
+    task_type: string;
     stage_order: number;
     reference_images: Array<any>;
   }>({
@@ -173,6 +201,7 @@ export default function NpdTicketDetailPage() {
     deadline: "",
     revised_deadline: "",
     status: "Pending",
+    task_type: "General",
     stage_order: 1,
     reference_images: [],
   });
@@ -250,6 +279,23 @@ export default function NpdTicketDetailPage() {
       label: u.name ? `${u.name} (${u.email})` : u.email,
     }));
   }, [usersList]);
+
+  // Find designated department owner (Creative: Sanket, Procurement: Bhavin, Production: Kusum, Marketing: Aarti)
+  const getDepartmentOwnerId = (dept: string): string => {
+    const d = (dept || "").toLowerCase();
+    let target = "";
+    if (d.includes("creat") || d.includes("design")) target = "sanket";
+    else if (d.includes("procure")) target = "bhavin";
+    else if (d.includes("produc") || d.includes("mfg")) target = "kusum";
+    else if (d.includes("market")) target = "aarti";
+
+    if (!target) return "";
+    const found = usersList.find((u: any) =>
+      (u.email || "").toLowerCase().includes(target) ||
+      (u.name || "").toLowerCase().includes(target)
+    );
+    return found ? String(found.id) : "";
+  };
 
   // Task filtering & counts (hooks must run unconditionally before any early returns)
   const taskCounts = useMemo(() => {
@@ -333,6 +379,10 @@ export default function NpdTicketDetailPage() {
       result = result.filter((t: any) => String(t.owner_id) === taskOwnerFilter);
     }
 
+    if (taskTypeFilter !== "all") {
+      result = result.filter((t: any) => (t.task_type || "General").toLowerCase() === taskTypeFilter.toLowerCase());
+    }
+
     if (taskHasImagesOnly) {
       result = result.filter((t: any) => Array.isArray(t.reference_images) && t.reference_images.length > 0);
     }
@@ -373,11 +423,11 @@ export default function NpdTicketDetailPage() {
     }
 
     return result;
-  }, [tasks, taskFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
+  }, [tasks, taskFilter, taskTypeFilter, taskOwnerFilter, taskHasImagesOnly, taskSearchQuery, taskSortBy]);
 
   // Authorization flags
   const isOwner = !!(user && ticket && user.id === ticket.owner_id);
-  const isApprover = !!(user && ALLOWED_APPROVERS.includes(user.email));
+  const isApprover = !!(user?.email && ALLOWED_APPROVERS.includes(user.email));
   const isAdmin = userRole === 1 || userRole === 7;
 
   // Asset upload handler supporting multiple files and clipboard
@@ -539,7 +589,7 @@ export default function NpdTicketDetailPage() {
     setIsActionLoading(true);
     try {
       await NpdTicketServices.approveMoodboard(ticketId);
-      toast.success("Stage 2 Approved! (Moodboard & Brief Signed Off - Stage 3 Milestones Pre-filled)");
+      toast.success("Stage 2 Approved! (Moodboard & Brief Signed Off)");
       refetch();
       refetchTasks();
       queryClient.invalidateQueries({ queryKey: ["npd-tickets"] });
@@ -722,6 +772,7 @@ export default function NpdTicketDetailPage() {
         task_details: taskForm.task_details,
         owner_id: Number(taskForm.owner_id),
         deadline: taskForm.deadline,
+        task_type: taskForm.task_type || "General",
         stage_order: Number(taskForm.stage_order) || tasks.length + 1,
         reference_images: taskForm.reference_images || [],
       });
@@ -734,6 +785,7 @@ export default function NpdTicketDetailPage() {
         deadline: "",
         revised_deadline: "",
         status: "Pending",
+        task_type: "General",
         stage_order: tasks.length + 2,
         reference_images: [],
       });
@@ -752,6 +804,7 @@ export default function NpdTicketDetailPage() {
       deadline: tk.deadline || "",
       revised_deadline: tk.revised_deadline || "",
       status: tk.status,
+      task_type: tk.task_type || "General",
       stage_order: tk.stage_order || 1,
       reference_images: tk.reference_images || [],
     });
@@ -769,6 +822,7 @@ export default function NpdTicketDetailPage() {
         deadline: taskForm.deadline,
         revised_deadline: taskForm.revised_deadline || undefined,
         status: taskForm.status,
+        task_type: taskForm.task_type || "General",
         stage_order: Number(taskForm.stage_order),
         reference_images: taskForm.reference_images || [],
       });
@@ -814,13 +868,13 @@ export default function NpdTicketDetailPage() {
   };
 
   const handlePrefillMilestones = async () => {
-    if (tasks.length > 0 && !confirm("Pre-fill standard NPD milestones?")) return;
+    if (tasks.length > 0 && !confirm("Add standard NPD milestones assigned to department owners? (Creative: Sanket, Procurement: Bhavin, Production: Kusum, Marketing: Aarti)")) return;
     try {
       await NpdTicketServices.prefillStandardTasks(ticketId);
-      toast.success("Standard milestones added successfully!");
+      toast.success("Standard milestones added & assigned to department owners!");
       refetchTasks();
     } catch (err: any) {
-      toast.error(err.message || "Failed to prefill milestones");
+      toast.error(err.message || "Failed to add standard milestones");
     }
   };
 
@@ -1038,7 +1092,7 @@ export default function NpdTicketDetailPage() {
                 </h3>
               </div>
               <p className="text-xs text-blue-700 dark:text-blue-400">
-                Review the moodboard design assets and the 12-section creative brief below. Approving transitions this ticket to Stage 3 and prefills milestone tasks.
+                Review the moodboard design assets and the 12-section creative brief below. Approving transitions this ticket to Stage 3 (In-Progress).
               </p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-bold bg-white/90 dark:bg-gray-900/90 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 shadow-xs">
@@ -1160,14 +1214,14 @@ export default function NpdTicketDetailPage() {
                       )}
                     </button>
                   )}
-                  {tasks.length === 0 && (
-                    <button
-                      onClick={handlePrefillMilestones}
-                      className="px-3 py-1.5 border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 rounded-lg text-xs font-bold hover:bg-purple-100 transition-all flex items-center gap-1.5"
-                    >
-                      <Sparkles size={13} /> Pre-fill Standard Milestones
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handlePrefillMilestones}
+                    className="px-3.5 py-2 border border-purple-200 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300 rounded-xl text-xs font-bold hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-all flex items-center gap-1.5 active:scale-95 shadow-xs"
+                    title="Add 9 Standard NPD milestone tasks assigned by department"
+                  >
+                    <Sparkles size={14} className="text-purple-600 dark:text-purple-400" /> Add Standard Tasks
+                  </button>
                   <button
                     onClick={() => {
                       setTaskForm({
@@ -1177,6 +1231,7 @@ export default function NpdTicketDetailPage() {
                         deadline: ticket.deadline || "",
                         revised_deadline: "",
                         status: "Pending",
+                        task_type: "General",
                         stage_order: tasks.length + 1,
                         reference_images: [],
                       });
@@ -1531,6 +1586,30 @@ export default function NpdTicketDetailPage() {
                         </p>
                       </div>
                     )}
+                    {existingBrief.reference_images && existingBrief.reference_images.length > 0 && (
+                      <div className="pt-2 border-t border-gray-100 dark:border-gray-800">
+                        <span className="text-[10px] uppercase font-bold text-purple-600 dark:text-purple-400 block mb-1.5 flex items-center gap-1">
+                          <ImageIcon size={12} /> Reference Images ({existingBrief.reference_images.length})
+                        </span>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {existingBrief.reference_images.map((img: any, idx: number) => {
+                            const imgUrl = typeof img === "string" ? img : img?.url;
+                            const imgName = typeof img === "string" ? `Brief Ref ${idx + 1}` : (img?.name || `Brief Ref ${idx + 1}`);
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setActivePreviewImage({ url: imgUrl, name: imgName })}
+                                className="w-12 h-12 rounded-xl overflow-hidden border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:ring-2 hover:ring-purple-500 transition-all shadow-xs shrink-0"
+                                title={imgName}
+                              >
+                                <img src={imgUrl} alt={imgName} className="w-full h-full object-cover hover:scale-105 transition-transform" />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Card 5: Dimensions & Print Specs */}
@@ -1715,6 +1794,23 @@ export default function NpdTicketDetailPage() {
                       </select>
                     </div>
 
+                    {/* Task Type Selector */}
+                    <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
+                      <Tag size={13} className="text-gray-400 shrink-0" />
+                      <select
+                        value={taskTypeFilter}
+                        onChange={(e) => setTaskTypeFilter(e.target.value)}
+                        className="text-xs bg-transparent outline-none text-gray-800 dark:text-gray-200 font-medium cursor-pointer"
+                      >
+                        <option value="all">All Types</option>
+                        <option value="Procurement">🛒 Procurement</option>
+                        <option value="Production">⚙️ Production</option>
+                        <option value="Marketing">📢 Marketing</option>
+                        <option value="Creative">🎨 Creative</option>
+                        <option value="General">📋 General</option>
+                      </select>
+                    </div>
+
                     {/* Sort Dropdown */}
                     <div className="flex items-center gap-1.5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 px-3 py-1.5 rounded-xl shadow-xs">
                       <ArrowUpDown size={13} className="text-gray-400 shrink-0" />
@@ -1747,7 +1843,7 @@ export default function NpdTicketDetailPage() {
                 </div>
 
                 {/* Filter Summary & Active Filter Chips */}
-                {(taskOwnerFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
+                {(taskOwnerFilter !== "all" || taskTypeFilter !== "all" || taskSearchQuery.trim() || taskFilter !== "all" || taskHasImagesOnly || taskSortBy !== "order") && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex-wrap text-xs">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span className="text-[11px] font-bold text-gray-400 flex items-center gap-1 mr-1">
@@ -1758,6 +1854,13 @@ export default function NpdTicketDetailPage() {
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
                           Status: {taskFilter === "in_progress" ? "In Progress" : taskFilter}
                           <button onClick={() => setTaskFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
+                        </span>
+                      )}
+
+                      {taskTypeFilter !== "all" && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-bold bg-pink-100 text-pink-800 dark:bg-pink-950/60 dark:text-pink-300">
+                          Type: {taskTypeFilter}
+                          <button onClick={() => setTaskTypeFilter("all")} className="hover:text-rose-600 ml-0.5">✕</button>
                         </span>
                       )}
 
@@ -1786,6 +1889,7 @@ export default function NpdTicketDetailPage() {
                     <button
                       onClick={() => {
                         setTaskOwnerFilter("all");
+                        setTaskTypeFilter("all");
                         setTaskSearchQuery("");
                         setTaskFilter("all");
                         setTaskHasImagesOnly(false);
@@ -1807,6 +1911,7 @@ export default function NpdTicketDetailPage() {
                       <tr className="bg-gray-50 dark:bg-gray-900/60 text-gray-500 dark:text-gray-400 text-[10px] uppercase font-black tracking-wider border-b border-gray-200 dark:border-gray-800">
                         <th className="px-4 py-3.5 w-12 text-center">#</th>
                         <th className="px-5 py-3.5 font-bold min-w-[200px]">Task Details</th>
+                        <th className="px-3 py-3.5 font-bold text-center min-w-[110px]">Type</th>
                         <th className="px-4 py-3.5 font-bold text-center min-w-[150px]">Reference Images</th>
                         <th className="px-5 py-3.5 font-bold min-w-[130px]">Assigned Owner</th>
                         <th className="px-5 py-3.5 font-bold min-w-[130px]">Target Deadline</th>
@@ -1841,7 +1946,15 @@ export default function NpdTicketDetailPage() {
                                 )}
                               </td>
 
-                              {/* NEW: Reference Images Column */}
+                              {/* Task Type Column */}
+                              <td className="px-3 py-4 text-center">
+                                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black border tracking-wide whitespace-nowrap shadow-xs ${getTaskTypeBadge(tk.task_type)}`}>
+                                  <span>{getTaskTypeIcon(tk.task_type)}</span>
+                                  <span>{tk.task_type || "General"}</span>
+                                </span>
+                              </td>
+
+                              {/* Reference Images Column */}
                               <td className="px-4 py-4 text-center">
                                 <div className="flex items-center justify-center gap-1.5 flex-wrap max-w-[180px] mx-auto">
                                   {refImages.length > 0 ? (
@@ -2355,6 +2468,29 @@ export default function NpdTicketDetailPage() {
             </div>
           </DialogHeader>
 
+          {/* Quick Option: Add All Standard Milestone Tasks */}
+          <div className="bg-gradient-to-r from-purple-50 via-indigo-50 to-blue-50 dark:from-purple-950/30 dark:via-indigo-950/30 dark:to-blue-950/30 border border-purple-200 dark:border-purple-800/60 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-3">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-black text-purple-900 dark:text-purple-300">
+                <Sparkles size={14} className="text-purple-600 dark:text-purple-400" />
+                <span>Add Standard Tasks</span>
+              </div>
+              <p className="text-[11px] text-purple-700 dark:text-purple-300/80 mt-0.5">
+                Auto-adds 9 standard milestones assigned to Sanket (Creative), Bhavin (Procurement), Kusum (Production), and Aarti (Marketing) with email alerts.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setIsCreateTaskOpen(false);
+                await handlePrefillMilestones();
+              }}
+              className="shrink-0 px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 active:scale-95 text-white rounded-lg text-xs font-bold transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles size={13} /> Add Standard Tasks
+            </button>
+          </div>
+
           <form onSubmit={handleCreateTask} className="space-y-4 pt-3">
             {/* Task Details / Presets */}
             <div className="space-y-1.5">
@@ -2376,12 +2512,52 @@ export default function NpdTicketDetailPage() {
                 <span className="text-[10px] uppercase font-bold text-gray-400">Presets:</span>
                 {STANDARD_TASK_PRESETS.map((preset) => (
                   <button
-                    key={preset}
+                    key={preset.title}
                     type="button"
-                    onClick={() => setTaskForm({ ...taskForm, task_details: preset })}
+                    onClick={() => {
+                      const autoOwner = getDepartmentOwnerId(preset.type);
+                      setTaskForm((prev) => ({
+                        ...prev,
+                        task_details: preset.title,
+                        task_type: preset.type,
+                        owner_id: autoOwner || prev.owner_id,
+                      }));
+                    }}
                     className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900 transition-colors"
                   >
-                    + {preset}
+                    + {preset.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Task Type / Department Selection */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center justify-between">
+                <span>Task Department / Type *</span>
+                <span className="text-[10px] text-gray-400 font-normal">Categorizes workflow in NPD</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {TASK_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => {
+                      const autoOwner = getDepartmentOwnerId(t.value);
+                      setTaskForm((prev) => ({
+                        ...prev,
+                        task_type: t.value,
+                        owner_id: autoOwner || prev.owner_id,
+                      }));
+                    }}
+                    className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl text-xs font-bold border transition-all ${
+                      taskForm.task_type === t.value
+                        ? `${t.color} ring-2 ring-blue-500 shadow-xs font-black`
+                        : "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                    }`}
+                  >
+                    <span>{t.icon}</span>
+                    <span>{t.label}</span>
                   </button>
                 ))}
               </div>
@@ -2553,6 +2729,31 @@ export default function NpdTicketDetailPage() {
                 placeholder="e.g. Fabric Sourcing, Pattern Making, Fit Sample Review"
                 className="w-full bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2.5 text-sm text-gray-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500 font-medium"
               />
+            </div>
+
+            {/* Task Type / Department Selection */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider flex items-center justify-between">
+                <span>Task Department / Type *</span>
+                <span className="text-[10px] text-gray-400 font-normal">Categorizes workflow in NPD</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {TASK_TYPES.map((t) => (
+                  <button
+                    key={t.value}
+                    type="button"
+                    onClick={() => setTaskForm({ ...taskForm, task_type: t.value })}
+                    className={`flex items-center justify-center gap-1.5 px-2 py-2 rounded-xl text-xs font-bold border transition-all ${
+                      taskForm.task_type === t.value
+                        ? `${t.color} ring-2 ring-blue-500 shadow-xs font-black`
+                        : "bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                    }`}
+                  >
+                    <span>{t.icon}</span>
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-1.5">

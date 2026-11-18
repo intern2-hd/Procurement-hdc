@@ -11,8 +11,24 @@ def safe_image_url(url):
 
 from flask import Blueprint, request
 from core import db
-from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark
+from core.models.Project.NPD_ticket import NPDTicket, NPDTicketImage, NPDTask, NPDTaskRemark, NPDTaskTypeEnum
 from core.models.Project.Creative_Brief import CreativeBrief
+
+
+def normalize_task_type(val):
+    if not val:
+        return NPDTaskTypeEnum.GENERAL.value
+    val_clean = str(val).strip().lower()
+    if "procure" in val_clean:
+        return NPDTaskTypeEnum.PROCUREMENT.value
+    if "produc" in val_clean or "mfg" in val_clean:
+        return NPDTaskTypeEnum.PRODUCTION.value
+    if "market" in val_clean:
+        return NPDTaskTypeEnum.MARKETING.value
+    if "creat" in val_clean or "design" in val_clean:
+        return NPDTaskTypeEnum.CREATIVE.value
+    return NPDTaskTypeEnum.GENERAL.value
+
 from core.models.Project.NPD_costing import NPDCosting
 from core.models.Project.NPD_margin_calculator import NPDMarginCalculator
 from core.models.product.product import Product
@@ -251,44 +267,78 @@ def approve_npd_ticket(user_id, user_role, ticket_id):
 
 
 def _create_default_tasks_if_empty(ticket, creator_user_id):
-    """Auto-generates standard NPD milestone tasks if ticket doesn't have any yet."""
-    if ticket.tasks.count() > 0:
-        return
-
+    """Auto-generates standard NPD milestone tasks with respective department owners."""
     mgr = User.query.filter(User.email.in_(ALLOWED_APPROVERS)).first()
     mgr_id = mgr.id if mgr else ticket.owner_id
 
+    # Department owners mapping:
+    # Creative -> sanket.soni@hairdramacompany.com
+    # Procurement -> bhavin.solanki@hairdramacompany.com
+    # Production -> kusum.chauhan@hairdramacompany.com
+    # Marketing -> aarti@hairdramacompany.com
+    sanket_user = User.query.filter(User.email.ilike("%sanket%hairdrama%")).first()
+    bhavin_user = User.query.filter(User.email.ilike("%bhavin%hairdrama%")).first()
+    kusum_user = User.query.filter(User.email.ilike("%kusum%hairdrama%")).first()
+    aarti_user = User.query.filter(User.email.ilike("%aarti%hairdrama%")).first()
+
+    def get_assignee_for_type(task_type):
+        if task_type == NPDTaskTypeEnum.CREATIVE.value and sanket_user:
+            return sanket_user.id
+        if task_type == NPDTaskTypeEnum.PROCUREMENT.value and bhavin_user:
+            return bhavin_user.id
+        if task_type == NPDTaskTypeEnum.PRODUCTION.value and kusum_user:
+            return kusum_user.id
+        if task_type == NPDTaskTypeEnum.MARKETING.value and aarti_user:
+            return aarti_user.id
+        return ticket.owner_id
+
+    existing_task_titles = {t.task_details.strip().lower() for t in ticket.tasks.all()}
+
     STANDARD_TASKS = [
-        ("1. Creative Brief Completion & Submission", 2, 1),
-        ("2. Moodboard Review & Final Design Signoff", 4, 2),
-        ("3. Sample Sourcing & Raw Material Procurement", 8, 3),
-        ("4. Sample Development & Formulation of BOM", 13, 4),
-        ("5. Quality Review & Sample Management Signoff", 16, 5),
-        ("6. Costing (COP/MRP) & Commercial Pricing Approval", 19, 6),
-        ("7. Master SKU & Barcode Generation in System", 22, 7),
-        ("8. Packaging Artwork, Labels & Insert Approval", 25, 8),
-        ("9. Product Photography, PDP Images & Cataloging", 28, 9),
+        ("1. Creative Brief Completion & Submission", 2, 1, NPDTaskTypeEnum.CREATIVE.value),
+        ("2. Moodboard Review & Final Design Signoff", 4, 2, NPDTaskTypeEnum.CREATIVE.value),
+        ("3. Sample Sourcing & Raw Material Procurement", 8, 3, NPDTaskTypeEnum.PROCUREMENT.value),
+        ("4. Sample Development & Formulation of BOM", 13, 4, NPDTaskTypeEnum.PRODUCTION.value),
+        ("5. Quality Review & Sample Management Signoff", 16, 5, NPDTaskTypeEnum.PRODUCTION.value),
+        ("6. Costing (COP/MRP) & Commercial Pricing Approval", 19, 6, NPDTaskTypeEnum.PROCUREMENT.value),
+        ("7. Master SKU & Barcode Generation in System", 22, 7, NPDTaskTypeEnum.MARKETING.value),
+        ("8. Packaging Artwork, Labels & Insert Approval", 25, 8, NPDTaskTypeEnum.CREATIVE.value),
+        ("9. Product Photography, PDP Images & Cataloging", 28, 9, NPDTaskTypeEnum.MARKETING.value),
     ]
 
     from datetime import date, timedelta
     base_date = date.today()
-    for task_title, days_offset, order in STANDARD_TASKS:
+    created_tasks = []
+
+    max_order = db.session.query(db.func.max(NPDTask.stage_order)).filter_by(npd_ticket_id=ticket.id).scalar() or 0
+
+    for task_title, days_offset, order, t_type in STANDARD_TASKS:
+        if task_title.strip().lower() in existing_task_titles:
+            continue
+
         t_deadline = base_date + timedelta(days=days_offset)
         if ticket.deadline and t_deadline > ticket.deadline:
             t_deadline = ticket.deadline
 
+        assignee_id = get_assignee_for_type(t_type)
+        assigned_order = max_order + order if max_order > 0 else order
+
         task = NPDTask(
             npd_ticket_id=ticket.id,
             task_details=task_title,
-            owner_id=ticket.owner_id,
+            owner_id=assignee_id,
             designated_manager_id=mgr_id,
             deadline=t_deadline,
+            task_type=t_type,
             status="Pending",
-            stage_order=order,
+            stage_order=assigned_order,
             is_standard=True,
             created_by=creator_user_id,
         )
         db.session.add(task)
+        created_tasks.append(task)
+
+    return created_tasks
 
 
 @npd_ticket_resources.route(
@@ -629,6 +679,7 @@ def get_creative_brief(user_id, user_role, ticket_id):
             "mandatory_info": brief.mandatory_info,
             "design_direction": brief.design_direction,
             "reference_links": brief.reference_links,
+            "reference_images": brief.reference_images or [],
             "design_type": brief.design_type,
             "packaging_type": brief.packaging_type,
             "container_label_type": brief.container_label_type,
@@ -711,6 +762,9 @@ def create_or_update_creative_brief(user_id, user_role, ticket_id):
             brief.design_direction = data["design_direction"]
         if "reference_links" in data:
             brief.reference_links = data["reference_links"]
+        if "reference_images" in data:
+            ref_imgs = data["reference_images"]
+            brief.reference_images = ref_imgs if isinstance(ref_imgs, list) else []
         if "design_type" in data:
             brief.design_type = data["design_type"]
         if "packaging_type" in data:
@@ -793,6 +847,7 @@ def create_npd_task(user_id, user_role, ticket_id):
     deadline_str = data.get("deadline")
     designated_manager_id = data.get("designated_manager_id")
     stage_order = data.get("stage_order")
+    task_type = normalize_task_type(data.get("task_type"))
     reference_images = data.get("reference_images") or []
 
     if not task_details or not str(task_details).strip():
@@ -818,6 +873,7 @@ def create_npd_task(user_id, user_role, ticket_id):
             owner_id=int(owner_id),
             designated_manager_id=int(designated_manager_id) if designated_manager_id else t.owner_id,
             deadline=deadline,
+            task_type=task_type,
             status="Pending",
             stage_order=int(stage_order) if stage_order else (t.tasks.count() + 1),
             is_standard=False,
@@ -876,6 +932,9 @@ def update_npd_task(user_id, user_role, task_id):
 
         if "stage_order" in data and data["stage_order"]:
             task.stage_order = int(data["stage_order"])
+
+        if "task_type" in data and data["task_type"]:
+            task.task_type = normalize_task_type(data["task_type"])
 
         if "reference_images" in data:
             ref_imgs = data["reference_images"]
@@ -1082,6 +1141,72 @@ def upload_npd_task_reference_image(user_id, user_role, ticket_id):
         return APIResponse.respond(
             {
                 "message": f"Successfully uploaded {len(uploaded)} image(s)",
+                "files": uploaded,
+                "url": uploaded[0]["url"] if uploaded else None,
+            },
+            201,
+        )
+
+    except Exception as e:
+        return HDCoError.server_error(rollback_db=True, error=e)
+
+
+@npd_ticket_resources.route(
+    "/creative-brief/<int:ticket_id>/upload-reference-image",
+    methods=["POST"],
+    strict_slashes=False,
+)
+@check_jwt
+@role_required([1, 2, 3, 4, 5, 7, 9, 10])
+def upload_creative_brief_reference_image(user_id, user_role, ticket_id):
+    """Uploads one or multiple reference images for an NPD Creative Brief."""
+    try:
+        t = NPDTicket.query.get(ticket_id)
+        if not t:
+            return APIResponse.respond({"message": "NPD Ticket not found"}, 404)
+
+        files = request.files.getlist("files") or request.files.getlist("images")
+        if not files:
+            files = request.files.getlist("file")
+        if not files and request.files:
+            files = [f for f in request.files.values() if f and getattr(f, "filename", None)]
+
+        files = [f for f in files if f and getattr(f, "filename", None)]
+
+        if not files:
+            return APIResponse.respond({"message": "No file provided"}, 400)
+
+        from core.libs.azure_blob import optimize_and_upload
+
+        temp_dir = os.path.join(os.getcwd(), "upload")
+        os.makedirs(temp_dir, exist_ok=True)
+        uploaded = []
+
+        for file in files:
+            if not file or not file.filename:
+                continue
+            ext = file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else "jpg"
+            unique_name = f"brief_ref_{uuid4().hex}.{ext}"
+            temp_path = os.path.join(temp_dir, unique_name)
+            file.save(temp_path)
+
+            blob_name = f"npd_ticket_files/ticket_{ticket_id}/creative_brief/{unique_name}"
+            optimize_and_upload(blob_name, temp_path)
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+
+            sas_url = get_sas_url(blob_name)
+            uploaded.append({
+                "url": sas_url,
+                "blob_name": blob_name,
+                "name": file.filename,
+            })
+
+        return APIResponse.respond(
+            {
+                "message": f"Successfully uploaded {len(uploaded)} reference image(s)",
                 "files": uploaded,
                 "url": uploaded[0]["url"] if uploaded else None,
             },
