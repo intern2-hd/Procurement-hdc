@@ -605,11 +605,11 @@ const getApproverInfo = (entry: any) => {
     };
   }
   const prefix = String(entry?.material_type || "").split(":")[0].trim();
-  if (prefix === "2") {
+  if (prefix === "2" || prefix === "4") {
     return {
       name: "Inventory Team (Ahmedabad)",
       email: "inv.ahmd@hairdramacompany.com",
-      role: "Raw Material Inward",
+      role: prefix === "4" ? "Job Work SFG Inward" : "Raw Material Inward",
       message: "",
     };
   }
@@ -624,7 +624,7 @@ const getApproverInfo = (entry: any) => {
   return {
     name: "Drashty (Warehouse)",
     email: "sabina.shaikh@hairdramacompany.com",
-    role: "Warehouse Finished Goods / SFG Inward",
+    role: "Warehouse Finished Goods Inward",
     message: "",
   };
 };
@@ -778,6 +778,34 @@ export default function GateEntryBifurcation({
     currentUser?.id === 294 ||
     currentUser?.id === 16 ||
     currentUser?.role === 7;
+
+  // 👤 User authorization for Default Flow in Gate Entry (Abhishek Chavda abhishek.chavda@hairdramacompany.com, ID 294, Role 7)
+  const isDefaultFlowAllowed = useMemo(() => {
+    const email = (currentUser?.email || "").trim().toLowerCase();
+    const role = Number(currentUser?.role);
+    const userId = Number(currentUser?.id);
+    return (
+      email === "abhishek.chavda@hairdramacompany.com" ||
+      role === 7 ||
+      userId === 294
+    );
+  }, [currentUser]);
+
+  const [rawPoSkus, setRawPoSkus] = useState<any[]>([]);
+
+  const selectedDeliveryObj = useMemo(() => {
+    if (!selectedDeliveryLabel || selectedDeliveryLabel === "DEFAULT_ALL") return null;
+    return deliveryOptions.find((d: any) => d.delivery_label === selectedDeliveryLabel) || null;
+  }, [selectedDeliveryLabel, deliveryOptions]);
+
+  const isSelectedDeliveryMissingDispatch = useMemo(() => {
+    if (!selectedDeliveryObj) return false;
+    const hasActualDispatch = Boolean(
+      (selectedDeliveryObj.actual_dispatch_date && selectedDeliveryObj.actual_dispatch_date.trim()) ||
+      (selectedDeliveryObj.is_dispatched && selectedDeliveryObj.actual_dispatch_date)
+    );
+    return !hasActualDispatch;
+  }, [selectedDeliveryObj]);
 
   // ✏️ Mini Edit Bill No State
   const [currentBillNo, setCurrentBillNo] = useState(entry?.bill_no || "");
@@ -1024,6 +1052,8 @@ export default function GateEntryBifurcation({
             form.po_number,
           );
           const skus = res?.items || res || [];
+          setRawPoSkus(skus);
+
           const snapshot = entry?.identified_items?.find((i: any) => i.__snapshot__)
             ?.__snapshot__;
           const useSnapshot = hasSavedItems && snapshot;
@@ -1047,25 +1077,30 @@ export default function GateEntryBifurcation({
           setPreviouslyReceivedAmount(prevRec);
 
           if (!hasSavedItems && !isLocked) {
-            // Map to verifiedItems shape for new entries
-            const mapped = skus.map((s: any) => ({
-              skuid: s.skuid,
-              sku: s.sku,
-              product_name: s.product_name,
-              image_url: s.image_url,
-              qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
-              received_qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
-              expected_qty: s.expected_qty ?? 0,
-              balance_qty: s.balance_qty,
-              uom: s.uom || "unit", // Fallback to unit
-              rate: s.rate,
-              total_amount:
-                Math.max(0, s.received_qty ?? s.expected_qty ?? 0) * (s.rate ?? 0),
-              is_job_work: s.is_job_work,
-              parent_sku: s.parent_sku,
-              is_other_charge: s.is_other_charge,
-            }));
-            setVerifiedItems(mapped);
+            // If milestone already selected, load its items
+            if (selectedDeliveryLabel && selectedDeliveryLabel !== "DEFAULT_ALL") {
+              loadDeliveryItems(selectedDeliveryLabel, undefined, skus);
+            } else if (selectedDeliveryLabel === "DEFAULT_ALL" && isDefaultFlowAllowed) {
+              // Only load all open PO SKUs if DEFAULT_ALL was explicitly chosen
+              const mapped = skus.map((s: any) => ({
+                skuid: s.skuid,
+                sku: s.sku,
+                product_name: s.product_name,
+                image_url: s.image_url,
+                qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+                received_qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+                expected_qty: s.expected_qty ?? 0,
+                balance_qty: s.balance_qty,
+                uom: s.uom || "unit", // Fallback to unit
+                rate: s.rate,
+                total_amount:
+                  Math.max(0, s.received_qty ?? s.expected_qty ?? 0) * (s.rate ?? 0),
+                is_job_work: s.is_job_work,
+                parent_sku: s.parent_sku,
+                is_other_charge: s.is_other_charge,
+              }));
+              setVerifiedItems(mapped);
+            }
           } else if (hasSavedItems) {
             // Enrich existing saved items with UOM from the fresh API fetch
             // because old gate entries didn't save the UOM in their JSON.
@@ -1107,42 +1142,71 @@ export default function GateEntryBifurcation({
   }, [processType, form.po_number, isLocked, entry, reloadDefaultTrigger]);
 
   // Helper to load items from a specific delivery milestone
-  const loadDeliveryItems = useCallback((delLabel: string, optionsList?: any[]) => {
-    const list = optionsList || deliveryOptions;
-    const selDel = list.find((d: any) => d.delivery_label === delLabel);
-    if (!selDel) return;
+  const loadDeliveryItems = useCallback(
+    (delLabel: string, optionsList?: any[], fallbackSkus?: any[]) => {
+      const list = optionsList || deliveryOptions;
+      const selDel = list.find((d: any) => d.delivery_label === delLabel);
+      if (!selDel) return;
 
-    const mapped = selDel.items.map((it: any) => ({
-      skuid: it.skuid,
-      sku: it.sku,
-      product_name: it.product_name,
-      image_url: it.image_url,
-      qty: it.planned_qty,
-      received_qty: it.planned_qty, // prefill with planned quantity as requested!
-      expected_qty: it.planned_qty,
-      balance_qty: it.planned_qty,
-      uom: it.uom || "PCS",
-      rate: it.rate || 0,
-      total_amount: (it.planned_qty || 0) * (it.rate || 0),
-      is_job_work: it.is_job_work,
-      parent_sku: it.parent_sku,
-      timeline_id: it.timeline_id,
-      delivery_label: selDel.delivery_label,
-    }));
+      const hasActualDispatch = Boolean(
+        (selDel.actual_dispatch_date && String(selDel.actual_dispatch_date).trim()) ||
+        (selDel.is_dispatched && selDel.actual_dispatch_date)
+      );
 
-    setVerifiedItems(mapped);
+      // ⚠️ Compulsory: If actual dispatch date is not added, do not show SKUs
+      if (!hasActualDispatch) {
+        setVerifiedItems([]);
+        setTotalPoAmount(0);
+        setPoBalanceAmount(0);
+        return;
+      }
 
-    const delTotalAmt = mapped.reduce(
-      (sum: number, i: any) => sum + (i.received_qty * (i.rate || 0)),
-      0,
-    );
-    setTotalPoAmount(delTotalAmt);
-    setPoBalanceAmount(delTotalAmt);
-  }, [deliveryOptions]);
+      const pool = fallbackSkus || rawPoSkus;
+      const mapped = selDel.items.map((it: any) => {
+        // Fallback rate & UOM from raw PO skus if it.rate is 0 or missing
+        const matchedPool = (pool || []).find(
+          (p: any) =>
+            p.skuid === it.skuid ||
+            (p.sku && it.sku && String(p.sku).trim().toLowerCase() === String(it.sku).trim().toLowerCase())
+        );
+        const finalRate = Number(it.rate) > 0 ? Number(it.rate) : Number(matchedPool?.rate || 0);
+        const finalUom = it.uom || matchedPool?.uom || "PCS";
+        const plannedQty = Number(it.planned_qty) || 0;
+
+        return {
+          skuid: it.skuid,
+          sku: it.sku,
+          product_name: it.product_name,
+          image_url: it.image_url,
+          qty: plannedQty,
+          received_qty: plannedQty, // prefill with planned quantity as requested!
+          expected_qty: plannedQty,
+          balance_qty: plannedQty,
+          uom: finalUom,
+          rate: finalRate,
+          total_amount: plannedQty * finalRate,
+          is_job_work: it.is_job_work,
+          parent_sku: it.parent_sku,
+          timeline_id: it.timeline_id,
+          delivery_label: selDel.delivery_label,
+        };
+      });
+
+      setVerifiedItems(mapped);
+
+      const delTotalAmt = mapped.reduce(
+        (sum: number, i: any) => sum + (Number(i.received_qty || 0) * (Number(i.rate) || 0)),
+        0,
+      );
+      setTotalPoAmount(delTotalAmt);
+      setPoBalanceAmount(delTotalAmt);
+    },
+    [deliveryOptions, rawPoSkus],
+  );
 
   // Fetch delivery milestones whenever PO is selected
-  useEffect(() => {
-    const fetchDeliveries = async () => {
+  const fetchDeliveries = useCallback(
+    async (isRefresh = false) => {
       if (!form.po_number || (processType !== "purchase_goods" && processType !== "job_work")) {
         setDeliveryOptions([]);
         setSelectedDeliveryLabel("");
@@ -1154,11 +1218,58 @@ export default function GateEntryBifurcation({
         if (res && res.has_deliveries && res.deliveries && res.deliveries.length > 0) {
           setDeliveryOptions(res.deliveries);
           const savedLabel = entry?.identified_items?.find((i: any) => i.__snapshot__)?.__snapshot__?.delivery_label;
+          const hasSavedItems = entry?.identified_items?.length > 0 && form.po_number === entry?.po_number;
+
           if (savedLabel) {
             setSelectedDeliveryLabel(savedLabel);
+            if (!hasSavedItems || isRefresh) {
+              loadDeliveryItems(savedLabel, res.deliveries);
+            }
+          } else {
+            // For ALL users (including Admin & Dev):
+            // Whenever delivery milestones exist on the PO, default to the delivery milestone!
+            // Priority: select the first dispatched milestone, otherwise pick the first delivery milestone
+            const disp = res.deliveries.find((d: any) => d.actual_dispatch_date || d.is_dispatched);
+            const targetLabel = (selectedDeliveryLabel && selectedDeliveryLabel !== "DEFAULT_ALL")
+              ? selectedDeliveryLabel
+              : (disp ? disp.delivery_label : res.deliveries[0].delivery_label);
+
+            const finalLabel = (selectedDeliveryLabel === "DEFAULT_ALL" && isDefaultFlowAllowed && !isRefresh)
+              ? "DEFAULT_ALL"
+              : targetLabel;
+
+            setSelectedDeliveryLabel(finalLabel);
+            if (finalLabel !== "DEFAULT_ALL") {
+              loadDeliveryItems(finalLabel, res.deliveries);
+            }
+          }
+          if (isRefresh) {
+            toast.success("Delivery milestones refreshed.");
           }
         } else {
           setDeliveryOptions([]);
+          setSelectedDeliveryLabel("");
+          // If no deliveries configured for this PO, fallback to default PO skus
+          const hasSaved = entry?.identified_items?.length > 0 && form.po_number === entry?.po_number;
+          if (!hasSaved && !isLocked && rawPoSkus.length > 0) {
+            const mapped = rawPoSkus.map((s: any) => ({
+              skuid: s.skuid,
+              sku: s.sku,
+              product_name: s.product_name,
+              image_url: s.image_url,
+              qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+              received_qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+              expected_qty: s.expected_qty ?? 0,
+              balance_qty: s.balance_qty,
+              uom: s.uom || "unit",
+              rate: s.rate,
+              total_amount: Math.max(0, s.received_qty ?? s.expected_qty ?? 0) * (s.rate ?? 0),
+              is_job_work: s.is_job_work,
+              parent_sku: s.parent_sku,
+              is_other_charge: s.is_other_charge,
+            }));
+            setVerifiedItems(mapped);
+          }
         }
       } catch (err) {
         console.error("Failed to fetch deliveries for PO:", err);
@@ -1166,17 +1277,43 @@ export default function GateEntryBifurcation({
       } finally {
         setIsFetchingDeliveries(false);
       }
-    };
+    },
+    [form.po_number, processType, entry, isDefaultFlowAllowed, selectedDeliveryLabel, rawPoSkus, isLocked, loadDeliveryItems],
+  );
 
+  useEffect(() => {
     fetchDeliveries();
   }, [form.po_number, processType, entry]);
 
   const handleSelectDeliveryPart = (delLabel: string) => {
-    setSelectedDeliveryLabel(delLabel);
-    if (!delLabel) {
-      // Default Flow: reload all open PO SKUs
+    if (!delLabel || delLabel === "DEFAULT_ALL") {
+      if (!isDefaultFlowAllowed) {
+        toast.error("Default Flow is restricted to Admin (Abhishek Chavda / Role 7). Please select a delivery milestone.");
+        return;
+      }
+      setSelectedDeliveryLabel("DEFAULT_ALL");
+      if (rawPoSkus && rawPoSkus.length > 0) {
+        const mapped = rawPoSkus.map((s: any) => ({
+          skuid: s.skuid,
+          sku: s.sku,
+          product_name: s.product_name,
+          image_url: s.image_url,
+          qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+          received_qty: Math.max(0, s.received_qty ?? s.expected_qty ?? 0),
+          expected_qty: s.expected_qty ?? 0,
+          balance_qty: s.balance_qty,
+          uom: s.uom || "unit",
+          rate: s.rate,
+          total_amount: Math.max(0, s.received_qty ?? s.expected_qty ?? 0) * (s.rate ?? 0),
+          is_job_work: s.is_job_work,
+          parent_sku: s.parent_sku,
+          is_other_charge: s.is_other_charge,
+        }));
+        setVerifiedItems(mapped);
+      }
       setReloadDefaultTrigger((prev) => prev + 1);
     } else {
+      setSelectedDeliveryLabel(delLabel);
       loadDeliveryItems(delLabel);
     }
   };
@@ -1409,6 +1546,23 @@ export default function GateEntryBifurcation({
 
   // SUBMIT / UPDATE PROCESS (Unchanged)
   const submitProcess = async () => {
+    // ⚠️ Validation: Ensure actual dispatch date is entered for selected delivery milestone
+    if (selectedDeliveryObj && isSelectedDeliveryMissingDispatch) {
+      toast.error(
+        `Cannot submit gate entry: Actual Dispatch Date is missing for "${selectedDeliveryLabel}" in PO Tracker. Please enter the dispatch date in PO Tracker first.`
+      );
+      return;
+    }
+
+    if (
+      deliveryOptions.length > 0 &&
+      !isDefaultFlowAllowed &&
+      (!selectedDeliveryLabel || selectedDeliveryLabel === "DEFAULT_ALL")
+    ) {
+      toast.error("Please select a delivery milestone before saving.");
+      return;
+    }
+
     // ❌ REMOVE ANY AUTO-GRN / AUTO-PB LOGIC
     // No scanning invoiceData at all.
     // GRN and PB should only come from dedicated GRN/PB upload actions.
@@ -2199,6 +2353,8 @@ export default function GateEntryBifurcation({
                         onClick={() => {
                           updateField("po_number", "");
                           setInvoiceData([]);
+                          setSelectedDeliveryLabel("");
+                          setDeliveryOptions([]);
                         }}
                       >
                         Change
@@ -2215,29 +2371,48 @@ export default function GateEntryBifurcation({
                         <Package className="w-3.5 h-3.5 text-pink-600" />
                         Delivery Milestone Part (mr_delivery_timeline)
                       </div>
-                      {selectedDeliveryLabel ? (
-                        <span className="text-[10px] font-semibold text-pink-700 bg-pink-100 dark:bg-pink-900/50 dark:text-pink-300 px-2 py-0.5 rounded-full border border-pink-300 dark:border-pink-800">
-                          Milestone: {selectedDeliveryLabel}
+                      {selectedDeliveryObj ? (
+                        selectedDeliveryObj.actual_dispatch_date ? (
+                          <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-full border border-emerald-300 dark:border-emerald-800 flex items-center gap-1">
+                            <Truck className="w-3 h-3 text-emerald-600" />
+                            {selectedDeliveryLabel}: Dispatched ({selectedDeliveryObj.actual_dispatch_date})
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold text-amber-700 bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 rounded-full border border-amber-300 dark:border-amber-800 flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-amber-600" />
+                            {selectedDeliveryLabel}: No Dispatch Date
+                          </span>
+                        )
+                      ) : selectedDeliveryLabel === "DEFAULT_ALL" ? (
+                        <span className="text-[10px] text-zinc-600 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full font-medium">
+                          Default Flow (Admin All PO SKUs)
                         </span>
                       ) : (
-                        <span className="text-[10px] text-zinc-500 bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 rounded-full">
-                          Default Flow (All PO SKUs)
+                        <span className="text-[10px] text-rose-600 bg-rose-50 dark:bg-rose-950 px-2 py-0.5 rounded-full font-medium border border-rose-200">
+                          {isFetchingDeliveries ? "Loading milestones..." : "Milestone Required"}
                         </span>
                       )}
                     </div>
 
                     <Select
-                      value={selectedDeliveryLabel || "DEFAULT_ALL"}
-                      onValueChange={(val) => handleSelectDeliveryPart(val === "DEFAULT_ALL" ? "" : val)}
+                      value={selectedDeliveryLabel || ""}
+                      onValueChange={(val) => handleSelectDeliveryPart(val)}
                       disabled={isLocked}
                     >
                       <SelectTrigger className="w-full bg-white dark:bg-zinc-900 border-pink-200 dark:border-pink-800 text-xs h-9">
-                        <SelectValue placeholder="Select Delivery Milestone (Optional)" />
+                        <SelectValue placeholder="Select Delivery Milestone (Required)" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="DEFAULT_ALL">
-                          Default Flow (All Open PO SKUs &amp; Balances)
-                        </SelectItem>
+                        {isDefaultFlowAllowed && (
+                          <SelectItem value="DEFAULT_ALL">
+                            <span className="font-semibold text-slate-800 dark:text-slate-200">
+                              Default Flow (All Open PO SKUs &amp; Balances)
+                            </span>
+                            <span className="text-[10px] text-muted-foreground ml-2">
+                              [Admin Flow]
+                            </span>
+                          </SelectItem>
+                        )}
                         {deliveryOptions.map((del: any) => (
                           <SelectItem key={del.delivery_label} value={del.delivery_label}>
                             <div className="flex items-center gap-2">
@@ -2246,45 +2421,82 @@ export default function GateEntryBifurcation({
                                 (Planned: {del.delivery_date || del.revised_delivery_date}, {del.items.length} SKUs)
                               </span>
                               {del.actual_dispatch_date ? (
-                                <span className="text-blue-600 dark:text-blue-400 font-medium">
+                                <span className="text-emerald-600 dark:text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
                                   🚚 Dispatched: {del.actual_dispatch_date}
                                 </span>
-                              ) : del.is_dispatched ? (
-                                <span className="text-blue-600 dark:text-blue-400 font-medium">🚚 Dispatched</span>
-                              ) : null}
+                              ) : (
+                                <span className="text-amber-600 dark:text-amber-400 font-medium text-[11px] flex items-center gap-1">
+                                  ⚠️ No Dispatch Date
+                                </span>
+                              )}
                             </div>
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
 
-                    {/* Highlight prompt when vendor has dispatched milestone */}
-                    {deliveryOptions.some((d: any) => d.actual_dispatch_date || d.is_dispatched) && !selectedDeliveryLabel && (
-                      <div className="text-[11px] text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 p-2 rounded border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    {/* Warning banner when selected delivery milestone has no Actual Dispatch Date */}
+                    {isSelectedDeliveryMissingDispatch && (
+                      <div className="text-[11px] text-amber-900 dark:text-amber-200 bg-amber-50/90 dark:bg-amber-950/40 p-2.5 rounded-md border border-amber-300 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+                        <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                           <span>
-                            Vendor dispatched milestone detected:{" "}
-                            <strong>{deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.delivery_label}</strong>
-                            {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date && (
-                              <> on {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date}</>
-                            )}. Select it to auto-populate planned items.
+                            <strong>{selectedDeliveryLabel}</strong> has not been marked as dispatched with an Actual Dispatch Date. Items will not appear below until recorded in PO Tracker.
                           </span>
                         </div>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            const disp = deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched);
-                            if (disp) handleSelectDeliveryPart(disp.delivery_label);
-                          }}
-                          className="h-6 px-2 text-[10px] bg-white dark:bg-zinc-900 border-blue-300 text-blue-700 hover:bg-blue-100 shrink-0 font-semibold"
-                        >
-                          Select Dispatched Part
-                        </Button>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <a
+                            href={`/procurement/po-timeline-monitor?search=${encodeURIComponent(form.po_number)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 h-6 px-2 text-[10px] bg-blue-600 text-white rounded font-semibold hover:bg-blue-700 transition-colors shadow-xs"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Open PO Tracker
+                          </a>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => fetchDeliveries(true)}
+                            disabled={isFetchingDeliveries}
+                            className="h-6 px-2 text-[10px] bg-white dark:bg-zinc-900 border-amber-300 text-amber-800 dark:text-amber-200 hover:bg-amber-100 font-semibold gap-1"
+                          >
+                            <Loader2 className={cn("w-3 h-3", isFetchingDeliveries && "animate-spin")} />
+                            Refresh
+                          </Button>
+                        </div>
                       </div>
                     )}
+
+                    {/* Highlight prompt when vendor has dispatched milestone and user hasn't selected a valid dispatched milestone */}
+                    {deliveryOptions.some((d: any) => d.actual_dispatch_date || d.is_dispatched) &&
+                      (!selectedDeliveryLabel || isSelectedDeliveryMissingDispatch) && (
+                        <div className="text-[11px] text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 p-2 rounded border border-blue-200 dark:border-blue-800 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Truck className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                            <span>
+                              Vendor dispatched milestone detected:{" "}
+                              <strong>{deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.delivery_label}</strong>
+                              {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date && (
+                                <> on {deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched)?.actual_dispatch_date}</>
+                              )}. Select it to auto-populate planned items.
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              const disp = deliveryOptions.find((d: any) => d.actual_dispatch_date || d.is_dispatched);
+                              if (disp) handleSelectDeliveryPart(disp.delivery_label);
+                            }}
+                            className="h-6 px-2 text-[10px] bg-white dark:bg-zinc-900 border-blue-300 text-blue-700 hover:bg-blue-100 shrink-0 font-semibold"
+                          >
+                            Select Dispatched Part
+                          </Button>
+                        </div>
+                      )}
                   </div>
                 )}
               </div>
@@ -2347,6 +2559,8 @@ export default function GateEntryBifurcation({
                           <span className="text-[11px] text-emerald-600 dark:text-emerald-500 font-medium">
                             {isFetchingReceipt
                               ? "Loading from PO..."
+                              : isSelectedDeliveryMissingDispatch
+                              ? "⚠️ Awaiting Actual Dispatch Date in PO Tracker"
                               : `${
                                   (verifiedItems || []).filter(
                                     (i: any) => !i.is_other_charge,
@@ -2465,13 +2679,50 @@ export default function GateEntryBifurcation({
                           <Loader2 className="h-5 w-5 animate-spin" />
                           <span>Fetching SKUs from PO...</span>
                         </div>
+                      ) : isSelectedDeliveryMissingDispatch ? (
+                        <div className="p-8 text-center border-2 border-dashed border-amber-300 dark:border-amber-800 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 flex flex-col items-center gap-3 mt-1">
+                          <div className="w-12 h-12 rounded-full bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center text-amber-600 dark:text-amber-400">
+                            <AlertTriangle className="h-6 w-6" />
+                          </div>
+                          <div className="space-y-1 max-w-lg">
+                            <h4 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                              Actual Dispatch Date Required in PO Tracker
+                            </h4>
+                            <p className="text-xs text-amber-800/80 dark:text-amber-300/80 leading-relaxed">
+                              Delivery milestone <strong className="underline">{selectedDeliveryLabel}</strong> has not been marked as dispatched.
+                              To verify received items and track vendor delay/mistake against the original timeline, you must first record the <strong>Actual Dispatch Date</strong> in PO Tracker.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                            <a
+                              href={`/procurement/po-timeline-monitor?search=${encodeURIComponent(form.po_number)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition-colors"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Open PO Tracker for {form.po_number}
+                            </a>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => fetchDeliveries(true)}
+                              disabled={isFetchingDeliveries}
+                              className="h-8 text-xs font-semibold border-amber-300 dark:border-amber-700 bg-white dark:bg-zinc-900 text-amber-900 dark:text-amber-200 hover:bg-amber-100 gap-1.5"
+                            >
+                              <Loader2 className={cn("w-3.5 h-3.5", isFetchingDeliveries && "animate-spin")} />
+                              Refresh Deliveries
+                            </Button>
+                          </div>
+                        </div>
                       ) : (verifiedItems || []).filter(
                           (i: any) => !i.is_other_charge,
                         ).length === 0 ? (
                         <div className="p-10 text-center border-2 border-dashed rounded-xl bg-slate-50/30 flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-slate-300" />
                           <p className="text-sm text-slate-500 italic max-w-[240px]">
-                            No SKUs found for this PO. Ensure MR is linked
+                            No SKUs found for this PO / delivery milestone. Ensure MR is linked
                             correctly.
                           </p>
                         </div>
